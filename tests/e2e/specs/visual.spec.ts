@@ -24,7 +24,7 @@ let dataDir: string;
 interface BrowserSurface {
   document: {
     activeElement: { blur(): void } | null;
-    querySelectorAll(selector: string): ArrayLike<{ scrollTop: number }>;
+    querySelectorAll(selector: string): ArrayLike<{ scrollTop: number; scrollHeight: number }>;
   };
   localStorage: { setItem(key: string, value: string): void };
   location: { hash: string };
@@ -33,6 +33,28 @@ interface BrowserSurface {
       set(patch: Appearance): Promise<Appearance>;
     };
   };
+}
+
+interface RedactSurface {
+  document: {
+    body: unknown;
+    createTreeWalker(root: unknown, whatToShow: number): { nextNode(): { textContent: string | null } | null };
+  };
+}
+
+async function redactSessionPaths(dir: string): Promise<void> {
+  await page.evaluate((value) => {
+    const surface = globalThis as unknown as RedactSurface;
+    const walker = surface.document.createTreeWalker(surface.document.body, 4);
+    let node = walker.nextNode();
+    while (node) {
+      const text = node.textContent ?? '';
+      if (text.includes(value)) {
+        node.textContent = text.split(value).join('C:\\Users\\demo\\cotast-data');
+      }
+      node = walker.nextNode();
+    }
+  }, dir);
 }
 
 async function resizeContent(width: number, height: number): Promise<void> {
@@ -87,6 +109,15 @@ async function freezeViewport(): Promise<void> {
 
 const SCREENSHOT_OPTIONS = { animations: 'disabled', caret: 'hide' } as const;
 
+async function scrollTimelineToBottom(): Promise<void> {
+  await page.evaluate(() => {
+    const surface = globalThis as unknown as BrowserSurface;
+    for (const el of Array.from(surface.document.querySelectorAll('.timeline'))) {
+      el.scrollTop = el.scrollHeight;
+    }
+  });
+}
+
 test.describe('@visual 原型页面视觉基线', () => {
   test.beforeAll(async () => {
     dataDir = createIsolatedDataDir('cotast-e2e-visual');
@@ -130,19 +161,9 @@ test.describe('@visual 原型页面视觉基线', () => {
   test('浅色主题：智能体', async () => {
     await bootAt({ mode: 'light', accent: 'jade' }, '#/agents');
     await expect(page.getByRole('heading', { level: 1, name: '智能体', exact: true })).toBeVisible();
-    await expect(page.getByTestId('agent-card-agent_research')).toBeVisible();
+    await expect(page.getByTestId('agent-card-agent_mock')).toBeVisible();
     await freezeViewport();
     await expect(page).toHaveScreenshot('agents-light.png', SCREENSHOT_OPTIONS);
-  });
-
-  test('浅色主题：会话（选取无运行中动画的会话）', async () => {
-    await bootAt({ mode: 'light', accent: 'jade' }, '#/sessions?session=s_contracts');
-    await expect(
-      page.getByRole('heading', { level: 2, name: '核对 Q4 客户续约名单与折扣审批', exact: true })
-    ).toBeVisible();
-    await expect(page.getByTestId('permission-card-perm_contracts_1')).toBeVisible();
-    await freezeViewport();
-    await expect(page).toHaveScreenshot('sessions-light.png', SCREENSHOT_OPTIONS);
   });
 
   test('浅色主题：设置（默认墨绿）', async () => {
@@ -192,5 +213,62 @@ test.describe('@visual 原型页面视觉基线', () => {
     expect(box?.width).toBe(340);
     expect(box?.height).toBe(460);
     await expect(frame).toHaveScreenshot('widget-340x460.png', SCREENSHOT_OPTIONS);
+  });
+});
+
+test.describe('@visual 实时会话页面视觉基线', () => {
+  test.beforeAll(async () => {
+    dataDir = createIsolatedDataDir('cotast-e2e-visual-session');
+    const launched = await launchElectron(dataDir);
+    app = launched.app;
+    page = launched.page;
+    await resizeContent(VIEWPORT.width, VIEWPORT.height);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
+  });
+
+  test.afterAll(async () => {
+    await app?.close();
+    if (dataDir) cleanupDataDir(dataDir);
+  });
+
+  test('浅色主题：实时会话（等待权限决定）', async () => {
+    await bootAt({ mode: 'light', accent: 'jade' }, '#/tasks');
+    await expect(page.getByRole('heading', { level: 1, name: '任务', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '新建任务', exact: true }).click();
+    const createDialog = page.getByTestId('create-task-dialog');
+    await expect(createDialog).toBeVisible();
+    await createDialog.getByLabel('任务标题').fill('视觉基线会话');
+    const agentSelect = createDialog.getByLabel('负责智能体');
+    await expect(agentSelect.locator('option[value="agent_mock"]')).toHaveCount(1);
+    await agentSelect.selectOption('agent_mock');
+    await createDialog.getByRole('button', { name: '创建任务', exact: true }).click();
+    await expect(createDialog).toBeHidden();
+
+    const card = page.locator('.board-col[data-status="todo"] .task-card').filter({ hasText: '视觉基线会话' });
+    await expect(card).toBeVisible();
+    await card.click();
+    const taskDialog = page.getByTestId('task-detail-dialog');
+    await expect(taskDialog).toBeVisible();
+    await taskDialog.getByRole('button', { name: '开始执行', exact: true }).click();
+    const openSession = taskDialog.getByRole('button', { name: '打开会话', exact: true });
+    await expect(openSession).toBeVisible({ timeout: 20_000 });
+    await openSession.click();
+    await expect(taskDialog).toBeHidden();
+    await expect(page.getByRole('heading', { level: 2, name: '视觉基线会话', exact: true })).toBeVisible();
+
+    await page.getByLabel('发送消息').fill('请处理工作区文件');
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+    const pendingPermission = page.locator('[data-testid^="permission-card-"][data-status="pending"]');
+    await expect(pendingPermission).toBeVisible({ timeout: 20_000 });
+    await expect(pendingPermission).toContainText('写入 mock-agent-output.txt');
+    await expect(
+      page.locator('.tl-bubble--agent').filter({ hasText: 'mock agent 收到消息：请处理工作区文件' })
+    ).toBeVisible();
+
+    await redactSessionPaths(dataDir);
+    await freezeViewport();
+    await scrollTimelineToBottom();
+    await expect(page).toHaveScreenshot('sessions-light.png', SCREENSHOT_OPTIONS);
   });
 });
