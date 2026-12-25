@@ -18,7 +18,8 @@ import {
   type PluginLogger,
   type PullOptions,
   type PullResult,
-  type RateLimitInfo
+  type RateLimitInfo,
+  type TestConnectionResult
 } from './contracts.js';
 import type { DataSourcePlugin } from './contracts.js';
 
@@ -26,6 +27,7 @@ export const DEFAULT_TIMEOUT_MS = 15_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 export const MAX_REDIRECTS = 3;
 export const MAX_PAGES_PER_SYNC = 50;
+export const DEFAULT_MAX_REQUESTS_PER_SECOND = 20;
 
 // ---------------------------------------------------------------------------
 // Egress guard: allowlist + URL / DNS / IP validation
@@ -40,8 +42,16 @@ export interface EgressGuardOptions {
    * Every other blocked range (private, link-local, metadata, etc.) stays blocked.
    */
   allowLoopbackForTests?: boolean;
+  /**
+   * Explicit host/user opt-in for trusted local endpoints (local mock or
+   * self-hosted services). Relaxes loopback/localhost only; private, link-local
+   * and metadata ranges remain blocked.
+   */
+  allowLoopback?: boolean;
   /** Per-request timeout in milliseconds (default 15 000). */
   timeoutMs?: number;
+  /** Outbound request budget per second (token bucket, default 20). */
+  maxRequestsPerSecond?: number;
   /** Response body size limit in bytes (default 5 MiB). */
   maxResponseBytes?: number;
   /**
@@ -638,6 +648,60 @@ async function guardedFetch(input: string | URL | Request, init: RequestInit | u
   }
 }
 
+interface TokenBucket {
+  acquire(signal?: AbortSignal): Promise<void>;
+}
+
+function createTokenBucket(maxPerSecond: number): TokenBucket {
+  const burst = Math.max(1, Math.ceil(maxPerSecond));
+  const intervalMs = 1000 / maxPerSecond;
+  let tokens = burst;
+  let lastRefill = Date.now();
+  let queue: Promise<void> = Promise.resolve();
+
+  const wait = (ms: number, signal?: AbortSignal): Promise<void> =>
+    new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new PluginError('network', 'Request aborted while waiting for rate limit'));
+        return;
+      }
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      timer.unref?.();
+      const onAbort = (): void => {
+        clearTimeout(timer);
+        reject(new PluginError('network', 'Request aborted while waiting for rate limit'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+
+  return {
+    acquire(signal?: AbortSignal): Promise<void> {
+      const run = async (): Promise<void> => {
+        for (;;) {
+          if (signal?.aborted) throw new PluginError('network', 'Request aborted while waiting for rate limit');
+          const now = Date.now();
+          tokens = Math.min(burst, tokens + (now - lastRefill) / intervalMs);
+          lastRefill = now;
+          if (tokens >= 1) {
+            tokens -= 1;
+            return;
+          }
+          await wait(Math.max(1, Math.ceil((1 - tokens) * intervalMs)), signal);
+        }
+      };
+      const next = queue.then(run, run);
+      queue = next.then(
+        () => undefined,
+        () => undefined
+      );
+      return next;
+    }
+  };
+}
+
 /**
  * Create the egress-guarded fetch used by plugins. Enforces:
  * - http/https only, no URL credentials, origin/host allowlist (default deny)
@@ -653,8 +717,12 @@ export function createEgressGuard(options: EgressGuardOptions): EgressGuard {
   const rules = resolveEgressPatterns(manifest, options.config)
     .map(parseAllowRule)
     .filter((rule): rule is AllowRule => rule !== undefined);
-  const allowLoopback = options.allowLoopbackForTests === true;
+  const allowLoopback = options.allowLoopbackForTests === true || options.allowLoopback === true;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const maxRequestsPerSecond = options.maxRequestsPerSecond ?? DEFAULT_MAX_REQUESTS_PER_SECOND;
+  if (!Number.isFinite(maxRequestsPerSecond) || maxRequestsPerSecond <= 0) {
+    throw new PluginError('unknown', 'Egress guard: maxRequestsPerSecond must be a positive number');
+  }
   const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new PluginError('unknown', 'Egress guard: timeoutMs must be a positive number');
@@ -662,6 +730,7 @@ export function createEgressGuard(options: EgressGuardOptions): EgressGuard {
   if (!Number.isFinite(maxResponseBytes) || maxResponseBytes < 1) {
     throw new PluginError('unknown', 'Egress guard: maxResponseBytes must be a positive number');
   }
+  const rateLimiter = createTokenBucket(maxRequestsPerSecond);
   const runtime: GuardRuntime = {
     rules,
     allowLoopback,
@@ -672,6 +741,7 @@ export function createEgressGuard(options: EgressGuardOptions): EgressGuard {
 
   const guardFetch: typeof fetch = async (input, init) => {
     try {
+      await rateLimiter.acquire(init?.signal ?? undefined);
       return await guardedFetch(input, init, runtime);
     } catch (err) {
       throw toInboxError(err);
@@ -699,8 +769,11 @@ export function createPluginLogger(prefix: string, sink: Pick<Console, 'info' | 
 export interface PluginHostOptions {
   /** TEST-ONLY: allow loopback for local mock servers. Never enable in production. */
   allowLoopbackForTests?: boolean;
+  /** Explicit opt-in for trusted local endpoints (mock / self-hosted). */
+  allowLoopback?: boolean;
   timeoutMs?: number;
   maxResponseBytes?: number;
+  maxRequestsPerSecond?: number;
 }
 
 export interface RunPluginSyncOptions {
@@ -709,6 +782,7 @@ export interface RunPluginSyncOptions {
   since?: string;
   cursor?: string;
   pageSize?: number;
+  etag?: string;
   hostOptions?: PluginHostOptions;
   /** Optional logger override (e.g. utilityProcess worker logger). Defaults to console. */
   logger?: PluginLogger;
@@ -727,6 +801,7 @@ export interface RunPluginSyncResult {
   pages: number;
   /** Latest rate-limit hint reported by the plugin, when present. */
   rateLimit?: RateLimitInfo;
+  etag?: string;
 }
 
 async function callPluginWithTimeout<T>(
@@ -768,8 +843,10 @@ export async function runPluginSync(plugin: DataSourcePlugin, options: RunPlugin
     manifest,
     config: options.config,
     allowLoopbackForTests: options.hostOptions?.allowLoopbackForTests,
+    allowLoopback: options.hostOptions?.allowLoopback,
     timeoutMs: options.hostOptions?.timeoutMs,
-    maxResponseBytes: options.hostOptions?.maxResponseBytes
+    maxResponseBytes: options.hostOptions?.maxResponseBytes,
+    maxRequestsPerSecond: options.hostOptions?.maxRequestsPerSecond
   });
   const timeoutMs = options.hostOptions?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const baseContext = {
@@ -786,12 +863,14 @@ export async function runPluginSync(plugin: DataSourcePlugin, options: RunPlugin
   let hasMore = false;
   let nextCursor: string | undefined;
   let rateLimit: RateLimitInfo | undefined;
+  let etag: string | undefined;
 
   while (pages < MAX_PAGES_PER_SYNC) {
     const pullOptions: PullOptions = { mode: options.mode };
     if (options.since !== undefined) pullOptions.since = options.since;
     if (cursor !== undefined) pullOptions.cursor = cursor;
     if (options.pageSize !== undefined) pullOptions.pageSize = options.pageSize;
+    if (options.etag !== undefined && pages === 0) pullOptions.etag = options.etag;
 
     let result: PullResult;
     try {
@@ -820,6 +899,12 @@ export async function runPluginSync(plugin: DataSourcePlugin, options: RunPlugin
         );
       }
       rateLimit = parsedRateLimit.data;
+    }
+    if (result.etag !== undefined) {
+      if (typeof result.etag !== 'string') {
+        throw new PluginError('schema_mismatch', `Plugin "${manifest.id}" returned an invalid etag`);
+      }
+      etag = result.etag;
     }
 
     for (const rawItem of result.items) {
@@ -863,7 +948,59 @@ export async function runPluginSync(plugin: DataSourcePlugin, options: RunPlugin
     pages
   };
   if (rateLimit !== undefined) output.rateLimit = rateLimit;
+  if (etag !== undefined) output.etag = etag;
   return output;
+}
+
+export interface RunPluginTestConnectionOptions {
+  config: Record<string, unknown>;
+  hostOptions?: PluginHostOptions;
+  logger?: PluginLogger;
+  now?: () => Date;
+}
+
+/**
+ * Run a plugin's connectivity probe with the same egress guard and timeout as
+ * sync. Errors thrown by the plugin are normalized to `{ ok: false, message }`.
+ */
+export async function runPluginTestConnection(
+  plugin: DataSourcePlugin,
+  options: RunPluginTestConnectionOptions
+): Promise<TestConnectionResult> {
+  const validatedPlugin = assertDataSourcePlugin(plugin);
+  const manifest = validateDataSourceManifest(validatedPlugin.manifest);
+  const guard = createEgressGuard({
+    manifest,
+    config: options.config,
+    allowLoopbackForTests: options.hostOptions?.allowLoopbackForTests,
+    allowLoopback: options.hostOptions?.allowLoopback,
+    timeoutMs: options.hostOptions?.timeoutMs,
+    maxResponseBytes: options.hostOptions?.maxResponseBytes,
+    maxRequestsPerSecond: options.hostOptions?.maxRequestsPerSecond
+  });
+  const timeoutMs = options.hostOptions?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const context = {
+    config: { ...options.config },
+    fetch: guard.fetch,
+    now: options.now ?? (() => new Date()),
+    logger: options.logger ?? createPluginLogger(manifest.id)
+  };
+  try {
+    const result = await callPluginWithTimeout(manifest.id, timeoutMs, (signal) =>
+      validatedPlugin.testConnection({ ...context, signal })
+    );
+    if (
+      typeof result !== 'object' ||
+      result === null ||
+      typeof result.ok !== 'boolean' ||
+      (result.message !== undefined && typeof result.message !== 'string')
+    ) {
+      return { ok: false, message: 'schema_mismatch' };
+    }
+    return result.message !== undefined ? { ok: result.ok, message: result.message } : { ok: result.ok };
+  } catch (err) {
+    return { ok: false, message: toInboxError(err).code };
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -1,4 +1,11 @@
-import { PluginError, runPluginSync, type DataSourcePlugin } from '@cotast/plugin-sdk';
+import {
+  PluginError,
+  runPluginSync,
+  runPluginTestConnection,
+  type DataSourcePlugin,
+  type TestConnectionResult,
+  type RunPluginSyncResult
+} from '@cotast/plugin-sdk';
 import { PLUGIN_ID as ZENTAO_ID, plugin as zentaoPlugin } from '@cotast/plugin-zentao';
 import { PLUGIN_ID as FEISHU_ID, plugin as feishuPlugin } from '@cotast/plugin-feishu-bitable';
 import { PLUGIN_ID as GITHUB_ID, plugin as githubPlugin } from '@cotast/plugin-github-issues';
@@ -11,16 +18,54 @@ const plugins = new Map<string, DataSourcePlugin>([
   [GITHUB_ID, githubPlugin]
 ]);
 
-interface SyncRequest {
+interface HostOptionsPayload {
+  allowLoopbackForTests?: boolean;
+  allowLoopback?: boolean;
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+  maxRequestsPerSecond?: number;
+}
+
+interface BaseRequest {
   id?: unknown;
-  type: 'sync';
   pluginId: string;
   config: Record<string, unknown>;
+  hostOptions?: HostOptionsPayload;
+  allowLoopbackForTests?: boolean;
+  allowLoopback?: boolean;
+  maxRequestsPerSecond?: number;
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+}
+
+interface SyncRequest extends BaseRequest {
+  type: 'sync';
   mode: 'full' | 'incremental';
   since?: string;
   cursor?: string;
   pageSize?: number;
-  allowLoopbackForTests?: boolean;
+  etag?: string;
+}
+
+interface TestConnectionRequest extends BaseRequest {
+  type: 'test-connection';
+}
+
+function workerHostOptions(request: BaseRequest) {
+  const extra = request.hostOptions ?? {};
+  const allowLoopbackForTests =
+    extra.allowLoopbackForTests === true || request.allowLoopbackForTests === true;
+  const allowLoopback = extra.allowLoopback === true || request.allowLoopback === true;
+  const maxRequestsPerSecond = extra.maxRequestsPerSecond ?? request.maxRequestsPerSecond;
+  const timeoutMs = extra.timeoutMs ?? request.timeoutMs;
+  const maxResponseBytes = extra.maxResponseBytes ?? request.maxResponseBytes;
+  return {
+    ...(allowLoopbackForTests ? { allowLoopbackForTests: true } : {}),
+    ...(allowLoopback ? { allowLoopback: true } : {}),
+    ...(typeof maxRequestsPerSecond === 'number' ? { maxRequestsPerSecond } : {}),
+    ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}),
+    ...(typeof maxResponseBytes === 'number' ? { maxResponseBytes } : {})
+  };
 }
 
 function serializeError(error: unknown): { code: string; message: string; retryAfterMs?: number; status?: number } {
@@ -59,9 +104,28 @@ if (parentPort) {
         ...(request.since !== undefined ? { since: request.since } : {}),
         ...(request.cursor !== undefined ? { cursor: request.cursor } : {}),
         ...(request.pageSize !== undefined ? { pageSize: request.pageSize } : {}),
-        hostOptions: { allowLoopbackForTests: request.allowLoopbackForTests === true }
+        ...(request.etag !== undefined ? { etag: request.etag } : {}),
+        hostOptions: workerHostOptions(request)
+      } satisfies Parameters<typeof runPluginSync>[1])
+        .then((result: RunPluginSyncResult) => reply({ ok: true, result }))
+        .catch((error: unknown) => reply({ ok: false, error: serializeError(error) }));
+      return;
+    }
+    if (data.type === 'test-connection') {
+      const request = data as unknown as TestConnectionRequest;
+      const plugin = plugins.get(request.pluginId);
+      const reply = (payload: Record<string, unknown>): void => {
+        parentPort.postMessage({ id: request.id, type: 'test-result', ...payload });
+      };
+      if (!plugin) {
+        reply({ ok: false, error: { code: 'unknown', message: `Unknown plugin: ${request.pluginId}` } });
+        return;
+      }
+      void runPluginTestConnection(plugin, {
+        config: request.config,
+        hostOptions: workerHostOptions(request)
       })
-        .then((result) => reply({ ok: true, result }))
+        .then((result: TestConnectionResult) => reply({ ok: true, result }))
         .catch((error: unknown) => reply({ ok: false, error: serializeError(error) }));
     }
   });

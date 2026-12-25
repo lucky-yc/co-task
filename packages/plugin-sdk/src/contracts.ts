@@ -224,6 +224,8 @@ export interface PullOptions {
   since?: string;
   cursor?: string;
   pageSize?: number;
+  /** Previous ETag supplied by the host for conditional requests (e.g. If-None-Match). */
+  etag?: string;
 }
 
 export const RateLimitInfoSchema = z
@@ -239,6 +241,8 @@ export interface PullResult {
   nextCursor?: string;
   hasMore: boolean;
   rateLimit?: RateLimitInfo;
+  /** ETag returned by the upstream response, persisted by the host for the next sync. */
+  etag?: string;
 }
 
 export interface TestConnectionResult {
