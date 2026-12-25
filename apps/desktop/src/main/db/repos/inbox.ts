@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { uuidv7 } from '@cotast/core';
 import { requireDb, type AppDatabase } from '../database';
 import { inboxItems, inboxSources } from '../schema';
@@ -109,7 +109,7 @@ export function findInboxItemByExternal(
     .select()
     .from(inboxItems)
     .where(and(eq(inboxItems.sourceId, sourceId), eq(inboxItems.externalId, externalId)))
-    .orderBy(desc(inboxItems.createdAt), desc(inboxItems.id))
+    .orderBy(desc(inboxItems.createdAt), desc(sql`inbox_items.rowid`))
     .get();
 }
 
@@ -177,7 +177,7 @@ export function listInboxItemsWithSource(
     .from(inboxItems)
     .innerJoin(inboxSources, eq(inboxItems.sourceId, inboxSources.id))
     .where(and(...conditions))
-    .orderBy(desc(inboxItems.createdAt), desc(inboxItems.id))
+    .orderBy(desc(inboxItems.createdAt), desc(sql`inbox_items.rowid`))
     .all();
   return options.includeIgnored === true ? rows : rows.filter((row) => row.item.ignoredAt === null);
 }

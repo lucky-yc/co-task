@@ -37,6 +37,7 @@ import { readLlmConfigFromEnv } from './drafts/llm-client';
 import { sessionNoticeToNotification, type NotificationInput } from './notifications/notification-service';
 import { createPluginHostService } from './plugin-host-service';
 import { createDbSecretStore, type SecretCipher } from './inbox/secret-store';
+import { convertInboxItemToTask } from './inbox/convert';
 import { ensureDefaultSources, InboxSourceService } from './inbox/sources-service';
 
 export const MOCK_AGENT_ID = 'agent_mock';
@@ -390,6 +391,17 @@ export async function createCollaborationRuntime(
     [IPC_CHANNELS.sourcesUpdateFieldMapping]: (input) =>
       inboxService.updateFieldMapping(input.sourceId, input.fieldMapping),
     [IPC_CHANNELS.inboxList]: (input) => inboxService.listItems(input),
+    [IPC_CHANNELS.inboxConvert]: (input) => {
+      const result = convertInboxItemToTask(
+        { appDb, workspaceId, defaultProjectId: projectId, now: () => new Date() },
+        input
+      );
+      const item = inboxService.getItemDto(input.itemId);
+      if (result.created) {
+        broadcast(['tasks', 'inbox']);
+      }
+      return { task: result.task, item, created: result.created };
+    },
     [IPC_CHANNELS.inboxIgnore]: (input) => inboxService.ignoreItem(input.itemId),
     [IPC_CHANNELS.inboxRestore]: (input) => inboxService.restoreItem(input.itemId),
     [IPC_CHANNELS.draftParse]: async (input) => draftService.parse(input),

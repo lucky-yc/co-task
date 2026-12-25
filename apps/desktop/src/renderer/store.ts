@@ -785,22 +785,37 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         return '';
       }
       const sourceName = state.sources.find((entry) => entry.id === item.sourceId)?.name ?? item.sourceId;
-      let projectId = draft.projectId;
-      let agentId = draft.agentId;
       if (api) {
-        if (!state.projects.some((project) => project.id === projectId)) {
-          projectId = state.projects[0]?.id ?? '';
-        }
-        if (agentId && !state.agents.some((agent) => agent.id === agentId)) {
-          agentId = '';
+        const projectId = state.projects.some((project) => project.id === draft.projectId) ? draft.projectId : undefined;
+        const assigneeAgentId =
+          draft.agentId && state.agents.some((agent) => agent.id === draft.agentId) ? draft.agentId : undefined;
+        try {
+          const result = await api.inbox.convert({
+            itemId,
+            title: draft.title,
+            priority: draft.priority,
+            ...(projectId ? { projectId } : {}),
+            ...(assigneeAgentId ? { assigneeAgentId } : {})
+          });
+          await refreshScopes(api, ['tasks', 'inbox']);
+          pushToast(
+            result.created
+              ? `已转为任务并保留来源关联：${sourceName} #${item.externalId}`
+              : `该事项已转为任务：${sourceName} #${item.externalId}`,
+            'success'
+          );
+          return result.task.id;
+        } catch (error) {
+          pushToast(errorMessage(error), 'error');
+          return '';
         }
       }
       const taskId = await get().addTask({
         title: draft.title,
         description: `${item.body}\n\n来源：${sourceName} #${item.externalId}（${item.urlLabel}）`,
         priority: draft.priority,
-        projectId,
-        agentId: agentId || undefined,
+        projectId: draft.projectId,
+        agentId: draft.agentId || undefined,
         sourceType: 'inbox',
         sourceLabel: `${sourceName} #${item.externalId}`
       });
