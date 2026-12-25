@@ -14,40 +14,119 @@ export type InboxErrorCode = (typeof INBOX_ERROR_CODES)[number];
 export const InboxErrorCodeSchema = z.enum(INBOX_ERROR_CODES);
 
 // ---------------------------------------------------------------------------
-// Manifest schema
+// Manifest schema (frozen v1)
 // ---------------------------------------------------------------------------
 
-export const ConfigFieldTypeSchema = z.enum(['string', 'secret', 'url', 'number']);
-export type ConfigFieldType = z.infer<typeof ConfigFieldTypeSchema>;
+export const PLUGIN_API_VERSION = 1 as const;
 
-export const ConfigFieldSchema = z.object({
-  key: z.string().min(1),
-  label: z.string().min(1),
-  type: ConfigFieldTypeSchema,
-  required: z.boolean(),
-  placeholder: z.string().optional()
-});
-export type ConfigField = z.infer<typeof ConfigFieldSchema>;
+const CONFIG_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const ENTRY_PATTERN = /^(?![\\/])(?!.*\.\.)[A-Za-z0-9._/-]+$/;
 
-export const DataSourceCapabilitiesSchema = z.object({
-  incremental: z.boolean(),
-  pagination: z.enum(['page', 'cursor', 'link']),
-  auth: z.enum(['token', 'oauth_app', 'pat']),
-  /** Allowlist patterns. May reference `$config.<field>`, e.g. `"$config.baseUrl"`. */
-  egress: z.array(z.string())
-});
+export const PluginConfigFieldTypeSchema = z.enum(['string', 'number', 'boolean']);
+export type PluginConfigFieldType = z.infer<typeof PluginConfigFieldTypeSchema>;
+
+export const PluginConfigPropertySchema = z
+  .object({
+    type: PluginConfigFieldTypeSchema,
+    title: z.string().min(1),
+    description: z.string().min(1).optional(),
+    format: z.enum(['uri']).optional(),
+    secret: z.boolean().optional(),
+    placeholder: z.string().optional(),
+    default: z.union([z.string(), z.number(), z.boolean()]).optional()
+  })
+  .strict();
+export type PluginConfigProperty = z.infer<typeof PluginConfigPropertySchema>;
+
+export const PluginConfigSchemaSchema = z
+  .object({
+    type: z.literal('object'),
+    required: z.array(z.string().regex(CONFIG_KEY_PATTERN)).default([]),
+    properties: z.record(z.string().regex(CONFIG_KEY_PATTERN), PluginConfigPropertySchema)
+  })
+  .strict();
+export type PluginConfigSchema = z.infer<typeof PluginConfigSchemaSchema>;
+
+export const PluginPollSchema = z
+  .object({
+    minIntervalSec: z.number().int().min(1),
+    defaultIntervalSec: z.number().int().min(1)
+  })
+  .strict()
+  .refine((poll) => poll.defaultIntervalSec >= poll.minIntervalSec, {
+    message: 'defaultIntervalSec must be >= minIntervalSec',
+    path: ['defaultIntervalSec']
+  });
+export type PluginPoll = z.infer<typeof PluginPollSchema>;
+
+export const PluginPermissionsSchema = z
+  .object({
+    network: z.array(z.string().min(1)),
+    secrets: z.array(z.string().regex(CONFIG_KEY_PATTERN))
+  })
+  .strict();
+export type PluginPermissions = z.infer<typeof PluginPermissionsSchema>;
+
+export const DataSourceCapabilitiesSchema = z
+  .object({
+    incremental: z.boolean(),
+    pagination: z.enum(['page', 'cursor', 'link']),
+    auth: z.enum(['token', 'oauth_app', 'pat'])
+  })
+  .strict();
 export type DataSourceCapabilities = z.infer<typeof DataSourceCapabilitiesSchema>;
 
-export const DataSourceManifestSchema = z.object({
-  id: z.string().regex(/^[a-z0-9][a-z0-9._-]*$/, 'manifest id must be lowercase kebab/dot separated'),
-  name: z.string().min(1),
-  version: z.string().min(1),
-  contractVersion: z.literal(1),
-  description: z.string().optional(),
-  readOnly: z.literal(true),
-  capabilities: DataSourceCapabilitiesSchema,
-  configFields: z.array(ConfigFieldSchema)
-});
+export const DataSourceManifestSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9][a-z0-9._-]*$/, 'manifest id must be lowercase kebab/dot separated'),
+    name: z.string().min(1),
+    version: z.string().min(1),
+    apiVersion: z.literal(PLUGIN_API_VERSION),
+    entry: z.string().regex(ENTRY_PATTERN, 'entry must be a relative path without ".."'),
+    description: z.string().optional(),
+    readOnly: z.literal(true),
+    poll: PluginPollSchema,
+    permissions: PluginPermissionsSchema,
+    capabilities: DataSourceCapabilitiesSchema,
+    configSchema: PluginConfigSchemaSchema
+  })
+  .strict()
+  .superRefine((manifest, ctx) => {
+    const properties = manifest.configSchema.properties;
+    for (const key of manifest.configSchema.required) {
+      if (!Object.prototype.hasOwnProperty.call(properties, key)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['configSchema', 'required'],
+          message: `required field "${key}" is not defined in configSchema.properties`
+        });
+      }
+    }
+    const secretProperties = new Set(
+      Object.entries(properties)
+        .filter(([, property]) => property.secret === true)
+        .map(([key]) => key)
+    );
+    const declaredSecrets = new Set(manifest.permissions.secrets);
+    for (const key of secretProperties) {
+      if (!declaredSecrets.has(key)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['permissions', 'secrets'],
+          message: `secret config field "${key}" must be declared in permissions.secrets`
+        });
+      }
+    }
+    for (const key of declaredSecrets) {
+      if (!secretProperties.has(key)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['permissions', 'secrets'],
+          message: `permissions.secrets entry "${key}" must reference a config property with secret: true`
+        });
+      }
+    }
+  });
 export type DataSourceManifest = z.infer<typeof DataSourceManifestSchema>;
 
 // ---------------------------------------------------------------------------
@@ -121,7 +200,7 @@ export function fingerprintOf(parts: unknown[]): string {
 }
 
 // ---------------------------------------------------------------------------
-// Plugin runtime contracts
+// Plugin runtime contracts (frozen v1)
 // ---------------------------------------------------------------------------
 
 export interface PluginLogger {
@@ -136,19 +215,30 @@ export interface PluginContext {
   fetch: typeof fetch;
   now(): Date;
   logger: PluginLogger;
+  /** Aborted by the host when the current call exceeds its timeout or is cancelled. */
+  signal: AbortSignal;
 }
 
-export interface FetchItemsOptions {
+export interface PullOptions {
   mode: 'full' | 'incremental';
   since?: string;
   cursor?: string;
   pageSize?: number;
 }
 
-export interface FetchItemsResult {
+export const RateLimitInfoSchema = z
+  .object({
+    remaining: z.number().int().min(0),
+    resetAt: z.iso.datetime({ offset: true }).optional()
+  })
+  .strict();
+export type RateLimitInfo = z.infer<typeof RateLimitInfoSchema>;
+
+export interface PullResult {
   items: InboxItem[];
   nextCursor?: string;
   hasMore: boolean;
+  rateLimit?: RateLimitInfo;
 }
 
 export interface TestConnectionResult {
@@ -158,12 +248,43 @@ export interface TestConnectionResult {
 
 export interface DataSourcePlugin {
   manifest: DataSourceManifest;
-  /** Fetch one page/batch of items. Host orchestration loops via `hasMore` / `nextCursor`. */
-  fetchItems(ctx: PluginContext, options: FetchItemsOptions): Promise<FetchItemsResult>;
-  /** Optional hook reserved for future cursor resolution. */
-  resolveCursor?(ctx: PluginContext, options: FetchItemsOptions): Promise<string | undefined>;
-  /** Optional lightweight connectivity probe. */
-  testConnection?(ctx: PluginContext): Promise<TestConnectionResult>;
+  /** Lightweight connectivity/credential probe. */
+  testConnection(ctx: PluginContext): Promise<TestConnectionResult>;
+  /** Pull one page of items. Host orchestration loops via `hasMore` / `nextCursor`. */
+  pull(ctx: PluginContext, options: PullOptions): Promise<PullResult>;
+  /** Optional single-item lookup for detail views. */
+  getItem?(ctx: PluginContext, externalId: string): Promise<InboxItem | null>;
+}
+
+/** Validates an untrusted manifest and throws `PluginError('schema_mismatch')` on failure. */
+export function validateDataSourceManifest(input: unknown): DataSourceManifest {
+  const parsed = DataSourceManifestSchema.safeParse(input);
+  if (!parsed.success) {
+    throw new PluginError('schema_mismatch', `Invalid plugin manifest: ${formatZodError(parsed.error)}`);
+  }
+  return parsed.data;
+}
+
+/** Validates the frozen v1 plugin shape (manifest, `testConnection`, `pull`, optional `getItem`). */
+export function assertDataSourcePlugin(input: unknown): DataSourcePlugin {
+  const record =
+    typeof input === 'object' && input !== null && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : null;
+  if (!record) {
+    throw new PluginError('schema_mismatch', 'Invalid plugin: expected an object');
+  }
+  validateDataSourceManifest(record['manifest']);
+  if (typeof record['testConnection'] !== 'function') {
+    throw new PluginError('schema_mismatch', 'Invalid plugin: testConnection() is required');
+  }
+  if (typeof record['pull'] !== 'function') {
+    throw new PluginError('schema_mismatch', 'Invalid plugin: pull() is required');
+  }
+  if (record['getItem'] !== undefined && typeof record['getItem'] !== 'function') {
+    throw new PluginError('schema_mismatch', 'Invalid plugin: getItem must be a function when present');
+  }
+  return record as unknown as DataSourcePlugin;
 }
 
 // ---------------------------------------------------------------------------

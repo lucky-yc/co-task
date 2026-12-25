@@ -10,6 +10,8 @@ import {
   parseRetryAfterMs,
   rateLimitResetDelayMs,
   toInboxError,
+  validateDataSourceManifest,
+  assertDataSourcePlugin,
   type DataSourceManifest
 } from '../src/index.js';
 
@@ -17,31 +19,38 @@ export const validManifest: DataSourceManifest = {
   id: 'demo-source',
   name: 'Demo Source',
   version: '1.0.0',
-  contractVersion: 1,
+  apiVersion: 1,
+  entry: 'dist/index.js',
   description: 'demo',
   readOnly: true,
+  poll: { minIntervalSec: 300, defaultIntervalSec: 900 },
+  permissions: { network: ['$config.baseUrl'], secrets: ['token'] },
   capabilities: {
     incremental: true,
     pagination: 'page',
-    auth: 'token',
-    egress: ['$config.baseUrl']
+    auth: 'token'
   },
-  configFields: [
-    { key: 'baseUrl', label: 'Base URL', type: 'url', required: true, placeholder: 'https://example.com' },
-    { key: 'token', label: 'Token', type: 'secret', required: true }
-  ]
+  configSchema: {
+    type: 'object',
+    required: ['baseUrl', 'token'],
+    properties: {
+      baseUrl: { type: 'string', title: 'Base URL', format: 'uri', placeholder: 'https://example.com' },
+      token: { type: 'string', title: 'Token', secret: true }
+    }
+  }
 };
 
 describe('DataSourceManifestSchema', () => {
   it('accepts a valid manifest', () => {
     const parsed = DataSourceManifestSchema.parse(validManifest);
     expect(parsed).toEqual(validManifest);
-    expect(parsed.contractVersion).toBe(1);
+    expect(parsed.apiVersion).toBe(1);
     expect(parsed.readOnly).toBe(true);
   });
 
-  it('rejects unsupported contractVersion', () => {
-    expect(DataSourceManifestSchema.safeParse({ ...validManifest, contractVersion: 2 }).success).toBe(false);
+  it('rejects unsupported apiVersion and unknown top-level keys', () => {
+    expect(DataSourceManifestSchema.safeParse({ ...validManifest, apiVersion: 2 }).success).toBe(false);
+    expect(DataSourceManifestSchema.safeParse({ ...validManifest, contractVersion: 1 }).success).toBe(false);
   });
 
   it('rejects readOnly=false (M0 sources are read-only)', () => {
@@ -64,30 +73,114 @@ describe('DataSourceManifestSchema', () => {
     expect(
       DataSourceManifestSchema.safeParse({
         ...validManifest,
-        configFields: [{ key: 'flag', label: 'Flag', type: 'boolean', required: false }]
+        configSchema: {
+          ...validManifest.configSchema,
+          properties: {
+            ...validManifest.configSchema.properties,
+            flag: { type: 'date', title: 'Flag' }
+          }
+        }
+      }).success
+    ).toBe(false);
+    expect(
+      DataSourceManifestSchema.safeParse({
+        ...validManifest,
+        configSchema: {
+          ...validManifest.configSchema,
+          properties: {
+            ...validManifest.configSchema.properties,
+            'bad-key': { type: 'string', title: 'Bad' }
+          }
+        }
       }).success
     ).toBe(false);
   });
 
-  it('rejects malformed ids and missing required fields', () => {
+  it('rejects malformed ids, entries, poll intervals and missing required fields', () => {
     expect(DataSourceManifestSchema.safeParse({ ...validManifest, id: 'Bad ID' }).success).toBe(false);
     expect(DataSourceManifestSchema.safeParse({ ...validManifest, id: '' }).success).toBe(false);
+    expect(DataSourceManifestSchema.safeParse({ ...validManifest, entry: '../index.js' }).success).toBe(false);
+    expect(DataSourceManifestSchema.safeParse({ ...validManifest, entry: '/abs/index.js' }).success).toBe(false);
+    expect(
+      DataSourceManifestSchema.safeParse({
+        ...validManifest,
+        poll: { minIntervalSec: 600, defaultIntervalSec: 300 }
+      }).success
+    ).toBe(false);
     const { name: _name, ...withoutName } = validManifest;
     expect(DataSourceManifestSchema.safeParse(withoutName).success).toBe(false);
     expect(
       DataSourceManifestSchema.safeParse({
         ...validManifest,
-        capabilities: { ...validManifest.capabilities, egress: [42] }
+        permissions: { ...validManifest.permissions, network: [42] }
       }).success
     ).toBe(false);
   });
 
-  it('allows an empty egress list (default deny)', () => {
+  it('allows an empty network list (default deny)', () => {
     const manifest = {
       ...validManifest,
-      capabilities: { ...validManifest.capabilities, egress: [] }
+      permissions: { ...validManifest.permissions, network: [] }
     };
     expect(DataSourceManifestSchema.safeParse(manifest).success).toBe(true);
+  });
+
+  it('requires required config fields to exist and secret fields to match permissions.secrets', () => {
+    expect(
+      DataSourceManifestSchema.safeParse({
+        ...validManifest,
+        configSchema: { ...validManifest.configSchema, required: ['baseUrl', 'missing'] }
+      }).success
+    ).toBe(false);
+    expect(
+      DataSourceManifestSchema.safeParse({
+        ...validManifest,
+        permissions: { network: [], secrets: [] }
+      }).success
+    ).toBe(false);
+    expect(
+      DataSourceManifestSchema.safeParse({
+        ...validManifest,
+        permissions: { network: [], secrets: ['token', 'ghost'] }
+      }).success
+    ).toBe(false);
+  });
+});
+
+describe('plugin contract validation helpers', () => {
+  const validPlugin = {
+    manifest: validManifest,
+    async testConnection() {
+      return { ok: true };
+    },
+    async pull() {
+      return { items: [], hasMore: false };
+    }
+  };
+
+  it('validateDataSourceManifest returns the parsed manifest or throws schema_mismatch', () => {
+    expect(validateDataSourceManifest(validManifest)).toEqual(validManifest);
+    try {
+      validateDataSourceManifest({ ...validManifest, readOnly: false });
+      throw new Error('expected validateDataSourceManifest to throw');
+    } catch (err) {
+      expect(err).toMatchObject({ name: 'PluginError', code: 'schema_mismatch' });
+    }
+  });
+
+  it('assertDataSourcePlugin requires manifest, testConnection and pull; getItem is optional', () => {
+    expect(assertDataSourcePlugin(validPlugin)).toBe(validPlugin);
+    const withGetItem = { ...validPlugin, getItem: async () => null };
+    expect(assertDataSourcePlugin(withGetItem)).toBe(withGetItem);
+    expect(() => assertDataSourcePlugin(null)).toThrow(/expected an object/);
+    expect(() => assertDataSourcePlugin({ manifest: validManifest, pull: validPlugin.pull })).toThrow(/testConnection/);
+    expect(() =>
+      assertDataSourcePlugin({ manifest: validManifest, testConnection: validPlugin.testConnection })
+    ).toThrow(/pull\(\)/);
+    expect(() => assertDataSourcePlugin({ ...validPlugin, getItem: 'nope' })).toThrow(/getItem/);
+    expect(() =>
+      assertDataSourcePlugin({ ...validPlugin, manifest: { ...validManifest, apiVersion: 2 } })
+    ).toThrow(/Invalid plugin manifest/);
   });
 });
 

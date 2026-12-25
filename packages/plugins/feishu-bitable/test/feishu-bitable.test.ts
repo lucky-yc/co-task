@@ -288,7 +288,8 @@ describe('feishu-bitable plugin contract', () => {
     expect(DataSourceManifestSchema.safeParse(manifest).success).toBe(true);
     expect(manifest.readOnly).toBe(true);
     expect(manifest.capabilities.pagination).toBe('cursor');
-    expect(manifest.capabilities.egress).toEqual(['$config.baseUrl']);
+    expect(manifest.permissions.network).toEqual(['$config.baseUrl']);
+    expect(manifest.permissions.secrets).toEqual(['appSecret']);
   });
 
   it('exchanges tenant token, paginates records and normalizes fields', async () => {

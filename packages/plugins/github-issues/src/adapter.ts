@@ -7,12 +7,14 @@ import {
   rateLimitResetDelayMs,
   readJsonBody,
   retryAfterMsFromHeaders,
+  toInboxError,
   type DataSourceManifest,
   type DataSourcePlugin,
-  type FetchItemsOptions,
-  type FetchItemsResult,
   type InboxItem,
-  type PluginContext
+  type PluginContext,
+  type PullOptions,
+  type PullResult,
+  type TestConnectionResult
 } from '@cotast/plugin-sdk';
 
 export const PLUGIN_ID = 'github-issues' as const;
@@ -25,28 +27,29 @@ export const manifest: DataSourceManifest = {
   id: PLUGIN_ID,
   name: 'GitHub Issues',
   version: '0.1.0',
-  contractVersion: 1,
+  apiVersion: 1,
+  entry: 'dist/index.js',
   description: 'GitHub 仓库 Issues 只读数据源（M0：mock 契约适配层，默认排除 Pull Request）',
   readOnly: true,
+  poll: { minIntervalSec: 300, defaultIntervalSec: 900 },
+  permissions: { network: ['$config.baseUrl', DEFAULT_BASE_URL], secrets: ['token'] },
   capabilities: {
     incremental: true,
     pagination: 'link',
-    auth: 'pat',
-    egress: ['$config.baseUrl', DEFAULT_BASE_URL]
+    auth: 'pat'
   },
-  configFields: [
-    {
-      key: 'baseUrl',
-      label: 'API 地址',
-      type: 'url',
-      required: false,
-      placeholder: DEFAULT_BASE_URL
-    },
-    { key: 'token', label: 'Personal Access Token', type: 'secret', required: true },
-    { key: 'owner', label: '仓库 Owner', type: 'string', required: true, placeholder: 'octocat' },
-    { key: 'repo', label: '仓库名称', type: 'string', required: true, placeholder: 'hello-world' },
-    { key: 'perPage', label: '每页数量', type: 'number', required: false, placeholder: '30' }
-  ]
+  configSchema: {
+    type: 'object',
+    required: ['token', 'owner', 'repo'],
+    properties: {
+      baseUrl: { type: 'string', title: 'API 地址', format: 'uri', placeholder: DEFAULT_BASE_URL },
+      token: { type: 'string', title: 'Personal Access Token', secret: true },
+      owner: { type: 'string', title: '仓库 Owner', placeholder: 'octocat' },
+      repo: { type: 'string', title: '仓库名称', placeholder: 'hello-world' },
+      includePullRequests: { type: 'boolean', title: '包含 Pull Request', default: false },
+      perPage: { type: 'number', title: '每页数量', placeholder: '30' }
+    }
+  }
 };
 
 const githubConfigSchema = z.object({
@@ -104,7 +107,7 @@ function parseIncludePullRequests(value: boolean | string | undefined): boolean 
   return false;
 }
 
-function buildInitialUrl(baseUrl: string, config: GithubConfig, perPage: number, options: FetchItemsOptions): string {
+function buildInitialUrl(baseUrl: string, config: GithubConfig, perPage: number, options: PullOptions): string {
   const params = ['state=open', `per_page=${perPage}`];
   if (options.mode === 'incremental' && options.since !== undefined && options.since !== '') {
     params.push(`since=${encodeURIComponent(options.since)}`);
@@ -112,7 +115,7 @@ function buildInitialUrl(baseUrl: string, config: GithubConfig, perPage: number,
   return `${baseUrl}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/issues?${params.join('&')}`;
 }
 
-function resolveStartUrl(baseUrl: string, config: GithubConfig, perPage: number, options: FetchItemsOptions): string {
+function resolveStartUrl(baseUrl: string, config: GithubConfig, perPage: number, options: PullOptions): string {
   if (options.cursor !== undefined && options.cursor.trim() !== '') {
     let url: URL;
     try {
@@ -199,7 +202,7 @@ function normalizeIssue(issue: GithubIssue, includePullRequests: boolean, raw: u
   return item;
 }
 
-export async function fetchItems(ctx: PluginContext, options: FetchItemsOptions): Promise<FetchItemsResult> {
+export async function pull(ctx: PluginContext, options: PullOptions): Promise<PullResult> {
   const config = parseConfig(ctx.config);
   const baseUrl = normalizeBaseUrl(config.baseUrl);
   const perPage = Math.max(1, Math.min(100, Math.trunc(options.pageSize ?? config.perPage ?? DEFAULT_PER_PAGE)));
@@ -243,12 +246,22 @@ export async function fetchItems(ctx: PluginContext, options: FetchItemsOptions)
   }
 
   const nextUrl = parseNextLink(response.headers.get('link'), requestUrl);
-  const result: FetchItemsResult = { items, hasMore: nextUrl !== undefined };
+  const result: PullResult = { items, hasMore: nextUrl !== undefined };
   if (nextUrl !== undefined) result.nextCursor = nextUrl;
   return result;
 }
 
+export async function testConnection(ctx: PluginContext): Promise<TestConnectionResult> {
+  try {
+    await pull(ctx, { mode: 'full', pageSize: 1 });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: toInboxError(error).code };
+  }
+}
+
 export const plugin: DataSourcePlugin = {
   manifest,
-  fetchItems
+  testConnection,
+  pull
 };

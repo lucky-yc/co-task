@@ -5,13 +5,15 @@ import {
   formatZodError,
   httpResponseError,
   readJsonBody,
+  toInboxError,
   type DataSourceManifest,
   type DataSourcePlugin,
-  type FetchItemsOptions,
-  type FetchItemsResult,
   type InboxItem,
   type InboxItemStatus,
-  type PluginContext
+  type PluginContext,
+  type PullOptions,
+  type PullResult,
+  type TestConnectionResult
 } from '@cotast/plugin-sdk';
 
 export const PLUGIN_ID = 'zentao' as const;
@@ -24,20 +26,26 @@ export const manifest: DataSourceManifest = {
   id: PLUGIN_ID,
   name: '禅道',
   version: '0.1.0',
-  contractVersion: 1,
+  apiVersion: 1,
+  entry: 'dist/index.js',
   description: '禅道「我的任务」只读数据源（M0：mock 契约适配层）',
   readOnly: true,
+  poll: { minIntervalSec: 300, defaultIntervalSec: 900 },
+  permissions: { network: ['$config.baseUrl'], secrets: ['token'] },
   capabilities: {
     incremental: true,
     pagination: 'page',
-    auth: 'token',
-    egress: ['$config.baseUrl']
+    auth: 'token'
   },
-  configFields: [
-    { key: 'baseUrl', label: '禅道地址', type: 'url', required: true, placeholder: 'https://zentao.example.com' },
-    { key: 'token', label: 'API Token', type: 'secret', required: true },
-    { key: 'pageSize', label: '每页数量', type: 'number', required: false, placeholder: '20' }
-  ]
+  configSchema: {
+    type: 'object',
+    required: ['baseUrl', 'token'],
+    properties: {
+      baseUrl: { type: 'string', title: '禅道地址', format: 'uri', placeholder: 'https://zentao.example.com' },
+      token: { type: 'string', title: 'API Token', secret: true },
+      pageSize: { type: 'number', title: '每页数量', placeholder: '20' }
+    }
+  }
 };
 
 const zentaoConfigSchema = z.object({
@@ -242,7 +250,7 @@ function computeHasMore(page: number, limit: number, pager: ZentaoPager, returne
   return returnedCount >= limit;
 }
 
-export async function fetchItems(ctx: PluginContext, options: FetchItemsOptions): Promise<FetchItemsResult> {
+export async function pull(ctx: PluginContext, options: PullOptions): Promise<PullResult> {
   const config = parseConfig(ctx.config);
   const baseUrl = normalizeBaseUrl(config.baseUrl);
   const limit = Math.max(1, Math.trunc(options.pageSize ?? config.pageSize ?? DEFAULT_PAGE_SIZE));
@@ -288,12 +296,22 @@ export async function fetchItems(ctx: PluginContext, options: FetchItemsOptions)
 
   const hasMore = computeHasMore(page, limit, envelope.data.pager, envelope.data.tasks.length);
   const nextCursor = hasMore ? String(page + 1) : undefined;
-  const result: FetchItemsResult = { items, hasMore };
+  const result: PullResult = { items, hasMore };
   if (nextCursor !== undefined) result.nextCursor = nextCursor;
   return result;
 }
 
+export async function testConnection(ctx: PluginContext): Promise<TestConnectionResult> {
+  try {
+    await pull(ctx, { mode: 'full', pageSize: 1 });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: toInboxError(error).code };
+  }
+}
+
 export const plugin: DataSourcePlugin = {
   manifest,
-  fetchItems
+  testConnection,
+  pull
 };

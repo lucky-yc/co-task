@@ -14,10 +14,19 @@ function manifestWithEgress(egress: string[]): DataSourceManifest {
     id: 'guard-test',
     name: 'Guard Test',
     version: '1.0.0',
-    contractVersion: 1,
+    apiVersion: 1,
+    entry: 'dist/index.js',
     readOnly: true,
-    capabilities: { incremental: true, pagination: 'page', auth: 'token', egress },
-    configFields: [{ key: 'baseUrl', label: 'Base URL', type: 'url', required: true }]
+    poll: { minIntervalSec: 300, defaultIntervalSec: 900 },
+    permissions: { network: egress, secrets: [] },
+    capabilities: { incremental: true, pagination: 'page', auth: 'token' },
+    configSchema: {
+      type: 'object',
+      required: ['baseUrl'],
+      properties: {
+        baseUrl: { type: 'string', title: 'Base URL', format: 'uri' }
+      }
+    }
   };
 }
 
