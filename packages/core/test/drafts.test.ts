@@ -12,6 +12,7 @@ import {
   extractJsonObject,
   mergeLlmDraft,
   parseLocalDueAt,
+  taskDraftSchema,
   type DraftContext
 } from '../src/index.js';
 
@@ -50,6 +51,52 @@ describe('core: local draft parser and fallback', () => {
     expect(localParts(parseLocalDueAt('上午 9 点 15 分 站会', NOW))).toBe('2026-12-25 09:15');
     expect(localParts(parseLocalDueAt('1月3日 10点 回归', NOW))).toBe('2027-01-03 10:00');
     expect(parseLocalDueAt('没有日期的任务', NOW)).toBeNull();
+  });
+
+  it('combines weekday and period words, applies period modifiers to colons, and rolls over month/year', () => {
+    expect(localParts(parseLocalDueAt('下周一 下午2点 评审', NOW))).toBe('2026-12-28 14:00');
+    expect(localParts(parseLocalDueAt('周三上午10点 复盘', NOW))).toBe('2026-12-30 10:00');
+    expect(localParts(parseLocalDueAt('周一晚上8点 站会', NOW))).toBe('2026-12-28 20:00');
+    expect(localParts(parseLocalDueAt('下周五 发版', NOW))).toBe('2027-01-01 18:00');
+    expect(localParts(parseLocalDueAt('12月31日的明天 提交', NOW))).toBe('2027-01-01 18:00');
+    expect(localParts(parseLocalDueAt('今天下午3:30 对齐', NOW))).toBe('2026-12-25 15:30');
+    expect(localParts(parseLocalDueAt('今晚9:30 复盘', NOW))).toBe('2026-12-25 21:30');
+    expect(localParts(parseLocalDueAt('2026-12-25 下午3点 里程碑', NOW))).toBe('2026-12-25 15:00');
+    expect(localParts(parseLocalDueAt('12月25日下午3点 交付', NOW))).toBe('2026-12-25 15:00');
+    expect(localParts(parseLocalDueAt('下午2点 开会', NOW))).toBe('2026-12-25 14:00');
+    expect(parseLocalDueAt('2月30日 开会', NOW)).toBeNull();
+    expect(parseLocalDueAt('2026-02-30 开会', NOW)).toBeNull();
+  });
+
+  it('strips combined weekday/period/date phrases from draft titles', () => {
+    const weekday = buildLocalDraftFields('下周一 下午2点 评审材料 @Beta', context);
+    expect(weekday.title).toBe('评审材料');
+    expect(weekday.projectId).toBe('proj_beta');
+    expect(localParts(weekday.dueAt)).toBe('2026-12-28 14:00');
+
+    const absolute = buildLocalDraftFields('2026-12-25 下午3点 里程碑', context);
+    expect(absolute.title).toBe('里程碑');
+    expect(localParts(absolute.dueAt)).toBe('2026-12-25 15:00');
+
+    const monthDay = buildLocalDraftFields('12月25日下午3点 交付', context);
+    expect(monthDay.title).toBe('交付');
+    expect(localParts(monthDay.dueAt)).toBe('2026-12-25 15:00');
+  });
+
+  it('bounds long unknown project mention hints within schema limits', () => {
+    const raw = `整理材料 @${'x'.repeat(400)} 明天 10:00`;
+    const fields = buildLocalDraftFields(raw, context);
+    expect(fields.hints.length).toBeGreaterThan(0);
+    expect(fields.hints.every((hint) => hint.length <= 300)).toBe(true);
+    const draft = buildFallbackDraft(raw, context, {
+      status: 'skipped',
+      message: '未配置模型，已使用本地规则草稿'
+    });
+    expect(draft.hints.every((hint) => hint.length <= 300)).toBe(true);
+    expect(taskDraftSchema.safeParse(draft).success).toBe(true);
+    const merged = mergeLlmDraft(raw, context, { title: '整理材料', hints: ['模型提示'] });
+    expect(merged.hints.every((hint) => hint.length <= 300)).toBe(true);
+    expect(taskDraftSchema.safeParse(merged).success).toBe(true);
   });
 
   it('parses priority shortcuts and project mentions, hinting on unknown project', () => {

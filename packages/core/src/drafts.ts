@@ -21,6 +21,24 @@ export const DRAFT_MAX_TEXT_LENGTH = 2000;
 export const DRAFT_MAX_TITLE_LENGTH = 200;
 export const DRAFT_MAX_HINTS = 20;
 
+const DRAFT_MAX_HINT_LENGTH = 300;
+const DRAFT_MAX_MENTION_LENGTH = 80;
+
+function truncateHintText(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+function normalizeHints(values: readonly string[]): string[] {
+  const normalized: string[] = [];
+  for (const value of values) {
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+    normalized.push(truncateHintText(trimmed, DRAFT_MAX_HINT_LENGTH));
+    if (normalized.length >= DRAFT_MAX_HINTS) break;
+  }
+  return normalized;
+}
+
 export const taskDraftSourceSchema = z.enum(TASK_DRAFT_SOURCES);
 export const draftLlmStatusSchema = z.enum(DRAFT_LLM_STATUSES);
 export const draftConfidenceSchema = z.enum(DRAFT_CONFIDENCES);
@@ -160,24 +178,41 @@ function clampDate(year: number, month: number, day: number, hours: number, minu
   return date;
 }
 
+const PERIOD_TEXT = '上午|早上|早晨|中午|下午|晚上|今晚|傍晚';
+const DAY_WORD_TEXT = '今天|今日|明天|明日|后天';
+const DAY_OR_PERIOD_TEXT = `${DAY_WORD_TEXT}|${PERIOD_TEXT}`;
+const CLOCK_TEXT_PATTERN = '\\d{1,2}(?:\\s*[:：]\\s*\\d{2}|\\s*点(?:\\s*(?:半|[0-5]?\\d)\\s*分?)?)';
+const TIME_TEXT_PATTERN = `(?:${PERIOD_TEXT}\\s*)?${CLOCK_TEXT_PATTERN}`;
+
+function relativeDayOffset(token: string | undefined): number {
+  if (token === '明天' || token === '明日') return 1;
+  if (token === '后天') return 2;
+  return 0;
+}
+
+function applyPeriodModifier(hours: number, modifier: string | undefined): number {
+  let value = hours;
+  if (!modifier) return value;
+  if ((modifier === '下午' || modifier === '晚上' || modifier === '今晚' || modifier === '傍晚') && value < 12) {
+    value += 12;
+  } else if ((modifier === '上午' || modifier === '早上' || modifier === '早晨') && value === 12) {
+    value = 0;
+  }
+  return value;
+}
+
 function parseExplicitTime(text: string): { hours: number; minutes: number } | null {
-  const colon = /(\d{1,2})\s*[:：]\s*(\d{2})/.exec(text);
+  const colon = new RegExp(`(${PERIOD_TEXT})?\\s*(\\d{1,2})\\s*[:：]\\s*(\\d{2})`).exec(text);
   if (colon) {
-    const hours = Number(colon[1]);
-    const minutes = Number(colon[2]);
+    const hours = applyPeriodModifier(Number(colon[2]), colon[1]);
+    const minutes = Number(colon[3]);
     if (hours > 23 || minutes > 59) return null;
     return { hours, minutes };
   }
-  const dian = /(上午|早上|早晨|中午|下午|晚上|今晚|傍晚)?\s*(\d{1,2})\s*点(?:\s*(半|[0-5]?\d)\s*分?)?/.exec(text);
+  const dian = new RegExp(`(${PERIOD_TEXT})?\\s*(\\d{1,2})\\s*点(?:\\s*(半|[0-5]?\\d)\\s*分?)?`).exec(text);
   if (!dian) return null;
-  let hours = Number(dian[2]);
+  const hours = applyPeriodModifier(Number(dian[2]), dian[1]);
   const minutes = dian[3] === '半' ? 30 : dian[3] !== undefined ? Number(dian[3]) : 0;
-  const modifier = dian[1] ?? '';
-  if ((modifier === '下午' || modifier === '晚上' || modifier === '今晚' || modifier === '傍晚') && hours < 12) {
-    hours += 12;
-  } else if ((modifier === '上午' || modifier === '早上' || modifier === '早晨') && hours === 12) {
-    hours = 0;
-  }
   if (hours > 23 || minutes > 59) return null;
   return { hours, minutes };
 }
@@ -187,57 +222,49 @@ function parseExplicitTime(text: string): { hours: number; minutes: number } | n
  * fallback whenever the configured LLM is unavailable, slow or returns junk.
  * Dates are interpreted in the host's local timezone.
  */
-const TIME_TEXT_PATTERN = '\\d{1,2}(?:\\s*[:：]\\s*\\d{2}|\\s*点(?:\\s*(?:半|[0-5]?\\d)\\s*分?)?)';
+function resolveDueDate(base: Date, offset: number, hours: number, minutes: number): string {
+  return new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset, hours, minutes, 0, 0).toISOString();
+}
 
 export function parseLocalDueAt(raw: string, now: Date = new Date()): string | null {
   const year = now.getFullYear();
   const month = now.getMonth() + 1;
   const day = now.getDate();
+  const todayStart = new Date(year, now.getMonth(), now.getDate(), 0, 0, 0, 0);
 
-  const absolute = new RegExp(`(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})(?:[ T]?${TIME_TEXT_PATTERN})?`).exec(raw);
+  const absolute = /(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:日|号)?(?:的?(今天|今日|明天|明日|后天))?/.exec(raw);
   if (absolute) {
-    const explicit = parseExplicitTime(absolute[0]);
-    const parsed = clampDate(
-      Number(absolute[1]),
-      Number(absolute[2]),
-      Number(absolute[3]),
+    const base = clampDate(Number(absolute[1]), Number(absolute[2]), Number(absolute[3]), 0, 0);
+    if (!base) return null;
+    const explicit = parseExplicitTime(raw);
+    return resolveDueDate(
+      base,
+      relativeDayOffset(absolute[4]),
       explicit ? explicit.hours : 18,
       explicit ? explicit.minutes : 0
     );
-    return parsed ? parsed.toISOString() : null;
   }
 
-  const monthDay = new RegExp(`(\\d{1,2})月(\\d{1,2})[日号](?:\\s*${TIME_TEXT_PATTERN})?`).exec(raw);
+  const monthDay = /(\d{1,2})月(\d{1,2})[日号](?:的?(今天|今日|明天|明日|后天))?/.exec(raw);
   if (monthDay) {
-    const explicit = parseExplicitTime(monthDay[0]);
-    const hours = explicit ? explicit.hours : 18;
-    const minutes = explicit ? explicit.minutes : 0;
-    let targetYear = year;
-    let parsed = clampDate(targetYear, Number(monthDay[1]), Number(monthDay[2]), hours, minutes);
-    if (parsed && parsed.getTime() < new Date(year, now.getMonth(), now.getDate()).getTime()) {
-      targetYear += 1;
-      parsed = clampDate(targetYear, Number(monthDay[1]), Number(monthDay[2]), hours, minutes);
+    const targetMonth = Number(monthDay[1]);
+    const targetDay = Number(monthDay[2]);
+    let base = clampDate(year, targetMonth, targetDay, 0, 0);
+    if (!base) return null;
+    if (base.getTime() < todayStart.getTime()) {
+      base = clampDate(year + 1, targetMonth, targetDay, 0, 0);
+      if (!base) return null;
     }
-    return parsed ? parsed.toISOString() : null;
-  }
-
-  const dayWord = /(今天|今日|明天|明日|后天|今晚|上午|早上|中午|下午|晚上|傍晚)/.exec(raw);
-  if (dayWord) {
-    const token = dayWord[1] ?? '';
-    const offset = token === '明天' || token === '明日' ? 1 : token === '后天' ? 2 : 0;
     const explicit = parseExplicitTime(raw);
-    const defaultHours = token === '今晚' ? 20 : 18;
-    const parsed = clampDate(
-      year,
-      month,
-      day + offset,
-      explicit ? explicit.hours : defaultHours,
+    return resolveDueDate(
+      base,
+      relativeDayOffset(monthDay[3]),
+      explicit ? explicit.hours : 18,
       explicit ? explicit.minutes : 0
     );
-    return parsed ? parsed.toISOString() : null;
   }
 
-  const weekday = /(下周|本周|这周)?(?:周|星期)([一二三四五六日天])/.exec(raw);
+  const weekday = /(下周|本周|这周|周|星期)([一二三四五六日天])/.exec(raw);
   if (weekday) {
     const targetMap: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0 };
     const targetDay = targetMap[weekday[2] ?? ''];
@@ -249,15 +276,40 @@ export function parseLocalDueAt(raw: string, now: Date = new Date()): string | n
       if (weekday[1] === '下周') delta += 7;
       if (weekday[1] !== '下周' && delta < 0) delta += 7;
       const explicit = parseExplicitTime(raw);
-      const parsed = clampDate(
+      const target = new Date(
         year,
-        month,
+        month - 1,
         day + delta,
         explicit ? explicit.hours : 18,
-        explicit ? explicit.minutes : 0
+        explicit ? explicit.minutes : 0,
+        0,
+        0
       );
-      return parsed ? parsed.toISOString() : null;
+      return target.toISOString();
     }
+  }
+
+  const dayWord = /(今天|今日|明天|明日|后天|今晚)/.exec(raw);
+  if (dayWord) {
+    const token = dayWord[1] ?? '';
+    const explicit = parseExplicitTime(raw);
+    const defaultHours = token === '今晚' ? 20 : 18;
+    const target = new Date(
+      year,
+      month - 1,
+      day + relativeDayOffset(token),
+      explicit ? explicit.hours : defaultHours,
+      explicit ? explicit.minutes : 0,
+      0,
+      0
+    );
+    return target.toISOString();
+  }
+
+  const timeOnly = parseExplicitTime(raw);
+  if (timeOnly) {
+    const target = clampDate(year, month, day, timeOnly.hours, timeOnly.minutes);
+    return target ? target.toISOString() : null;
   }
   return null;
 }
@@ -310,14 +362,27 @@ export function buildLocalDraftFields(raw: string, context: DraftContext): Local
   const projectMatch = matchProject(title, context.projects);
   title = projectMatch.cleaned;
   title = title
-    .replace(new RegExp(`\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}(?:[ T]?${TIME_TEXT_PATTERN})?`, 'g'), ' ')
-    .replace(new RegExp(`\\d{1,2}月\\d{1,2}[日号](?:\\s*${TIME_TEXT_PATTERN})?`, 'g'), ' ')
-    .replace(new RegExp(`(?:今天|今日|明天|明日|后天|今晚|上午|早上|中午|下午|晚上|傍晚)(?:\\s*${TIME_TEXT_PATTERN})?`, 'g'), ' ')
-    .replace(new RegExp(`(?:下周|本周|这周)?(?:周|星期)[一二三四五六日天](?:\\s*${TIME_TEXT_PATTERN})?`, 'g'), ' ')
+    .replace(
+      new RegExp(
+        `\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}(?:日|号)?(?:的?(?:${DAY_WORD_TEXT}))?(?:[ T]?\\s*${TIME_TEXT_PATTERN})?`,
+        'g'
+      ),
+      ' '
+    )
+    .replace(
+      new RegExp(`\\d{1,2}月\\d{1,2}[日号](?:的?(?:${DAY_WORD_TEXT}))?(?:\\s*${TIME_TEXT_PATTERN})?`, 'g'),
+      ' '
+    )
+    .replace(new RegExp(`(?:${DAY_OR_PERIOD_TEXT})(?:\\s*${CLOCK_TEXT_PATTERN})?`, 'g'), ' ')
+    .replace(
+      new RegExp(`(?:下周|本周|这周|周|星期)[一二三四五六日天](?:\\s*${TIME_TEXT_PATTERN})?`, 'g'),
+      ' '
+    )
     .replace(/\s+/g, ' ')
     .trim();
   for (const token of projectMatch.unmatchedTokens) {
-    hints.push(`未找到项目「${token}」，已忽略 @ 标记`);
+    const label = truncateHintText(token, DRAFT_MAX_MENTION_LENGTH);
+    hints.push(`未找到项目「${label}」，已忽略 @ 标记`);
   }
 
   const dueAt = parseLocalDueAt(raw, now);
@@ -335,7 +400,7 @@ export function buildLocalDraftFields(raw: string, context: DraftContext): Local
     suggestedAgentId: null,
     acceptanceCriteria: [],
     subtasks: [],
-    hints
+    hints: normalizeHints(hints)
   };
 }
 
@@ -359,7 +424,7 @@ export function buildFallbackDraft(
     acceptanceCriteria: local.acceptanceCriteria,
     subtasks: local.subtasks,
     confidence: local.dueAt || local.projectId ? 'medium' : 'low',
-    hints: hints.slice(0, DRAFT_MAX_HINTS),
+    hints: normalizeHints(hints),
     source: 'fallback',
     llm
   };
@@ -442,10 +507,7 @@ export function mergeLlmDraft(
     ? cleanList(output.acceptanceCriteria)
     : local.acceptanceCriteria;
   const subtasks = output.subtasks ? cleanList(output.subtasks) : local.subtasks;
-  const modelHints = (output.hints ?? [])
-    .map((hint) => hint.trim())
-    .filter((hint) => hint.length > 0)
-    .slice(0, DRAFT_MAX_HINTS);
+  const modelHints = normalizeHints(output.hints ?? []);
 
   return {
     rawText: raw.trim(),
@@ -458,7 +520,7 @@ export function mergeLlmDraft(
     acceptanceCriteria,
     subtasks,
     confidence: output.confidence ?? 'medium',
-    hints: [...hints, ...modelHints].slice(0, DRAFT_MAX_HINTS),
+    hints: normalizeHints([...hints, ...modelHints]),
     source: 'llm',
     llm: { status: 'ok', message: null }
   };
