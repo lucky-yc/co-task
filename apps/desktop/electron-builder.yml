@@ -6,6 +6,7 @@ directories:
   buildResources: resources
 files:
   - out/**/*
+  - drizzle/**/*
   - package.json
   - "!**/*.map"
 asar: true

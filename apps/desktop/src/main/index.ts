@@ -8,6 +8,7 @@ const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
 const isDev = !app.isPackaged && Boolean(rendererUrl);
 const rendererDir = join(__dirname, '../renderer');
 const preloadPath = join(__dirname, '../preload/index.js');
+const migrationsFolder = join(__dirname, '../../drizzle');
 
 app.setName('CoTast');
 if (process.platform === 'win32') {
@@ -30,6 +31,11 @@ if (!gotSingleInstanceLock) {
   });
 
   void app.whenReady().then(() => {
+    const dbSmokeOut = process.env['COTAST_SMOKE_DB_OUT'];
+    if (dbSmokeOut) {
+      void import('./db/db-smoke').then(({ runDbSmoke }) => runDbSmoke(dbSmokeOut, migrationsFolder));
+      return;
+    }
     registerAppProtocol(rendererDir);
     installSecurityPolicy(session.defaultSession, { isDev, rendererUrl });
     createMainWindow({ isDev, rendererUrl, preloadPath });
