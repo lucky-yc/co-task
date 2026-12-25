@@ -561,7 +561,8 @@ export class MockAcpAgent {
     const crash = /^\/crash$/i.test(trimmed);
     const mcpTrigger = /^mcp:([a-z_]+)(?:\s+([\s\S]*))?$/i.exec(trimmed);
     const outside = /^\/outside$/i.test(trimmed);
-    const slow = !ping && !crash && !mcpTrigger && !outside && /slow/i.test(text);
+    const stubborn = /^\/stubborn$/i.test(trimmed);
+    const slow = !ping && !crash && !mcpTrigger && !outside && !stubborn && /slow/i.test(text);
 
     const turn = {
       id: (this.turnCounter += 1),
@@ -591,6 +592,8 @@ export class MockAcpAgent {
         stopReason = await this.runMcpToolTurn(turn, session, mcpTrigger[1].toLowerCase(), mcpTrigger[2] ?? '');
       } else if (outside) {
         stopReason = await this.runOutsideTurn(turn, session);
+      } else if (stubborn) {
+        stopReason = await this.runStubbornTurn(turn, session);
       } else if (slow) {
         stopReason = await this.runSlowTurn(turn, session, text);
       } else {
@@ -793,6 +796,18 @@ export class MockAcpAgent {
       });
     }
 
+    return 'cancelled';
+  }
+
+  async runStubbornTurn(turn, session) {
+    this.sendSessionUpdate(session.sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: `mock-turn-${turn.id}-stubborn`,
+      content: { type: 'text', text: 'mock agent 卡住且忽略取消' }
+    });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 60_000);
+    });
     return 'cancelled';
   }
 

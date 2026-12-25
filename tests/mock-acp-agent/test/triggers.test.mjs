@@ -114,6 +114,38 @@ describe('prompt triggers', () => {
     expect(last).toContain('invalid_json_arguments');
   });
 
+  it('/stubborn streams a notice and keeps running after session/cancel', async () => {
+    const { agent } = await startInitialized({ profile: 'full', clientHandler: createDefaultClientHandlers() });
+    track(agent);
+    const { sessionId } = await agent.request('session/new', { cwd: TEST_CWD, mcpServers: [] });
+    let settled = false;
+    const promptPromise = agent.request('session/prompt', {
+      sessionId,
+      prompt: [{ type: 'text', text: '/stubborn' }]
+    });
+    promptPromise.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      }
+    );
+    await agent.waitForMessage(
+      (message) =>
+        message.method === 'session/update' &&
+        message.params?.sessionId === sessionId &&
+        message.params?.update?.sessionUpdate === 'agent_message_chunk',
+      { label: 'stubborn agent_message_chunk' }
+    );
+    agent.notify('session/cancel', { sessionId });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 250);
+    });
+    expect(settled).toBe(false);
+    expect(updateTexts(agent)).toContain('mock agent 卡住且忽略取消');
+  });
+
   it('slow detection ignores trigger prompts', async () => {
     const { agent } = await startInitialized({ profile: 'unsupported', clientHandler: createDefaultClientHandlers() });
     track(agent);

@@ -109,6 +109,7 @@ export interface SessionManagerOptions {
   onWorkspaceChanged?: (scopes: WorkspaceChangeScope[]) => void;
   onLog?: (message: string) => void;
   permissionTimeoutMs?: number;
+  cancelGraceMs?: number;
   now?: () => Date;
 }
 
@@ -209,8 +210,10 @@ export class SessionManager {
   private readonly onWorkspaceChanged: ((scopes: WorkspaceChangeScope[]) => void) | undefined;
   private readonly onLog: ((message: string) => void) | undefined;
   private readonly now: () => Date;
+  private readonly cancelGraceMs: number;
   private readonly live = new Map<string, LiveSession>();
   private readonly startingTasks = new Set<string>();
+  private readonly recovering = new Set<string>();
   private readonly broker: PermissionBroker;
 
   constructor(options: SessionManagerOptions) {
@@ -224,6 +227,7 @@ export class SessionManager {
     this.onWorkspaceChanged = options.onWorkspaceChanged;
     this.onLog = options.onLog;
     this.now = options.now ?? ((): Date => new Date());
+    this.cancelGraceMs = options.cancelGraceMs ?? 2000;
     this.broker = new PermissionBroker({
       emit: (input, sessionId) => this.handleBrokerEmit(sessionId, input),
       ...(options.permissionTimeoutMs !== undefined
@@ -350,10 +354,14 @@ export class SessionManager {
     const live = this.requireLive(sessionId);
     if (!live.crashed && live.busy && live.acpSessionId && live.host) {
       this.broker.cancelSession(sessionId);
+      const acpSessionId = live.acpSessionId;
       try {
-        await live.host.cancel(live.acpSessionId);
+        await live.host.cancel(acpSessionId);
       } catch (error) {
         this.onLog?.(`session cancel failed: ${describeError(error)}`);
+      }
+      if (!(await this.waitForTurnSettle(live))) {
+        this.forceTerminate(live, 'cancel_forced', '智能体未响应取消，已强制终止进程，请恢复会话');
       }
     }
     return this.requireSession(sessionId);
@@ -381,6 +389,21 @@ export class SessionManager {
     if (currentLive && !currentLive.crashed && currentLive.host) {
       return existing;
     }
+    if (this.recovering.has(sessionId)) {
+      throw new AppError('CONFLICT', '会话正在恢复中，请稍候');
+    }
+    this.recovering.add(sessionId);
+    try {
+      return await this.doRecoverSession(existing, currentLive);
+    } finally {
+      this.recovering.delete(sessionId);
+    }
+  }
+
+  private async doRecoverSession(
+    existing: SessionDto,
+    currentLive: LiveSession | undefined
+  ): Promise<SessionDto> {
     if (existing.status !== 'error') {
       throw new AppError('CONFLICT', '只有异常的会话可以恢复');
     }
@@ -545,6 +568,48 @@ export class SessionManager {
     }
     if (reconciled > 0) this.broadcast(['tasks', 'sessions']);
     return reconciled;
+  }
+
+  private async waitForTurnSettle(live: LiveSession): Promise<boolean> {
+    const deadline = Date.now() + this.cancelGraceMs;
+    while (live.busy && !live.crashed && !live.closing && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return !live.busy || live.crashed || live.closing;
+  }
+
+  private forceTerminate(live: LiveSession, reason: string, message: string): void {
+    if (!live.busy || live.crashed || live.closing) return;
+    live.busy = false;
+    live.crashed = true;
+    live.unsubUpdate();
+    live.unsubExit();
+    this.broker.clearSession(live.sessionId);
+    if (live.rpcToken) {
+      this.registry.unregister(live.rpcToken);
+      live.rpcToken = null;
+    }
+    for (const manager of live.terminalManagers.values()) {
+      void manager.releaseSession(live.acpSessionId ?? '').catch(() => undefined);
+    }
+    live.terminalManagers.clear();
+    this.appendEvents(live, [
+      { origin: 'acp_live', type: 'turn.completed', payload: { stopReason: 'cancelled' } },
+      { origin: 'acp_live', type: 'session.closed', payload: { reason } }
+    ]);
+    this.setSession(live, { status: 'error', summary: message });
+    this.transitionTask(live.taskId, 'block', { blockReason: 'question', reason: message });
+    try {
+      this.store.updateAgentRuntime(live.agentId, { health: 'error' });
+    } catch {
+      // Best effort only.
+    }
+    const host = live.host;
+    live.host = null;
+    if (host) {
+      void host.dispose().catch(() => undefined);
+    }
+    this.broadcast(['tasks', 'sessions', 'agents']);
   }
 
   async shutdown(): Promise<void> {

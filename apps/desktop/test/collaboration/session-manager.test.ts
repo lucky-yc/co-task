@@ -27,6 +27,7 @@ interface HarnessOptions {
   canCreateTasks?: boolean;
   dailyLimit?: number;
   allowedRoots?: (tempRoot: string) => string[];
+  cancelGraceMs?: number;
 }
 
 interface Harness {
@@ -108,7 +109,8 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
     registry,
     workspaceRootForAgent: () => workspaceRoot,
     onSessionEvent: (envelope) => events.push(envelope),
-    onWorkspaceChanged: (scopes) => changes.push(scopes)
+    onWorkspaceChanged: (scopes) => changes.push(scopes),
+    ...(options.cancelGraceMs !== undefined ? { cancelGraceMs: options.cancelGraceMs } : {})
   });
   cleanups.push(() => {
     rmSync(tempRoot, { recursive: true, force: true });
@@ -758,6 +760,36 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(taskOf(h)?.status).toBe('waiting_acceptance');
   }, 20000);
 
+  it('force-terminates an unresponsive agent after the cancel grace period and recovers', async () => {
+    const h = await createHarness({ mode: 'full_access', cancelGraceMs: 150 });
+    const session = await startSession(h);
+    await h.manager.sendMessage(session.id, '/stubborn');
+    await waitFor(
+      () => h.events.some((e) => e.sessionId === session.id && e.type === 'message.delta'),
+      'stubborn delta'
+    );
+    expect(h.store.getSession(session.id)?.status).toBe('active');
+    const started = Date.now();
+    const cancelled = await h.manager.cancelSession(session.id);
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(cancelled).toMatchObject({ id: session.id, status: 'error' });
+    expect(cancelled.summary).toContain('强制终止');
+    expect(h.manager.hasLiveSession(session.id)).toBe(false);
+    expect(h.registry.size()).toBe(0);
+    expect(h.store.getAgent(h.agentId)?.health).toBe('error');
+    expect(taskOf(h)).toMatchObject({ status: 'waiting_user', blockReason: 'question' });
+    const closed = h.events.find((e) => e.sessionId === session.id && e.type === 'session.closed');
+    expect(closed?.payload).toMatchObject({ reason: 'cancel_forced' });
+    expect(payloadsOf(h, session.id, 'turn.completed')).toMatchObject([{ stopReason: 'cancelled' }]);
+
+    const recovered = await h.manager.recoverSession(session.id);
+    expect(recovered.status).toBe('idle');
+    await h.manager.sendMessage(session.id, 'ping');
+    const turn = await waitForTurn(h, session.id, 1);
+    expect(turn.payload).toMatchObject({ stopReason: 'end_turn' });
+    expect(taskOf(h)?.status).toBe('waiting_acceptance');
+  }, 20000);
+
   it('recovers a crashed session with a fresh ACP session and continues the task', async () => {
     const h = await createHarness({ mode: 'full_access' });
     const session = await startSession(h);
@@ -778,10 +810,20 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(payloadsOf(h, session.id, 'turn.completed')).toMatchObject([{ stopReason: 'crashed' }]);
     await expect(h.manager.sendMessage(session.id, 'ping')).rejects.toMatchObject({ code: 'CONFLICT' });
 
-    const recovered = await h.manager.recoverSession(session.id);
-    expect(recovered.status).toBe('idle');
-    expect(recovered.summary).toBeNull();
-    expect(typeof recovered.acpSessionId).toBe('string');
+    const attempts = await Promise.allSettled([
+      h.manager.recoverSession(session.id),
+      h.manager.recoverSession(session.id)
+    ]);
+    const fulfilled = attempts.filter((attempt) => attempt.status === 'fulfilled');
+    expect(fulfilled).toHaveLength(1);
+    expect(attempts.find((attempt) => attempt.status === 'rejected')).toMatchObject({
+      reason: { code: 'CONFLICT' }
+    });
+    const recovered = fulfilled[0]?.status === 'fulfilled' ? fulfilled[0].value : null;
+    expect(recovered).not.toBeNull();
+    expect(recovered?.status).toBe('idle');
+    expect(recovered?.summary).toBeNull();
+    expect(typeof recovered?.acpSessionId).toBe('string');
     expect(h.store.getTask(h.taskId, WORKSPACE_ID)?.status).toBe('in_progress');
     expect(h.manager.hasLiveSession(session.id)).toBe(true);
     expect(h.registry.size()).toBe(1);
