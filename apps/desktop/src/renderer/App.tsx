@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { Avatar, cn, useTheme } from '@cotast/ui';
 import { PROTOTYPE_VERSION_LABEL } from './fixtures/data';
-import { selectSidebarCounts, usePrototypeStore } from './store';
+import { hydrateFromIpc, selectSidebarCounts, teardownIpcSubscriptions, usePrototypeStore } from './store';
 import { WIDGET_PREVIEW_EVENT } from './lib/widgetPreview';
 import { WidgetPreviewDialog } from './components/WidgetPreviewDialog';
 import { OverviewPage } from './pages/OverviewPage';
@@ -94,6 +94,14 @@ function AppShell() {
     const openPreview = () => setWidgetOpen(true);
     window.addEventListener(WIDGET_PREVIEW_EVENT, openPreview);
     return () => window.removeEventListener(WIDGET_PREVIEW_EVENT, openPreview);
+  }, []);
+
+  useEffect(() => {
+    if (!window.api) {
+      return;
+    }
+    void hydrateFromIpc();
+    return () => teardownIpcSubscriptions();
   }, []);
 
   const counts = selectSidebarCounts(store);

@@ -6,7 +6,7 @@ import type { AvatarTone } from '@cotast/ui';
  */
 
 export type Priority = 'high' | 'medium' | 'low';
-export type TaskStatus = 'todo' | 'in_progress' | 'waiting_acceptance' | 'done' | 'canceled';
+export type TaskStatus = 'todo' | 'in_progress' | 'waiting_user' | 'waiting_acceptance' | 'done' | 'canceled';
 export type TaskSourceType = 'manual' | 'nl' | 'inbox' | 'agent' | 'proactive';
 export type BlockReason = 'permission' | 'question' | null;
 
@@ -47,7 +47,7 @@ export type PermissionMode = 'read_only' | 'ask' | 'auto_edit' | 'full_access';
 
 export type CapabilityKey = 'sessionList' | 'loadSession' | 'resume' | 'usageUpdate' | 'tokenUsageDraft';
 
-export type HealthStatus = 'connected' | 'auth_required' | 'stopped';
+export type HealthStatus = 'connected' | 'auth_required' | 'stopped' | 'starting' | 'error' | 'unknown';
 
 export type UsageReporting = 'usage_update' | 'metadata_only' | 'none';
 
@@ -132,13 +132,33 @@ export type ToolName =
   | 'search'
   | 'mcp_task_update'
   | 'mcp_task_create'
-  | 'mcp_inbox_list';
+  | 'mcp_inbox_list'
+  | 'fs_read'
+  | 'fs_write'
+  | 'terminal_exec'
+  | 'other';
 
 export type ToolStatus = 'running' | 'completed' | 'failed' | 'pending';
 
-export type PermissionStatus = 'pending' | 'allowed_once' | 'allowed_session' | 'rejected';
+export type PermissionStatus =
+  | 'pending'
+  | 'allowed_once'
+  | 'allowed_session'
+  | 'rejected'
+  | 'auto_allowed'
+  | 'auto_denied'
+  | 'cancelled';
 
-export type PermissionRisk = 'write' | 'terminal' | 'outside';
+export type PermissionRisk = 'read' | 'write' | 'terminal' | 'outside';
+
+export type ProactiveTaskStatus =
+  | 'pending_confirmation'
+  | 'auto_created'
+  | 'confirmed'
+  | 'rejected'
+  | 'undone'
+  | 'denied'
+  | 'error';
 
 export type TimelineItem =
   | { kind: 'user_message'; id: string; text: string }
@@ -170,7 +190,20 @@ export type TimelineItem =
       status: PermissionStatus;
     }
   | { kind: 'turn_footer'; id: string; stopReason: string; durationLabel: string; tokensLabel: string; costLabel?: string }
-  | { kind: 'system_note'; id: string; text: string; tone: 'info' | 'warning' | 'success' };
+  | { kind: 'system_note'; id: string; text: string; tone: 'info' | 'warning' | 'success' }
+  | {
+      kind: 'proactive_task';
+      id: string;
+      auditId: string;
+      tool: 'task_create' | 'task_update' | 'todo_add';
+      status: ProactiveTaskStatus;
+      title: string;
+      description: string;
+      priority: Priority;
+      taskId?: string;
+      autoAllowed?: boolean;
+      errorCode?: string;
+    };
 
 export interface DiscoveredSession {
   id: string;
@@ -269,9 +302,9 @@ export interface AuditRecord {
   id: string;
   agentId: string;
   sessionId?: string;
-  tool: 'task_create' | 'todo_add' | 'task_update' | 'inbox_list';
+  tool: 'task_create' | 'todo_add' | 'task_update' | 'task_list' | 'inbox_list' | 'inbox_link_task';
   paramsSummary: string;
-  result: 'auto_allowed' | 'draft_pending' | 'confirmed' | 'rejected';
+  result: 'auto_allowed' | 'draft_pending' | 'confirmed' | 'rejected' | 'undone' | 'denied' | 'error';
   atLabel: string;
 }
 

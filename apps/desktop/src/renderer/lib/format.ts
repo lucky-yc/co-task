@@ -86,7 +86,17 @@ export const TASK_STATUS_META: TaskStatusMeta[] = [
 ];
 
 export function taskStatusLabel(status: TaskStatus): string {
+  if (status === 'waiting_user') {
+    return '执行中 · 等你回复';
+  }
   return TASK_STATUS_META.find((item) => item.status === status)?.label ?? status;
+}
+
+export function taskStatusTone(status: TaskStatus): BadgeToneName {
+  if (status === 'waiting_user') {
+    return 'amber';
+  }
+  return TASK_STATUS_META.find((item) => item.status === status)?.tone ?? 'neutral';
 }
 
 export const TASK_SOURCE_ICON: Record<string, string> = {

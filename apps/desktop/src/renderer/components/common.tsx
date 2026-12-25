@@ -81,6 +81,30 @@ export function HealthBadge({ health }: { health: Agent['health'] }) {
       </span>
     );
   }
+  if (health === 'starting') {
+    return (
+      <span className="health-badge health-badge--starting">
+        <span className="health-badge__dot" aria-hidden="true" />
+        连接中
+      </span>
+    );
+  }
+  if (health === 'error') {
+    return (
+      <span className="health-badge health-badge--error">
+        <span className="health-badge__dot" aria-hidden="true" />
+        连接异常
+      </span>
+    );
+  }
+  if (health === 'unknown') {
+    return (
+      <span className="health-badge health-badge--unknown">
+        <span className="health-badge__dot" aria-hidden="true" />
+        待检测
+      </span>
+    );
+  }
   return (
     <span className="health-badge health-badge--stopped">
       <span className="health-badge__dot" aria-hidden="true" />

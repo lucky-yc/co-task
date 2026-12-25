@@ -37,6 +37,8 @@ import { Avatar, Badge, Button, EmptyState, cn } from '@cotast/ui';
 import type {
   Agent,
   PermissionRisk,
+  PermissionStatus,
+  ProactiveTaskStatus,
   Session,
   SessionStatus,
   Task,
@@ -50,6 +52,7 @@ import {
   formatNumber,
   formatPercent,
   groupCosts,
+  PRIORITY_LABEL,
   type BadgeToneName
 } from '../lib/format';
 import { usePrototypeStore } from '../store';
@@ -57,6 +60,7 @@ import { PageHeader } from '../components/common';
 
 type PermissionItem = Extract<TimelineItem, { kind: 'permission_request' }>;
 type ToolItem = Extract<TimelineItem, { kind: 'tool_call' }>;
+type ProactiveItem = Extract<TimelineItem, { kind: 'proactive_task' }>;
 
 const SESSION_STATUS_META: Record<SessionStatus, { label: string; tone: BadgeToneName }> = {
   running: { label: '执行中', tone: 'blue' },
@@ -67,9 +71,29 @@ const SESSION_STATUS_META: Record<SessionStatus, { label: string; tone: BadgeTon
 };
 
 const RISK_LABEL: Record<PermissionRisk, string> = {
+  read: '读取文件',
   write: '写入文件',
   terminal: '终端命令',
   outside: '工作区外路径'
+};
+
+const RESOLVED_PERMISSION_LABEL: Record<Exclude<PermissionStatus, 'pending'>, string> = {
+  allowed_once: '已允许一次',
+  allowed_session: '已在本会话允许',
+  rejected: '已拒绝',
+  auto_allowed: '已自动放行',
+  auto_denied: '已自动拒绝',
+  cancelled: '已取消'
+};
+
+const PROACTIVE_STATUS_META: Record<ProactiveTaskStatus, { label: string; tone: BadgeToneName }> = {
+  pending_confirmation: { label: '待确认', tone: 'amber' },
+  auto_created: { label: '已自动创建', tone: 'green' },
+  confirmed: { label: '已确认', tone: 'green' },
+  rejected: { label: '已忽略', tone: 'neutral' },
+  undone: { label: '已撤销', tone: 'neutral' },
+  denied: { label: '已拒绝', tone: 'red' },
+  error: { label: '失败', tone: 'red' }
 };
 
 const TOOL_STATUS_META: Record<ToolStatus, { label: string; tone: BadgeToneName }> = {
@@ -86,7 +110,11 @@ const TOOL_ICON: Record<ToolName, typeof FileText> = {
   search: Search,
   mcp_task_update: Wrench,
   mcp_task_create: Sparkles,
-  mcp_inbox_list: Inbox
+  mcp_inbox_list: Inbox,
+  fs_read: FileText,
+  fs_write: FileEdit,
+  terminal_exec: SquareTerminal,
+  other: Wrench
 };
 
 /* ---------------------------- Permission card --------------------------- */
@@ -94,20 +122,20 @@ const TOOL_ICON: Record<ToolName, typeof FileText> = {
 function PermissionCard({ item, sessionId }: { item: PermissionItem; sessionId: string }) {
   const resolvePermission = usePrototypeStore((state) => state.resolvePermission);
   const pending = item.status === 'pending';
-  const rejected = item.status === 'rejected';
-  const title = pending
-    ? item.title
-    : rejected
-      ? '已拒绝授权'
-      : item.status === 'allowed_session'
-        ? '已允许 · 本会话始终允许'
-        : '已允许一次';
+  const failed = item.status === 'rejected' || item.status === 'auto_denied' || item.status === 'cancelled';
+  const title = item.status === 'pending' ? item.title : RESOLVED_PERMISSION_LABEL[item.status];
   const note =
     item.status === 'allowed_once'
       ? '仅本次有效；后续同类请求仍会再次询问。'
-      : rejected
-        ? '智能体已收到拒绝，并在会话中等待你的下一步指示。'
-        : '同一会话内相同范围的请求将按该决定处理。';
+      : item.status === 'rejected'
+        ? '已拒绝该请求，智能体不会执行此操作。'
+        : item.status === 'auto_allowed'
+          ? '该请求符合当前权限策略，已自动放行。'
+          : item.status === 'auto_denied'
+            ? '该请求不符合当前权限策略，已自动拒绝。'
+            : item.status === 'cancelled'
+              ? '该请求已取消（可能因会话结束或超时）。'
+              : '同一会话内相同范围的请求将按该决定处理。';
 
   return (
     <div
@@ -117,12 +145,12 @@ function PermissionCard({ item, sessionId }: { item: PermissionItem; sessionId: 
     >
       <div className="perm-card__head">
         <span className="perm-card__icon" aria-hidden="true">
-          {pending ? <ShieldAlert size={16} /> : rejected ? <CircleX size={16} /> : <CircleCheck size={16} />}
+          {pending ? <ShieldAlert size={16} /> : failed ? <CircleX size={16} /> : <CircleCheck size={16} />}
         </span>
         <div className="perm-card__heading">
           <div className="perm-card__title">{title}</div>
           <div className="perm-card__meta">
-            <Badge tone={pending ? 'amber' : rejected ? 'red' : 'green'}>{RISK_LABEL[item.risk]}</Badge>
+            <Badge tone={pending ? 'amber' : failed ? 'red' : 'green'}>{RISK_LABEL[item.risk]}</Badge>
             <span className="ui-mono">{item.tool}</span>
           </div>
         </div>
@@ -150,10 +178,89 @@ function PermissionCard({ item, sessionId }: { item: PermissionItem; sessionId: 
   );
 }
 
+/* ---------------------------- Proactive card ---------------------------- */
+
+function ProactiveTaskCard({ item }: { item: ProactiveItem }) {
+  const confirmDraft = usePrototypeStore((state) => state.confirmDraft);
+  const rejectDraft = usePrototypeStore((state) => state.rejectDraft);
+  const undoProactive = usePrototypeStore((state) => state.undoProactive);
+  const [busy, setBusy] = useState(false);
+  const pending = item.status === 'pending_confirmation';
+  const canUndo = item.status === 'auto_created' || item.status === 'confirmed';
+  const statusMeta = PROACTIVE_STATUS_META[item.status];
+  const runAction = async (action: () => Promise<void>) => {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className={cn('perm-card', pending ? 'perm-card--pending' : 'perm-card--resolved')}
+      data-testid={`proactive-card-${item.auditId}`}
+      data-status={item.status}
+    >
+      <div className="perm-card__head">
+        <span className="perm-card__icon" aria-hidden="true">
+          <Sparkles size={16} />
+        </span>
+        <div className="perm-card__heading">
+          <div className="perm-card__title">{item.title || '智能体建议创建任务'}</div>
+          <div className="perm-card__meta">
+            <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
+            <Badge tone="neutral">优先级：{PRIORITY_LABEL[item.priority]}</Badge>
+            <span className="ui-mono">{item.tool}</span>
+          </div>
+        </div>
+        {pending ? <span className="perm-card__waiting">待你确认</span> : null}
+      </div>
+      {item.description ? <p className="perm-card__desc">{item.description}</p> : null}
+      {item.errorCode ? <p className="perm-card__desc">错误码：{item.errorCode}</p> : null}
+      {pending ? (
+        <div className="perm-card__actions">
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            onClick={() => void runAction(() => confirmDraft(item.auditId))}
+          >
+            确认创建
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onClick={() => void runAction(() => rejectDraft(item.auditId))}
+          >
+            忽略
+          </Button>
+        </div>
+      ) : canUndo ? (
+        <div className="perm-card__actions">
+          <Button
+            variant="outline-danger"
+            size="sm"
+            disabled={busy}
+            onClick={() => void runAction(() => undoProactive(item.auditId))}
+          >
+            撤销创建
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /* ------------------------------- Tool card ------------------------------ */
 
 function ToolCard({ item, onOpenDraft }: { item: ToolItem; onOpenDraft: () => void }) {
-  const Icon = TOOL_ICON[item.tool];
+  const Icon = TOOL_ICON[item.tool] ?? Wrench;
   const statusMeta = TOOL_STATUS_META[item.status];
   return (
     <details className="tool-card" data-status={item.status} data-testid={`tool-card-${item.id}`}>
@@ -313,6 +420,8 @@ function TimelineRow({
       return <ToolCard item={item} onOpenDraft={onOpenDraft} />;
     case 'permission_request':
       return <PermissionCard item={item} sessionId={sessionId} />;
+    case 'proactive_task':
+      return <ProactiveTaskCard item={item} />;
     case 'turn_footer':
       return (
         <div className="tl-turn-footer" data-testid={`turn-footer-${item.id}`}>
@@ -356,6 +465,8 @@ function SessionCenter({
   const store = usePrototypeStore();
   const navigate = useNavigate();
   const [draft, setDraft] = useState('');
+  const [recovering, setRecovering] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   const timeline = store.timelines[session.id] ?? [];
   const statusMeta = SESSION_STATUS_META[session.status];
@@ -367,14 +478,55 @@ function SessionCenter({
   const ringDash = contextRatio !== null ? Math.max(0, Math.min(100, contextRatio * 100)) : 0;
   const pendingPermission = timeline.some((item) => item.kind === 'permission_request' && item.status === 'pending');
   const canSend = draft.trim().length > 0;
+  const quickReplies = session.pendingQuestion?.quickReplies ?? [];
 
   const handleSend = () => {
     const text = draft.trim();
     if (!text) {
       return;
     }
-    store.sendMessage(session.id, text);
+    void store.sendMessage(session.id, text);
     setDraft('');
+  };
+
+  const handleRecover = async () => {
+    if (recovering) {
+      return;
+    }
+    setRecovering(true);
+    try {
+      await store.recoverSession(session.id);
+    } finally {
+      setRecovering(false);
+    }
+  };
+
+  const handleCancelTurn = async () => {
+    if (cancelling) {
+      return;
+    }
+    setCancelling(true);
+    try {
+      await store.cancelTurn(session.id);
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const handleContinue = () => {
+    if (session.status === 'running') {
+      store.pushToast('会话正在运行中', 'info');
+      return;
+    }
+    if (typeof window !== 'undefined' && window.api) {
+      if (session.status === 'error') {
+        void handleRecover();
+        return;
+      }
+      store.pushToast('发送消息即可继续会话', 'info');
+      return;
+    }
+    store.pushToast('已恢复会话运行态（原型演示）', 'info');
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -431,12 +583,7 @@ function SessionCenter({
             <Button
               variant="primary"
               size="sm"
-              onClick={() =>
-                store.pushToast(
-                  session.status === 'running' ? '会话正在运行中' : '已恢复会话运行态（原型演示）',
-                  'info'
-                )
-              }
+              onClick={handleContinue}
             >
               <CirclePlay size={14} aria-hidden="true" />
               继续会话
@@ -462,6 +609,30 @@ function SessionCenter({
             <span className="hint">未关联任务</span>
           )}
         </div>
+
+        {session.status === 'error' ? (
+          <div className="banner banner--error" role="alert" data-testid="session-error">
+            <span className="banner__icon" aria-hidden="true">
+              <CircleAlert size={16} />
+            </span>
+            <div className="banner__body">
+              <div className="banner__title">会话异常</div>
+              <div className="banner__text">{session.summary || '会话运行出现异常，可尝试恢复会话。'}</div>
+            </div>
+            <div className="banner__actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                data-testid="recover-session"
+                disabled={recovering}
+                onClick={() => void handleRecover()}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+                恢复会话
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         <div className="session-usage" data-testid="session-usage">
           <div className="context-ring" title="上下文快照用量">
@@ -559,18 +730,20 @@ function SessionCenter({
               <span>智能体正在等你回复</span>
             </div>
             <p className="question-card__text">{session.pendingQuestion.text}</p>
-            <div className="question-card__replies">
-              {session.pendingQuestion.quickReplies.map((reply) => (
-                <button
-                  key={reply}
-                  type="button"
-                  className="quick-reply"
-                  onClick={() => store.replyToQuestion(session.id, reply)}
-                >
-                  {reply}
-                </button>
-              ))}
-            </div>
+            {quickReplies.length > 0 ? (
+              <div className="question-card__replies">
+                {quickReplies.map((reply) => (
+                  <button
+                    key={reply}
+                    type="button"
+                    className="quick-reply"
+                    onClick={() => void store.replyToQuestion(session.id, reply)}
+                  >
+                    {reply}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -589,9 +762,22 @@ function SessionCenter({
               {pendingPermission
                 ? '时间线中有待处理的权限请求；授权前智能体不会执行该操作。'
                 : session.status === 'waiting_user'
-                  ? '智能体在等你回复；可点击快捷回复或直接输入。'
+                  ? quickReplies.length > 0
+                    ? '智能体在等你回复；可点击快捷回复或直接输入。'
+                    : '智能体在等你回复；请直接输入回复。'
                   : 'Enter 发送 · Shift+Enter 换行 · 消息仅保存在本地会话记录'}
             </span>
+            {session.status === 'running' ? (
+              <Button
+                variant="outline-danger"
+                size="sm"
+                data-testid="cancel-turn"
+                disabled={cancelling}
+                onClick={() => void handleCancelTurn()}
+              >
+                停止
+              </Button>
+            ) : null}
             <Button variant="primary" size="sm" onClick={handleSend} disabled={!canSend}>
               <Send size={14} aria-hidden="true" />
               发送
@@ -620,6 +806,7 @@ function SyncDialog({
     '';
   const [agentId, setAgentId] = useState(defaultAgentId);
   const [selected, setSelected] = useState<string[]>([]);
+  const [starting, setStarting] = useState(false);
 
   const agent = store.agents.find((item) => item.id === agentId);
   const canList = Boolean(agent?.capabilities.includes('sessionList'));
@@ -646,9 +833,19 @@ function SyncDialog({
     }
   };
 
-  const handleContextPack = () => {
-    const newId = store.startSession(agentId);
-    onImported(newId);
+  const handleContextPack = async () => {
+    if (starting) {
+      return;
+    }
+    setStarting(true);
+    try {
+      const newId = await store.startSession(agentId);
+      if (newId) {
+        onImported(newId);
+      }
+    } finally {
+      setStarting(false);
+    }
   };
 
   return (
@@ -710,7 +907,7 @@ function SyncDialog({
                   把最近任务、收件箱摘要与待办整理成上下文包放入新会话，不会导入厂商会话历史。
                 </div>
               </div>
-              <Button variant="secondary" onClick={handleContextPack}>
+              <Button variant="secondary" disabled={starting} onClick={() => void handleContextPack()}>
                 <Sparkles size={14} aria-hidden="true" />
                 用上下文包新建会话
               </Button>

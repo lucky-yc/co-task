@@ -38,7 +38,19 @@ const AUDIT_RESULT_META = {
   auto_allowed: { label: '自动放行', tone: 'green' as const },
   draft_pending: { label: '待确认草稿', tone: 'amber' as const },
   confirmed: { label: '已确认创建', tone: 'accent' as const },
-  rejected: { label: '已拒绝', tone: 'neutral' as const }
+  rejected: { label: '已拒绝', tone: 'neutral' as const },
+  undone: { label: '已撤销', tone: 'neutral' as const },
+  denied: { label: '已拒绝', tone: 'red' as const },
+  error: { label: '执行失败', tone: 'red' as const }
+};
+
+const AUDIT_TOOL_LABEL: Record<string, string> = {
+  task_create: '创建任务',
+  task_update: '更新任务',
+  task_list: '查询任务',
+  todo_add: '添加待办',
+  inbox_list: '读取收件箱',
+  inbox_link_task: '关联任务'
 };
 
 function weekLine(agent: Agent, summary: ReturnType<typeof summarizeAgentWeek>): string {
@@ -78,7 +90,10 @@ function AddAgentDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
       setError('请填写 ACP 启动命令');
       return;
     }
-    store.addCustomAgent(name, command);
+    const agentId = store.addCustomAgent(name, command);
+    if (!agentId) {
+      return;
+    }
     reset();
     onOpenChange(false);
   };
@@ -174,7 +189,7 @@ function AuditDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (ope
               <div className="ui-modal__eyebrow">智能体 · 主动建任务</div>
               <Dialog.Title className="ui-modal__title">审计记录</Dialog.Title>
               <Dialog.Description className="ui-modal__desc">
-                所有 MCP 工具调用（task_create / todo_add / task_update / inbox_list）都会写入本地审计记录；此处展示最近几条。
+                所有 MCP 工具调用（创建/更新/查询任务、添加待办、读取收件箱、关联任务）都会写入本地审计记录；此处展示最近几条。
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -194,7 +209,9 @@ function AuditDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (ope
                     <div className="audit-row__main">
                       <div className="audit-row__title">
                         {agent?.name ?? audit.agentId}
-                        <span className="audit-row__tool ui-mono">{audit.tool}</span>
+                        <span className="audit-row__tool ui-mono" title={audit.tool}>
+                          {AUDIT_TOOL_LABEL[audit.tool] ?? audit.tool} · {audit.tool}
+                        </span>
                       </div>
                       <div className="audit-row__params">{audit.paramsSummary}</div>
                       <div className="audit-row__meta">
@@ -233,28 +250,45 @@ function AgentsTab() {
   const navigate = useNavigate();
   const [addOpen, setAddOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
+  const [startingAgentId, setStartingAgentId] = useState<string | null>(null);
 
   const healthCounts = useMemo(() => {
     let connected = 0;
     let auth = 0;
     let stopped = 0;
+    let starting = 0;
+    let error = 0;
+    let unknown = 0;
     for (const agent of store.agents) {
       if (agent.health === 'connected') {
         connected += 1;
       } else if (agent.health === 'auth_required') {
         auth += 1;
-      } else {
+      } else if (agent.health === 'stopped') {
         stopped += 1;
+      } else if (agent.health === 'starting') {
+        starting += 1;
+      } else if (agent.health === 'error') {
+        error += 1;
+      } else {
+        unknown += 1;
       }
     }
-    return { connected, auth, stopped };
+    return { connected, auth, stopped, starting, error, unknown };
   }, [store.agents]);
 
   const proactiveOn = store.agents.filter((agent) => agent.canCreateTasks).length;
 
-  const handleNewSession = (agent: Agent) => {
-    const sessionId = store.startSession(agent.id);
-    navigate(`/sessions?session=${sessionId}`);
+  const handleNewSession = async (agent: Agent) => {
+    if (startingAgentId) {
+      return;
+    }
+    setStartingAgentId(agent.id);
+    const sessionId = await store.startSession(agent.id);
+    setStartingAgentId(null);
+    if (sessionId) {
+      navigate(`/sessions?session=${sessionId}`);
+    }
   };
 
   return (
@@ -277,6 +311,24 @@ function AgentsTab() {
           <span className="agent-summary__item">
             <span className="dot dot--neutral" aria-hidden="true" />
             未启动 {healthCounts.stopped}
+          </span>
+        ) : null}
+        {healthCounts.starting > 0 ? (
+          <span className="agent-summary__item">
+            <span className="dot dot--blue" aria-hidden="true" />
+            连接中 {healthCounts.starting}
+          </span>
+        ) : null}
+        {healthCounts.error > 0 ? (
+          <span className="agent-summary__item">
+            <span className="dot dot--red" aria-hidden="true" />
+            连接异常 {healthCounts.error}
+          </span>
+        ) : null}
+        {healthCounts.unknown > 0 ? (
+          <span className="agent-summary__item">
+            <span className="dot dot--neutral" aria-hidden="true" />
+            待检测 {healthCounts.unknown}
           </span>
         ) : null}
         <span className="agent-summary__item">允许主动建任务 {proactiveOn} 个</span>
@@ -344,7 +396,7 @@ function AgentsTab() {
                     id={`perm-${agent.id}`}
                     className="ui-select ui-select--sm"
                     value={agent.permissionMode}
-                    onChange={(event) => store.setAgentPermission(agent.id, event.target.value as PermissionMode)}
+                    onChange={(event) => void store.setAgentPermission(agent.id, event.target.value as PermissionMode)}
                     aria-label={`权限模式：${agent.name}`}
                   >
                     {PERMISSION_MODE_OPTIONS.map((option) => (
@@ -376,7 +428,7 @@ function AgentsTab() {
                   </span>
                   <Switch
                     checked={agent.canCreateTasks}
-                    onChange={(next) => store.setAgentCanCreateTasks(agent.id, next)}
+                    onChange={(next) => void store.setAgentCanCreateTasks(agent.id, next)}
                     label={`允许主动建任务：${agent.name}`}
                     tone={agent.canCreateTasks ? 'warning' : 'default'}
                   />
@@ -398,7 +450,12 @@ function AgentsTab() {
               </div>
 
               <footer className="agent-card__foot">
-                <Button variant="primary" size="sm" onClick={() => handleNewSession(agent)}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={startingAgentId === agent.id}
+                  onClick={() => void handleNewSession(agent)}
+                >
                   <MessagesSquare size={14} aria-hidden="true" />
                   新建会话
                 </Button>
