@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+import process from 'node:process';
+import { MockAcpAgent } from './agent.js';
+import { DEFAULT_PROFILE, PROFILE_NAMES, isProfileName } from './profiles.js';
+
+const USAGE = [
+  'Usage: node tests/mock-acp-agent/src/index.js [options]',
+  '',
+  'Options:',
+  '  --profile <name>            full | list-only | load-only | resume-only | unsupported',
+  '                              (default: MOCK_ACP_PROFILE env, then "full")',
+  '  --emit-draft-token-usage    Also emit the experimental Draft sessionUpdate "token_usage"',
+  '                              during session/load replay (or set MOCK_ACP_DRAFT_TOKEN_USAGE=1)',
+  '  --help                      Show this help on stderr',
+  '',
+  'Environment:',
+  '  MOCK_ACP_PROFILE            Default profile when --profile is not given',
+  '  MOCK_ACP_DRAFT_TOKEN_USAGE  "1" enables Draft token_usage replay',
+  '  MOCK_ACP_DEFAULT_CWD        cwd reported by session/list when no cwd was supplied yet',
+  '',
+  'stdout carries newline-delimited JSON-RPC 2.0 only; logs go to stderr.',
+  ''
+].join('\n');
+
+function log(message) {
+  process.stderr.write(`[mock-acp-agent] ${message}\n`);
+}
+
+function parseArgs(argv) {
+  const args = { profile: undefined, emitDraftTokenUsage: undefined, help: false };
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--profile') {
+      const value = argv[index + 1];
+      if (value === undefined) {
+        throw new Error('--profile requires a value');
+      }
+      args.profile = value;
+      index += 1;
+    } else if (arg.startsWith('--profile=')) {
+      args.profile = arg.slice('--profile='.length);
+    } else if (arg === '--emit-draft-token-usage') {
+      args.emitDraftTokenUsage = true;
+    } else if (arg === '--help' || arg === '-h') {
+      args.help = true;
+    } else {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+  return args;
+}
+
+function envFlag(value) {
+  return value === '1' || value === 'true' || value === 'TRUE';
+}
+
+function main() {
+  let args;
+  try {
+    args = parseArgs(process.argv.slice(2));
+  } catch (error) {
+    log(error.message);
+    process.stderr.write(USAGE);
+    process.exit(2);
+  }
+
+  if (args.help) {
+    process.stderr.write(USAGE);
+    process.exit(0);
+  }
+
+  const profile = args.profile ?? process.env.MOCK_ACP_PROFILE ?? DEFAULT_PROFILE;
+  if (!isProfileName(profile)) {
+    log(`Invalid profile "${profile}". Expected one of: ${PROFILE_NAMES.join(', ')}`);
+    process.exit(2);
+  }
+
+  const emitDraftTokenUsage =
+    args.emitDraftTokenUsage ?? envFlag(process.env.MOCK_ACP_DRAFT_TOKEN_USAGE);
+  const defaultCwd = process.env.MOCK_ACP_DEFAULT_CWD || process.cwd();
+
+  let shuttingDown = false;
+  const agent = new MockAcpAgent({
+    profile,
+    emitDraftTokenUsage,
+    input: process.stdin,
+    output: process.stdout,
+    defaultCwd,
+    log,
+    onShutdown: () => shutdown(0)
+  });
+
+  function shutdown(code) {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    agent.beginShutdown();
+    process.exitCode = code;
+    const force = setTimeout(() => process.exit(code), 500);
+    force.unref?.();
+    try {
+      // Flush pending stdout frames before exiting.
+      process.stdout.write('', () => {
+        clearTimeout(force);
+        process.exit(code);
+      });
+    } catch {
+      clearTimeout(force);
+      process.exit(code);
+    }
+  }
+
+  process.stdout.on('error', () => shutdown(0));
+  process.on('SIGINT', () => shutdown(0));
+  process.on('SIGTERM', () => shutdown(0));
+  process.on('SIGBREAK', () => shutdown(0));
+
+  log(`starting (profile=${profile}, draftTokenUsage=${emitDraftTokenUsage}, cwd=${defaultCwd})`);
+  agent.start();
+}
+
+main();

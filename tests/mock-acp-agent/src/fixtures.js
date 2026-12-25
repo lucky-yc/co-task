@@ -1,0 +1,203 @@
+import path from 'node:path';
+
+export const AGENT_INFO = Object.freeze({
+  name: 'cotast-mock-acp-agent',
+  title: 'CoTast Mock ACP Agent',
+  version: '0.0.0'
+});
+
+/** Fixed sessions returned by `session/list` (in this order). */
+export const FIXTURE_SESSIONS = Object.freeze([
+  Object.freeze({
+    sessionId: 'mock-session-1',
+    title: 'M0 评审待办梳理',
+    updatedAt: '2026-12-01T10:00:00.000Z'
+  }),
+  Object.freeze({
+    sessionId: 'mock-session-2',
+    title: '登录问题排查',
+    updatedAt: '2026-12-02T09:30:00.000Z'
+  }),
+  Object.freeze({
+    sessionId: 'mock-session-3',
+    title: '发布说明草稿',
+    updatedAt: '2026-12-03T15:45:00.000Z'
+  })
+]);
+
+export const FIRST_NEW_SESSION_NUMBER = FIXTURE_SESSIONS.length + 1; // mock-session-4, -5, ...
+
+export const SLOW_DELAY_MS = 150;
+export const SLOW_CANCELLED_TEXT = 'slow 模式：每 150ms 输出一块，直到收到 session/cancel。';
+
+export const UNKNOWN_VENDOR_UPDATE = Object.freeze({
+  sessionUpdate: 'vendor_future_update',
+  vendorField: 'preserve-me',
+  nested: Object.freeze({ foo: 'bar', items: Object.freeze([1, 2, 3]) })
+});
+
+/**
+ * Session updates streamed during a normal (non-slow) `session/prompt`.
+ * All `sessionUpdate` variants except the vendor future update are part of the
+ * stable ACP v1 schema in @agentclientprotocol/sdk 2.16.1.
+ */
+export function buildPromptStreamUpdates(turnId, text) {
+  const messageId = `mock-turn-${turnId}-agent`;
+  const thoughtId = `mock-turn-${turnId}-thought`;
+  const toolCallId = `mock-tool-${turnId}`;
+  return [
+    {
+      sessionUpdate: 'agent_thought_chunk',
+      messageId: thoughtId,
+      content: { type: 'text', text: '正在分析请求并准备 mock 响应。' }
+    },
+    {
+      sessionUpdate: 'agent_message_chunk',
+      messageId,
+      content: { type: 'text', text: 'mock agent 收到消息：' }
+    },
+    {
+      sessionUpdate: 'agent_message_chunk',
+      messageId,
+      content: { type: 'text', text }
+    },
+    {
+      sessionUpdate: 'agent_message_chunk',
+      messageId,
+      content: { type: 'text', text: '\n（mock-agent 已完成模拟处理）' }
+    },
+    {
+      sessionUpdate: 'tool_call',
+      toolCallId,
+      title: '记录 mock 请求',
+      name: 'mock_echo',
+      kind: 'other',
+      status: 'in_progress',
+      content: [
+        { type: 'content', content: { type: 'text', text: '准备执行 mock 工具' } }
+      ],
+      rawInput: { text }
+    },
+    {
+      sessionUpdate: 'tool_call_update',
+      toolCallId,
+      status: 'completed',
+      content: [
+        { type: 'content', content: { type: 'text', text: 'mock 工具执行完成' } }
+      ],
+      rawOutput: { ok: true, echo: text }
+    },
+    {
+      sessionUpdate: 'plan',
+      entries: [
+        { content: '接收并理解请求', priority: 'high', status: 'completed' },
+        { content: '执行 mock 工具', priority: 'medium', status: 'completed' },
+        { content: '返回响应', priority: 'low', status: 'in_progress' }
+      ]
+    },
+    {
+      sessionUpdate: 'usage_update',
+      used: 420,
+      size: 128000,
+      cost: { amount: 0.0042, currency: 'USD' }
+    },
+    structuredClone(UNKNOWN_VENDOR_UPDATE)
+  ];
+}
+
+/**
+ * Deterministic history replayed by `session/load` (in this exact order).
+ *
+ * Contains:
+ * - user/agent message chunks and an agent thought chunk
+ * - tool_call + tool_call_update history sharing `toolCallId: replay-tool-1`
+ * - a duplicate delivery: two identical updates sharing the same `messageId`
+ *   (`replay-msg-agent-1`) AND the same `_meta.mockEventId`
+ *   (`replay-evt-dup-1`)
+ * - a plan snapshot and a usage_update snapshot
+ * - optionally (experimental gate) a Draft `token_usage` update
+ * - an unknown vendor `sessionUpdate` that consumers must preserve
+ */
+export function buildReplayUpdates(cwd, { emitDraftTokenUsage = false } = {}) {
+  const readPath = path.join(cwd, 'mock-agent-readme.txt');
+  const duplicateChunk = {
+    sessionUpdate: 'agent_message_chunk',
+    messageId: 'replay-msg-agent-1',
+    content: {
+      type: 'text',
+      text: '已整理出 3 条待办：① 修复登录问题；② 补充回归测试；③ 更新发布说明。'
+    },
+    _meta: { mockEventId: 'replay-evt-dup-1' }
+  };
+
+  const updates = [
+    {
+      sessionUpdate: 'user_message_chunk',
+      messageId: 'replay-msg-user-1',
+      content: { type: 'text', text: '请帮我整理本周评审待办' }
+    },
+    {
+      sessionUpdate: 'agent_thought_chunk',
+      messageId: 'replay-thought-1',
+      content: { type: 'text', text: '先读取评审记录，再整理待办。' }
+    },
+    {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: 'replay-msg-agent-1',
+      content: { type: 'text', text: '好的，我来整理本周评审待办。' }
+    },
+    {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'replay-tool-1',
+      title: '读取评审记录',
+      name: 'mock_read',
+      kind: 'read',
+      status: 'in_progress',
+      content: [
+        { type: 'content', content: { type: 'text', text: '正在读取评审记录' } }
+      ],
+      locations: [{ path: readPath }],
+      rawInput: { path: readPath }
+    },
+    {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'replay-tool-1',
+      status: 'completed',
+      content: [
+        { type: 'content', content: { type: 'text', text: '评审记录读取完成' } }
+      ],
+      rawOutput: { ok: true }
+    },
+    structuredClone(duplicateChunk),
+    // Duplicate delivery: identical messageId + _meta.mockEventId + content.
+    structuredClone(duplicateChunk),
+    {
+      sessionUpdate: 'plan',
+      entries: [
+        { content: '读取评审记录', priority: 'high', status: 'completed' },
+        { content: '整理待办清单', priority: 'high', status: 'completed' },
+        { content: '同步给团队', priority: 'medium', status: 'pending' }
+      ]
+    },
+    {
+      sessionUpdate: 'usage_update',
+      used: 1200,
+      size: 128000,
+      cost: { amount: 0.0123, currency: 'USD' }
+    }
+  ];
+
+  if (emitDraftTokenUsage) {
+    // Draft / experimental (`clientCapabilities.session.tokenUsage` in the
+    // unstable schema). Only emitted when --emit-draft-token-usage or
+    // MOCK_ACP_DRAFT_TOKEN_USAGE=1 is set.
+    updates.push({
+      sessionUpdate: 'token_usage',
+      usage: { totalTokens: 150, inputTokens: 100, outputTokens: 50 },
+      model: 'mock-model'
+    });
+  }
+
+  updates.push(structuredClone(UNKNOWN_VENDOR_UPDATE));
+  return updates;
+}

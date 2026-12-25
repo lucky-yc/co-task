@@ -3,8 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Independent JSON-RPC ACP agent mock for CoTast tests",
+  "description": "Independent JSON-RPC ACP v1 agent mock (profiles, replay, usage/draft variants) for CoTast tests",
   "scripts": {
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "test": "vitest run --config ../../vitest.config.mts"
   }
 }
