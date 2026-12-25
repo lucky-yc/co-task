@@ -1,6 +1,6 @@
 # @cotast/plugin-zentao
 
-Read-only ZenTao (禅道) data source plugin. M0: minimal adapter pinned to the mock contract (`tests/mock-services`); real ZenTao REST version/auth is verified later (ADR-0006).
+Read-only ZenTao (禅道) data source plugin. M4: minimal adapter pinned to the mock contract (`tests/mock-services`); real ZenTao REST version/auth is verified later (ADR-0006).
 
 Exports: `PLUGIN_ID` (`"zentao"`), `manifest` (`DataSourceManifest`), `plugin` (`DataSourcePlugin`, implementing `testConnection` + `pull`). Manifest declares `permissions.network: ['$config.baseUrl']` and `permissions.secrets: ['token']`.
 
@@ -54,9 +54,9 @@ ZenTao's mock endpoint has no server-side `since` filter, so `mode: 'incremental
 
 ## Assumptions / uncertainties for real ZenTao
 
-- `GET /api.php/v1/my-tasks` with `Token` header is the M0 mock contract. Real ZenTao versions differ (session cookie / `zentaosid`, `/api.php/v1/tasks`, `x-zentao-token`, product/project/execution scoped endpoints); the adapter layer is isolated in `src/adapter.ts` for W1/real-account verification.
+- `GET /api.php/v1/my-tasks` with `Token` header is the M4 mock contract. Real ZenTao versions differ (session cookie / `zentaosid`, `/api.php/v1/tasks`, `x-zentao-token`, product/project/execution scoped endpoints); the adapter layer is isolated in `src/adapter.ts` for W1/real-account verification.
 - `pager.pageCount`/`total`/`limit` are accepted as numbers or numeric strings; real pager fields may differ.
 - `lastEditedDate` timezone: real instances configured with another timezone will need a configurable offset.
 - Status vocabularies vary by ZenTao version and customization; unknown values fall back to `unknown`.
-- M0 reads only "my tasks"; the proposal's broader scope (requirements/tasks/bugs under product/project/execution) is not implemented yet.
+- M4 reads only "my tasks"; the proposal's broader scope (requirements/tasks/bugs under product/project/execution) is not implemented yet.
 - No writeback.
