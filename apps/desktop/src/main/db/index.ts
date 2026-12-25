@@ -1,8 +1,12 @@
 export * from './backup';
 export * from './database';
+export * from './repos/agents';
+export * from './repos/mcp';
 export * from './repos/projections';
 export * from './repos/session-events';
 export * from './repos/sessions';
 export * from './repos/settings';
+export * from './repos/tasks';
+export * from './seed';
 export * from './repos/workspaces';
 export * as dbSchema from './schema';
