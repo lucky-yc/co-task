@@ -48,6 +48,7 @@ export interface WidgetWindowOptions {
   onOpenTask?: (target: WidgetOpenTarget) => void;
   onHide?: () => void;
   onStateChange?: (state: WidgetState) => void;
+  shouldAllowClose?: () => boolean;
 }
 
 export interface WidgetController {
@@ -410,7 +411,7 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
 
   win.on('move', schedulePersistOnMove);
   win.on('close', (event) => {
-    if (allowDestroy) {
+    if (allowDestroy || options.shouldAllowClose?.()) {
       clearMoveTimer();
       try {
         persistState();

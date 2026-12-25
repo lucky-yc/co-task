@@ -1,6 +1,14 @@
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { app, nativeTheme, session, type BrowserWindow } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  nativeTheme,
+  Notification as ElectronNotification,
+  session
+} from 'electron';
 import { IPC_CHANNELS, type AppearancePatch, type SystemStatus } from '@cotast/core';
 import { createSettingsRepo, openAppDatabase, type AppDatabase } from './db';
 import { broadcastAppearance, broadcastSessionEvent, broadcastWorkspaceChanged, registerIpcHandlers } from './ipc/register';
@@ -9,7 +17,17 @@ import { resolveDataDir } from './paths';
 import { registerAppProtocol } from './protocol';
 import { installNavigationGuards, installSecurityPolicy } from './security';
 import { createAppearanceService } from './services/appearance';
+import { createAppShortcutService, type AppShortcutService } from './services/app-shortcuts';
 import { createCollaborationRuntime, type CollaborationRuntime } from './services/collaboration-runtime';
+import {
+  createNotificationService,
+  type NotificationService,
+  type SystemNotificationPayload
+} from './services/notifications/notification-service';
+import { createDbNotificationStore } from './services/notifications/notification-store';
+import { createQuitGuard, type QuitGuard } from './services/quit-guard';
+import { createTrayService, type TrayService } from './services/tray';
+import type { TrayMenuAction, TrayMenuState } from './services/tray-menu';
 import { createWidgetRuntime, type WidgetRuntime } from './services/widget-runtime';
 import { createMainWindow } from './windows/main-window';
 import type { WidgetOpenTarget } from './windows/widget-window';
@@ -23,8 +41,13 @@ const migrationsFolder = join(__dirname, '../../drizzle');
 let appDb: AppDatabase | null = null;
 let collaborationRuntime: CollaborationRuntime | null = null;
 let widgetRuntime: WidgetRuntime | null = null;
+let notificationService: NotificationService | null = null;
+let trayService: TrayService | null = null;
+let appShortcuts: AppShortcutService | null = null;
+let quitGuard: QuitGuard | null = null;
 let mainWindow: BrowserWindow | null = null;
 let quitDisposing = false;
+let appQuitting = false;
 
 app.setName('CoTast');
 if (!app.isPackaged) {
@@ -40,6 +63,162 @@ if (process.platform === 'win32') {
 }
 
 installNavigationGuards(isDev ? rendererUrl : undefined);
+
+function showMainWindow(): BrowserWindow {
+  const win = openMainWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  return win;
+}
+
+function navigateMain(path: string): void {
+  const win = showMainWindow();
+  const send = (): void => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('app:navigate', path);
+    }
+  };
+  if (win.webContents.isLoading()) {
+    win.webContents.once('did-finish-load', send);
+  } else {
+    send();
+  }
+}
+
+function showSystemNotification(payload: SystemNotificationPayload): void {
+  if (BrowserWindow.getFocusedWindow()) return;
+  if (!ElectronNotification.isSupported()) return;
+  try {
+    const notification = new ElectronNotification({
+      title: payload.title,
+      ...(payload.body.length > 0 ? { body: payload.body } : {})
+    });
+    notification.on('click', () => {
+      if (payload.targetRoute) {
+        navigateMain(payload.targetRoute);
+      } else {
+        showMainWindow();
+      }
+    });
+    notification.show();
+  } catch (error) {
+    console.warn(`[cotast] system notification failed: ${error instanceof Error ? error.name : 'unknown error'}`);
+  }
+}
+
+function trayState(): TrayMenuState {
+  const widgetState = widgetRuntime?.getState();
+  return {
+    widgetVisible: widgetRuntime?.isVisible() ?? false,
+    folded: widgetState?.folded ?? false,
+    clickThrough: widgetState?.clickThrough ?? false,
+    runningAgents: collaborationRuntime?.hasRunningAgents() ?? false
+  };
+}
+
+function handleTrayAction(action: TrayMenuAction): void {
+  switch (action) {
+    case 'show-main':
+      showMainWindow();
+      break;
+    case 'toggle-widget':
+      widgetRuntime?.toggleVisible();
+      trayService?.refresh();
+      break;
+    case 'toggle-fold':
+      if (widgetRuntime) {
+        widgetRuntime.controller.setFolded(!widgetRuntime.getState().folded);
+      }
+      trayService?.refresh();
+      break;
+    case 'toggle-click-through':
+      widgetRuntime?.setClickThrough(true);
+      trayService?.refresh();
+      break;
+    case 'restore-click-through':
+      widgetRuntime?.restoreFromClickThrough();
+      trayService?.refresh();
+      break;
+    case 'quick-capture':
+      navigateMain('/overview?capture=1');
+      break;
+    case 'new-task':
+      navigateMain('/tasks?new=1');
+      break;
+    case 'quit':
+      void quitGuard?.requestQuit();
+      break;
+  }
+}
+
+function startDesktopIntegrations(): void {
+  if (appQuitting || quitDisposing || trayService || appShortcuts) return;
+  try {
+    appShortcuts = createAppShortcutService({
+      target: globalShortcut,
+      handlers: {
+        'quick-capture': () => navigateMain('/overview?capture=1')
+      },
+      log: (message) => console.warn(`[cotast] ${message}`)
+    });
+  } catch (error) {
+    console.error(
+      `[cotast] app shortcuts failed to start: ${error instanceof Error ? error.name : 'unknown error'}`
+    );
+  }
+  try {
+    trayService = createTrayService({
+      getState: trayState,
+      onAction: handleTrayAction
+    });
+  } catch (error) {
+    console.error(`[cotast] tray failed to start: ${error instanceof Error ? error.name : 'unknown error'}`);
+  }
+}
+
+function disposeDesktopIntegrations(): void {
+  if (trayService) {
+    try {
+      trayService.destroy();
+    } catch {
+      // tray teardown is best-effort during quit
+    }
+    trayService = null;
+  }
+  if (appShortcuts) {
+    try {
+      appShortcuts.dispose();
+    } catch {
+      // shortcut teardown is best-effort during quit
+    }
+    appShortcuts = null;
+  }
+}
+
+function createAppQuitGuard(): QuitGuard {
+  return createQuitGuard({
+    hasRunningAgents: () => collaborationRuntime?.hasRunningAgents() ?? false,
+    confirm: async () => {
+      const options: Electron.MessageBoxOptions = {
+        type: 'warning',
+        buttons: ['取消', '仍要退出'],
+        defaultId: 0,
+        cancelId: 0,
+        title: '仍有智能体在运行',
+        message: '仍有智能体正在运行',
+        detail: '退出将中断正在运行的会话，确定要退出 CoTast 吗？'
+      };
+      const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      return result.response === 1;
+    },
+    onQuit: () => {
+      appQuitting = true;
+      app.quit();
+    }
+  });
+}
 
 async function startDesktopServices(): Promise<void> {
   const dataDir = resolveDataDir({
@@ -63,6 +242,11 @@ async function startDesktopServices(): Promise<void> {
     },
     broadcast: broadcastAppearance
   });
+  notificationService = createNotificationService({
+    store: createDbNotificationStore(database),
+    showSystem: showSystemNotification,
+    log: (message) => console.warn(`[cotast] ${message}`)
+  });
   let runtime: CollaborationRuntime | null = null;
   try {
     runtime = await createCollaborationRuntime({
@@ -72,6 +256,9 @@ async function startDesktopServices(): Promise<void> {
       mainDir: __dirname,
       broadcastSessionEvent,
       broadcastWorkspaceChanged,
+      notify: (input) => {
+        notificationService?.notify(input);
+      },
       log: (message) => console.warn(`[cotast] ${message}`)
     });
     collaborationRuntime = runtime;
@@ -105,6 +292,12 @@ function openMainWindow(): BrowserWindow {
   }
   const win = createMainWindow({ isDev, rendererUrl, preloadPath });
   mainWindow = win;
+  win.on('close', (event) => {
+    if (process.platform === 'darwin' || appQuitting || !quitGuard) return;
+    if (quitGuard.isQuitAllowed() || !quitGuard.hasRunningAgents()) return;
+    event.preventDefault();
+    void quitGuard.requestQuit();
+  });
   win.on('closed', () => {
     if (mainWindow === win) {
       mainWindow = null;
@@ -116,23 +309,6 @@ function openMainWindow(): BrowserWindow {
   return win;
 }
 
-function navigateMain(path: string): void {
-  const win = openMainWindow();
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
-  const send = (): void => {
-    if (!win.isDestroyed()) {
-      win.webContents.send('app:navigate', path);
-    }
-  };
-  if (win.webContents.isLoading()) {
-    win.webContents.once('did-finish-load', send);
-  } else {
-    send();
-  }
-}
-
 function resolveWidgetUrl(): string {
   if (isDev && rendererUrl) {
     const base = rendererUrl.endsWith('/') ? rendererUrl : `${rendererUrl}/`;
@@ -142,9 +318,9 @@ function resolveWidgetUrl(): string {
 }
 
 async function startWidgetRuntime(): Promise<void> {
-  if (!appDb) return;
+  if (!appDb || appQuitting) return;
   try {
-    widgetRuntime = await createWidgetRuntime({
+    const runtime = await createWidgetRuntime({
       appDb,
       preloadPath,
       widgetUrl: resolveWidgetUrl(),
@@ -155,8 +331,17 @@ async function startWidgetRuntime(): Promise<void> {
           navigateMain(`/sessions?session=${encodeURIComponent(target.sessionId)}`);
         }
       },
+      onStateChange: () => {
+        trayService?.refresh();
+      },
+      isAppQuitting: () => appQuitting,
       log: (message) => console.warn(`[cotast] ${message}`)
     });
+    if (appQuitting) {
+      runtime.destroy();
+      return;
+    }
+    widgetRuntime = runtime;
   } catch (error) {
     console.error(`[cotast] widget runtime failed to start: ${error instanceof Error ? error.name : 'unknown error'}`);
   }
@@ -167,10 +352,7 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    const win = openMainWindow();
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
+    showMainWindow();
   });
 
   void app.whenReady().then(async () => {
@@ -187,23 +369,25 @@ if (!gotSingleInstanceLock) {
     registerAppProtocol(rendererDir);
     installSecurityPolicy(session.defaultSession, { isDev, rendererUrl });
     await startDesktopServices();
+    quitGuard = createAppQuitGuard();
     const win = openMainWindow();
     win.webContents.once('did-finish-load', () => {
-      void startWidgetRuntime();
+      void startWidgetRuntime().finally(() => {
+        startDesktopIntegrations();
+      });
     });
     const updateSmokeFeed = process.env['COTAST_UPDATE_SMOKE_FEED'];
     if (updateSmokeFeed) {
       void import('./update-smoke').then(({ runUpdateSmoke }) => runUpdateSmoke(updateSmokeFeed));
     }
     app.on('activate', () => {
-      const current = openMainWindow();
-      if (current.isMinimized()) current.restore();
-      current.show();
-      current.focus();
+      showMainWindow();
     });
   });
 
   app.on('before-quit', (event) => {
+    appQuitting = true;
+    disposeDesktopIntegrations();
     const runtime = collaborationRuntime;
     const widget = widgetRuntime;
     if (!runtime && !widget) return;
@@ -225,6 +409,7 @@ if (!gotSingleInstanceLock) {
   });
 
   app.on('will-quit', () => {
+    disposeDesktopIntegrations();
     appDb?.close();
     appDb = null;
   });

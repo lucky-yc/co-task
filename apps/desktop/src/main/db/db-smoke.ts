@@ -14,6 +14,7 @@ import {
   BACKUP_RETENTION,
   createBackup,
   countProactiveCallsSince,
+  countUnreadNotifications,
   createSession,
   createSettingsRepo,
   createTaskRecord,
@@ -22,9 +23,13 @@ import {
   getAgentDto,
   getTaskRecord,
   insertMcpCall,
+  insertNotification,
   listAgentDtos,
   listMcpCalls,
+  listNotifications,
   listProjectDtos,
+  markAllNotificationsRead,
+  markNotificationRead,
   listTaskEventRecords,
   listTaskRecords,
   updateAgentPermissionRecord,
@@ -152,6 +157,66 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
       errorCode(() => settingsRepo.set('', 1)) === 'VALIDATION_FAILED' &&
         errorCode(() => settingsRepo.set('bad', undefined)) === 'VALIDATION_FAILED',
       { emptyKey: errorCode(() => settingsRepo.set('', 1)), undefinedValue: errorCode(() => settingsRepo.set('bad', undefined)) }
+    );
+
+    const firstNotification = insertNotification(
+      appDb,
+      {
+        type: 'permission',
+        title: '需要你的授权',
+        body: '会话「整理周报」正在等待你确认权限',
+        targetRoute: '/sessions?session=s1'
+      },
+      new Date('2026-12-25T00:00:01.000Z')
+    );
+    const secondNotification = insertNotification(
+      appDb,
+      { type: 'system', title: '提示' },
+      new Date('2026-12-25T00:00:02.000Z')
+    );
+    const listedNotifications = listNotifications(appDb);
+    const limitedNotifications = listNotifications(appDb, { limit: 1 });
+    const unreadBefore = countUnreadNotifications(appDb);
+    const markedNotification = markNotificationRead(
+      appDb,
+      firstNotification.id,
+      new Date('2026-12-25T00:00:03.000Z')
+    );
+    const markedAgain = markNotificationRead(
+      appDb,
+      firstNotification.id,
+      new Date('2026-12-25T00:00:04.000Z')
+    );
+    const unreadOnly = listNotifications(appDb, { unreadOnly: true });
+    const markAllCount = markAllNotificationsRead(appDb, new Date('2026-12-25T00:00:05.000Z'));
+    const unreadAfterMarkAll = countUnreadNotifications(appDb);
+    const missingNotification = markNotificationRead(appDb, 'notif-missing');
+    const invalidNotificationCode = errorCode(() => insertNotification(appDb, { type: '', title: '缺类型' }));
+    addCheck(
+      'notifications-persist-read-state',
+      firstNotification.read === false &&
+        firstNotification.readAt === null &&
+        listedNotifications.map((item) => item.id).join(',') === `${secondNotification.id},${firstNotification.id}` &&
+        limitedNotifications.length === 1 &&
+        unreadBefore === 2 &&
+        markedNotification?.read === true &&
+        markedNotification.readAt === '2026-12-25T00:00:03.000Z' &&
+        markedAgain?.readAt === '2026-12-25T00:00:03.000Z' &&
+        unreadOnly.length === 1 &&
+        unreadOnly[0]?.id === secondNotification.id &&
+        markAllCount === 1 &&
+        unreadAfterMarkAll === 0 &&
+        missingNotification === null &&
+        invalidNotificationCode === 'VALIDATION_FAILED',
+      {
+        first: firstNotification,
+        second: secondNotification,
+        marked: markedNotification,
+        unreadOnly: unreadOnly.map((item) => item.id),
+        markAllCount,
+        unreadAfterMarkAll,
+        invalidNotificationCode
+      }
     );
 
     const workspace = ensureDefaultWorkspace(appDb, fixedNow());

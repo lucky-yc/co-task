@@ -102,6 +102,24 @@ function AppShell() {
   }, [navigate]);
 
   useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) {
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
+        return;
+      }
+      if (event.key.toLowerCase() !== 'n') {
+        return;
+      }
+      event.preventDefault();
+      navigate('/tasks?new=1');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [navigate]);
+
+  useEffect(() => {
     const openPreview = () => setWidgetOpen(true);
     window.addEventListener(WIDGET_PREVIEW_EVENT, openPreview);
     return () => window.removeEventListener(WIDGET_PREVIEW_EVENT, openPreview);

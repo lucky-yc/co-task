@@ -34,6 +34,7 @@ import { ProactiveService } from './collaboration/proactive';
 import { SessionManager } from './collaboration/session-manager';
 import { DraftService } from './drafts/draft-service';
 import { readLlmConfigFromEnv } from './drafts/llm-client';
+import { sessionNoticeToNotification, type NotificationInput } from './notifications/notification-service';
 
 export const MOCK_AGENT_ID = 'agent_mock';
 
@@ -44,12 +45,14 @@ export interface CollaborationRuntimeOptions {
   mainDir: string;
   broadcastSessionEvent: (envelope: SessionEventEnvelope) => void;
   broadcastWorkspaceChanged: (scopes: WorkspaceChangeScope[]) => void;
+  notify?: (input: NotificationInput) => void;
   log?: (message: string) => void;
 }
 
 export interface CollaborationRuntime {
   workspaceId: string;
   handlers: IpcHandlers;
+  hasRunningAgents(): boolean;
   dispose(): Promise<void>;
 }
 
@@ -96,9 +99,30 @@ export async function createCollaborationRuntime(
   const collabStore = new DbCollabStore(appDb);
   const proactiveStore = new DbProactiveStore(appDb);
   let manager: SessionManager | null = null;
+  const notify = (input: NotificationInput): void => {
+    try {
+      options.notify?.(input);
+    } catch (error) {
+      log(`notification dispatch failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   const proactive = new ProactiveService({
     store: proactiveStore,
-    emitEvent: (sessionId, input) => manager?.appendExternalEvent(sessionId, input)
+    emitEvent: (sessionId, input) => manager?.appendExternalEvent(sessionId, input),
+    onPendingConfirmation: (info) => {
+      const label =
+        info.tool === 'task_create'
+          ? '智能体请求创建任务'
+          : info.tool === 'todo_add'
+            ? '智能体请求添加待办'
+            : '智能体请求更新任务';
+      notify({
+        type: 'proactive',
+        title: label,
+        body: `待你确认：「${info.title}」`,
+        targetRoute: '/agents'
+      });
+    }
   });
   const rpc = new McpRpcServer({
     registry,
@@ -115,6 +139,7 @@ export async function createCollaborationRuntime(
     workspaceRootForAgent: (agentId) => join(options.dataDir, 'agents', agentId),
     onSessionEvent: (envelope) => options.broadcastSessionEvent(envelope),
     onWorkspaceChanged: (scopes) => options.broadcastWorkspaceChanged(scopes),
+    onNotice: (notice) => notify(sessionNoticeToNotification(notice)),
     onLog: log
   });
   manager = sessionManager;
@@ -339,6 +364,7 @@ export async function createCollaborationRuntime(
   return {
     workspaceId,
     handlers,
+    hasRunningAgents: () => sessionManager.hasRunningAgents(),
     async dispose(): Promise<void> {
       if (disposed) return;
       disposed = true;

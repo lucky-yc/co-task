@@ -77,6 +77,16 @@ export interface SessionTaskPatch extends ProactiveTaskPatch {
   sessionId?: string | null;
 }
 
+export type SessionNoticeKind = 'permission' | 'waiting_user' | 'acceptance' | 'error';
+
+export interface SessionNotice {
+  kind: SessionNoticeKind;
+  sessionId: string;
+  taskId: string | null;
+  title: string;
+  detail?: string | null;
+}
+
 export interface SessionManagerStore {
   getAgent(agentId: string): AgentDto | null;
   listAgents(workspaceId: string): AgentDto[];
@@ -107,6 +117,7 @@ export interface SessionManagerOptions {
   workspaceRootForAgent: (agentId: string) => string;
   onSessionEvent?: (envelope: SessionEventEnvelope) => void;
   onWorkspaceChanged?: (scopes: WorkspaceChangeScope[]) => void;
+  onNotice?: (notice: SessionNotice) => void;
   onLog?: (message: string) => void;
   permissionTimeoutMs?: number;
   cancelGraceMs?: number;
@@ -208,6 +219,7 @@ export class SessionManager {
   private readonly workspaceRootForAgent: (agentId: string) => string;
   private readonly onSessionEvent: ((envelope: SessionEventEnvelope) => void) | undefined;
   private readonly onWorkspaceChanged: ((scopes: WorkspaceChangeScope[]) => void) | undefined;
+  private readonly onNotice: ((notice: SessionNotice) => void) | undefined;
   private readonly onLog: ((message: string) => void) | undefined;
   private readonly now: () => Date;
   private readonly cancelGraceMs: number;
@@ -225,6 +237,7 @@ export class SessionManager {
     this.workspaceRootForAgent = options.workspaceRootForAgent;
     this.onSessionEvent = options.onSessionEvent;
     this.onWorkspaceChanged = options.onWorkspaceChanged;
+    this.onNotice = options.onNotice;
     this.onLog = options.onLog;
     this.now = options.now ?? ((): Date => new Date());
     this.cancelGraceMs = options.cancelGraceMs ?? 2000;
@@ -239,6 +252,30 @@ export class SessionManager {
   hasLiveSession(sessionId: string): boolean {
     const live = this.live.get(sessionId);
     return Boolean(live && !live.crashed);
+  }
+
+  hasRunningAgents(): boolean {
+    if (this.startingTasks.size > 0 || this.recovering.size > 0) return true;
+    for (const live of this.live.values()) {
+      if (!live.crashed && !live.closing) return true;
+    }
+    return false;
+  }
+
+  private emitNotice(kind: SessionNoticeKind, live: LiveSession, detail?: string | null): void {
+    if (!this.onNotice) return;
+    try {
+      const session = this.store.getSession(live.sessionId);
+      this.onNotice({
+        kind,
+        sessionId: live.sessionId,
+        taskId: live.taskId,
+        title: session?.title ?? '智能体会话',
+        ...(detail ? { detail } : {})
+      });
+    } catch (error) {
+      this.onLog?.(`session notice failed: ${describeError(error)}`);
+    }
   }
 
   async startSession(input: {
@@ -328,6 +365,7 @@ export class SessionManager {
           { origin: 'acp_live', type: 'session.closed', payload: { reason: 'start_failed' } }
         ]);
         this.transitionTask(task.id, 'block', { blockReason: 'question', reason: message });
+        this.emitNotice('error', live, message);
       }
       try {
         this.store.updateAgentRuntime(agent.id, { health: 'error' });
@@ -477,6 +515,7 @@ export class SessionManager {
       const message = `恢复会话失败：${describeError(error)}`;
       this.cleanupLive(live);
       this.setSession(live, { status: 'error', summary: message });
+      this.emitNotice('error', live, message);
       try {
         this.store.updateAgentRuntime(agent.id, { health: 'error' });
       } catch {
@@ -599,6 +638,7 @@ export class SessionManager {
     ]);
     this.setSession(live, { status: 'error', summary: message });
     this.transitionTask(live.taskId, 'block', { blockReason: 'question', reason: message });
+    this.emitNotice('error', live, message);
     try {
       this.store.updateAgentRuntime(live.agentId, { health: 'error' });
     } catch {
@@ -832,9 +872,13 @@ export class SessionManager {
         const message = '智能体拒绝了请求，请补充说明后重试';
         this.setSession(live, { status: 'waiting_user', summary: message });
         this.transitionTask(live.taskId, 'block', { blockReason: 'question', reason: message });
+        this.emitNotice('waiting_user', live, message);
       } else {
         this.setSession(live, { status: 'idle' });
-        this.transitionTask(live.taskId, 'submit_acceptance');
+        const accepted = this.transitionTask(live.taskId, 'submit_acceptance');
+        if (accepted?.status === 'waiting_acceptance') {
+          this.emitNotice('acceptance', live);
+        }
       }
       this.broadcast(['tasks', 'sessions']);
     } catch (error) {
@@ -848,6 +892,7 @@ export class SessionManager {
       ]);
       this.setSession(live, { status: 'error', summary: message });
       this.transitionTask(live.taskId, 'block', { blockReason: 'question', reason: message });
+      this.emitNotice('error', live, message);
       this.broadcast(['tasks', 'sessions']);
     } finally {
       live.busy = false;
@@ -877,6 +922,7 @@ export class SessionManager {
     ]);
     this.setSession(live, { status: 'error', summary: message });
     this.transitionTask(live.taskId, 'block', { blockReason: 'question', reason: message });
+    this.emitNotice('error', live, message);
     try {
       this.store.updateAgentRuntime(live.agentId, { health: 'error' });
     } catch {
@@ -987,6 +1033,7 @@ export class SessionManager {
       blockReason: 'permission',
       reason: '等待用户授权'
     });
+    this.emitNotice('permission', live);
     this.broadcast(['tasks', 'sessions']);
   }
 

@@ -2,6 +2,7 @@ export * from './backup';
 export * from './database';
 export * from './repos/agents';
 export * from './repos/mcp';
+export * from './repos/notifications';
 export * from './repos/projections';
 export * from './repos/session-events';
 export * from './repos/sessions';

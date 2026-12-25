@@ -16,6 +16,7 @@ export interface WidgetRuntimeOptions {
   widgetUrl: string;
   onOpenTask?: (target: WidgetOpenTarget) => void;
   onStateChange?: (state: WidgetState) => void;
+  isAppQuitting?: () => boolean;
   log?: (message: string) => void;
 }
 
@@ -49,7 +50,8 @@ export async function createWidgetRuntime(options: WidgetRuntimeOptions): Promis
     widgetUrl: options.widgetUrl,
     stateStore: store,
     ...(options.onOpenTask ? { onOpenTask: options.onOpenTask } : {}),
-    ...(options.onStateChange ? { onStateChange: options.onStateChange } : {})
+    ...(options.onStateChange ? { onStateChange: options.onStateChange } : {}),
+    ...(options.isAppQuitting ? { shouldAllowClose: options.isAppQuitting } : {})
   });
 
   return {

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 
 export const projectRoot = fileURLToPath(new URL('../../../../', import.meta.url));
-const desktopRequire = createRequire(path.resolve(projectRoot, 'apps/desktop/package.json'));
+export const desktopRequire = createRequire(path.resolve(projectRoot, 'apps/desktop/package.json'));
 export const electronExecutablePath = desktopRequire('electron') as string;
 export const mainEntry = path.resolve(projectRoot, 'apps/desktop/out/main/index.js');
 
