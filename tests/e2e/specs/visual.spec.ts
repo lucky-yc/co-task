@@ -1,18 +1,10 @@
-import path from 'node:path';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import {
-  _electron as electron,
   expect,
   test,
   type ElectronApplication,
   type Page
 } from '@playwright/test';
-
-const projectRoot = fileURLToPath(new URL('../../../', import.meta.url));
-const desktopRequire = createRequire(path.resolve(projectRoot, 'apps/desktop/package.json'));
-const electronExecutablePath = desktopRequire('electron') as string;
-const mainEntry = path.resolve(projectRoot, 'apps/desktop/out/main/index.js');
+import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
 
 const VIEWPORT = { width: 1440, height: 900 } as const;
 const APPEARANCE_STORAGE_KEY = 'cotast.appearance.v1';
@@ -26,6 +18,7 @@ interface Appearance {
 
 let app: ElectronApplication;
 let page: Page;
+let dataDir: string;
 
 /** 以下类型只在 page.evaluate 回调内使用，编译后被擦除，不依赖 DOM lib。 */
 interface BrowserSurface {
@@ -35,6 +28,11 @@ interface BrowserSurface {
   };
   localStorage: { setItem(key: string, value: string): void };
   location: { hash: string };
+  api?: {
+    appearance?: {
+      set(patch: Appearance): Promise<Appearance>;
+    };
+  };
 }
 
 async function resizeContent(width: number, height: number): Promise<void> {
@@ -49,14 +47,19 @@ async function resizeContent(width: number, height: number): Promise<void> {
 
 /**
  * 以确定性的外观与路由重启界面：
- * 写入 localStorage 的外观偏好（避免受宿主系统深浅色影响），设置 hash 后整页刷新，
+ * 通过主进程外观接口持久化（无法访问桥接的纯浏览器环境回退 localStorage），设置 hash 后整页刷新，
  * 并等待 data-theme / data-accent 生效。
  */
 async function bootAt(appearance: Appearance, hash: string): Promise<void> {
   await page.evaluate(
-    ({ storageKey, payload, nextHash }) => {
+    async ({ storageKey, payload, nextHash }) => {
       const surface = globalThis as unknown as BrowserSurface;
-      surface.localStorage.setItem(storageKey, JSON.stringify(payload));
+      const bridge = surface.api?.appearance;
+      if (bridge) {
+        await bridge.set(payload);
+      } else {
+        surface.localStorage.setItem(storageKey, JSON.stringify(payload));
+      }
       surface.location.hash = nextHash;
     },
     { storageKey: APPEARANCE_STORAGE_KEY, payload: appearance, nextHash: hash }
@@ -86,19 +89,10 @@ const SCREENSHOT_OPTIONS = { animations: 'disabled', caret: 'hide' } as const;
 
 test.describe('@visual 原型页面视觉基线', () => {
   test.beforeAll(async () => {
-    const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries(process.env)) {
-      if (value !== undefined && key !== 'ELECTRON_RENDERER_URL') {
-        env[key] = value;
-      }
-    }
-    app = await electron.launch({
-      executablePath: electronExecutablePath,
-      args: [mainEntry],
-      env
-    });
-    page = await app.firstWindow();
-    await page.waitForLoadState('domcontentloaded');
+    dataDir = createIsolatedDataDir('cotast-e2e-visual');
+    const launched = await launchElectron(dataDir);
+    app = launched.app;
+    page = launched.page;
     await resizeContent(VIEWPORT.width, VIEWPORT.height);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
@@ -106,6 +100,7 @@ test.describe('@visual 原型页面视觉基线', () => {
 
   test.afterAll(async () => {
     await app?.close();
+    if (dataDir) cleanupDataDir(dataDir);
   });
 
   test('浅色主题：总览（现在）', async () => {
