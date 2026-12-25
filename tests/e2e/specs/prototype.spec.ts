@@ -74,7 +74,7 @@ test.describe('CoTast M0 原型端到端走查', () => {
     }
   });
 
-  test('点击链路：总览 → 看板 → 任务 → 会话权限卡 → 统计 → 主题 → 配色 → 待办窗', async () => {
+  test('点击链路：总览 → 看板 → 新建任务 → 启动会话 → 流式回复 → 验收 → 统计 → 主题 → 配色 → 待办窗', async () => {
     const nav = page.getByRole('navigation', { name: '主导航' });
     const html = page.locator('html');
 
@@ -87,39 +87,65 @@ test.describe('CoTast M0 原型端到端走查', () => {
     await expect(page.getByTestId('task-board')).toBeVisible();
     await expect(page.locator('.board-col')).toHaveCount(5);
     await expect(page.locator('.board-col[data-status="canceled"]')).toBeVisible();
-    await expect(page.locator('.board-col[data-status="in_progress"] .task-card--blocked')).toHaveCount(2);
 
-    // 看板 → 任务详情
-    await page.getByTestId('task-card-task_contracts').click();
+    // 看板 → 新建任务
+    await page.getByRole('button', { name: '新建任务', exact: true }).click();
+    const createDialog = page.getByTestId('create-task-dialog');
+    await expect(createDialog).toBeVisible();
+    await createDialog.getByLabel('任务标题').fill('原型走查任务');
+    const agentSelect = createDialog.getByLabel('负责智能体');
+    await expect(agentSelect.locator('option[value="agent_mock"]')).toHaveCount(1);
+    await agentSelect.selectOption('agent_mock');
+    await createDialog.getByRole('button', { name: '创建任务', exact: true }).click();
+    await expect(createDialog).toBeHidden();
+    const todoCard = page.locator('.board-col[data-status="todo"] .task-card').filter({ hasText: '原型走查任务' });
+    await expect(todoCard).toBeVisible();
+
+    // 任务卡 → 任务详情 → 启动会话
+    await todoCard.click();
     const taskDialog = page.getByTestId('task-detail-dialog');
     await expect(taskDialog).toBeVisible();
-    await expect(
-      taskDialog.getByRole('heading', { name: '核对 Q4 客户续约名单与折扣审批', exact: true })
-    ).toBeVisible();
-
-    // 任务详情 → 会话
-    await taskDialog.getByRole('button', { name: '打开会话', exact: true }).click();
+    await expect(taskDialog.getByRole('heading', { name: '原型走查任务', exact: true })).toBeVisible();
+    await taskDialog.getByRole('button', { name: '开始执行', exact: true }).click();
+    const openSessionButton = taskDialog.getByRole('button', { name: '打开会话', exact: true });
+    await expect(openSessionButton).toBeVisible({ timeout: 20_000 });
+    await openSessionButton.click();
     await expect(taskDialog).toBeHidden();
+    await expect(page.getByRole('heading', { level: 2, name: '原型走查任务', exact: true })).toBeVisible();
+
+    // 会话 → 发送 ping（mock ACP Agent）→ pong
+    await page.getByLabel('发送消息').fill('ping');
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+    await expect(page.locator('.tl-bubble--agent').filter({ hasText: 'pong' })).toBeVisible({ timeout: 20_000 });
     await expect(
-      page.getByRole('heading', { level: 2, name: '核对 Q4 客户续约名单与折扣审批', exact: true })
+      page.locator('[data-testid^="turn-footer-"]').filter({ hasText: 'stopReason: end_turn' })
     ).toBeVisible();
 
-    // 会话权限卡：允许一次后，任务仍等待用户回复
-    const permissionCard = page.getByTestId('permission-card-perm_contracts_1');
-    await expect(permissionCard).toBeVisible();
-    await expect(permissionCard).toContainText('等待你的决定');
-    await permissionCard.getByRole('button', { name: '允许一次', exact: true }).click();
-    await expect(page.getByTestId('permission-card-perm_contracts_1')).toHaveAttribute('data-status', 'allowed_once');
-    await expect(permissionCard.getByRole('button', { name: '允许一次', exact: true })).toHaveCount(0);
-    await expect(page.getByTestId('pending-question')).toContainText('智能体正在等你回复');
-
-    // 会话 → 使用统计（带智能体筛选下钻）
+    // 会话 → 使用统计（统计仍为 M3 前的原型数据，实时智能体无对应用量记录，清除筛选后查看原型统计）
     await page.getByRole('button', { name: '使用统计', exact: true }).click();
     await expect(page.locator('.stats-view')).toBeVisible();
+    await expect(page.getByLabel('筛选智能体')).toBeVisible();
+    await page.getByRole('button', { name: '清除筛选', exact: true }).click();
     await expect(page.getByRole('heading', { level: 2, name: '按日 Token 趋势', exact: true })).toBeVisible();
-    await expect(page.getByLabel('筛选智能体')).toHaveValue('agent_research');
 
-    // 统计 → 主题切换
+    // 统计 → 任务验收（回合结束后任务进入待验收）
+    await nav.getByRole('link', { name: '任务', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: '任务', exact: true })).toBeVisible();
+    const waitingCard = page
+      .locator('.board-col[data-status="waiting_acceptance"] .task-card')
+      .filter({ hasText: '原型走查任务' });
+    await expect(waitingCard).toBeVisible({ timeout: 15_000 });
+    await waitingCard.click();
+    await expect(taskDialog).toBeVisible();
+    await taskDialog.getByRole('button', { name: '验收通过', exact: true }).click();
+    await expect(taskDialog).toContainText('已完成');
+    await expect(
+      page.locator('.board-col[data-status="done"] .task-card').filter({ hasText: '原型走查任务' })
+    ).toBeVisible();
+    await taskDialog.getByRole('button', { name: '关闭', exact: true }).click();
+    await expect(taskDialog).toBeHidden();
+
+    // 主题切换
     const themeBefore = await html.getAttribute('data-theme');
     expect(themeBefore === 'light' || themeBefore === 'dark').toBe(true);
     await page.getByRole('button', { name: '切换主题', exact: true }).click();

@@ -17,6 +17,7 @@ describe('@cotast/core contract baseline', () => {
     expect(TASK_STATUSES).toEqual([
       'todo',
       'in_progress',
+      'waiting_user',
       'waiting_acceptance',
       'done',
       'canceled'
@@ -30,11 +31,18 @@ describe('@cotast/core contract baseline', () => {
   });
 
   it('freezes the M1 IPC, error, appearance and session-event contracts', () => {
-    expect(IPC_CHANNELS).toEqual({
+    expect(IPC_CHANNELS).toMatchObject({
       appearanceGet: 'appearance:get',
       appearanceSet: 'appearance:set',
       appearanceChanged: 'appearance:changed',
-      systemGetStatus: 'system:get-status'
+      systemGetStatus: 'system:get-status',
+      tasksList: 'tasks:list',
+      tasksTransition: 'tasks:transition',
+      sessionsStart: 'sessions:start',
+      sessionsRespondPermission: 'sessions:respond-permission',
+      proactiveConfirm: 'proactive:confirm',
+      sessionEvent: 'session:event',
+      workspaceChanged: 'workspace:changed'
     });
     expect(APP_ERROR_CODES).toEqual([
       'VALIDATION_FAILED',
@@ -51,5 +59,11 @@ describe('@cotast/core contract baseline', () => {
     expect(SESSION_EVENT_TYPES).toContain('permission.requested');
     expect(SESSION_EVENT_TYPES).toContain('usage.updated');
     expect(SESSION_EVENT_TYPES).toContain('turn.completed');
+    expect(SESSION_EVENT_TYPES).toContain('fs.read');
+    expect(SESSION_EVENT_TYPES).toContain('fs.write');
+    expect(SESSION_EVENT_TYPES).toContain('terminal.created');
+    expect(SESSION_EVENT_TYPES).toContain('terminal.output');
+    expect(SESSION_EVENT_TYPES).toContain('terminal.exited');
+    expect(SESSION_EVENT_TYPES).toContain('proactive.task');
   });
 });

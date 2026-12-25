@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -14,22 +14,18 @@ import {
 import { Avatar, Badge, Button } from '@cotast/ui';
 import type { Agent, Priority, Task } from '../fixtures/types';
 import { PROJECTS } from '../fixtures/data';
-import { PRIORITY_LABEL, TASK_STATUS_META, formatPercent } from '../lib/format';
+import { PRIORITY_LABEL, formatPercent, taskStatusLabel, taskStatusTone } from '../lib/format';
 import { usePrototypeStore } from '../store';
 import { AgentInline, PriorityMark } from './common';
-
-function statusTone(status: Task['status']) {
-  return TASK_STATUS_META.find((item) => item.status === status)?.tone ?? 'neutral';
-}
 
 function TaskDetailContent({ task, onClose }: { task: Task; onClose: () => void }) {
   const navigate = useNavigate();
   const store = usePrototypeStore();
-  const project = PROJECTS.find((item) => item.id === task.projectId);
+  const projects = store.projects.length > 0 ? store.projects : PROJECTS;
+  const project = projects.find((item) => item.id === task.projectId);
   const agent: Agent | undefined = task.agentId ? store.agents.find((item) => item.id === task.agentId) : undefined;
   const session = task.sessionId ? store.sessions.find((item) => item.id === task.sessionId) : undefined;
-  const statusMeta = TASK_STATUS_META.find((item) => item.status === task.status);
-  const showBlock = task.status === 'in_progress' && task.blockReason !== null;
+  const showBlock = task.blockReason !== null || task.status === 'waiting_user';
 
   const openSession = () => {
     if (session) {
@@ -38,11 +34,23 @@ function TaskDetailContent({ task, onClose }: { task: Task; onClose: () => void 
     }
   };
 
-  const createSession = () => {
+  const createSession = async () => {
     if (!agent) {
       return;
     }
-    const sessionId = store.startSession(agent.id);
+    let sessionId: string | undefined;
+    if (typeof window !== 'undefined' && window.api) {
+      await store.startTask(task.id);
+      const latest = usePrototypeStore.getState();
+      sessionId =
+        latest.tasks.find((item) => item.id === task.id)?.sessionId ??
+        latest.sessions.find((item) => item.taskId === task.id)?.id;
+    } else {
+      sessionId = await store.startSession(agent.id);
+    }
+    if (!sessionId) {
+      return;
+    }
     onClose();
     navigate(`/sessions?session=${sessionId}`);
   };
@@ -71,12 +79,12 @@ function TaskDetailContent({ task, onClose }: { task: Task; onClose: () => void 
 
       <div className="ui-modal__body task-detail">
         <div className="task-detail__badges">
-          <Badge tone={statusTone(task.status)} dot>
-            {statusMeta?.label ?? task.status}
+          <Badge tone={taskStatusTone(task.status)} dot>
+            {taskStatusLabel(task.status)}
           </Badge>
-          {showBlock ? (
+          {showBlock && task.status !== 'waiting_user' ? (
             <Badge tone="amber" dot>
-              等你回复
+              {task.blockReason === 'permission' ? '等待授权' : '等你回复'}
             </Badge>
           ) : null}
           <PriorityMark priority={task.priority} />
@@ -185,7 +193,7 @@ function TaskDetailContent({ task, onClose }: { task: Task; onClose: () => void 
                   <div className="linked-session__meta">已指派 {agent.name}，可新建会话开始执行。</div>
                 </div>
               </div>
-              <Button variant="secondary" size="sm" onClick={createSession}>
+              <Button variant="secondary" size="sm" onClick={() => void createSession()}>
                 <CirclePlay size={14} aria-hidden="true" />
                 新建会话
               </Button>
@@ -199,31 +207,31 @@ function TaskDetailContent({ task, onClose }: { task: Task; onClose: () => void 
       <div className="ui-modal__footer task-detail__footer">
         <div className="task-detail__actions">
           {task.status === 'todo' ? (
-            <Button variant="primary" onClick={() => store.startTask(task.id)}>
+            <Button variant="primary" onClick={() => void store.startTask(task.id)}>
               <CirclePlay size={15} aria-hidden="true" />
               开始执行
             </Button>
           ) : null}
           {task.status === 'waiting_acceptance' ? (
             <>
-              <Button variant="secondary" onClick={() => store.rejectAcceptance(task.id)}>
+              <Button variant="secondary" onClick={() => void store.rejectAcceptance(task.id)}>
                 <CircleX size={15} aria-hidden="true" />
                 驳回修改
               </Button>
-              <Button variant="primary" onClick={() => store.acceptTask(task.id)}>
+              <Button variant="primary" onClick={() => void store.acceptTask(task.id)}>
                 <CircleCheck size={15} aria-hidden="true" />
                 验收通过
               </Button>
             </>
           ) : null}
           {task.status === 'done' || task.status === 'canceled' ? (
-            <Button variant="secondary" onClick={() => store.reopenTask(task.id)}>
+            <Button variant="secondary" onClick={() => void store.reopenTask(task.id)}>
               <CirclePlay size={15} aria-hidden="true" />
               重新打开
             </Button>
           ) : null}
-          {task.status === 'todo' || task.status === 'in_progress' ? (
-            <Button variant="outline-danger" onClick={() => store.cancelTask(task.id)}>
+          {task.status === 'todo' || task.status === 'in_progress' || task.status === 'waiting_user' ? (
+            <Button variant="outline-danger" onClick={() => void store.cancelTask(task.id)}>
               取消任务
             </Button>
           ) : null}
@@ -276,32 +284,45 @@ export function CreateTaskDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const store = usePrototypeStore();
+  const projects = store.projects.length > 0 ? store.projects : PROJECTS;
+  const defaultProjectId = projects[0]?.id ?? '';
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<Priority>('medium');
-  const [projectId, setProjectId] = useState(PROJECTS[0]?.id ?? '');
+  const [projectId, setProjectId] = useState(defaultProjectId);
   const [agentId, setAgentId] = useState('');
   const [dueLabel, setDueLabel] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setProjectId((current) => (projects.some((project) => project.id === current) ? current : defaultProjectId));
+    }
+  }, [open, projects, defaultProjectId]);
 
   const reset = () => {
     setTitle('');
     setDescription('');
     setPriority('medium');
-    setProjectId(PROJECTS[0]?.id ?? '');
+    setProjectId(defaultProjectId);
     setAgentId('');
     setDueLabel('');
     setError('');
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = title.trim();
     if (!trimmed) {
       setError('请填写任务标题');
       return;
     }
-    store.addTask({
+    if (submitting) {
+      return;
+    }
+    setSubmitting(true);
+    const taskId = await store.addTask({
       title: trimmed,
       description: description.trim(),
       priority,
@@ -312,6 +333,10 @@ export function CreateTaskDialog({
       sourceType: 'manual',
       sourceLabel: '手动创建'
     });
+    setSubmitting(false);
+    if (!taskId) {
+      return;
+    }
     store.pushToast(`已创建任务「${trimmed}」，放入「未执行」`, 'success');
     reset();
     onOpenChange(false);
@@ -330,7 +355,7 @@ export function CreateTaskDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="ui-overlay" />
         <Dialog.Content className="ui-modal" data-testid="create-task-dialog">
-          <form onSubmit={handleSubmit}>
+          <form onSubmit={(event) => void handleSubmit(event)}>
             <div className="ui-modal__header">
               <div>
                 <div className="ui-modal__eyebrow">新建任务</div>
@@ -400,7 +425,7 @@ export function CreateTaskDialog({
                     onChange={(event) => setProjectId(event.target.value)}
                     aria-label="所属项目"
                   >
-                    {PROJECTS.map((project) => (
+                    {projects.map((project) => (
                       <option key={project.id} value={project.id}>
                         {project.name}
                       </option>
@@ -445,7 +470,7 @@ export function CreateTaskDialog({
                 <Dialog.Close asChild>
                   <Button variant="ghost">取消</Button>
                 </Dialog.Close>
-                <Button type="submit" variant="primary">
+                <Button type="submit" variant="primary" disabled={submitting}>
                   创建任务
                 </Button>
               </div>

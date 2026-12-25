@@ -1,15 +1,5 @@
 export const APP_NAME = 'CoTast' as const;
 
-export const TASK_STATUSES = [
-  'todo',
-  'in_progress',
-  'waiting_acceptance',
-  'done',
-  'canceled'
-] as const;
-
-export type TaskStatus = (typeof TASK_STATUSES)[number];
-
 export {
   AppError,
   APP_ERROR_CODES,
@@ -38,6 +28,7 @@ export {
 
 export {
   DB_STATUSES,
+  IPC_BROADCAST_SCHEMAS,
   IPC_CHANNELS,
   IPC_CONTRACTS,
   isIpcInvokeChannel,
@@ -52,6 +43,132 @@ export {
 } from './ipc.js';
 
 export { isUuidV7, isoNow, uuidv7, UUIDV7_PATTERN } from './ids.js';
+
+export {
+  applyTaskTransition,
+  canApplyTaskAction,
+  createTaskInputSchema,
+  getTaskInputSchema,
+  isTerminalTaskStatus,
+  isoDateTimeStringSchema,
+  jsonRecordSchema,
+  listTasksInputSchema,
+  projectDtoSchema,
+  TASK_ACCEPTANCE_METHODS,
+  TASK_ACTIONS,
+  TASK_ACTOR_TYPES,
+  TASK_BLOCK_REASONS,
+  TASK_PRIORITIES,
+  TASK_SOURCE_TYPES,
+  TASK_STATUSES,
+  taskAcceptanceMethodSchema,
+  taskActionSchema,
+  taskActorTypeSchema,
+  taskBlockReasonSchema,
+  taskDtoSchema,
+  taskEventDtoSchema,
+  taskListFilterSchema,
+  taskPrioritySchema,
+  taskSourceTypeSchema,
+  taskStatusSchema,
+  taskTransitionInputSchema,
+  WORKSPACE_CHANGE_SCOPES,
+  workspaceChangedEventSchema,
+  type CreateTaskInput,
+  type ProjectDto,
+  type TaskAcceptanceMethod,
+  type TaskAction,
+  type TaskActorType,
+  type TaskBlockReason,
+  type TaskDto,
+  type TaskEventDto,
+  type TaskListFilter,
+  type TaskPriority,
+  type TaskSourceType,
+  type TaskStatus,
+  type TaskTransitionInput,
+  type TaskTransitionOptions,
+  type TaskTransitionResult,
+  type TaskTransitionState,
+  type WorkspaceChangeScope,
+  type WorkspaceChangedEvent
+} from './tasks.js';
+
+export {
+  AGENT_HEALTH_STATUSES,
+  AGENT_PERMISSION_MODES,
+  AGENT_PERMISSION_MODE_LABELS,
+  DEFAULT_AGENT_PERMISSION_MODE,
+  DEFAULT_PROACTIVE_DAILY_LIMIT,
+  MAX_PROACTIVE_DAILY_LIMIT,
+  agentDtoSchema,
+  agentHealthSchema,
+  agentPermissionDtoSchema,
+  agentPermissionModeSchema,
+  agentProbeInputSchema,
+  agentUpdateInputSchema,
+  type AgentDto,
+  type AgentHealthStatus,
+  type AgentPermissionDto,
+  type AgentPermissionMode,
+  type AgentProbeInput,
+  type AgentUpdateInput
+} from './agents.js';
+
+export {
+  PERMISSION_DECISIONS,
+  SESSION_ORIGINS,
+  SESSION_STATUSES,
+  permissionDecisionSchema,
+  permissionRespondInputSchema,
+  sessionDtoSchema,
+  sessionGetInputSchema,
+  sessionIdInputSchema,
+  sessionOriginSchema,
+  sessionSendInputSchema,
+  sessionStartInputSchema,
+  sessionStartOutputSchema,
+  sessionStatusSchema,
+  sessionUsageDtoSchema,
+  type PermissionDecision,
+  type PermissionRespondInput,
+  type SessionDto,
+  type SessionIdInput,
+  type SessionOrigin,
+  type SessionSendInput,
+  type SessionStartInput,
+  type SessionStatus,
+  type SessionUsageDto
+} from './sessions.js';
+
+export {
+  FORBIDDEN_MCP_ARGUMENT_KEYS,
+  MCP_AUDIT_STATUSES,
+  MCP_DEFAULT_LIST_LIMIT,
+  MCP_MAX_LIST_LIMIT,
+  MCP_TOOL_INPUT_SCHEMAS,
+  MCP_TOOL_NAMES,
+  inboxLinkTaskInputSchema,
+  inboxListInputSchema,
+  mcpAuditRecordSchema,
+  mcpToolCallInputSchema,
+  proactiveDecisionInputSchema,
+  taskCreateInputSchema,
+  taskListInputSchema,
+  taskUpdateInputSchema,
+  todoAddInputSchema,
+  type InboxLinkTaskToolInput,
+  type InboxListToolInput,
+  type McpAuditRecord,
+  type McpAuditStatus,
+  type McpToolCallInput,
+  type McpToolName,
+  type ProactiveDecisionInput,
+  type TaskCreateToolInput,
+  type TaskListToolInput,
+  type TaskUpdateToolInput,
+  type TodoAddToolInput
+} from './mcp-tools.js';
 
 export {
   permissionRequestProjectionId,

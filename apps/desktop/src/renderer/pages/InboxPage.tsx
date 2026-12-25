@@ -82,14 +82,23 @@ function ConvertDialog({ item, sourceName, onClose }: { item: InboxItem; sourceN
   const [projectId, setProjectId] = useState(defaultProjectFor(item));
   const [agentId, setAgentId] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (submitting) {
+      return;
+    }
     const trimmed = title.trim();
     if (!trimmed) {
       setError('标题不能为空');
       return;
     }
-    store.convertInboxItem(item.id, { title: trimmed, priority, projectId, agentId });
+    setSubmitting(true);
+    const taskId = await store.convertInboxItem(item.id, { title: trimmed, priority, projectId, agentId });
+    setSubmitting(false);
+    if (!taskId) {
+      return;
+    }
     onClose();
   };
 
@@ -189,7 +198,7 @@ function ConvertDialog({ item, sourceName, onClose }: { item: InboxItem; sourceN
           <Dialog.Close asChild>
             <Button variant="ghost">取消</Button>
           </Dialog.Close>
-          <Button variant="primary" onClick={handleSubmit}>
+          <Button variant="primary" disabled={submitting} onClick={() => void handleSubmit()}>
             转为任务
           </Button>
         </div>

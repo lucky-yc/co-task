@@ -6,7 +6,10 @@ import {
   serializeAppError,
   type AppearanceState,
   type IpcInvokeChannel,
-  type IpcResult
+  type IpcResult,
+  type SessionEventEnvelope,
+  type WorkspaceChangeScope,
+  type WorkspaceChangedEvent
 } from '@cotast/core';
 import { createIpcRouter, type IpcHandlers } from './router';
 import { isTrustedSenderFrame } from './trust';
@@ -51,10 +54,24 @@ export function registerIpcHandlers(options: RegisterIpcOptions): () => void {
   };
 }
 
-export function broadcastAppearance(state: AppearanceState): void {
+function broadcastToWindows(channel: string, payload: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
-      win.webContents.send(IPC_CHANNELS.appearanceChanged, state);
+      win.webContents.send(channel, payload);
     }
   }
+}
+
+export function broadcastAppearance(state: AppearanceState): void {
+  broadcastToWindows(IPC_CHANNELS.appearanceChanged, state);
+}
+
+export function broadcastSessionEvent(envelope: SessionEventEnvelope): void {
+  broadcastToWindows(IPC_CHANNELS.sessionEvent, envelope);
+}
+
+export function broadcastWorkspaceChanged(scopes: WorkspaceChangeScope[]): void {
+  if (scopes.length === 0) return;
+  const event: WorkspaceChangedEvent = { scopes };
+  broadcastToWindows(IPC_CHANNELS.workspaceChanged, event);
 }

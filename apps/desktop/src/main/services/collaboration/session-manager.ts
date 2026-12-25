@@ -1,0 +1,1493 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import {
+  AppError,
+  applyTaskTransition,
+  canApplyTaskAction,
+  type AgentDto,
+  type AgentHealthStatus,
+  type AgentPermissionMode,
+  type PermissionDecision,
+  type PermissionOption,
+  type SessionDto,
+  type SessionEventEnvelope,
+  type SessionEventInput,
+  type SessionStatus,
+  type TaskAction,
+  type TaskDto,
+  type TaskTransitionOptions,
+  type WorkspaceChangeScope
+} from '@cotast/core';
+import {
+  AcpHostError,
+  AcpTerminalManager,
+  PathGuard,
+  isPathInside,
+  spawnAcpAgent,
+  type AcpAgentCapabilitySnapshot,
+  type AcpClientHandlers,
+  type AcpHostSession,
+  type AcpNormalizedUpdate,
+  type AcpPermissionDecision,
+  type CreateTerminalRequest,
+  type CreateTerminalResponse,
+  type KillTerminalRequest,
+  type ReadTextFileRequest,
+  type ReadTextFileResponse,
+  type ReleaseTerminalRequest,
+  type RequestPermissionRequest,
+  type TerminalOutputRequest,
+  type TerminalOutputResponse,
+  type WaitForTerminalExitRequest,
+  type WaitForTerminalExitResponse,
+  type WriteTextFileRequest
+} from '@cotast/acp-host';
+import { AcpEventMapper } from './acp-event-mapper';
+import { SessionTokenRegistry } from './mcp-rpc';
+import {
+  PermissionBroker,
+  type PermissionPromptResult,
+  type PermissionRisk
+} from './permission-broker';
+import { decideToolAction, type ToolActionKind, type ToolActionLocation } from './policy';
+import type { ProactiveTaskEvent, ProactiveTaskPatch } from './proactive';
+
+const MAX_EVENT_OUTPUT_CHARS = 64 * 1024;
+
+export interface CreateCollabSessionInput {
+  workspaceId: string;
+  projectId: string | null;
+  agentId: string;
+  taskId: string;
+  title: string;
+  cwd: string;
+  status: SessionStatus;
+  permissionMode: AgentPermissionMode | null;
+}
+
+export interface SessionStatusPatch {
+  status?: SessionStatus;
+  acpSessionId?: string | null;
+  summary?: string | null;
+  permissionMode?: AgentPermissionMode | null;
+}
+
+export interface SessionTaskPatch extends ProactiveTaskPatch {
+  sessionId?: string | null;
+}
+
+export interface SessionManagerStore {
+  getAgent(agentId: string): AgentDto | null;
+  listAgents(workspaceId: string): AgentDto[];
+  updateAgentRuntime(
+    agentId: string,
+    patch: { health?: AgentHealthStatus; capabilitiesSnapshot?: Record<string, unknown> | null }
+  ): AgentDto;
+  getTask(taskId: string, workspaceId: string): TaskDto | null;
+  updateTask(
+    taskId: string,
+    workspaceId: string,
+    patch: SessionTaskPatch,
+    event?: ProactiveTaskEvent
+  ): TaskDto;
+  createSession(input: CreateCollabSessionInput): SessionDto;
+  getSession(sessionId: string): SessionDto | null;
+  updateSession(sessionId: string, patch: SessionStatusPatch): SessionDto;
+  listOpenSessions(workspaceId: string): SessionDto[];
+  appendEvents(sessionId: string, inputs: readonly SessionEventInput[]): SessionEventEnvelope[];
+}
+
+export interface SessionManagerOptions {
+  store: SessionManagerStore;
+  workspaceId: string;
+  rpcUrl: string;
+  bridgeCliPath: string;
+  registry: SessionTokenRegistry;
+  workspaceRootForAgent: (agentId: string) => string;
+  onSessionEvent?: (envelope: SessionEventEnvelope) => void;
+  onWorkspaceChanged?: (scopes: WorkspaceChangeScope[]) => void;
+  onLog?: (message: string) => void;
+  permissionTimeoutMs?: number;
+  cancelGraceMs?: number;
+  now?: () => Date;
+}
+
+interface LiveSession {
+  sessionId: string;
+  workspaceId: string;
+  projectId: string | null;
+  agentId: string;
+  taskId: string | null;
+  workspaceRoot: string;
+  acpSessionId: string | null;
+  host: AcpHostSession | null;
+  mapper: AcpEventMapper;
+  unsubUpdate: () => void;
+  unsubExit: () => void;
+  rpcToken: string | null;
+  busy: boolean;
+  turnStartMs: number;
+  crashed: boolean;
+  closing: boolean;
+  sessionApprovedRoots: string[];
+  terminalManagers: Map<string, AcpTerminalManager>;
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function persistableCapabilities(snapshot: AcpAgentCapabilitySnapshot): Record<string, unknown> {
+  return {
+    protocolVersion: snapshot.protocolVersion,
+    agentInfo: snapshot.agentInfo,
+    loadSession: snapshot.loadSession,
+    promptCapabilities: snapshot.promptCapabilities,
+    mcpCapabilities: snapshot.mcpCapabilities,
+    sessionCapabilities: snapshot.sessionCapabilities,
+    authMethods: snapshot.authMethods.map((method) => ({
+      id: method.id,
+      name: method.name,
+      description: method.description,
+      type: method.type
+    }))
+  };
+}
+
+function toolKindToAction(kind: string | null | undefined): ToolActionKind {
+  if (kind === 'edit' || kind === 'delete' || kind === 'move') return 'write';
+  if (kind === 'execute') return 'terminal';
+  if (
+    kind === 'read' ||
+    kind === 'search' ||
+    kind === 'think' ||
+    kind === 'fetch' ||
+    kind === 'switch_mode' ||
+    kind === 'other'
+  ) {
+    return 'read';
+  }
+  return 'write';
+}
+
+function permissionRiskLabel(risk: PermissionRisk): string {
+  switch (risk) {
+    case 'read':
+      return '读取';
+    case 'write':
+      return '写入';
+    case 'terminal':
+      return '执行终端命令';
+    case 'outside':
+      return '访问工作区外的路径';
+  }
+}
+
+function firstLocationPath(locations: unknown): string | null {
+  if (!Array.isArray(locations)) return null;
+  for (const entry of locations) {
+    if (typeof entry === 'object' && entry !== null && !Array.isArray(entry)) {
+      const candidate = (entry as Record<string, unknown>)['path'];
+      if (typeof candidate === 'string' && candidate.length > 0) return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Owns live ACP agent processes, their MCP RPC tokens, permission prompts,
+ * client-side fs/terminal handlers and task/session state transitions.
+ */
+export class SessionManager {
+  private readonly store: SessionManagerStore;
+  private readonly workspaceId: string;
+  private readonly rpcUrl: string;
+  private readonly bridgeCliPath: string;
+  private readonly registry: SessionTokenRegistry;
+  private readonly workspaceRootForAgent: (agentId: string) => string;
+  private readonly onSessionEvent: ((envelope: SessionEventEnvelope) => void) | undefined;
+  private readonly onWorkspaceChanged: ((scopes: WorkspaceChangeScope[]) => void) | undefined;
+  private readonly onLog: ((message: string) => void) | undefined;
+  private readonly now: () => Date;
+  private readonly cancelGraceMs: number;
+  private readonly live = new Map<string, LiveSession>();
+  private readonly startingTasks = new Set<string>();
+  private readonly recovering = new Set<string>();
+  private readonly broker: PermissionBroker;
+
+  constructor(options: SessionManagerOptions) {
+    this.store = options.store;
+    this.workspaceId = options.workspaceId;
+    this.rpcUrl = options.rpcUrl;
+    this.bridgeCliPath = options.bridgeCliPath;
+    this.registry = options.registry;
+    this.workspaceRootForAgent = options.workspaceRootForAgent;
+    this.onSessionEvent = options.onSessionEvent;
+    this.onWorkspaceChanged = options.onWorkspaceChanged;
+    this.onLog = options.onLog;
+    this.now = options.now ?? ((): Date => new Date());
+    this.cancelGraceMs = options.cancelGraceMs ?? 2000;
+    this.broker = new PermissionBroker({
+      emit: (input, sessionId) => this.handleBrokerEmit(sessionId, input),
+      ...(options.permissionTimeoutMs !== undefined
+        ? { timeoutMs: options.permissionTimeoutMs }
+        : {})
+    });
+  }
+
+  hasLiveSession(sessionId: string): boolean {
+    const live = this.live.get(sessionId);
+    return Boolean(live && !live.crashed);
+  }
+
+  async startSession(input: {
+    taskId: string;
+    agentId?: string;
+    prompt?: string;
+  }): Promise<SessionDto> {
+    const task = this.store.getTask(input.taskId, this.workspaceId);
+    if (!task) {
+      throw new AppError('NOT_FOUND', '任务不存在');
+    }
+    if (task.status !== 'todo') {
+      throw new AppError('CONFLICT', '只有未执行的任务可以启动会话');
+    }
+    if (this.startingTasks.has(task.id)) {
+      throw new AppError('CONFLICT', '任务正在启动会话');
+    }
+    this.startingTasks.add(task.id);
+    try {
+      return await this.doStartSession(task, input.agentId, input.prompt);
+    } finally {
+      this.startingTasks.delete(task.id);
+    }
+  }
+
+  private async doStartSession(
+    task: TaskDto,
+    agentIdInput: string | undefined,
+    prompt: string | undefined
+  ): Promise<SessionDto> {
+    const agent = this.resolveAgent(agentIdInput, task);
+    const workspaceRoot = path.resolve(this.workspaceRootForAgent(agent.id));
+    mkdirSync(workspaceRoot, { recursive: true });
+    const session = this.store.createSession({
+      workspaceId: this.workspaceId,
+      projectId: task.projectId,
+      agentId: agent.id,
+      taskId: task.id,
+      title: task.title,
+      cwd: workspaceRoot,
+      status: 'starting',
+      permissionMode: agent.permission.mode
+    });
+    try {
+      this.store.updateTask(task.id, this.workspaceId, { sessionId: session.id });
+    } catch (error) {
+      this.onLog?.(`link task session failed: ${describeError(error)}`);
+    }
+    this.transitionTask(task.id, 'start', { reason: '启动智能体会话' });
+
+    const live = this.createLiveSession({
+      sessionId: session.id,
+      workspaceId: this.workspaceId,
+      projectId: task.projectId,
+      agentId: agent.id,
+      taskId: task.id,
+      workspaceRoot,
+      acpSessionId: null
+    });
+
+    try {
+      const host = await this.spawnHostFor(live, agent);
+      live.host = host;
+      this.attachHost(live, host);
+      const snapshot = await host.initialize();
+      this.store.updateAgentRuntime(agent.id, {
+        health: 'connected',
+        capabilitiesSnapshot: persistableCapabilities(snapshot)
+      });
+      const mcpServers = this.buildMcpServers(live);
+      const created = await host.newSession({ cwd: workspaceRoot, mcpServers });
+      live.acpSessionId = created.sessionId;
+      this.live.set(session.id, live);
+      this.setSession(live, { status: 'idle', acpSessionId: created.sessionId, summary: null });
+      this.broadcast(['tasks', 'sessions', 'agents']);
+      if (prompt !== undefined && prompt.trim().length > 0) {
+        return this.beginTurn(live, prompt) ?? this.requireSession(session.id);
+      }
+      return this.requireSession(session.id);
+    } catch (error) {
+      const message = `启动智能体会话失败：${describeError(error)}`;
+      const crashed = live.crashed;
+      this.cleanupLive(live);
+      if (!crashed) {
+        this.setSession(live, { status: 'error', summary: message });
+        this.appendEvents(live, [
+          { origin: 'acp_live', type: 'session.closed', payload: { reason: 'start_failed' } }
+        ]);
+        this.transitionTask(task.id, 'block', { blockReason: 'question', reason: message });
+      }
+      try {
+        this.store.updateAgentRuntime(agent.id, { health: 'error' });
+      } catch {
+        // Agent row may be missing if the database is read-only.
+      }
+      this.broadcast(['tasks', 'sessions', 'agents']);
+      throw new AppError('INTERNAL', message, { cause: error });
+    }
+  }
+
+  async sendMessage(sessionId: string, text: string): Promise<SessionDto> {
+    const live = this.requireLive(sessionId);
+    if (live.crashed) {
+      throw new AppError('CONFLICT', '会话已断开，请先恢复会话');
+    }
+    if (text.trim().length === 0) {
+      throw new AppError('VALIDATION_FAILED', '消息不能为空');
+    }
+    return this.beginTurn(live, text) ?? this.requireSession(sessionId);
+  }
+
+  async cancelSession(sessionId: string): Promise<SessionDto> {
+    const live = this.requireLive(sessionId);
+    if (!live.crashed && live.busy && live.acpSessionId && live.host) {
+      this.broker.cancelSession(sessionId);
+      const acpSessionId = live.acpSessionId;
+      try {
+        await live.host.cancel(acpSessionId);
+      } catch (error) {
+        this.onLog?.(`session cancel failed: ${describeError(error)}`);
+      }
+      if (!(await this.waitForTurnSettle(live))) {
+        this.forceTerminate(live, 'cancel_forced', '智能体未响应取消，已强制终止进程，请恢复会话');
+      }
+    }
+    return this.requireSession(sessionId);
+  }
+
+  respondPermission(
+    sessionId: string,
+    requestId: string,
+    decision: PermissionDecision
+  ): SessionDto {
+    const live = this.requireLive(sessionId);
+    if (live.crashed) {
+      throw new AppError('CONFLICT', '会话已断开，请先恢复会话');
+    }
+    const accepted = this.broker.respond(sessionId, requestId, decision);
+    if (!accepted) {
+      throw new AppError('NOT_FOUND', '权限请求不存在或已处理');
+    }
+    return this.requireSession(sessionId);
+  }
+
+  async recoverSession(sessionId: string): Promise<SessionDto> {
+    const existing = this.requireSession(sessionId);
+    const currentLive = this.live.get(sessionId);
+    if (currentLive && !currentLive.crashed && currentLive.host) {
+      return existing;
+    }
+    if (this.recovering.has(sessionId)) {
+      throw new AppError('CONFLICT', '会话正在恢复中，请稍候');
+    }
+    this.recovering.add(sessionId);
+    try {
+      return await this.doRecoverSession(existing, currentLive);
+    } finally {
+      this.recovering.delete(sessionId);
+    }
+  }
+
+  private async doRecoverSession(
+    existing: SessionDto,
+    currentLive: LiveSession | undefined
+  ): Promise<SessionDto> {
+    if (existing.status !== 'error') {
+      throw new AppError('CONFLICT', '只有异常的会话可以恢复');
+    }
+    if (!existing.agentId) {
+      throw new AppError('CONFLICT', '会话缺少关联智能体，无法恢复');
+    }
+    const agent = this.store.getAgent(existing.agentId);
+    if (!agent || agent.workspaceId !== existing.workspaceId) {
+      throw new AppError('NOT_FOUND', '智能体不存在');
+    }
+    if (!agent.enabled) {
+      throw new AppError('CONFLICT', '智能体已停用');
+    }
+    if (currentLive) {
+      this.cleanupLive(currentLive);
+    }
+    const workspaceRoot = existing.cwd ?? path.resolve(this.workspaceRootForAgent(agent.id));
+    mkdirSync(workspaceRoot, { recursive: true });
+    const live = this.createLiveSession({
+      sessionId: existing.id,
+      workspaceId: existing.workspaceId,
+      projectId: existing.projectId,
+      agentId: agent.id,
+      taskId: existing.taskId,
+      workspaceRoot,
+      acpSessionId: existing.acpSessionId
+    });
+
+    try {
+      const host = await this.spawnHostFor(live, agent);
+      live.host = host;
+      this.attachHost(live, host);
+      const snapshot = await host.initialize();
+      this.store.updateAgentRuntime(agent.id, {
+        health: 'connected',
+        capabilitiesSnapshot: persistableCapabilities(snapshot)
+      });
+      const mcpServers = this.buildMcpServers(live);
+      let acpSessionId: string | null = existing.acpSessionId;
+      let resumed = false;
+      if (acpSessionId && snapshot.sessionCapabilities.resume) {
+        try {
+          await host.resumeSession({ sessionId: acpSessionId, cwd: workspaceRoot, mcpServers });
+          resumed = true;
+        } catch (error) {
+          this.onLog?.(`session/resume failed, creating a new ACP session: ${describeError(error)}`);
+          acpSessionId = null;
+        }
+      } else {
+        acpSessionId = null;
+      }
+      if (!resumed) {
+        const created = await host.newSession({ cwd: workspaceRoot, mcpServers });
+        acpSessionId = created.sessionId;
+      }
+      live.acpSessionId = acpSessionId;
+      this.live.set(existing.id, live);
+      this.setSession(live, { status: 'idle', acpSessionId, summary: null });
+      this.appendEvents(live, [{ origin: 'acp_live', type: 'session.resumed', payload: {} }]);
+      const task = live.taskId ? this.store.getTask(live.taskId, live.workspaceId) : null;
+      if (task) {
+        if (task.status === 'waiting_user') {
+          this.transitionTask(task.id, 'unblock');
+        } else if (task.status === 'todo') {
+          this.transitionTask(task.id, 'start', { reason: '恢复会话' });
+        }
+      }
+      this.broadcast(['tasks', 'sessions', 'agents']);
+      return this.requireSession(existing.id);
+    } catch (error) {
+      const message = `恢复会话失败：${describeError(error)}`;
+      this.cleanupLive(live);
+      this.setSession(live, { status: 'error', summary: message });
+      try {
+        this.store.updateAgentRuntime(agent.id, { health: 'error' });
+      } catch {
+        // Agent row may be missing if the database is read-only.
+      }
+      this.broadcast(['tasks', 'sessions', 'agents']);
+      throw new AppError('INTERNAL', message, { cause: error });
+    }
+  }
+
+  async probeAgent(agentId: string): Promise<AgentDto> {
+    const agent = this.store.getAgent(agentId);
+    if (!agent || agent.workspaceId !== this.workspaceId) {
+      throw new AppError('NOT_FOUND', '智能体不存在');
+    }
+    const workspaceRoot = path.resolve(this.workspaceRootForAgent(agent.id));
+    mkdirSync(workspaceRoot, { recursive: true });
+    try {
+      this.store.updateAgentRuntime(agent.id, { health: 'starting' });
+    } catch {
+      // Health update is best effort when the database is read-only.
+    }
+    try {
+      const env: Record<string, string> = {};
+      if (agent.command === process.execPath) env['ELECTRON_RUN_AS_NODE'] = '1';
+      const host = await spawnAcpAgent({
+        command: agent.command,
+        args: agent.args,
+        cwd: workspaceRoot,
+        workspaceRoot,
+        env
+      });
+      try {
+        const snapshot = await host.initialize();
+        const updated = this.store.updateAgentRuntime(agent.id, {
+          health: 'connected',
+          capabilitiesSnapshot: persistableCapabilities(snapshot)
+        });
+        this.broadcast(['agents']);
+        return updated;
+      } finally {
+        await host.dispose().catch(() => undefined);
+      }
+    } catch (error) {
+      try {
+        this.store.updateAgentRuntime(agent.id, { health: 'error' });
+      } catch {
+        // Best effort only.
+      }
+      this.broadcast(['agents']);
+      throw new AppError('INTERNAL', `连接测试失败：${describeError(error)}`, { cause: error });
+    }
+  }
+
+  appendExternalEvent(sessionId: string, input: SessionEventInput): void {
+    try {
+      const envelopes = this.store.appendEvents(sessionId, [input]);
+      for (const envelope of envelopes) this.onSessionEvent?.(envelope);
+    } catch (error) {
+      this.onLog?.(`external event append failed: ${describeError(error)}`);
+    }
+  }
+
+  reconcileStaleSessions(): number {
+    const stale = this.store
+      .listOpenSessions(this.workspaceId)
+      .filter((session) => !this.live.has(session.id));
+    let reconciled = 0;
+    for (const session of stale) {
+      try {
+        this.store.updateSession(session.id, {
+          status: 'error',
+          summary: '应用重启后会话已断开'
+        });
+        const envelopes = this.store.appendEvents(session.id, [
+          { origin: 'local', type: 'session.closed', payload: { reason: 'app_restart' } }
+        ]);
+        for (const envelope of envelopes) this.onSessionEvent?.(envelope);
+        if (session.taskId) {
+          this.transitionTask(session.taskId, 'block', {
+            blockReason: 'question',
+            reason: '应用重启后会话已断开'
+          });
+        }
+        reconciled += 1;
+      } catch (error) {
+        this.onLog?.(`reconcile stale session failed: ${describeError(error)}`);
+      }
+    }
+    if (reconciled > 0) this.broadcast(['tasks', 'sessions']);
+    return reconciled;
+  }
+
+  private async waitForTurnSettle(live: LiveSession): Promise<boolean> {
+    const deadline = Date.now() + this.cancelGraceMs;
+    while (live.busy && !live.crashed && !live.closing && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return !live.busy || live.crashed || live.closing;
+  }
+
+  private forceTerminate(live: LiveSession, reason: string, message: string): void {
+    if (!live.busy || live.crashed || live.closing) return;
+    live.busy = false;
+    live.crashed = true;
+    live.unsubUpdate();
+    live.unsubExit();
+    this.broker.clearSession(live.sessionId);
+    if (live.rpcToken) {
+      this.registry.unregister(live.rpcToken);
+      live.rpcToken = null;
+    }
+    for (const manager of live.terminalManagers.values()) {
+      void manager.releaseSession(live.acpSessionId ?? '').catch(() => undefined);
+    }
+    live.terminalManagers.clear();
+    this.appendEvents(live, [
+      { origin: 'acp_live', type: 'turn.completed', payload: { stopReason: 'cancelled' } },
+      { origin: 'acp_live', type: 'session.closed', payload: { reason } }
+    ]);
+    this.setSession(live, { status: 'error', summary: message });
+    this.transitionTask(live.taskId, 'block', { blockReason: 'question', reason: message });
+    try {
+      this.store.updateAgentRuntime(live.agentId, { health: 'error' });
+    } catch {
+      // Best effort only.
+    }
+    const host = live.host;
+    live.host = null;
+    if (host) {
+      void host.dispose().catch(() => undefined);
+    }
+    this.broadcast(['tasks', 'sessions', 'agents']);
+  }
+
+  async shutdown(): Promise<void> {
+    const lives = [...this.live.values()];
+    for (const live of lives) {
+      live.closing = true;
+      live.crashed = true;
+    }
+    this.broker.cancelAll();
+    this.live.clear();
+    const disposals: Promise<void>[] = [];
+    for (const live of lives) {
+      live.unsubUpdate();
+      live.unsubExit();
+      if (live.rpcToken) {
+        this.registry.unregister(live.rpcToken);
+        live.rpcToken = null;
+      }
+      for (const manager of live.terminalManagers.values()) {
+        disposals.push(manager.releaseSession(live.acpSessionId ?? '').catch(() => undefined));
+      }
+      live.terminalManagers.clear();
+      const host = live.host;
+      live.host = null;
+      if (host) disposals.push(host.dispose().catch(() => undefined));
+    }
+    await Promise.all(disposals);
+  }
+
+  // -------------------------------------------------------------------------
+  // Live session plumbing
+  // -------------------------------------------------------------------------
+
+  private createLiveSession(input: {
+    sessionId: string;
+    workspaceId: string;
+    projectId: string | null;
+    agentId: string;
+    taskId: string | null;
+    workspaceRoot: string;
+    acpSessionId: string | null;
+  }): LiveSession {
+    return {
+      sessionId: input.sessionId,
+      workspaceId: input.workspaceId,
+      projectId: input.projectId,
+      agentId: input.agentId,
+      taskId: input.taskId,
+      workspaceRoot: input.workspaceRoot,
+      acpSessionId: input.acpSessionId,
+      host: null,
+      mapper: new AcpEventMapper('acp_live'),
+      unsubUpdate: () => undefined,
+      unsubExit: () => undefined,
+      rpcToken: null,
+      busy: false,
+      turnStartMs: 0,
+      crashed: false,
+      closing: false,
+      sessionApprovedRoots: [],
+      terminalManagers: new Map<string, AcpTerminalManager>()
+    };
+  }
+
+  private resolveAgent(agentId: string | undefined, task: TaskDto): AgentDto {
+    const candidateId = agentId ?? task.assigneeAgentId ?? null;
+    if (candidateId) {
+      const agent = this.store.getAgent(candidateId);
+      if (!agent || agent.workspaceId !== this.workspaceId) {
+        throw new AppError('NOT_FOUND', '智能体不存在');
+      }
+      if (!agent.enabled) {
+        throw new AppError('CONFLICT', '智能体已停用');
+      }
+      return agent;
+    }
+    const first = this.store.listAgents(this.workspaceId).find((agent) => agent.enabled);
+    if (!first) {
+      throw new AppError('VALIDATION_FAILED', '请先添加并启用智能体');
+    }
+    return first;
+  }
+
+  private async spawnHostFor(live: LiveSession, agent: AgentDto): Promise<AcpHostSession> {
+    const handlers = this.createHandlers(live);
+    const env: Record<string, string> = {};
+    if (agent.command === process.execPath) {
+      env['ELECTRON_RUN_AS_NODE'] = '1';
+    }
+    return spawnAcpAgent({
+      command: agent.command,
+      args: agent.args,
+      cwd: live.workspaceRoot,
+      workspaceRoot: live.workspaceRoot,
+      env,
+      handlers
+    });
+  }
+
+  private attachHost(live: LiveSession, host: AcpHostSession): void {
+    live.unsubUpdate = host.onUpdate((update: AcpNormalizedUpdate) => {
+      try {
+        this.appendEvents(live, live.mapper.mapUpdate(update));
+      } catch (error) {
+        this.onLog?.(`map update failed: ${describeError(error)}`);
+      }
+    });
+    live.unsubExit = host.onExit((event) => {
+      if (live.closing || event.expected) return;
+      this.handleCrash(live, event.code, event.signal);
+    });
+  }
+
+  private buildMcpServers(live: LiveSession): unknown[] {
+    const token = SessionTokenRegistry.generateToken();
+    this.registry.register(token, {
+      sessionId: live.sessionId,
+      workspaceId: live.workspaceId,
+      agentId: live.agentId
+    });
+    live.rpcToken = token;
+    return [
+      {
+        name: 'cotast',
+        command: process.execPath,
+        args: [this.bridgeCliPath],
+        env: [
+          { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+          { name: 'COTAST_RPC_URL', value: this.rpcUrl },
+          { name: 'COTAST_SESSION_TOKEN', value: token }
+        ]
+      }
+    ];
+  }
+
+  private cleanupLive(live: LiveSession): void {
+    live.unsubUpdate();
+    live.unsubExit();
+    live.unsubUpdate = () => undefined;
+    live.unsubExit = () => undefined;
+    if (live.rpcToken) {
+      this.registry.unregister(live.rpcToken);
+      live.rpcToken = null;
+    }
+    this.broker.clearSession(live.sessionId);
+    if (this.live.get(live.sessionId) === live) {
+      this.live.delete(live.sessionId);
+    }
+    const host = live.host;
+    live.host = null;
+    if (host) {
+      void host.dispose().catch(() => undefined);
+    }
+    for (const manager of live.terminalManagers.values()) {
+      void manager.releaseSession(live.acpSessionId ?? '').catch(() => undefined);
+    }
+    live.terminalManagers.clear();
+  }
+
+  private requireLive(sessionId: string): LiveSession {
+    const live = this.live.get(sessionId);
+    if (!live) {
+      throw new AppError('NOT_FOUND', '会话不存在或尚未启动');
+    }
+    return live;
+  }
+
+  private requireSession(sessionId: string): SessionDto {
+    const session = this.store.getSession(sessionId);
+    if (!session) {
+      throw new AppError('NOT_FOUND', '会话不存在');
+    }
+    return session;
+  }
+
+  private currentAgent(live: LiveSession): AgentDto {
+    const agent = this.store.getAgent(live.agentId);
+    if (!agent) {
+      throw new AppError('NOT_FOUND', '智能体不存在');
+    }
+    return agent;
+  }
+
+  // -------------------------------------------------------------------------
+  // Turn execution
+  // -------------------------------------------------------------------------
+
+  private beginTurn(live: LiveSession, text: string): SessionDto | null {
+    if (live.busy) {
+      throw new AppError('CONFLICT', '当前会话正在执行中');
+    }
+    if (live.crashed || !live.host) {
+      throw new AppError('CONFLICT', '会话已断开，请先恢复会话');
+    }
+    if (!live.acpSessionId) {
+      throw new AppError('CONFLICT', '会话尚未就绪');
+    }
+    live.busy = true;
+    live.turnStartMs = this.now().getTime();
+    live.mapper = new AcpEventMapper('acp_live');
+    this.setSession(live, { status: 'active', summary: null });
+    this.transitionTask(live.taskId, 'unblock');
+    this.appendEvents(live, [live.mapper.userMessage(text)]);
+    this.broadcast(['tasks', 'sessions']);
+    void this.runTurn(live, live.host, text);
+    return this.store.getSession(live.sessionId);
+  }
+
+  private async runTurn(live: LiveSession, host: AcpHostSession, text: string): Promise<void> {
+    const acpSessionId = live.acpSessionId;
+    if (!acpSessionId) return;
+    try {
+      const result = await host.prompt({ sessionId: acpSessionId, text });
+      const duration = Math.max(0, this.now().getTime() - live.turnStartMs);
+      this.appendEvents(live, live.mapper.completeTurn(result.stopReason, duration));
+      if (live.crashed || live.closing) return;
+      if (result.stopReason === 'cancelled') {
+        this.setSession(live, { status: 'idle' });
+      } else if (result.stopReason === 'refusal') {
+        const message = '智能体拒绝了请求，请补充说明后重试';
+        this.setSession(live, { status: 'waiting_user', summary: message });
+        this.transitionTask(live.taskId, 'block', { blockReason: 'question', reason: message });
+      } else {
+        this.setSession(live, { status: 'idle' });
+        this.transitionTask(live.taskId, 'submit_acceptance');
+      }
+      this.broadcast(['tasks', 'sessions']);
+    } catch (error) {
+      if (live.crashed || live.closing) return;
+      if (error instanceof AcpHostError && error.code === 'agent_crashed') return;
+      const message = `执行失败：${describeError(error)}`;
+      this.broker.cancelSession(live.sessionId);
+      this.appendEvents(live, [
+        ...live.mapper.completeTurn('error', Math.max(0, this.now().getTime() - live.turnStartMs)),
+        { origin: 'acp_live', type: 'session.closed', payload: { reason: 'prompt_failed' } }
+      ]);
+      this.setSession(live, { status: 'error', summary: message });
+      this.transitionTask(live.taskId, 'block', { blockReason: 'question', reason: message });
+      this.broadcast(['tasks', 'sessions']);
+    } finally {
+      live.busy = false;
+    }
+  }
+
+  private handleCrash(live: LiveSession, code: number | null, signal: string | null): void {
+    if (live.crashed || live.closing) return;
+    live.crashed = true;
+    live.busy = false;
+    live.unsubUpdate();
+    live.unsubExit();
+    this.broker.clearSession(live.sessionId);
+    if (live.rpcToken) {
+      this.registry.unregister(live.rpcToken);
+      live.rpcToken = null;
+    }
+    for (const manager of live.terminalManagers.values()) {
+      void manager.releaseSession(live.acpSessionId ?? '').catch(() => undefined);
+    }
+    live.terminalManagers.clear();
+    const detail = signal ? `signal=${signal}` : `code=${code ?? 'null'}`;
+    const message = `智能体进程意外退出（${detail}）`;
+    this.appendEvents(live, [
+      { origin: 'acp_live', type: 'turn.completed', payload: { stopReason: 'crashed' } },
+      { origin: 'acp_live', type: 'session.closed', payload: { reason: 'agent_crashed' } }
+    ]);
+    this.setSession(live, { status: 'error', summary: message });
+    this.transitionTask(live.taskId, 'block', { blockReason: 'question', reason: message });
+    try {
+      this.store.updateAgentRuntime(live.agentId, { health: 'error' });
+    } catch {
+      // Best effort only.
+    }
+    const host = live.host;
+    live.host = null;
+    if (host) {
+      void host.dispose().catch(() => undefined);
+    }
+    this.broadcast(['tasks', 'sessions', 'agents']);
+  }
+
+  private setSession(live: LiveSession, patch: SessionStatusPatch): void {
+    try {
+      this.store.updateSession(live.sessionId, patch);
+    } catch (error) {
+      this.onLog?.(`update session failed: ${describeError(error)}`);
+    }
+  }
+
+  private transitionTask(
+    taskId: string | null,
+    action: TaskAction,
+    options: TaskTransitionOptions = {}
+  ): TaskDto | null {
+    if (!taskId) return null;
+    try {
+      const task = this.store.getTask(taskId, this.workspaceId);
+      if (!task) return null;
+      if (!canApplyTaskAction(task.status, action)) return null;
+      const result = applyTaskTransition(
+        { status: task.status, blockReason: task.blockReason, acceptanceMethod: task.acceptanceMethod },
+        action,
+        options
+      );
+      return this.store.updateTask(
+        taskId,
+        this.workspaceId,
+        {
+          status: result.status,
+          blockReason: result.blockReason,
+          acceptanceMethod: result.acceptanceMethod
+        },
+        {
+          actor: { type: 'system' },
+          type: 'transitioned',
+          data: {
+            ...result.eventData,
+            ...(options.reason ? { reason: options.reason } : {})
+          }
+        }
+      );
+    } catch (error) {
+      this.onLog?.(`task transition failed: ${describeError(error)}`);
+      return null;
+    }
+  }
+
+  private appendEvents(live: LiveSession, inputs: readonly SessionEventInput[]): SessionEventEnvelope[] {
+    if (inputs.length === 0) return [];
+    try {
+      const envelopes = this.store.appendEvents(live.sessionId, inputs);
+      for (const envelope of envelopes) this.onSessionEvent?.(envelope);
+      return envelopes;
+    } catch (error) {
+      this.onLog?.(`append session events failed: ${describeError(error)}`);
+      return [];
+    }
+  }
+
+  private broadcast(scopes: WorkspaceChangeScope[]): void {
+    try {
+      this.onWorkspaceChanged?.([...new Set(scopes)]);
+    } catch (error) {
+      this.onLog?.(`workspace broadcast failed: ${describeError(error)}`);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Permission events and interactive prompts
+  // -------------------------------------------------------------------------
+
+  private handleBrokerEmit(sessionId: string, input: SessionEventInput): void {
+    const live = this.live.get(sessionId);
+    if (live) {
+      this.appendEvents(live, [input]);
+      if (!live.crashed && !live.closing) {
+        if (input.type === 'permission.requested') {
+          this.onPermissionPending(live);
+        } else if (input.type === 'permission.resolved') {
+          this.onPermissionSettled(live);
+        }
+      }
+      return;
+    }
+    try {
+      const envelopes = this.store.appendEvents(sessionId, [input]);
+      for (const envelope of envelopes) this.onSessionEvent?.(envelope);
+    } catch (error) {
+      this.onLog?.(`broker event append failed: ${describeError(error)}`);
+    }
+  }
+
+  private onPermissionPending(live: LiveSession): void {
+    this.setSession(live, { status: 'waiting_user' });
+    this.transitionTask(live.taskId, 'block', {
+      blockReason: 'permission',
+      reason: '等待用户授权'
+    });
+    this.broadcast(['tasks', 'sessions']);
+  }
+
+  private onPermissionSettled(live: LiveSession): void {
+    if (this.broker.pendingCount(live.sessionId) > 0) return;
+    const session = this.store.getSession(live.sessionId);
+    if (session?.status === 'waiting_user') {
+      this.setSession(live, { status: 'active' });
+    }
+    if (live.taskId) {
+      const task = this.store.getTask(live.taskId, live.workspaceId);
+      if (task && task.status === 'waiting_user' && task.blockReason === 'permission') {
+        this.transitionTask(live.taskId, 'unblock');
+      }
+    }
+    this.broadcast(['tasks', 'sessions']);
+  }
+
+  private classifyPath(live: LiveSession, agent: AgentDto, resolvedPath: string): ToolActionLocation {
+    if (isPathInside(live.workspaceRoot, resolvedPath)) return 'workspace';
+    if (agent.permission.allowedRoots.some((root) => isPathInside(root, resolvedPath))) {
+      return 'allowed_root';
+    }
+    return 'outside';
+  }
+
+  private scopeKeyFor(kind: ToolActionKind, location: ToolActionLocation, scopeDir: string): string {
+    if (location === 'outside') {
+      return `${kind}:outside:${path.resolve(scopeDir)}`;
+    }
+    return `${kind}:${location}`;
+  }
+
+  private addApprovedRoot(live: LiveSession, root: string): void {
+    const resolved = path.resolve(root);
+    if (!live.sessionApprovedRoots.includes(resolved)) {
+      live.sessionApprovedRoots.push(resolved);
+    }
+  }
+
+  private guardFor(live: LiveSession, extraRoots: readonly string[] = []): PathGuard {
+    const agent = this.currentAgent(live);
+    const roots = [
+      ...agent.permission.allowedRoots,
+      ...live.sessionApprovedRoots,
+      ...extraRoots
+    ].map((root) => path.resolve(root));
+    return new PathGuard({
+      workspaceRoot: live.workspaceRoot,
+      allowedRoots: [...new Set(roots)]
+    });
+  }
+
+  private async authorize(
+    live: LiveSession,
+    kind: ToolActionKind,
+    resolvedPath: string,
+    scopeDir: string,
+    prompt: { tool: string; title: string; description: string; target: string; toolCallId?: string | null }
+  ): Promise<{ outcome: 'allow'; extraRoots: string[] } | { outcome: 'deny'; reason: string }> {
+    const agent = this.currentAgent(live);
+    const location = this.classifyPath(live, agent, resolvedPath);
+    const decision = decideToolAction(agent.permission.mode, kind, location);
+    if (decision === 'deny') {
+      return { outcome: 'deny', reason: 'policy' };
+    }
+    if (decision === 'allow') {
+      return { outcome: 'allow', extraRoots: [] };
+    }
+    const scopeKey = this.scopeKeyFor(kind, location, scopeDir);
+    if (this.broker.hasGrant(live.sessionId, scopeKey)) {
+      return { outcome: 'allow', extraRoots: [] };
+    }
+    const risk: PermissionRisk = location === 'outside' ? 'outside' : kind;
+    const result = await this.broker.request({
+      sessionId: live.sessionId,
+      tool: prompt.tool,
+      title: prompt.title,
+      description: prompt.description,
+      risk,
+      target: prompt.target,
+      scopeKey,
+      scopeNote: '允许后仅对当前会话生效，会话结束或应用重启后需重新确认',
+      toolCallId: prompt.toolCallId ?? null
+    });
+    if (result.decision === 'reject' || result.decision === 'cancelled') {
+      return { outcome: 'deny', reason: result.decision };
+    }
+    if (result.decision === 'allow_session') {
+      if (location === 'outside') this.addApprovedRoot(live, scopeDir);
+      return { outcome: 'allow', extraRoots: [] };
+    }
+    return { outcome: 'allow', extraRoots: location === 'outside' ? [scopeDir] : [] };
+  }
+
+  private assertAcpSession(live: LiveSession, sessionId: string): void {
+    if (!live.acpSessionId || sessionId !== live.acpSessionId) {
+      throw new AcpHostError('invalid_state', 'Session id does not match the active ACP session');
+    }
+  }
+
+  private terminalManagerFor(live: LiveSession, terminalId: string): AcpTerminalManager {
+    const manager = live.terminalManagers.get(terminalId);
+    if (!manager) {
+      throw new AcpHostError('terminal_failed', `Unknown terminal: ${terminalId}`);
+    }
+    return manager;
+  }
+
+  // -------------------------------------------------------------------------
+  // ACP client handlers
+  // -------------------------------------------------------------------------
+
+  private createHandlers(live: LiveSession): Partial<AcpClientHandlers> {
+    return {
+      requestPermission: (request) => this.handleRequestPermission(live, request),
+      readTextFile: (request) => this.handleReadTextFile(live, request),
+      writeTextFile: (request) => this.handleWriteTextFile(live, request),
+      createTerminal: (request) => this.handleCreateTerminal(live, request),
+      terminalOutput: (request) => this.handleTerminalOutput(live, request),
+      waitForExit: (request) => this.handleWaitForExit(live, request),
+      killTerminal: (request) => this.handleKillTerminal(live, request),
+      releaseTerminal: (request) => this.handleReleaseTerminal(live, request)
+    };
+  }
+
+  private emitAutoPermission(
+    live: LiveSession,
+    input: {
+      title: string;
+      toolCallId: string | null;
+      options: PermissionOption[];
+      tool: string;
+      risk: PermissionRisk;
+      description: string;
+      target: string;
+    },
+    decision: 'auto_allowed' | 'auto_denied'
+  ): void {
+    const requestId = `perm_${randomUUID()}`;
+    this.appendEvents(live, [
+      {
+        origin: 'acp_live',
+        type: 'permission.requested',
+        payload: {
+          requestId,
+          title: input.title,
+          toolCallId: input.toolCallId,
+          options: input.options,
+          tool: input.tool,
+          risk: input.risk,
+          description: input.description,
+          target: input.target,
+          scopeNote: null
+        }
+      },
+      {
+        origin: 'acp_live',
+        type: 'permission.resolved',
+        payload: { requestId, decision, resolvedAt: this.now().toISOString() }
+      }
+    ]);
+  }
+
+  private async handleRequestPermission(
+    live: LiveSession,
+    request: RequestPermissionRequest
+  ): Promise<AcpPermissionDecision> {
+    this.assertAcpSession(live, request.sessionId);
+    const agent = this.currentAgent(live);
+    const toolCall = request.toolCall;
+    const kind = toolKindToAction(toolCall.kind);
+    const targetPath = firstLocationPath(toolCall.locations);
+    const resolved = targetPath ? path.resolve(live.workspaceRoot, targetPath) : live.workspaceRoot;
+    const location = this.classifyPath(live, agent, resolved);
+    const scopeDir = kind === 'terminal' ? resolved : path.dirname(resolved);
+    const scopeKey = this.scopeKeyFor(kind, location, scopeDir);
+    const options: PermissionOption[] = request.options.map((option) => ({
+      optionId: option.optionId,
+      name: option.name,
+      kind: option.kind ?? null
+    }));
+    const allowOption =
+      options.find((option) => option.kind === 'allow_once') ??
+      options.find((option) => option.kind?.startsWith('allow')) ??
+      null;
+    const allowAlwaysOption =
+      options.find((option) => option.kind === 'allow_always') ?? allowOption;
+    const rejectOption = options.find((option) => option.kind?.startsWith('reject')) ?? null;
+    const select = (option: PermissionOption | null): AcpPermissionDecision =>
+      option
+        ? { outcome: { outcome: 'selected', optionId: option.optionId } }
+        : { outcome: { outcome: 'cancelled' } };
+    const title =
+      typeof toolCall.title === 'string' && toolCall.title.length > 0
+        ? toolCall.title
+        : '智能体请求权限';
+    const toolName = typeof toolCall.name === 'string' && toolCall.name.length > 0 ? toolCall.name : 'tool';
+    const risk: PermissionRisk = location === 'outside' ? 'outside' : kind;
+    const description = `智能体请求${permissionRiskLabel(risk)}：${title}`;
+    const autoInput = {
+      title,
+      toolCallId: toolCall.toolCallId,
+      options,
+      tool: toolName,
+      risk,
+      description,
+      target: targetPath ?? live.workspaceRoot
+    };
+    const decision = decideToolAction(agent.permission.mode, kind, location);
+    if (decision === 'allow') {
+      this.emitAutoPermission(live, autoInput, 'auto_allowed');
+      return select(allowOption);
+    }
+    if (decision === 'deny') {
+      this.emitAutoPermission(live, autoInput, 'auto_denied');
+      return select(rejectOption);
+    }
+    if (this.broker.hasGrant(live.sessionId, scopeKey)) {
+      this.emitAutoPermission(live, autoInput, 'auto_allowed');
+      return select(allowOption);
+    }
+    if (options.length === 0) {
+      this.emitAutoPermission(live, autoInput, 'auto_denied');
+      return { outcome: { outcome: 'cancelled' } };
+    }
+    const result: PermissionPromptResult = await this.broker.request({
+      sessionId: live.sessionId,
+      tool: toolName,
+      title,
+      description,
+      risk,
+      target: targetPath ?? live.workspaceRoot,
+      scopeKey,
+      scopeNote: '选择“本会话始终允许”后，相同范围的请求在本会话内不再询问；应用重启或新会话后失效',
+      toolCallId: toolCall.toolCallId,
+      options
+    });
+    if (result.decision === 'cancelled') {
+      return { outcome: { outcome: 'cancelled' } };
+    }
+    if (result.decision === 'allow_session') {
+      if (location === 'outside') this.addApprovedRoot(live, scopeDir);
+      return select(allowAlwaysOption);
+    }
+    if (result.decision === 'allow_once') {
+      return select(allowOption);
+    }
+    return select(rejectOption);
+  }
+
+  private async handleReadTextFile(
+    live: LiveSession,
+    request: ReadTextFileRequest
+  ): Promise<ReadTextFileResponse> {
+    this.assertAcpSession(live, request.sessionId);
+    const requestId = `fsr_${randomUUID()}`;
+    const resolved = path.resolve(live.workspaceRoot, request.path);
+    const scopeDir = path.dirname(resolved);
+    const auth = await this.authorize(live, 'read', resolved, scopeDir, {
+      tool: 'fs_read',
+      title: `读取 ${request.path}`,
+      description: '智能体请求读取工作区文件',
+      target: request.path
+    });
+    if (auth.outcome === 'deny') {
+      this.appendEvents(live, [
+        {
+          origin: 'acp_live',
+          type: 'fs.read',
+          payload: { requestId, path: request.path, status: 'denied', reason: auth.reason }
+        }
+      ]);
+      throw new AcpHostError('fs_denied', `读取被拒绝：${request.path}`);
+    }
+    try {
+      const response = await this.guardFor(live, auth.extraRoots).readTextFile(request);
+      const line = typeof request.line === 'number' && request.line > 0 ? request.line : undefined;
+      const limit = typeof request.limit === 'number' && request.limit > 0 ? request.limit : undefined;
+      this.appendEvents(live, [
+        {
+          origin: 'acp_live',
+          type: 'fs.read',
+          payload: {
+            requestId,
+            path: request.path,
+            status: 'allowed',
+            ...(line !== undefined ? { line } : {}),
+            ...(limit !== undefined ? { limit } : {}),
+            bytes: Buffer.byteLength(response.content)
+          }
+        }
+      ]);
+      return response;
+    } catch (error) {
+      this.appendEvents(live, [
+        {
+          origin: 'acp_live',
+          type: 'fs.read',
+          payload: {
+            requestId,
+            path: request.path,
+            status: 'denied',
+            reason: describeError(error)
+          }
+        }
+      ]);
+      throw error instanceof AcpHostError
+        ? error
+        : new AcpHostError('fs_denied', describeError(error), { cause: error });
+    }
+  }
+
+  private async handleWriteTextFile(
+    live: LiveSession,
+    request: WriteTextFileRequest
+  ): Promise<void> {
+    this.assertAcpSession(live, request.sessionId);
+    const requestId = `fsw_${randomUUID()}`;
+    const resolved = path.resolve(live.workspaceRoot, request.path);
+    const scopeDir = path.dirname(resolved);
+    const bytes = Buffer.byteLength(request.content);
+    const auth = await this.authorize(live, 'write', resolved, scopeDir, {
+      tool: 'fs_write',
+      title: `写入 ${request.path}`,
+      description: '智能体请求写入工作区文件',
+      target: request.path
+    });
+    if (auth.outcome === 'deny') {
+      this.appendEvents(live, [
+        {
+          origin: 'acp_live',
+          type: 'fs.write',
+          payload: { requestId, path: request.path, bytes, status: 'denied', reason: auth.reason }
+        }
+      ]);
+      throw new AcpHostError('fs_denied', `写入被拒绝：${request.path}`);
+    }
+    try {
+      await this.guardFor(live, auth.extraRoots).writeTextFile(request);
+      this.appendEvents(live, [
+        {
+          origin: 'acp_live',
+          type: 'fs.write',
+          payload: { requestId, path: request.path, bytes, status: 'allowed' }
+        }
+      ]);
+    } catch (error) {
+      this.appendEvents(live, [
+        {
+          origin: 'acp_live',
+          type: 'fs.write',
+          payload: {
+            requestId,
+            path: request.path,
+            bytes,
+            status: 'denied',
+            reason: describeError(error)
+          }
+        }
+      ]);
+      throw error instanceof AcpHostError
+        ? error
+        : new AcpHostError('fs_denied', describeError(error), { cause: error });
+    }
+  }
+
+  private async handleCreateTerminal(
+    live: LiveSession,
+    request: CreateTerminalRequest
+  ): Promise<CreateTerminalResponse> {
+    this.assertAcpSession(live, request.sessionId);
+    const args = request.args ?? [];
+    const resolvedCwd = path.resolve(live.workspaceRoot, request.cwd ?? live.workspaceRoot);
+    const commandLabel = [request.command, ...args].join(' ').slice(0, 200);
+    const auth = await this.authorize(live, 'terminal', resolvedCwd, resolvedCwd, {
+      tool: 'terminal',
+      title: `运行命令 ${request.command}`,
+      description: `智能体请求在终端执行：${commandLabel}`,
+      target: resolvedCwd
+    });
+    if (auth.outcome === 'deny') {
+      this.appendEvents(live, [
+        {
+          origin: 'acp_live',
+          type: 'terminal.created',
+          payload: {
+            terminalId: `term_denied_${randomUUID()}`,
+            command: request.command,
+            args,
+            cwd: resolvedCwd,
+            status: 'denied',
+            reason: auth.reason
+          }
+        }
+      ]);
+      throw new AcpHostError('terminal_failed', '终端执行被拒绝');
+    }
+    try {
+      const manager = new AcpTerminalManager({
+        pathGuard: this.guardFor(live, auth.extraRoots)
+      });
+      const response = await manager.create(request);
+      live.terminalManagers.set(response.terminalId, manager);
+      this.appendEvents(live, [
+        {
+          origin: 'acp_live',
+          type: 'terminal.created',
+          payload: {
+            terminalId: response.terminalId,
+            command: request.command,
+            args,
+            cwd: resolvedCwd,
+            status: 'allowed'
+          }
+        }
+      ]);
+      return response;
+    } catch (error) {
+      this.appendEvents(live, [
+        {
+          origin: 'acp_live',
+          type: 'terminal.created',
+          payload: {
+            terminalId: `term_denied_${randomUUID()}`,
+            command: request.command,
+            args,
+            cwd: resolvedCwd,
+            status: 'denied',
+            reason: describeError(error)
+          }
+        }
+      ]);
+      throw error instanceof AcpHostError
+        ? error
+        : new AcpHostError('terminal_failed', describeError(error), { cause: error });
+    }
+  }
+
+  private async handleTerminalOutput(
+    live: LiveSession,
+    request: TerminalOutputRequest
+  ): Promise<TerminalOutputResponse> {
+    this.assertAcpSession(live, request.sessionId);
+    const manager = this.terminalManagerFor(live, request.terminalId);
+    const response = await manager.output(request);
+    const output =
+      response.output.length > MAX_EVENT_OUTPUT_CHARS
+        ? response.output.slice(0, MAX_EVENT_OUTPUT_CHARS)
+        : response.output;
+    this.appendEvents(live, [
+      {
+        origin: 'acp_live',
+        type: 'terminal.output',
+        payload: {
+          terminalId: request.terminalId,
+          output,
+          truncated: response.truncated || output.length < response.output.length
+        }
+      }
+    ]);
+    return response;
+  }
+
+  private async handleWaitForExit(
+    live: LiveSession,
+    request: WaitForTerminalExitRequest
+  ): Promise<WaitForTerminalExitResponse> {
+    this.assertAcpSession(live, request.sessionId);
+    const manager = this.terminalManagerFor(live, request.terminalId);
+    const response = await manager.waitForExit(request);
+    this.appendEvents(live, [
+      {
+        origin: 'acp_live',
+        type: 'terminal.exited',
+        payload: {
+          terminalId: request.terminalId,
+          exitCode: response.exitCode ?? null,
+          signal: response.signal ?? null
+        }
+      }
+    ]);
+    return response;
+  }
+
+  private async handleKillTerminal(live: LiveSession, request: KillTerminalRequest): Promise<void> {
+    this.assertAcpSession(live, request.sessionId);
+    const manager = this.terminalManagerFor(live, request.terminalId);
+    await manager.kill(request);
+  }
+
+  private async handleReleaseTerminal(
+    live: LiveSession,
+    request: ReleaseTerminalRequest
+  ): Promise<void> {
+    this.assertAcpSession(live, request.sessionId);
+    const manager = this.terminalManagerFor(live, request.terminalId);
+    try {
+      await manager.release(request);
+    } finally {
+      live.terminalManagers.delete(request.terminalId);
+    }
+  }
+}

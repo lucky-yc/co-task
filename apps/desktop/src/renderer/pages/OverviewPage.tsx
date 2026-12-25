@@ -34,32 +34,63 @@ interface CaptureDraft {
   dueLabel: string;
 }
 
+interface CaptureOption {
+  id: string;
+  name: string;
+}
+
+function pickProjectId(raw: string, projects: CaptureOption[]): string {
+  const groups: Array<[RegExp, string, string[]]> = [
+    [/客户|反馈|续约|工单|禅道/, 'proj_feedback', ['客户', '反馈', '续约', '工单']],
+    [/设计|评审|原型|界面/, 'proj_design', ['设计', '评审', '原型']],
+    [/脚本|工具|自动化|修复|导出/, 'proj_tools', ['工具', '自动化', '脚本']]
+  ];
+  for (const [pattern, fixtureId, keywords] of groups) {
+    if (!pattern.test(raw)) {
+      continue;
+    }
+    const byId = projects.find((project) => project.id === fixtureId);
+    if (byId) {
+      return byId.id;
+    }
+    const byName = projects.find((project) => keywords.some((keyword) => project.name.includes(keyword)));
+    if (byName) {
+      return byName.id;
+    }
+  }
+  return projects[0]?.id ?? '';
+}
+
+function pickAgentId(raw: string, agents: CaptureOption[]): string {
+  const groups: Array<[RegExp, string, string[]]> = [
+    [/周报|汇总|汇报/, 'agent_weekly', ['周报', '汇总', '汇报']],
+    [/调研|研究|核对|竞品|资料/, 'agent_research', ['调研', '研究', '竞品', '资料']],
+    [/脚本|代码|修复|导出|csv/i, 'agent_code', ['代码', '脚本', '开发', '工程']]
+  ];
+  for (const [pattern, fixtureId, keywords] of groups) {
+    if (!pattern.test(raw)) {
+      continue;
+    }
+    const byId = agents.find((agent) => agent.id === fixtureId);
+    if (byId) {
+      return byId.id;
+    }
+    const byName = agents.find((agent) => keywords.some((keyword) => agent.name.includes(keyword)));
+    if (byName) {
+      return byName.id;
+    }
+  }
+  return '';
+}
+
 /** Deterministic local parsing: no network / model call in the prototype. */
-function buildCaptureDraft(raw: string): CaptureDraft {
+function buildCaptureDraft(raw: string, projects: CaptureOption[], agents: CaptureOption[]): CaptureDraft {
   const cleaned = raw.replace(/[!！]高/g, '').replace(/\s+/g, ' ').trim();
   let priority: Priority = 'medium';
   if (/[!！]高|加急|尽快/.test(raw)) {
     priority = 'high';
   } else if (/不急|低优先/.test(raw)) {
     priority = 'low';
-  }
-
-  let projectId = 'proj_weekly';
-  if (/客户|反馈|续约|工单|禅道/.test(raw)) {
-    projectId = 'proj_feedback';
-  } else if (/设计|评审|原型|界面/.test(raw)) {
-    projectId = 'proj_design';
-  } else if (/脚本|工具|自动化|修复|导出/.test(raw)) {
-    projectId = 'proj_tools';
-  }
-
-  let agentId = '';
-  if (/周报|汇总|汇报/.test(raw)) {
-    agentId = 'agent_weekly';
-  } else if (/调研|研究|核对|竞品|资料/.test(raw)) {
-    agentId = 'agent_research';
-  } else if (/脚本|代码|修复|导出|csv/i.test(raw)) {
-    agentId = 'agent_code';
   }
 
   let dueLabel = '';
@@ -71,16 +102,25 @@ function buildCaptureDraft(raw: string): CaptureDraft {
     dueLabel = '本周五 18:00';
   }
 
-  return { title: cleaned, priority, projectId, agentId, dueLabel };
+  return {
+    title: cleaned,
+    priority,
+    projectId: pickProjectId(raw, projects),
+    agentId: pickAgentId(raw, agents),
+    dueLabel
+  };
 }
 
 function QuickCapture() {
   const addTask = usePrototypeStore((state) => state.addTask);
   const pushToast = usePrototypeStore((state) => state.pushToast);
   const agents = usePrototypeStore((state) => state.agents);
+  const storeProjects = usePrototypeStore((state) => state.projects);
+  const projects = storeProjects.length > 0 ? storeProjects : PROJECTS;
   const [text, setText] = useState('');
   const [draft, setDraft] = useState<CaptureDraft | null>(null);
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const handleParse = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -89,7 +129,7 @@ function QuickCapture() {
       setError('先用一句话描述要做的事');
       return;
     }
-    setDraft(buildCaptureDraft(trimmed));
+    setDraft(buildCaptureDraft(trimmed, projects, agents));
     setError('');
   };
 
@@ -97,8 +137,8 @@ function QuickCapture() {
     setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
   };
 
-  const handleCreate = () => {
-    if (!draft) {
+  const handleCreate = async () => {
+    if (!draft || submitting) {
       return;
     }
     const title = draft.title.trim();
@@ -106,7 +146,8 @@ function QuickCapture() {
       setError('草稿标题不能为空');
       return;
     }
-    addTask({
+    setSubmitting(true);
+    const taskId = await addTask({
       title,
       priority: draft.priority,
       projectId: draft.projectId,
@@ -116,6 +157,10 @@ function QuickCapture() {
       sourceType: 'nl',
       sourceLabel: '一句话创建'
     });
+    setSubmitting(false);
+    if (!taskId) {
+      return;
+    }
     pushToast(`已创建任务「${title}」，放入「未执行」`, 'success');
     setDraft(null);
     setText('');
@@ -190,7 +235,7 @@ function QuickCapture() {
                 onChange={(event) => patchDraft({ projectId: event.target.value })}
                 aria-label="草稿项目"
               >
-                {PROJECTS.map((project) => (
+                {projects.map((project) => (
                   <option key={project.id} value={project.id}>
                     {project.name}
                   </option>
@@ -236,7 +281,7 @@ function QuickCapture() {
               >
                 取消
               </Button>
-              <Button variant="primary" size="sm" onClick={handleCreate}>
+              <Button variant="primary" size="sm" disabled={submitting} onClick={() => void handleCreate()}>
                 创建任务
               </Button>
             </div>
@@ -278,7 +323,7 @@ function OverviewNow() {
   const inProgress = useMemo(
     () =>
       store.tasks
-        .filter((task) => task.status === 'in_progress')
+        .filter((task) => task.status === 'in_progress' || task.status === 'waiting_user')
         .slice()
         .sort((a, b) => a.sortOrder - b.sortOrder),
     [store.tasks]
@@ -292,7 +337,7 @@ function OverviewNow() {
 
   const handleNeedAction = (need: NeedItem) => {
     if (need.type === 'draft' && need.draftId) {
-      store.confirmDraft(need.draftId);
+      void store.confirmDraft(need.draftId);
       return;
     }
     if (need.type === 'acceptance' && need.taskId) {
@@ -429,13 +474,13 @@ function OverviewNow() {
                       {need.type === 'draft' && need.draftId ? (
                         <>
                           <Button variant="primary" size="sm" onClick={() => handleNeedAction(need)}>
-                            确认创建
+                            {need.actionLabel}
                           </Button>
                           <Button
                             variant="ghost"
                             size="sm"
                             onClick={() => {
-                              store.rejectDraft(need.draftId ?? '');
+                              void store.rejectDraft(need.draftId ?? '');
                             }}
                           >
                             忽略
@@ -491,9 +536,9 @@ function OverviewNow() {
                           {agent?.name ?? '未指派'} · {task.dueLabel ?? '无截止时间'}
                         </span>
                       </span>
-                      {task.blockReason ? (
+                      {task.blockReason !== null || task.status === 'waiting_user' ? (
                         <Badge tone="amber" dot>
-                          等你回复
+                          {task.blockReason === 'permission' ? '等待授权' : '等你回复'}
                         </Badge>
                       ) : (
                         <Badge tone="blue" dot>

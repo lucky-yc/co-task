@@ -136,3 +136,46 @@ describe('isPathInside', () => {
     ).toBe(false);
   });
 });
+
+describe('PathGuard allowedRoots', () => {
+  it('permits explicit allowed roots while still rejecting other outside paths', async () => {
+    const workspaceRoot = await makeWorkspace();
+    const extraRoot = await makeWorkspace();
+    const forbiddenRoot = await makeWorkspace();
+    const guard = new PathGuard({ workspaceRoot, allowedRoots: [extraRoot] });
+
+    const write = await guard.writeTextFile({
+      sessionId: 's',
+      path: path.join(extraRoot, 'nested', 'ok.txt'),
+      content: 'allowed'
+    });
+    expect(write).toEqual({});
+    expect(await readFile(path.join(extraRoot, 'nested', 'ok.txt'), 'utf8')).toBe('allowed');
+    expect((await guard.readTextFile({ sessionId: 's', path: path.join(extraRoot, 'nested', 'ok.txt') })).content).toBe('allowed');
+    expect(await guard.resolveDirectory(extraRoot)).toBeTruthy();
+
+    await expect(
+      guard.readTextFile({ sessionId: 's', path: path.join(forbiddenRoot, 'no.txt') })
+    ).rejects.toMatchObject({ code: 'fs_denied' });
+    await expect(
+      guard.writeTextFile({ sessionId: 's', path: path.join(workspaceRoot, '..', 'escape.txt'), content: 'x' })
+    ).rejects.toMatchObject({ code: 'fs_denied' });
+  });
+
+  it('still denies symlink escapes inside an allowed root', async () => {
+    const workspaceRoot = await makeWorkspace();
+    const extraRoot = await makeWorkspace();
+    const outside = await makeWorkspace();
+    await writeFile(path.join(outside, 'secret.txt'), 'top');
+    const { symlink } = await import('node:fs/promises');
+    try {
+      await symlink(outside, path.join(extraRoot, 'link'), 'junction');
+    } catch {
+      return;
+    }
+    const guard = new PathGuard({ workspaceRoot, allowedRoots: [extraRoot] });
+    await expect(
+      guard.readTextFile({ sessionId: 's', path: path.join(extraRoot, 'link', 'secret.txt') })
+    ).rejects.toMatchObject({ code: 'fs_denied' });
+  });
+});

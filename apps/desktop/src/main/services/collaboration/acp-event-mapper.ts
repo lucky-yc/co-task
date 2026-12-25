@@ -1,0 +1,150 @@
+import type { AcpNormalizedUpdate } from '@cotast/acp-host';
+import type { SessionEventInput } from '@cotast/core';
+import { redactSensitive } from './redact';
+
+function defined(record: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (value !== undefined) result[key] = value;
+  }
+  return result;
+}
+
+/**
+ * Maps normalized ACP session updates into persisted CoTast session events.
+ * Raw tool payloads are redacted before hitting the event log.
+ */
+export class AcpEventMapper {
+  private readonly messageIds = new Set<string>();
+  private readonly thoughtIds = new Set<string>();
+  private fallbackMessageId = 'agent-message';
+  private fallbackThoughtId = 'agent-thought';
+  private readonly origin;
+
+  constructor(origin: 'acp_live' | 'acp_replay' = 'acp_live') {
+    this.origin = origin;
+  }
+
+  mapUpdate(update: AcpNormalizedUpdate): SessionEventInput[] {
+    switch (update.kind) {
+      case 'agent_message_chunk': {
+        if (!update.text) return [];
+        const messageId = update.messageId ?? this.fallbackMessageId;
+        this.messageIds.add(messageId);
+        return [
+          {
+            origin: this.origin,
+            type: 'message.delta',
+            payload: { role: 'agent', messageId, delta: update.text }
+          }
+        ];
+      }
+      case 'user_message_chunk': {
+        if (!update.text) return [];
+        const messageId = update.messageId ?? 'user-message';
+        this.messageIds.add(messageId);
+        return [
+          {
+            origin: this.origin,
+            type: 'message.delta',
+            payload: { role: 'user', messageId, delta: update.text }
+          }
+        ];
+      }
+      case 'agent_thought_chunk': {
+        if (!update.text) return [];
+        const messageId = update.messageId ?? this.fallbackThoughtId;
+        this.thoughtIds.add(messageId);
+        return [
+          {
+            origin: this.origin,
+            type: 'thought.delta',
+            payload: { messageId, delta: update.text }
+          }
+        ];
+      }
+      case 'tool_call':
+      case 'tool_call_update': {
+        if (!update.toolCallId) return [];
+        return [
+          {
+            origin: this.origin,
+            type: 'tool_call.upsert',
+            payload: defined({
+              toolCallId: update.toolCallId,
+              title: update.title ?? undefined,
+              name: update.name ?? undefined,
+              kind: update.toolKind ?? undefined,
+              status: update.status ?? undefined,
+              rawInput: update.rawInput === undefined ? undefined : redactSensitive(update.rawInput),
+              rawOutput: update.rawOutput === undefined ? undefined : redactSensitive(update.rawOutput),
+              content: update.content ?? undefined,
+              locations: update.locations ?? undefined
+            })
+          }
+        ];
+      }
+      case 'plan': {
+        return [
+          {
+            origin: this.origin,
+            type: 'plan.updated',
+            payload: {
+              entries: update.entries.map((entry) =>
+                defined({ content: entry.content, status: entry.status ?? undefined, priority: entry.priority ?? undefined })
+              )
+            }
+          }
+        ];
+      }
+      case 'usage_update': {
+        const cost =
+          update.cost && update.cost.currency.length > 0
+            ? { amount: update.cost.amount, currency: update.cost.currency }
+            : undefined;
+        return [
+          {
+            origin: this.origin,
+            type: 'usage.updated',
+            payload: defined({ used: update.used, size: update.size, cost })
+          }
+        ];
+      }
+      default:
+        return [];
+    }
+  }
+
+  completeTurn(stopReason: string | null, durationMs: number | null): SessionEventInput[] {
+    const events: SessionEventInput[] = [];
+    for (const messageId of this.messageIds) {
+      events.push({
+        origin: this.origin,
+        type: 'message.completed',
+        payload: defined({ role: 'agent', messageId, stopReason: stopReason ?? undefined })
+      });
+    }
+    for (const messageId of this.thoughtIds) {
+      events.push({ origin: this.origin, type: 'thought.completed', payload: { messageId } });
+    }
+    events.push({
+      origin: this.origin,
+      type: 'turn.completed',
+      payload: defined({
+        stopReason: stopReason ?? undefined,
+        durationMs: durationMs === null ? undefined : Math.max(0, durationMs)
+      })
+    });
+    this.messageIds.clear();
+    this.thoughtIds.clear();
+    return events;
+  }
+
+  userMessage(text: string): SessionEventInput {
+    return {
+      origin: this.origin,
+      type: 'message.completed',
+      payload: { role: 'user', messageId: `user-${Date.now()}`, text }
+    };
+  }
+}

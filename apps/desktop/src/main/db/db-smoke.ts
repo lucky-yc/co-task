@@ -5,6 +5,7 @@ import { app } from 'electron';
 import Database from 'better-sqlite3';
 import {
   AppError,
+  applyTaskTransition,
   isUuidV7,
   type SessionEventInput
 } from '@cotast/core';
@@ -12,8 +13,24 @@ import {
   appendSessionEvents,
   BACKUP_RETENTION,
   createBackup,
+  countProactiveCallsSince,
   createSession,
   createSettingsRepo,
+  createTaskRecord,
+  ensureCollaborationSeed,
+  findMcpCallBySessionToolKey,
+  getAgentDto,
+  getTaskRecord,
+  insertMcpCall,
+  listAgentDtos,
+  listMcpCalls,
+  listProjectDtos,
+  listTaskEventRecords,
+  listTaskRecords,
+  updateAgentPermissionRecord,
+  updateAgentRuntimeRecord,
+  updateMcpCall,
+  updateTaskRecord,
   ensureDailyBackup,
   ensureDefaultWorkspace,
   getSession,
@@ -94,6 +111,7 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
       'inbox_items',
       'secrets',
       'notifications',
+      'mcp_tool_calls',
       '__drizzle_migrations'
     ];
     addCheck(
@@ -142,6 +160,189 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
       'default-workspace-idempotent',
       isUuidV7(workspace.id) && sameWorkspace.id === workspace.id && workspace.kind === 'personal',
       { id: workspace.id, name: workspace.name }
+    );
+
+    const acceptanceColumns = String(
+      (sqlite.prepare("SELECT name FROM pragma_table_info('tasks')").all() as Array<{ name: string }>)
+        .map((row) => row.name)
+        .sort()
+    );
+    addCheck(
+      'migration-adds-tasks-acceptance-method',
+      acceptanceColumns.includes('acceptance_method'),
+      { columns: acceptanceColumns }
+    );
+
+    const seed = ensureCollaborationSeed(appDb, {
+      mockAgent: { id: 'agent_mock', name: '本地 Mock ACP 智能体', command: 'node', args: ['mock.js'] },
+      now: fixedNow()
+    });
+    const seedAgain = ensureCollaborationSeed(appDb, {
+      mockAgent: { id: 'agent_mock', name: '本地 Mock ACP 智能体', command: 'node', args: ['mock.js'] },
+      now: fixedNow()
+    });
+    const seededAgent = seed.mockAgentId ? getAgentDto(appDb, seed.mockAgentId) : null;
+    addCheck(
+      'collaboration-seed-idempotent-with-defaults-off',
+      seed.projectId.length > 0 &&
+        seed.mockAgentId === 'agent_mock' &&
+        seedAgain.projectId === seed.projectId &&
+        seedAgain.mockAgentId === seed.mockAgentId &&
+        listProjectDtos(appDb, workspace.id).length === 1 &&
+        seededAgent !== null &&
+        seededAgent.permission.mode === 'ask' &&
+        seededAgent.permission.canCreateTasks === false &&
+        seededAgent.permission.proactiveDailyLimit === 50 &&
+        seededAgent.health === 'stopped' &&
+        listAgentDtos(appDb, workspace.id).length === 1,
+      { seed, agent: seededAgent }
+    );
+
+    const updatedAgent = updateAgentPermissionRecord(
+      appDb,
+      { agentId: 'agent_mock', permissionMode: 'auto_edit', canCreateTasks: true, proactiveDailyLimit: 3, allowedRoots: ['/tmp/root'] },
+      fixedNow()
+    );
+    const probedAgent = updateAgentRuntimeRecord(
+      appDb,
+      'agent_mock',
+      { health: 'connected', capabilitiesSnapshot: { protocolVersion: 1, loadSession: false } },
+      fixedNow()
+    );
+    addCheck(
+      'agent-permissions-and-runtime-persisted',
+      updatedAgent.permission.mode === 'auto_edit' &&
+        updatedAgent.permission.canCreateTasks === true &&
+        updatedAgent.permission.proactiveDailyLimit === 3 &&
+        updatedAgent.permission.allowedRoots[0] === '/tmp/root' &&
+        probedAgent.health === 'connected' &&
+        probedAgent.capabilitiesSnapshot?.['protocolVersion'] === 1,
+      { permission: probedAgent.permission, health: probedAgent.health }
+    );
+
+    const createdTask = createTaskRecord(
+      appDb,
+      {
+        workspaceId: workspace.id,
+        projectId: seed.projectId,
+        title: 'M2 任务状态机',
+        description: '验证任务迁移',
+        priority: 'high',
+        sourceType: 'manual',
+        createdBy: { type: 'user' },
+        acceptanceCriteria: ['可验收']
+      },
+      { type: 'user' },
+      fixedNow()
+    );
+    const started = applyTaskTransition(createdTask, 'start');
+    const startedTask = updateTaskRecord(
+      appDb,
+      createdTask.id,
+      workspace.id,
+      { status: started.status, blockReason: started.blockReason, acceptanceMethod: started.acceptanceMethod },
+      { actor: { type: 'user' }, type: started.eventType, data: started.eventData },
+      fixedNow()
+    );
+    const submitted = applyTaskTransition(startedTask, 'submit_acceptance');
+    const submittedTask = updateTaskRecord(
+      appDb,
+      createdTask.id,
+      workspace.id,
+      { status: submitted.status, blockReason: submitted.blockReason, acceptanceMethod: submitted.acceptanceMethod },
+      { actor: { type: 'user' }, type: submitted.eventType, data: submitted.eventData },
+      fixedNow()
+    );
+    const accepted = applyTaskTransition(submittedTask, 'accept');
+    const acceptedTask = updateTaskRecord(
+      appDb,
+      createdTask.id,
+      workspace.id,
+      { status: accepted.status, blockReason: accepted.blockReason, acceptanceMethod: accepted.acceptanceMethod },
+      { actor: { type: 'user' }, type: accepted.eventType, data: accepted.eventData },
+      fixedNow()
+    );
+    let illegalCode = 'NONE';
+    try {
+      applyTaskTransition(acceptedTask, 'start');
+    } catch (caught) {
+      illegalCode = caught instanceof AppError ? caught.code : 'OTHER';
+    }
+    const taskEvents = listTaskEventRecords(appDb, createdTask.id);
+    addCheck(
+      'task-state-machine-and-events-persisted',
+      createdTask.status === 'todo' &&
+        getTaskRecord(appDb, createdTask.id, workspace.id)?.status === 'done' &&
+        acceptedTask.acceptanceMethod === 'acceptance' &&
+        acceptedTask.blockReason === null &&
+        taskEvents.map((event) => event.type).join(',') === 'created,transitioned,transitioned,transitioned' &&
+        taskEvents[3]?.data['from'] === 'waiting_acceptance' &&
+        taskEvents[3]?.data['to'] === 'done' &&
+        taskEvents[3]?.data['acceptanceMethod'] === 'acceptance' &&
+        illegalCode === 'CONFLICT' &&
+        listTaskRecords(appDb, workspace.id, { status: 'done' }).length === 1 &&
+        listTaskRecords(appDb, workspace.id, { status: 'todo' }).length === 0 &&
+        getTaskRecord(appDb, createdTask.id, 'other-workspace') === null,
+      { status: acceptedTask.status, illegalCode, eventTypes: taskEvents.map((event) => event.type) }
+    );
+
+    const mcpSession = createSession(appDb, { workspaceId: workspace.id, title: 'MCP 审计会话', agentId: 'agent_mock' }, fixedNow());
+    const pendingCall = insertMcpCall(
+      appDb,
+      {
+        workspaceId: workspace.id,
+        agentId: 'agent_mock',
+        sessionId: mcpSession.id,
+        tool: 'task_create',
+        idempotencyKey: 'turn-1-task_create',
+        params: { title: '主动创建任务' },
+        paramsSummary: 'task_create: 主动创建任务',
+        status: 'pending_confirmation',
+        autoAllowed: false
+      },
+      fixedNow()
+    );
+    const duplicateLookup = findMcpCallBySessionToolKey(appDb, mcpSession.id, 'task_create', 'turn-1-task_create');
+    let duplicateInsertRejected = false;
+    try {
+      insertMcpCall(
+        appDb,
+        {
+          workspaceId: workspace.id,
+          agentId: 'agent_mock',
+          sessionId: mcpSession.id,
+          tool: 'task_create',
+          idempotencyKey: 'turn-1-task_create',
+          params: { title: '重复' },
+          paramsSummary: 'duplicate',
+          status: 'pending_confirmation',
+          autoAllowed: false
+        },
+        fixedNow()
+      );
+    } catch {
+      duplicateInsertRejected = true;
+    }
+    const confirmedCall = updateMcpCall(
+      appDb,
+      pendingCall.id,
+      { status: 'confirmed', taskId: createdTask.id, result: { deduped: false } },
+      fixedNow()
+    );
+    const counted = countProactiveCallsSince(appDb, 'agent_mock', '2000-01-01T00:00:00.000Z');
+    const listedCalls = listMcpCalls(appDb, workspace.id);
+    addCheck(
+      'mcp-audit-idempotency-and-daily-count',
+      duplicateLookup?.id === pendingCall.id &&
+        duplicateInsertRejected &&
+        confirmedCall.status === 'confirmed' &&
+        confirmedCall.taskId === createdTask.id &&
+        confirmedCall.decidedAt !== null &&
+        confirmedCall.agentName === '本地 Mock ACP 智能体' &&
+        counted === 1 &&
+        listedCalls.length === 1 &&
+        listMcpCalls(appDb, 'other-workspace').length === 0,
+      { counted, id: pendingCall.id, duplicateInsertRejected }
     );
 
     const session = createSession(appDb, { workspaceId: workspace.id, title: '初始标题' }, fixedNow());
@@ -322,7 +523,7 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
     addCheck(
       'rebuild-all-projections',
       otherRebuild.events === 0 &&
-        allRebuild.sessions === 2 &&
+        allRebuild.sessions === 3 &&
         allRebuild.events === 16 &&
         allRebuild.transcriptItems === 5 &&
         allRebuild.permissionRequests === 1 &&
@@ -399,16 +600,16 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
     const baseJournal = JSON.parse(readFileSync(join(pendingMigrations, 'meta', '_journal.json'), 'utf8')) as {
       entries: Array<{ idx: number; version: string; when: number; tag: string; breakpoints: boolean }>;
     };
-    const firstWhen = baseJournal.entries[0]?.when ?? 0;
+    const lastWhen = baseJournal.entries[baseJournal.entries.length - 1]?.when ?? 0;
     baseJournal.entries.push({
       idx: baseJournal.entries.length,
       version: '6',
-      when: firstWhen + 1000,
-      tag: '0001_probe',
+      when: lastWhen + 1000,
+      tag: '0002_probe',
       breakpoints: true
     });
     writeFileSync(join(pendingMigrations, 'meta', '_journal.json'), JSON.stringify(baseJournal), 'utf8');
-    writeFileSync(join(pendingMigrations, '0001_probe.sql'), 'CREATE TABLE probe_marker (id TEXT PRIMARY KEY);\n', 'utf8');
+    writeFileSync(join(pendingMigrations, '0002_probe.sql'), 'CREATE TABLE probe_marker (id TEXT PRIMARY KEY);\n', 'utf8');
     const pendingDb = openAppDatabase({ dataDir: pendingDir, migrationsFolder: pendingMigrations, now: fixedNow });
     const pendingBackups = listBackups(pendingDb.backupsDir).map((file) => file.name);
     const probeExists =
@@ -432,16 +633,17 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
     const failMigrations = join(workDir, 'fail-migrations');
     cpSync(migrationsFolder, failMigrations, { recursive: true });
     const failJournal = JSON.parse(readFileSync(join(failMigrations, 'meta', '_journal.json'), 'utf8')) as typeof baseJournal;
+    const failLastWhen = failJournal.entries[failJournal.entries.length - 1]?.when ?? 0;
     failJournal.entries.push({
       idx: failJournal.entries.length,
       version: '6',
-      when: firstWhen + 2000,
-      tag: '0001_fail',
+      when: failLastWhen + 2000,
+      tag: '0002_fail',
       breakpoints: true
     });
     writeFileSync(join(failMigrations, 'meta', '_journal.json'), JSON.stringify(failJournal), 'utf8');
     writeFileSync(
-      join(failMigrations, '0001_fail.sql'),
+      join(failMigrations, '0002_fail.sql'),
       "CREATE TABLE half_applied (id TEXT PRIMARY KEY);\n--> statement-breakpoint\nINSERT INTO missing_table_xyz (id) VALUES ('boom');\n",
       'utf8'
     );
@@ -482,6 +684,7 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
     addCheck(
       'packaged-migrations-folder-exists',
       existsSync(join(migrationsFolder, '0000_init.sql')) &&
+        existsSync(join(migrationsFolder, '0001_collaboration.sql')) &&
         statSync(join(migrationsFolder, 'meta', '_journal.json')).size > 0
     );
   } catch (caught) {

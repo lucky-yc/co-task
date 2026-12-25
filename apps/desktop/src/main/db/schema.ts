@@ -83,6 +83,7 @@ export const tasks = sqliteTable(
     sourceRefJson: jsonText<Record<string, unknown> | null>('source_ref_json'),
     createdByJson: jsonText<Record<string, unknown> | null>('created_by_json'),
     acceptanceCriteria: text('acceptance_criteria'),
+    acceptanceMethod: text('acceptance_method'),
     sortOrder: integer('sort_order'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull()
@@ -365,4 +366,36 @@ export const notifications = sqliteTable(
     readAt: text('read_at')
   },
   (table) => [index('notifications_created_idx').on(table.createdAt)]
+);
+
+export const mcpToolCalls = sqliteTable(
+  'mcp_tool_calls',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id').references(() => sessions.id, { onDelete: 'set null' }),
+    tool: text('tool').notNull(),
+    idempotencyKey: text('idempotency_key'),
+    paramsJson: jsonText<Record<string, unknown>>('params_json').notNull(),
+    paramsSummary: text('params_summary').notNull(),
+    status: text('status').notNull(),
+    autoAllowed: integer('auto_allowed', { mode: 'boolean' }).notNull(),
+    resultJson: jsonText<Record<string, unknown> | null>('result_json'),
+    taskId: text('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    errorCode: text('error_code'),
+    errorMessage: text('error_message'),
+    createdAt: text('created_at').notNull(),
+    decidedAt: text('decided_at')
+  },
+  (table) => [
+    index('mcp_tool_calls_workspace_created_idx').on(table.workspaceId, table.createdAt),
+    index('mcp_tool_calls_agent_created_idx').on(table.agentId, table.createdAt),
+    index('mcp_tool_calls_session_idx').on(table.sessionId),
+    uniqueIndex('mcp_tool_calls_idempotency_uq').on(table.sessionId, table.tool, table.idempotencyKey)
+  ]
 );

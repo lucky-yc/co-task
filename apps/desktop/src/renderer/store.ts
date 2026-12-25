@@ -1,5 +1,11 @@
 import { create } from 'zustand';
 import type {
+  SessionDto,
+  SessionEventEnvelope,
+  WorkspaceChangeScope,
+  WorkspaceChangedEvent
+} from '@cotast/core';
+import type {
   Agent,
   AuditRecord,
   InboxConvertDraft,
@@ -9,8 +15,8 @@ import type {
   ModelPrice,
   NeedItem,
   PermissionMode,
-  PermissionStatus,
   Priority,
+  Project,
   ProactiveDraft,
   Session,
   Task,
@@ -28,6 +34,7 @@ import {
   INITIAL_MODEL_PRICES,
   PERMISSION_MODE_LABEL,
   PROACTIVE_DRAFTS,
+  PROJECTS,
   SAMPLE_MODEL_PRICES,
   SESSIONS,
   TASKS,
@@ -35,6 +42,15 @@ import {
   TODOS,
   buildUsageRecords
 } from './fixtures/data';
+import {
+  mapAgentDto,
+  mapProactiveRecords,
+  mapProjectDto,
+  mapSessionDto,
+  mapSessionEvents,
+  mapTaskDto,
+  parseDueLabelToIso
+} from './live';
 
 let idSequence = 0;
 function nextId(prefix: string): string {
@@ -63,10 +79,13 @@ export interface AddTaskInput {
   acceptanceCriteria?: string[];
 }
 
+export type UiPermissionDecision = 'allowed_once' | 'allowed_session' | 'rejected';
+
 export interface PrototypeState {
   tasks: Task[];
   sessions: Session[];
   timelines: Record<string, TimelineItem[]>;
+  projects: Project[];
   inboxItems: InboxItem[];
   sources: InboxSource[];
   agents: Agent[];
@@ -79,22 +98,24 @@ export interface PrototypeState {
   toasts: ToastMessage[];
 
   /* tasks */
-  addTask: (input: AddTaskInput) => string;
-  startTask: (taskId: string) => void;
-  cancelTask: (taskId: string) => void;
-  acceptTask: (taskId: string) => void;
-  rejectAcceptance: (taskId: string) => void;
-  reopenTask: (taskId: string) => void;
+  addTask: (input: AddTaskInput) => Promise<string>;
+  startTask: (taskId: string) => Promise<void>;
+  cancelTask: (taskId: string) => Promise<void>;
+  acceptTask: (taskId: string) => Promise<void>;
+  rejectAcceptance: (taskId: string) => Promise<void>;
+  reopenTask: (taskId: string) => Promise<void>;
 
   /* session permissions & conversation */
-  resolvePermission: (sessionId: string, eventId: string, decision: Exclude<PermissionStatus, 'pending'>) => void;
-  replyToQuestion: (sessionId: string, text: string) => void;
-  sendMessage: (sessionId: string, text: string) => void;
-  startSession: (agentId: string) => string;
+  resolvePermission: (sessionId: string, eventId: string, decision: UiPermissionDecision) => Promise<void>;
+  replyToQuestion: (sessionId: string, text: string) => Promise<void>;
+  sendMessage: (sessionId: string, text: string) => Promise<void>;
+  startSession: (agentId: string) => Promise<string>;
+  recoverSession: (sessionId: string) => Promise<void>;
+  cancelTurn: (sessionId: string) => Promise<void>;
   importDiscoveredSessions: (agentId: string, discoveredIds: string[]) => string[];
 
   /* inbox */
-  convertInboxItem: (itemId: string, draft: InboxConvertDraft) => string;
+  convertInboxItem: (itemId: string, draft: InboxConvertDraft) => Promise<string>;
   ignoreInboxItem: (itemId: string) => void;
   restoreInboxItem: (itemId: string) => void;
   analyzeInboxItem: (itemId: string, agentId: string) => string;
@@ -103,14 +124,15 @@ export interface PrototypeState {
   resumeSource: (sourceId: InboxSourceId) => void;
 
   /* agents */
-  setAgentPermission: (agentId: string, mode: PermissionMode) => void;
-  setAgentCanCreateTasks: (agentId: string, enabled: boolean) => void;
+  setAgentPermission: (agentId: string, mode: PermissionMode) => Promise<void>;
+  setAgentCanCreateTasks: (agentId: string, enabled: boolean) => Promise<void>;
   testAgentConnection: (agentId: string) => void;
   addCustomAgent: (name: string, command: string) => string;
 
-  /* proactive drafts */
-  confirmDraft: (draftId: string) => void;
-  rejectDraft: (draftId: string) => void;
+  /* proactive drafts & tasks */
+  confirmDraft: (draftId: string) => Promise<void>;
+  rejectDraft: (draftId: string) => Promise<void>;
+  undoProactive: (auditId: string) => Promise<void>;
 
   /* todos */
   addTodo: (title: string) => void;
@@ -165,10 +187,23 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     }));
   };
 
+  const sendLiveMessage = async (api: CotastApi, sessionId: string, text: string): Promise<boolean> => {
+    try {
+      await api.sessions.send({ sessionId, text });
+      await refreshScopes(api, ['tasks', 'sessions']);
+      return true;
+    } catch (error) {
+      get().pushToast(errorMessage(error), 'error');
+      await refreshScopes(api, ['tasks', 'sessions']);
+      return false;
+    }
+  };
+
   return {
     tasks: cloneInitial(TASKS),
     sessions: cloneInitial(SESSIONS),
     timelines: cloneInitial(TIMELINES),
+    projects: cloneInitial(PROJECTS),
     inboxItems: cloneInitial(INBOX_ITEMS),
     sources: cloneInitial(INBOX_SOURCES),
     agents: cloneInitial(AGENTS),
@@ -185,7 +220,30 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== toastId) }));
     },
 
-    addTask: (input) => {
+    addTask: async (input) => {
+      const api = getApi();
+      if (api) {
+        const dueAt = parseDueLabelToIso(input.dueLabel);
+        try {
+          const created = await api.tasks.create({
+            title: input.title.trim(),
+            ...(input.description ? { description: input.description } : {}),
+            priority: input.priority,
+            ...(input.projectId ? { projectId: input.projectId } : {}),
+            ...(input.agentId ? { assigneeAgentId: input.agentId } : {}),
+            ...(dueAt ? { dueAt } : {}),
+            ...(input.acceptanceCriteria && input.acceptanceCriteria.length > 0
+              ? { acceptanceCriteria: input.acceptanceCriteria }
+              : {}),
+            sourceType: input.sourceType
+          });
+          await refreshScopes(api, ['tasks']);
+          return created.task.id;
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          return '';
+        }
+      }
       const id = nextId('task');
       const tasks = get().tasks;
       const maxOrder = tasks.reduce((max, task) => Math.max(max, task.sortOrder), 0);
@@ -211,7 +269,19 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       return id;
     },
 
-    startTask: (taskId) => {
+    startTask: async (taskId) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.sessions.start({ taskId });
+          await refreshScopes(api, ['tasks', 'sessions', 'agents']);
+          get().pushToast('任务已开始执行', 'success');
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['tasks', 'sessions']);
+        }
+        return;
+      }
       patchTask(taskId, (task) => ({
         ...task,
         status: 'in_progress',
@@ -222,7 +292,19 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast('任务已开始执行', 'success');
     },
 
-    cancelTask: (taskId) => {
+    cancelTask: async (taskId) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.tasks.transition({ taskId, action: 'cancel' });
+          await refreshScopes(api, ['tasks']);
+          get().pushToast('任务已取消', 'info');
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['tasks']);
+        }
+        return;
+      }
       patchTask(taskId, (task) => ({
         ...task,
         status: 'canceled',
@@ -233,7 +315,19 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast('任务已取消', 'info');
     },
 
-    acceptTask: (taskId) => {
+    acceptTask: async (taskId) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.tasks.transition({ taskId, action: 'accept' });
+          await refreshScopes(api, ['tasks']);
+          get().pushToast('已验收通过，任务移到「已完成」', 'success');
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['tasks']);
+        }
+        return;
+      }
       patchTask(taskId, (task) => ({
         ...task,
         status: 'done',
@@ -245,7 +339,19 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast('已验收通过，任务移到「已完成」', 'success');
     },
 
-    rejectAcceptance: (taskId) => {
+    rejectAcceptance: async (taskId) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.tasks.transition({ taskId, action: 'reject_acceptance' });
+          await refreshScopes(api, ['tasks']);
+          get().pushToast('已驳回，任务回到「执行中」', 'warning');
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['tasks']);
+        }
+        return;
+      }
       patchTask(taskId, (task) => ({
         ...task,
         status: 'in_progress',
@@ -257,7 +363,25 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast('已驳回，任务回到「执行中」', 'warning');
     },
 
-    reopenTask: (taskId) => {
+    reopenTask: async (taskId) => {
+      const api = getApi();
+      if (api) {
+        const task = get().tasks.find((item) => item.id === taskId);
+        if (task?.status === 'todo') {
+          try {
+            await api.tasks.transition({ taskId, action: 'start' });
+            await refreshScopes(api, ['tasks']);
+            get().pushToast('任务已重新打开并回到「执行中」', 'info');
+          } catch (error) {
+            get().pushToast(errorMessage(error), 'error');
+            await refreshScopes(api, ['tasks']);
+          }
+          return;
+        }
+        await refreshScopes(api, ['tasks']);
+        get().pushToast('已完成/已取消的任务不可重新打开', 'info');
+        return;
+      }
       patchTask(taskId, (task) => ({
         ...task,
         status: 'in_progress',
@@ -269,7 +393,27 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast('任务已重新打开并回到「执行中」', 'info');
     },
 
-    resolvePermission: (sessionId, eventId, decision) => {
+    resolvePermission: async (sessionId, eventId, decision) => {
+      const api = getApi();
+      if (api) {
+        const mapped = decision === 'allowed_once' ? 'allow_once' : decision === 'allowed_session' ? 'allow_session' : 'reject';
+        try {
+          await api.sessions.respondPermission({ sessionId, requestId: eventId, decision: mapped });
+          await refreshScopes(api, ['tasks', 'sessions']);
+          get().pushToast(
+            decision === 'allowed_session'
+              ? '已允许，本会话内同类请求将自动放行'
+              : decision === 'allowed_once'
+                ? '已允许一次，命令开始执行'
+                : '已拒绝授权',
+            decision === 'rejected' ? 'warning' : 'success'
+          );
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['tasks', 'sessions']);
+        }
+        return;
+      }
       const state = get();
       const session = state.sessions.find((item) => item.id === sessionId);
       if (!session) {
@@ -324,9 +468,17 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       );
     },
 
-    replyToQuestion: (sessionId, text) => {
+    replyToQuestion: async (sessionId, text) => {
       const trimmed = text.trim();
       if (!trimmed) {
+        return;
+      }
+      const api = getApi();
+      if (api) {
+        const sent = await sendLiveMessage(api, sessionId, trimmed);
+        if (sent) {
+          get().pushToast('回复已发送，智能体继续执行', 'success');
+        }
         return;
       }
       const state = get();
@@ -361,9 +513,14 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast('回复已发送，智能体继续执行', 'success');
     },
 
-    sendMessage: (sessionId, text) => {
+    sendMessage: async (sessionId, text) => {
       const trimmed = text.trim();
       if (!trimmed) {
+        return;
+      }
+      const api = getApi();
+      if (api) {
+        await sendLiveMessage(api, sessionId, trimmed);
         return;
       }
       const state = get();
@@ -372,7 +529,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         return;
       }
       if (session.status === 'waiting_user' && session.pendingQuestion) {
-        get().replyToQuestion(sessionId, trimmed);
+        await get().replyToQuestion(sessionId, trimmed);
         return;
       }
       patchTimeline(sessionId, (items) => [
@@ -386,7 +543,25 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       }));
     },
 
-    startSession: (agentId) => {
+    startSession: async (agentId) => {
+      const api = getApi();
+      if (api) {
+        try {
+          const created = await api.tasks.create({
+            title: '新会话',
+            ...(agentId ? { assigneeAgentId: agentId } : {})
+          });
+          const started = await api.sessions.start({ taskId: created.task.id });
+          await refreshScopes(api, ['tasks', 'sessions', 'agents']);
+          const agent = get().agents.find((item) => item.id === agentId);
+          get().pushToast(agent ? `已为「${agent.name}」新建会话` : '已新建会话', 'success');
+          return started.session.id;
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['tasks', 'sessions']);
+          return '';
+        }
+      }
       const state = get();
       const agent = state.agents.find((item) => item.id === agentId);
       const id = nextId('s');
@@ -415,7 +590,42 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       return id;
     },
 
+    recoverSession: async (sessionId) => {
+      const api = getApi();
+      if (!api) {
+        return;
+      }
+      try {
+        await api.sessions.recover({ sessionId });
+        await refreshScopes(api, ['tasks', 'sessions']);
+        get().pushToast('会话已恢复', 'success');
+      } catch (error) {
+        get().pushToast(errorMessage(error), 'error');
+        await refreshScopes(api, ['tasks', 'sessions']);
+      }
+    },
+
+    cancelTurn: async (sessionId) => {
+      const api = getApi();
+      if (!api) {
+        return;
+      }
+      try {
+        await api.sessions.cancel({ sessionId });
+        await refreshScopes(api, ['tasks', 'sessions']);
+        get().pushToast('已停止当前执行', 'info');
+      } catch (error) {
+        get().pushToast(errorMessage(error), 'error');
+        await refreshScopes(api, ['tasks', 'sessions']);
+      }
+    },
+
     importDiscoveredSessions: (agentId, discoveredIds) => {
+      const api = getApi();
+      if (api) {
+        get().pushToast('会话导入将在后续里程碑提供', 'info');
+        return [];
+      }
       const state = get();
       const agent = state.agents.find((item) => item.id === agentId);
       const createdIds: string[] = [];
@@ -491,22 +701,36 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       return createdIds;
     },
 
-    convertInboxItem: (itemId, draft) => {
+    convertInboxItem: async (itemId, draft) => {
+      const api = getApi();
       const state = get();
       const item = state.inboxItems.find((entry) => entry.id === itemId);
       if (!item) {
         return '';
       }
       const sourceName = state.sources.find((entry) => entry.id === item.sourceId)?.name ?? item.sourceId;
-      const taskId = get().addTask({
+      let projectId = draft.projectId;
+      let agentId = draft.agentId;
+      if (api) {
+        if (!state.projects.some((project) => project.id === projectId)) {
+          projectId = state.projects[0]?.id ?? '';
+        }
+        if (agentId && !state.agents.some((agent) => agent.id === agentId)) {
+          agentId = '';
+        }
+      }
+      const taskId = await get().addTask({
         title: draft.title,
         description: `${item.body}\n\n来源：${sourceName} #${item.externalId}（${item.urlLabel}）`,
         priority: draft.priority,
-        projectId: draft.projectId,
-        agentId: draft.agentId || undefined,
+        projectId,
+        agentId: agentId || undefined,
         sourceType: 'inbox',
         sourceLabel: `${sourceName} #${item.externalId}`
       });
+      if (!taskId) {
+        return '';
+      }
       set((current) => ({
         inboxItems: current.inboxItems.map((entry) =>
           entry.id === itemId ? { ...entry, status: 'converted', convertedTaskId: taskId } : entry
@@ -535,6 +759,11 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     },
 
     analyzeInboxItem: (itemId, agentId) => {
+      const api = getApi();
+      if (api) {
+        get().pushToast('来自外部数据源的智能体分析将在后续里程碑提供', 'info');
+        return '';
+      }
       const state = get();
       const item = state.inboxItems.find((entry) => entry.id === itemId);
       const agent = state.agents.find((entry) => entry.id === agentId);
@@ -632,7 +861,23 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast('已恢复同步', 'success');
     },
 
-    setAgentPermission: (agentId, mode) => {
+    setAgentPermission: async (agentId, mode) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.agents.update({ agentId, permissionMode: mode });
+          await refreshScopes(api, ['agents']);
+          const agent = get().agents.find((entry) => entry.id === agentId);
+          get().pushToast(
+            `「${agent?.name ?? '智能体'}」权限模式：${PERMISSION_MODE_LABEL[mode]}${mode === 'full_access' ? '（仅用于受信任项目）' : ''}`,
+            mode === 'full_access' ? 'warning' : 'info'
+          );
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['agents']);
+        }
+        return;
+      }
       const agent = get().agents.find((entry) => entry.id === agentId);
       set((state) => ({
         agents: state.agents.map((entry) => (entry.id === agentId ? { ...entry, permissionMode: mode } : entry))
@@ -645,7 +890,27 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       }
     },
 
-    setAgentCanCreateTasks: (agentId, enabled) => {
+    setAgentCanCreateTasks: async (agentId, enabled) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.agents.update({ agentId, canCreateTasks: enabled });
+          await refreshScopes(api, ['agents']);
+          const agent = get().agents.find((entry) => entry.id === agentId);
+          const name = agent?.name ?? '智能体';
+          const limit = agent?.proactiveDailyLimit ?? 50;
+          get().pushToast(
+            enabled
+              ? `已允许「${name}」主动建任务（仅本设备生效；每日上限 ${limit} 条）`
+              : `已关闭「${name}」主动建任务，后续请求将转为待确认草稿`,
+            enabled ? 'warning' : 'info'
+          );
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['agents']);
+        }
+        return;
+      }
       const agent = get().agents.find((entry) => entry.id === agentId);
       set((state) => ({
         agents: state.agents.map((entry) =>
@@ -663,6 +928,20 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     },
 
     testAgentConnection: (agentId) => {
+      const api = getApi();
+      if (api) {
+        void (async () => {
+          try {
+            const probed = await api.agents.probe({ agentId });
+            await refreshScopes(api, ['agents']);
+            get().pushToast(`「${probed.agent.name}」连接正常（ACP v1 握手完成）`, 'success');
+          } catch (error) {
+            await refreshScopes(api, ['agents']);
+            get().pushToast(errorMessage(error), 'error');
+          }
+        })();
+        return;
+      }
       const agent = get().agents.find((entry) => entry.id === agentId);
       set((state) => ({
         agents: state.agents.map((entry) => (entry.id === agentId ? { ...entry, health: 'connected' } : entry))
@@ -671,6 +950,11 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     },
 
     addCustomAgent: (name, command) => {
+      const api = getApi();
+      if (api) {
+        get().pushToast('自定义智能体管理将在后续里程碑提供', 'info');
+        return '';
+      }
       const id = nextId('agent_custom');
       const trimmedName = name.trim() || '自定义智能体';
       const glyphs = [...trimmedName];
@@ -695,7 +979,19 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       return id;
     },
 
-    confirmDraft: (draftId) => {
+    confirmDraft: async (draftId) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.proactive.confirm({ auditId: draftId });
+          await refreshScopes(api, ['tasks', 'proactive']);
+          get().pushToast('已确认并创建任务，来源已标记为「智能体主动创建」', 'success');
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['tasks', 'proactive']);
+        }
+        return;
+      }
       const state = get();
       const draft = state.drafts.find((entry) => entry.id === draftId);
       if (!draft) {
@@ -740,7 +1036,19 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast('已确认并创建任务，来源已标记为「智能体主动创建」', 'success');
     },
 
-    rejectDraft: (draftId) => {
+    rejectDraft: async (draftId) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.proactive.reject({ auditId: draftId });
+          await refreshScopes(api, ['proactive']);
+          get().pushToast('已忽略该待确认草稿', 'info');
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['proactive']);
+        }
+        return;
+      }
       const draft = get().drafts.find((entry) => entry.id === draftId);
       if (!draft) {
         return;
@@ -754,6 +1062,21 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       });
       set((state) => ({ drafts: state.drafts.filter((entry) => entry.id !== draftId) }));
       pushToast('已忽略该待确认草稿', 'info');
+    },
+
+    undoProactive: async (auditId) => {
+      const api = getApi();
+      if (!api) {
+        return;
+      }
+      try {
+        await api.proactive.undo({ auditId });
+        await refreshScopes(api, ['tasks', 'proactive']);
+        get().pushToast('已撤销智能体创建的任务', 'success');
+      } catch (error) {
+        get().pushToast(errorMessage(error), 'error');
+        await refreshScopes(api, ['tasks', 'proactive']);
+      }
     },
 
     addTodo: (title) => {
@@ -803,6 +1126,255 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Live IPC bridge (used only when window.api exists)                  */
+/* ------------------------------------------------------------------ */
+
+type CotastApi = NonNullable<Window['api']>;
+
+const liveEvents: Record<string, SessionEventEnvelope[]> = {};
+const liveLoadedSessionIds = new Set<string>();
+let ipcUnsubscribers: Array<() => void> | null = null;
+let hydratePromise: Promise<void> | null = null;
+let refreshTimer: number | null = null;
+const pendingScopes = new Set<WorkspaceChangeScope>();
+
+const SESSION_REFRESH_EVENTS = new Set<string>([
+  'permission.requested',
+  'permission.resolved',
+  'turn.completed',
+  'session.closed',
+  'session.resumed',
+  'proactive.task',
+  'message.completed',
+  'usage.updated',
+  'session.info_updated'
+]);
+
+function getApi(): CotastApi | undefined {
+  if (typeof window === 'undefined') {
+    return undefined;
+  }
+  return window.api;
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  if (typeof error === 'string' && error) {
+    return error;
+  }
+  return '操作失败，请稍后重试';
+}
+
+function settle<T>(promise: Promise<T>): Promise<T | null> {
+  return promise.catch(() => null);
+}
+
+function mergeLiveEvents(sessionId: string, incoming: SessionEventEnvelope[]): SessionEventEnvelope[] {
+  const merged = [...(liveEvents[sessionId] ?? [])];
+  const known = new Set(merged.map((event) => event.eventId));
+  for (const event of incoming) {
+    if (known.has(event.eventId)) {
+      continue;
+    }
+    known.add(event.eventId);
+    merged.push(event);
+  }
+  merged.sort((a, b) => a.seq - b.seq || a.eventId.localeCompare(b.eventId));
+  liveEvents[sessionId] = merged;
+  return merged;
+}
+
+async function loadSessionEvents(api: CotastApi, sessions: SessionDto[], force: boolean): Promise<void> {
+  const targets = force ? sessions : sessions.filter((dto) => !liveLoadedSessionIds.has(dto.id));
+  await Promise.all(
+    targets.map(async (dto) => {
+      try {
+        const detail = await api.sessions.get({ sessionId: dto.id });
+        mergeLiveEvents(dto.id, detail.events);
+        liveLoadedSessionIds.add(dto.id);
+      } catch {
+        return;
+      }
+    })
+  );
+}
+
+async function refreshScopes(api: CotastApi, scopes: WorkspaceChangeScope[]): Promise<void> {
+  const wanted = new Set(scopes);
+  const [tasksRes, sessionsRes, agentsRes, projectsRes, proactiveRes] = await Promise.all([
+    wanted.has('tasks') ? settle(api.tasks.list()) : Promise.resolve(null),
+    wanted.has('sessions') ? settle(api.sessions.list()) : Promise.resolve(null),
+    wanted.has('agents') ? settle(api.agents.list()) : Promise.resolve(null),
+    wanted.has('projects') ? settle(api.projects.list()) : Promise.resolve(null),
+    wanted.has('proactive') ? settle(api.proactive.list()) : Promise.resolve(null)
+  ]);
+  const sessionsDtos = sessionsRes ? sessionsRes.sessions : null;
+  if (sessionsDtos) {
+    await loadSessionEvents(api, sessionsDtos, false);
+  }
+  const prev = usePrototypeStore.getState();
+  const now = Date.now();
+  const agents = agentsRes ? agentsRes.agents.map(mapAgentDto) : prev.agents;
+  const projects = projectsRes ? projectsRes.projects.map(mapProjectDto) : prev.projects;
+  const defaultProjectId = projects[0]?.id ?? '';
+  const sessions = sessionsDtos ? sessionsDtos.map((dto) => mapSessionDto(dto, now)) : prev.sessions;
+  const update: Partial<PrototypeState> = {};
+  if (tasksRes) {
+    update.tasks = tasksRes.tasks.map((dto) =>
+      mapTaskDto(dto, { agents, sessions, defaultProjectId, now })
+    );
+  }
+  if (sessionsDtos) {
+    update.sessions = sessions;
+    const timelines = { ...prev.timelines };
+    for (const dto of sessionsDtos) {
+      timelines[dto.id] = mapSessionEvents(dto.id, liveEvents[dto.id] ?? []);
+    }
+    update.timelines = timelines;
+  }
+  if (agentsRes) {
+    update.agents = agents;
+  }
+  if (projectsRes) {
+    update.projects = projects;
+  }
+  if (proactiveRes) {
+    const proactive = mapProactiveRecords(proactiveRes.records, { defaultProjectId, now });
+    update.drafts = proactive.drafts;
+    update.audits = proactive.audits;
+  }
+  usePrototypeStore.setState(update);
+}
+
+function scheduleRefresh(scopes: WorkspaceChangeScope[]): void {
+  for (const scope of scopes) {
+    pendingScopes.add(scope);
+  }
+  if (refreshTimer !== null) {
+    return;
+  }
+  refreshTimer = window.setTimeout(() => {
+    refreshTimer = null;
+    const api = getApi();
+    const batch = [...pendingScopes];
+    pendingScopes.clear();
+    if (!api || batch.length === 0) {
+      return;
+    }
+    void refreshScopes(api, batch).catch(() => undefined);
+  }, 80);
+}
+
+function handleSessionEvent(envelope: SessionEventEnvelope): void {
+  const events = mergeLiveEvents(envelope.sessionId, [envelope]);
+  usePrototypeStore.setState((state) => ({
+    timelines: {
+      ...state.timelines,
+      [envelope.sessionId]: mapSessionEvents(envelope.sessionId, events)
+    }
+  }));
+  if (SESSION_REFRESH_EVENTS.has(envelope.type)) {
+    scheduleRefresh(['tasks', 'sessions', 'agents', 'proactive']);
+  }
+}
+
+function handleWorkspaceChanged(event: WorkspaceChangedEvent): void {
+  scheduleRefresh(event.scopes);
+}
+
+function ensureSubscriptions(api: CotastApi): void {
+  if (ipcUnsubscribers) {
+    return;
+  }
+  ipcUnsubscribers = [
+    api.sessions.onEvent(handleSessionEvent),
+    api.workspace.onChanged(handleWorkspaceChanged)
+  ];
+}
+
+export function teardownIpcSubscriptions(): void {
+  if (ipcUnsubscribers) {
+    for (const unsubscribe of ipcUnsubscribers) {
+      unsubscribe();
+    }
+    ipcUnsubscribers = null;
+  }
+  if (refreshTimer !== null) {
+    window.clearTimeout(refreshTimer);
+    refreshTimer = null;
+  }
+  pendingScopes.clear();
+}
+
+async function hydrateAll(api: CotastApi): Promise<void> {
+  const [tasksRes, projectsRes, agentsRes, sessionsRes, proactiveRes] = await Promise.all([
+    settle(api.tasks.list()),
+    settle(api.projects.list()),
+    settle(api.agents.list()),
+    settle(api.sessions.list()),
+    settle(api.proactive.list())
+  ]);
+  const sessionsDtos = sessionsRes ? sessionsRes.sessions : [];
+  await loadSessionEvents(api, sessionsDtos, true);
+  const now = Date.now();
+  const agents = agentsRes ? agentsRes.agents.map(mapAgentDto) : [];
+  const projects = projectsRes ? projectsRes.projects.map(mapProjectDto) : [];
+  const defaultProjectId = projects[0]?.id ?? '';
+  const sessions = sessionsDtos.map((dto) => mapSessionDto(dto, now));
+  const tasks = (tasksRes ? tasksRes.tasks : []).map((dto) =>
+    mapTaskDto(dto, { agents, sessions, defaultProjectId, now })
+  );
+  const proactive = mapProactiveRecords(proactiveRes ? proactiveRes.records : [], {
+    defaultProjectId,
+    now
+  });
+  const timelines: Record<string, TimelineItem[]> = {};
+  const ids = new Set<string>([...sessionsDtos.map((dto) => dto.id), ...Object.keys(liveEvents)]);
+  for (const id of ids) {
+    timelines[id] = mapSessionEvents(id, liveEvents[id] ?? []);
+  }
+  usePrototypeStore.setState({
+    tasks,
+    sessions,
+    timelines,
+    agents,
+    projects,
+    drafts: proactive.drafts,
+    audits: proactive.audits
+  });
+  if ([tasksRes, projectsRes, agentsRes, sessionsRes, proactiveRes].some((item) => item === null)) {
+    usePrototypeStore.getState().pushToast('部分本地数据加载失败，请稍后重试', 'error');
+  }
+}
+
+export async function hydrateFromIpc(): Promise<void> {
+  const api = getApi();
+  if (!api) {
+    return;
+  }
+  ensureSubscriptions(api);
+  if (hydratePromise) {
+    return hydratePromise;
+  }
+  hydratePromise = hydrateAll(api)
+    .catch(() => {
+      usePrototypeStore.getState().pushToast('本地数据加载失败，请稍后重试', 'error');
+    })
+    .finally(() => {
+      hydratePromise = null;
+    });
+  return hydratePromise;
+}
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    teardownIpcSubscriptions();
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /* Derived selectors                                                   */
 /* ------------------------------------------------------------------ */
 
@@ -845,8 +1417,8 @@ export function selectNeeds(state: PrototypeState): NeedItem[] {
       continue;
     }
 
-    if (task.blockReason === 'question' && task.sessionId) {
-      const session = state.sessions.find((entry) => entry.id === task.sessionId);
+    if (task.blockReason === 'question') {
+      const session = task.sessionId ? state.sessions.find((entry) => entry.id === task.sessionId) : undefined;
       const questionText = session?.pendingQuestion?.text ?? task.waitingFor ?? '智能体正在等你回复';
       const preview = questionText.length > 34 ? `${questionText.slice(0, 34)}…` : questionText;
       questions.push({
@@ -878,14 +1450,19 @@ export function selectNeeds(state: PrototypeState): NeedItem[] {
 
   const drafts: NeedItem[] = state.drafts.map((draft) => {
     const agent = state.agents.find((entry) => entry.id === draft.agentId);
+    const isUpdate = draft.tool === 'task_update';
     return {
       id: `need_draft_${draft.id}`,
       type: 'draft' as const,
-      title: `${agent?.name ?? '智能体'} 想创建任务「${draft.title}」`,
-      meta: '未开启「允许主动建任务」，已转为待确认草稿；确认后带来源标记并可撤销',
+      title: isUpdate
+        ? `${agent?.name ?? '智能体'} 想更新任务「${draft.title}」`
+        : `${agent?.name ?? '智能体'} 想创建任务「${draft.title}」`,
+      meta: isUpdate
+        ? '修改标题或截止日期需要你确认；确认后才会写入任务'
+        : '未开启「允许主动建任务」，已转为待确认草稿；确认后带来源标记并可撤销',
       agentId: draft.agentId,
       draftId: draft.id,
-      actionLabel: '确认创建'
+      actionLabel: isUpdate ? '确认更新' : '确认创建'
     };
   });
 
@@ -896,7 +1473,9 @@ export function selectNeeds(state: PrototypeState): NeedItem[] {
 export function selectTaskMetrics(state: PrototypeState): TaskMetrics {
   const needs = selectNeeds(state).length;
   const todo = state.tasks.filter((task) => task.status === 'todo').length;
-  const inProgress = state.tasks.filter((task) => task.status === 'in_progress').length;
+  const inProgress = state.tasks.filter(
+    (task) => task.status === 'in_progress' || task.status === 'waiting_user'
+  ).length;
   const dueSoon = state.tasks.filter(
     (task) => task.dueSoon && task.status !== 'done' && task.status !== 'canceled'
   ).length;

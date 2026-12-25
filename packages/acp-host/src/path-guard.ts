@@ -61,6 +61,11 @@ function wrapFsError(error: unknown, operation: string, requestedPath: string): 
 export interface PathGuardOptions {
   /** Root directory that fs reads/writes and terminal cwd must stay inside. */
   workspaceRoot: string;
+  /**
+   * Explicit additional roots (e.g. user-approved project folders) that are
+   * also treated as inside. Symlink escapes out of every root are still denied.
+   */
+  allowedRoots?: string[];
   /** Maximum UTF-8 byte length accepted by `writeTextFile`. Defaults to 5 MB. */
   maxWriteBytes?: number;
   /** Maximum file size accepted by `readTextFile`. Defaults to 5 MB. */
@@ -72,25 +77,55 @@ export interface PathGuardOptions {
  * cap, UTF-8 reads with optional 1-based line/limit slicing. This is not an OS
  * sandbox (see ADR-0004); it prevents accidental or naive path escapes only.
  */
+interface ResolvedRoot {
+  root: string;
+  realRoot: string;
+}
+
 export class PathGuard {
   readonly root: string;
+  readonly allowedRoots: string[];
   private readonly maxWriteBytes: number;
   private readonly maxReadBytes: number;
 
   constructor(options: PathGuardOptions) {
     this.root = path.resolve(options.workspaceRoot);
+    const extras = (options.allowedRoots ?? [])
+      .filter((entry) => typeof entry === 'string' && entry.trim().length > 0)
+      .map((entry) => path.resolve(entry));
+    this.allowedRoots = extras.filter((entry) => normalizeForCompare(entry) !== normalizeForCompare(this.root));
     this.maxWriteBytes = options.maxWriteBytes ?? DEFAULT_MAX_WRITE_BYTES;
     this.maxReadBytes = options.maxReadBytes ?? DEFAULT_MAX_READ_BYTES;
   }
 
-  private async realRoot(): Promise<string> {
+  private async resolvedRoots(): Promise<ResolvedRoot[]> {
+    let realRoot: string;
     try {
-      return await realpath(this.root);
+      realRoot = await realpath(this.root);
     } catch (error) {
       throw new AcpHostError('fs_denied', `Workspace root is not accessible: ${this.root}`, {
         cause: error
       });
     }
+    const roots: ResolvedRoot[] = [{ root: this.root, realRoot }];
+    for (const extra of this.allowedRoots) {
+      try {
+        roots.push({ root: extra, realRoot: await realpath(extra) });
+      } catch {
+        // An allowed root that cannot be resolved cannot contain a safe target.
+      }
+    }
+    return roots;
+  }
+
+  private static isInsideAnyLexical(roots: ResolvedRoot[], candidate: string): boolean {
+    return roots.some(
+      (entry) => isPathInside(entry.root, candidate) || isPathInside(entry.realRoot, candidate)
+    );
+  }
+
+  private static isInsideAnyReal(roots: ResolvedRoot[], realTarget: string): boolean {
+    return roots.some((entry) => isPathInside(entry.realRoot, realTarget));
   }
 
   private resolveCandidate(target: string, label: string): string {
@@ -103,22 +138,22 @@ export class PathGuard {
   private async resolveInside(
     target: string,
     label: string
-  ): Promise<{ candidate: string; realRoot: string }> {
-    const realRoot = await this.realRoot();
+  ): Promise<{ candidate: string; roots: ResolvedRoot[] }> {
+    const roots = await this.resolvedRoots();
     const candidate = this.resolveCandidate(target, label);
-    if (!isPathInside(this.root, candidate) && !isPathInside(realRoot, candidate)) {
+    if (!PathGuard.isInsideAnyLexical(roots, candidate)) {
       throw new AcpHostError('fs_denied', `${label} path escapes workspace root: ${target}`, {
         details: { workspaceRoot: this.root, path: target }
       });
     }
-    return { candidate, realRoot };
+    return { candidate, roots };
   }
 
   async readTextFile(request: ReadTextFileRequest): Promise<ReadTextFileResponse> {
     try {
-      const { candidate, realRoot } = await this.resolveInside(request.path, 'Read');
+      const { candidate, roots } = await this.resolveInside(request.path, 'Read');
       const realTarget = await realpath(candidate);
-      if (!isPathInside(realRoot, realTarget)) {
+      if (!PathGuard.isInsideAnyReal(roots, realTarget)) {
         throw new AcpHostError(
           'fs_denied',
           `Read path escapes workspace root after resolving links: ${request.path}`
@@ -153,12 +188,12 @@ export class PathGuard {
           { details: { maxWriteBytes: this.maxWriteBytes, bytes } }
         );
       }
-      const { candidate, realRoot } = await this.resolveInside(request.path, 'Write');
+      const { candidate, roots } = await this.resolveInside(request.path, 'Write');
 
       // If the target already exists (including as a symlink), its real path must stay inside.
       try {
         const existingReal = await realpath(candidate);
-        if (!isPathInside(realRoot, existingReal)) {
+        if (!PathGuard.isInsideAnyReal(roots, existingReal)) {
           throw new AcpHostError(
             'fs_denied',
             `Write path escapes workspace root after resolving links: ${request.path}`
@@ -170,7 +205,7 @@ export class PathGuard {
 
       const parent = path.dirname(candidate);
       const nearestReal = await realpathOfNearestExisting(parent);
-      if (!isPathInside(realRoot, nearestReal)) {
+      if (!PathGuard.isInsideAnyReal(roots, nearestReal)) {
         throw new AcpHostError(
           'fs_denied',
           `Write parent directory escapes workspace root after resolving links: ${request.path}`
@@ -193,9 +228,9 @@ export class PathGuard {
   async resolveDirectory(cwd?: string | null): Promise<string> {
     const requested = cwd === undefined || cwd === null || cwd === '' ? this.root : cwd;
     try {
-      const { candidate, realRoot } = await this.resolveInside(requested, 'Directory');
+      const { candidate, roots } = await this.resolveInside(requested, 'Directory');
       const realTarget = await realpath(candidate);
-      if (!isPathInside(realRoot, realTarget)) {
+      if (!PathGuard.isInsideAnyReal(roots, realTarget)) {
         throw new AcpHostError(
           'fs_denied',
           `Directory escapes workspace root after resolving links: ${requested}`

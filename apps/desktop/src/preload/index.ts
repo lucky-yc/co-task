@@ -1,4 +1,22 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import type {
+  AgentDto,
+  AgentPermissionMode,
+  AgentUpdateInput,
+  CreateTaskInput,
+  McpAuditRecord,
+  PermissionDecision,
+  ProjectDto,
+  SessionDto,
+  SessionEventEnvelope,
+  SessionSendInput,
+  SessionStartInput,
+  TaskDto,
+  TaskEventDto,
+  TaskListFilter,
+  TaskTransitionInput,
+  WorkspaceChangedEvent
+} from '@cotast/core';
 
 export interface WidgetBridgeState {
   x?: number;
@@ -28,6 +46,8 @@ export interface SystemStatus {
   message: string | null;
 }
 
+export type { AgentPermissionMode, PermissionDecision };
+
 type IpcResult<T> =
   | {
       ok: true;
@@ -42,7 +62,28 @@ const CHANNELS = {
   appearanceGet: 'appearance:get',
   appearanceSet: 'appearance:set',
   appearanceChanged: 'appearance:changed',
-  systemGetStatus: 'system:get-status'
+  systemGetStatus: 'system:get-status',
+  tasksList: 'tasks:list',
+  tasksGet: 'tasks:get',
+  tasksCreate: 'tasks:create',
+  tasksTransition: 'tasks:transition',
+  projectsList: 'projects:list',
+  agentsList: 'agents:list',
+  agentsUpdate: 'agents:update',
+  agentsProbe: 'agents:probe',
+  sessionsList: 'sessions:list',
+  sessionsGet: 'sessions:get',
+  sessionsStart: 'sessions:start',
+  sessionsSend: 'sessions:send',
+  sessionsCancel: 'sessions:cancel',
+  sessionsRecover: 'sessions:recover',
+  sessionsRespondPermission: 'sessions:respond-permission',
+  proactiveList: 'proactive:list',
+  proactiveConfirm: 'proactive:confirm',
+  proactiveReject: 'proactive:reject',
+  proactiveUndo: 'proactive:undo',
+  sessionEvent: 'session:event',
+  workspaceChanged: 'workspace:changed'
 } as const;
 
 async function invoke<T>(channel: string, input?: unknown): Promise<T> {
@@ -53,23 +94,89 @@ async function invoke<T>(channel: string, input?: unknown): Promise<T> {
   return result.data;
 }
 
+function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
+  const handler = (_event: IpcRendererEvent, payload: T): void => {
+    listener(payload);
+  };
+  ipcRenderer.on(channel, handler);
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+  };
+}
+
 const appearance = Object.freeze({
   get: (): Promise<AppearanceState> => invoke<AppearanceState>(CHANNELS.appearanceGet, undefined),
   set: (patch: AppearancePatch): Promise<AppearanceState> =>
     invoke<AppearanceState>(CHANNELS.appearanceSet, patch),
-  onChanged: (listener: (state: AppearanceState) => void): (() => void) => {
-    const handler = (_event: IpcRendererEvent, state: AppearanceState): void => {
-      listener(state);
-    };
-    ipcRenderer.on(CHANNELS.appearanceChanged, handler);
-    return () => {
-      ipcRenderer.removeListener(CHANNELS.appearanceChanged, handler);
-    };
-  }
+  onChanged: (listener: (state: AppearanceState) => void): (() => void) =>
+    subscribe<AppearanceState>(CHANNELS.appearanceChanged, listener)
 });
 
 const system = Object.freeze({
   getStatus: (): Promise<SystemStatus> => invoke<SystemStatus>(CHANNELS.systemGetStatus, undefined)
+});
+
+const tasks = Object.freeze({
+  list: (input?: TaskListFilter): Promise<{ tasks: TaskDto[] }> =>
+    invoke<{ tasks: TaskDto[] }>(CHANNELS.tasksList, input),
+  get: (input: { taskId: string }): Promise<{ task: TaskDto; events: TaskEventDto[] }> =>
+    invoke<{ task: TaskDto; events: TaskEventDto[] }>(CHANNELS.tasksGet, input),
+  create: (input: CreateTaskInput): Promise<{ task: TaskDto }> =>
+    invoke<{ task: TaskDto }>(CHANNELS.tasksCreate, input),
+  transition: (input: TaskTransitionInput): Promise<{ task: TaskDto }> =>
+    invoke<{ task: TaskDto }>(CHANNELS.tasksTransition, input)
+});
+
+const projects = Object.freeze({
+  list: (): Promise<{ projects: ProjectDto[] }> =>
+    invoke<{ projects: ProjectDto[] }>(CHANNELS.projectsList, undefined)
+});
+
+const agents = Object.freeze({
+  list: (): Promise<{ agents: AgentDto[] }> => invoke<{ agents: AgentDto[] }>(CHANNELS.agentsList, undefined),
+  update: (input: AgentUpdateInput): Promise<{ agent: AgentDto }> =>
+    invoke<{ agent: AgentDto }>(CHANNELS.agentsUpdate, input),
+  probe: (input: { agentId: string }): Promise<{ agent: AgentDto }> =>
+    invoke<{ agent: AgentDto }>(CHANNELS.agentsProbe, input)
+});
+
+const sessions = Object.freeze({
+  list: (): Promise<{ sessions: SessionDto[] }> =>
+    invoke<{ sessions: SessionDto[] }>(CHANNELS.sessionsList, undefined),
+  get: (input: { sessionId: string }): Promise<{ session: SessionDto; events: SessionEventEnvelope[] }> =>
+    invoke<{ session: SessionDto; events: SessionEventEnvelope[] }>(CHANNELS.sessionsGet, input),
+  start: (input: SessionStartInput): Promise<{ session: SessionDto }> =>
+    invoke<{ session: SessionDto }>(CHANNELS.sessionsStart, input),
+  send: (input: SessionSendInput): Promise<{ session: SessionDto }> =>
+    invoke<{ session: SessionDto }>(CHANNELS.sessionsSend, input),
+  cancel: (input: { sessionId: string }): Promise<{ session: SessionDto }> =>
+    invoke<{ session: SessionDto }>(CHANNELS.sessionsCancel, input),
+  recover: (input: { sessionId: string }): Promise<{ session: SessionDto }> =>
+    invoke<{ session: SessionDto }>(CHANNELS.sessionsRecover, input),
+  respondPermission: (input: {
+    sessionId: string;
+    requestId: string;
+    decision: PermissionDecision;
+  }): Promise<{ session: SessionDto }> =>
+    invoke<{ session: SessionDto }>(CHANNELS.sessionsRespondPermission, input),
+  onEvent: (listener: (envelope: SessionEventEnvelope) => void): (() => void) =>
+    subscribe<SessionEventEnvelope>(CHANNELS.sessionEvent, listener)
+});
+
+const proactive = Object.freeze({
+  list: (): Promise<{ records: McpAuditRecord[] }> =>
+    invoke<{ records: McpAuditRecord[] }>(CHANNELS.proactiveList, undefined),
+  confirm: (input: { auditId: string }): Promise<{ record: McpAuditRecord; task: TaskDto | null }> =>
+    invoke<{ record: McpAuditRecord; task: TaskDto | null }>(CHANNELS.proactiveConfirm, input),
+  reject: (input: { auditId: string }): Promise<{ record: McpAuditRecord }> =>
+    invoke<{ record: McpAuditRecord }>(CHANNELS.proactiveReject, input),
+  undo: (input: { auditId: string }): Promise<{ record: McpAuditRecord }> =>
+    invoke<{ record: McpAuditRecord }>(CHANNELS.proactiveUndo, input)
+});
+
+const workspace = Object.freeze({
+  onChanged: (listener: (event: WorkspaceChangedEvent) => void): (() => void) =>
+    subscribe<WorkspaceChangedEvent>(CHANNELS.workspaceChanged, listener)
 });
 
 const widget = Object.freeze({
@@ -86,15 +193,8 @@ const widget = Object.freeze({
   restore: (): void => {
     ipcRenderer.send('widget:restore');
   },
-  onState: (listener: (state: WidgetBridgeState) => void): (() => void) => {
-    const handler = (_event: IpcRendererEvent, state: WidgetBridgeState): void => {
-      listener(state);
-    };
-    ipcRenderer.on('widget:state', handler);
-    return () => {
-      ipcRenderer.removeListener('widget:state', handler);
-    };
-  }
+  onState: (listener: (state: WidgetBridgeState) => void): (() => void) =>
+    subscribe<WidgetBridgeState>('widget:state', listener)
 });
 
 const api = Object.freeze({
@@ -105,7 +205,13 @@ const api = Object.freeze({
   }),
   widget,
   appearance,
-  system
+  system,
+  tasks,
+  projects,
+  agents,
+  sessions,
+  proactive,
+  workspace
 });
 
 contextBridge.exposeInMainWorld('api', api);

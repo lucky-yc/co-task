@@ -1,0 +1,906 @@
+import { sessionEventPayloadSchemas } from '@cotast/core';
+import type {
+  AgentDto,
+  McpAuditRecord,
+  McpAuditStatus,
+  McpToolName,
+  ProjectDto,
+  SessionDto,
+  SessionEventEnvelope,
+  SessionEventPayloads,
+  SessionEventType,
+  SessionStatus as CoreSessionStatus,
+  TaskDto
+} from '@cotast/core';
+import type { AvatarTone } from '@cotast/ui';
+import type {
+  Agent,
+  AuditRecord,
+  CapabilityKey,
+  HealthStatus,
+  PermissionRisk,
+  PermissionStatus,
+  Priority,
+  Project,
+  ProactiveDraft,
+  Session,
+  SessionStatus,
+  Task,
+  TaskSourceType,
+  TimelineItem,
+  ToolName,
+  ToolStatus,
+  UsageReporting
+} from './fixtures/types';
+
+const AVATAR_TONES: readonly string[] = ['jade', 'ochre', 'slate', 'plum', 'teal', 'rose'];
+const TONE_ALIASES: Record<string, AvatarTone> = {
+  amber: 'ochre',
+  ink: 'slate',
+  crimson: 'rose',
+  violet: 'plum'
+};
+
+export function mapProjectDto(dto: ProjectDto): Project {
+  const raw = dto.color ?? '';
+  const tone: AvatarTone = AVATAR_TONES.includes(raw)
+    ? (raw as AvatarTone)
+    : (TONE_ALIASES[raw] ?? 'jade');
+  return { id: dto.id, name: dto.name, tone };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+function parseTime(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const timestamp = Date.parse(value);
+  if (Number.isNaN(timestamp)) return null;
+  return new Date(timestamp);
+}
+
+function formatDateTime(date: Date, now: Date): string {
+  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  if (date.getFullYear() === now.getFullYear()) {
+    return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${time}`;
+  }
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${time}`;
+}
+
+export function formatRelativeLabel(value: string | null | undefined, now = Date.now()): string {
+  const date = parseTime(value);
+  if (!date) return '';
+  const diff = now - date.getTime();
+  if (diff < 60_000) return '刚刚';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`;
+  return formatDateTime(date, new Date(now));
+}
+
+function startOfDay(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+export function formatDueLabel(iso: string | null | undefined, now = new Date()): string | undefined {
+  const date = parseTime(iso);
+  if (!date) return undefined;
+  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  const dayDiff = Math.round((startOfDay(date) - startOfDay(now)) / 86_400_000);
+  if (dayDiff === 0) return `今天 ${time}`;
+  if (dayDiff === 1) return `明天 ${time}`;
+  if (dayDiff === -1) return `昨天 ${time}`;
+  if (date.getFullYear() === now.getFullYear()) {
+    return `${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
+  }
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
+}
+
+export function isDueSoon(iso: string | null | undefined, now = Date.now()): boolean {
+  const date = parseTime(iso);
+  if (!date) return false;
+  const diff = date.getTime() - now;
+  return diff > 0 && diff <= 48 * 3_600_000;
+}
+
+export function parseDueLabelToIso(label: string | undefined, now = new Date()): string | undefined {
+  if (!label) return undefined;
+  const trimmed = label.trim();
+  if (!trimmed) return undefined;
+  const relative = /^(今天|明天|后天)\s*(\d{1,2})[:：](\d{2})$/.exec(trimmed);
+  if (relative) {
+    const offset = relative[1] === '今天' ? 0 : relative[1] === '明天' ? 1 : 2;
+    const hours = Number(relative[2]);
+    const minutes = Number(relative[3]);
+    if (hours > 23 || minutes > 59) return undefined;
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, hours, minutes, 0, 0);
+    return date.toISOString();
+  }
+  const weekday = /^(本周|这周|下周|周|星期)([一二三四五六日天])(?:\s*(\d{1,2})[:：](\d{2}))?$/.exec(trimmed);
+  if (weekday) {
+    const targetMap: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0 };
+    const targetDay = targetMap[weekday[2] ?? ''];
+    if (targetDay === undefined) return undefined;
+    const hours = weekday[3] !== undefined ? Number(weekday[3]) : 18;
+    const minutes = weekday[4] !== undefined ? Number(weekday[4]) : 0;
+    if (hours > 23 || minutes > 59) return undefined;
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const todayMon = (today.getDay() + 6) % 7;
+    const targetMon = (targetDay + 6) % 7;
+    let delta = targetMon - todayMon;
+    if (weekday[1] === '下周') {
+      delta += 7;
+    } else if (weekday[1] !== '本周' && weekday[1] !== '这周' && delta < 0) {
+      delta += 7;
+    }
+    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + delta, hours, minutes, 0, 0);
+    return date.toISOString();
+  }
+  const absolute = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2})[:：](\d{2}))?$/.exec(trimmed);
+  if (absolute) {
+    const year = Number(absolute[1]);
+    const month = Number(absolute[2]);
+    const day = Number(absolute[3]);
+    const hours = absolute[4] !== undefined ? Number(absolute[4]) : 9;
+    const minutes = absolute[5] !== undefined ? Number(absolute[5]) : 0;
+    if (month < 1 || month > 12 || day < 1 || day > 31 || hours > 23 || minutes > 59) return undefined;
+    const date = new Date(year, month - 1, day, hours, minutes, 0, 0);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return undefined;
+    return date.toISOString();
+  }
+  const parsed = Date.parse(trimmed);
+  if (!Number.isNaN(parsed)) {
+    return new Date(parsed).toISOString();
+  }
+  return undefined;
+}
+
+export function formatShortDuration(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return '—';
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1000);
+  return `${minutes}m ${seconds}s`;
+}
+
+const CORE_SESSION_STATUS: Record<CoreSessionStatus, SessionStatus> = {
+  starting: 'running',
+  active: 'running',
+  waiting_user: 'waiting_user',
+  idle: 'idle',
+  error: 'error',
+  closed: 'completed'
+};
+
+export function mapSessionStatus(status: CoreSessionStatus): SessionStatus {
+  return CORE_SESSION_STATUS[status];
+}
+
+export function mapSessionDto(dto: SessionDto, now = Date.now()): Session {
+  const status = mapSessionStatus(dto.status);
+  const summary = dto.summary ?? '';
+  const usageIn = dto.usage;
+  const model = typeof usageIn.model === 'string' && usageIn.model.trim() ? usageIn.model : undefined;
+  const costs =
+    usageIn.costAmount !== null && usageIn.costAmount !== undefined
+      ? [{ amount: usageIn.costAmount, currency: usageIn.costCurrency ?? 'USD', source: 'agent_reported' as const }]
+      : undefined;
+  return {
+    id: dto.id,
+    title: dto.title.trim() || '未命名会话',
+    agentId: dto.agentId ?? '',
+    taskId: dto.taskId ?? undefined,
+    origin: dto.origin,
+    status,
+    permissionMode: dto.permissionMode ?? 'ask',
+    cwd: dto.cwd ?? '',
+    model,
+    summary,
+    updatedLabel: formatRelativeLabel(dto.updatedAt, now),
+    usage: {
+      contextUsed: usageIn.contextUsed ?? undefined,
+      contextSize: usageIn.contextSize ?? undefined,
+      costs,
+      snapshotAtLabel: usageIn.updatedAt ? formatRelativeLabel(usageIn.updatedAt, now) : undefined
+    },
+    pendingQuestion:
+      status === 'waiting_user' && summary.trim().length > 0
+        ? { text: summary.trim(), quickReplies: [] }
+        : undefined
+  };
+}
+
+const TASK_SOURCE_LABEL: Record<TaskSourceType, string> = {
+  manual: '手动创建',
+  nl: '自然语言',
+  inbox: '收件箱',
+  agent: '智能体主动创建',
+  proactive: '智能体主动创建'
+};
+
+export interface TaskMapContext {
+  agents: Agent[];
+  sessions: Session[];
+  defaultProjectId: string;
+  now?: number;
+}
+
+function mapCreatedByLabel(dto: TaskDto, agents: Agent[]): string {
+  const createdBy = dto.createdBy;
+  const fromCreatedBy =
+    createdBy && typeof createdBy['type'] === 'string' && createdBy['type'] === 'agent';
+  const createdByAgentId =
+    createdBy && typeof createdBy['agentId'] === 'string' && createdBy['agentId'] ? createdBy['agentId'] : undefined;
+  const fromSource = dto.sourceType === 'agent' || dto.sourceType === 'proactive';
+  if (!createdByAgentId && !fromCreatedBy && !fromSource) {
+    return '我';
+  }
+  const agentId = createdByAgentId ?? dto.assigneeAgentId ?? undefined;
+  const agent = agentId ? agents.find((item) => item.id === agentId) : undefined;
+  return agent?.name ?? '智能体';
+}
+
+function mapAcceptanceMethod(method: TaskDto['acceptanceMethod']): string | undefined {
+  if (method === 'acceptance') return '验收通过';
+  if (method === 'manual') return '手动完成';
+  return undefined;
+}
+
+export function mapTaskDto(dto: TaskDto, ctx: TaskMapContext): Task {
+  const now = ctx.now ?? Date.now();
+  const session = dto.sessionId ? ctx.sessions.find((item) => item.id === dto.sessionId) : undefined;
+  let waitingFor: string | undefined;
+  if (dto.blockReason === 'question') {
+    const summary = session?.summary.trim();
+    waitingFor = summary && summary.length > 0 ? summary : '等待你的回复';
+  }
+  const dueLabel = formatDueLabel(dto.dueAt, new Date(now));
+  const task: Task = {
+    id: dto.id,
+    title: dto.title,
+    description: dto.description ?? '',
+    status: dto.status,
+    blockReason: dto.blockReason,
+    priority: dto.priority,
+    projectId: dto.projectId ?? ctx.defaultProjectId,
+    agentId: dto.assigneeAgentId ?? undefined,
+    sessionId: dto.sessionId ?? undefined,
+    dueLabel,
+    dueSoon: isDueSoon(dto.dueAt, now),
+    sourceType: dto.sourceType,
+    sourceLabel: TASK_SOURCE_LABEL[dto.sourceType],
+    createdByLabel: mapCreatedByLabel(dto, ctx.agents),
+    acceptanceCriteria: dto.acceptanceCriteria,
+    acceptanceMethod: mapAcceptanceMethod(dto.acceptanceMethod),
+    updatedLabel: formatRelativeLabel(dto.updatedAt, now),
+    waitingFor,
+    sortOrder: dto.sortOrder
+  };
+  return task;
+}
+
+const USAGE_CAPABILITY_KEYS = [
+  'usageUpdate',
+  'usage_update',
+  'usageReporting',
+  'usage_reporting'
+];
+
+function hasUsageCapability(snapshot: Record<string, unknown> | null): boolean {
+  if (!snapshot) return false;
+  for (const key of USAGE_CAPABILITY_KEYS) {
+    const value = snapshot[key];
+    if (value === true || value === 'usage_update') return true;
+  }
+  for (const nestedKey of ['promptCapabilities', 'sessionCapabilities', 'agentCapabilities']) {
+    const nested = snapshot[nestedKey];
+    if (!isRecord(nested)) continue;
+    for (const key of USAGE_CAPABILITY_KEYS) {
+      const value = nested[key];
+      if (value === true || value === 'usage_update') return true;
+    }
+  }
+  return false;
+}
+
+function capabilityEnabled(value: unknown): boolean {
+  return value === true || (typeof value === 'object' && value !== null);
+}
+
+function mapAgentVersion(snapshot: Record<string, unknown> | null): string {
+  if (!snapshot) return 'ACP v1 · 待检测';
+  const protocolVersion = typeof snapshot['protocolVersion'] === 'number' ? snapshot['protocolVersion'] : null;
+  const agentInfo = isRecord(snapshot['agentInfo']) ? snapshot['agentInfo'] : null;
+  const version =
+    agentInfo && typeof agentInfo['version'] === 'string' && agentInfo['version'].trim()
+      ? agentInfo['version'].trim()
+      : null;
+  const parts: string[] = [];
+  if (protocolVersion !== null) parts.push(`ACP v${protocolVersion}`);
+  if (version !== null) parts.push(version);
+  if (parts.length === 0) return 'ACP v1 · 待检测';
+  return parts.join(' · ');
+}
+
+export function mapAgentDto(dto: AgentDto): Agent {
+  const name = dto.name.trim() || '智能体';
+  const glyph = Array.from(name)[0] ?? '智';
+  const snapshot = isRecord(dto.capabilitiesSnapshot) ? dto.capabilitiesSnapshot : null;
+  const capabilities: CapabilityKey[] = [];
+  if (capabilityEnabled(snapshot?.['loadSession'])) capabilities.push('loadSession');
+  const sessionCaps = snapshot && isRecord(snapshot['sessionCapabilities']) ? snapshot['sessionCapabilities'] : null;
+  if (capabilityEnabled(sessionCaps?.['list'])) capabilities.push('sessionList');
+  if (capabilityEnabled(sessionCaps?.['resume'])) capabilities.push('resume');
+  const usageReporting: UsageReporting = hasUsageCapability(snapshot) ? 'usage_update' : 'none';
+  const health: HealthStatus = dto.health;
+  const agent: Agent = {
+    id: dto.id,
+    name,
+    glyph,
+    tone: 'teal',
+    kind: dto.id === 'agent_mock' ? 'builtin' : 'configured',
+    description: dto.id === 'agent_mock' ? '内置 Mock ACP 智能体' : 'ACP v1 智能体',
+    command: [dto.command, ...dto.args].join(' '),
+    health,
+    capabilities,
+    usageReporting,
+    permissionMode: dto.permission.mode,
+    canCreateTasks: dto.permission.canCreateTasks,
+    proactiveDailyLimit: dto.permission.proactiveDailyLimit,
+    version: mapAgentVersion(snapshot)
+  };
+  return agent;
+}
+
+function normalizePriority(value: unknown): Priority | undefined {
+  return value === 'high' || value === 'medium' || value === 'low' ? value : undefined;
+}
+
+function mapAuditResult(status: McpAuditStatus): AuditRecord['result'] {
+  switch (status) {
+    case 'auto_created':
+    case 'updated':
+      return 'auto_allowed';
+    case 'pending_confirmation':
+      return 'draft_pending';
+    case 'confirmed':
+      return 'confirmed';
+    case 'rejected':
+      return 'rejected';
+    case 'undone':
+      return 'undone';
+    case 'denied':
+      return 'denied';
+    case 'error':
+      return 'error';
+  }
+}
+
+export interface ProactiveMapContext {
+  defaultProjectId: string;
+  now?: number;
+}
+
+export function mapProactiveRecords(
+  records: McpAuditRecord[],
+  ctx: ProactiveMapContext
+): { drafts: ProactiveDraft[]; audits: AuditRecord[] } {
+  const now = ctx.now ?? Date.now();
+  const drafts: ProactiveDraft[] = [];
+  const audits: AuditRecord[] = [];
+  for (const record of records) {
+    const params = isRecord(record.params) ? record.params : {};
+    const tool = record.tool as McpToolName;
+    let paramsSummary = record.paramsSummary;
+    if (record.status === 'error' && record.errorCode && !paramsSummary.includes(record.errorCode)) {
+      paramsSummary = paramsSummary ? `${paramsSummary} · ${record.errorCode}` : record.errorCode;
+    }
+    audits.push({
+      id: record.id,
+      agentId: record.agentId,
+      sessionId: record.sessionId ?? undefined,
+      tool,
+      paramsSummary,
+      result: mapAuditResult(record.status),
+      atLabel: formatRelativeLabel(record.decidedAt ?? record.createdAt, now)
+    });
+    if (record.status !== 'pending_confirmation') continue;
+    if (record.tool !== 'task_create' && record.tool !== 'todo_add' && record.tool !== 'task_update') {
+      continue;
+    }
+    const title =
+      (typeof params['title'] === 'string' && params['title'].trim()) ||
+      (typeof params['text'] === 'string' && params['text'].trim()) ||
+      record.paramsSummary ||
+      '智能体建议创建任务';
+    const projectId =
+      typeof params['project_id'] === 'string' && params['project_id'].trim()
+        ? params['project_id']
+        : ctx.defaultProjectId;
+    drafts.push({
+      id: record.id,
+      agentId: record.agentId,
+      sessionId: record.sessionId ?? undefined,
+      tool: record.tool,
+      title,
+      description: typeof params['description'] === 'string' ? params['description'] : '',
+      priority: normalizePriority(params['priority']) ?? 'medium',
+      projectId,
+      createdAtLabel: formatRelativeLabel(record.createdAt, now)
+    });
+  }
+  return { drafts, audits };
+}
+
+/* ------------------------------ Timeline ------------------------------ */
+
+type TimelineItemOf<K extends TimelineItem['kind']> = Extract<TimelineItem, { kind: K }>;
+
+function payloadOf<K extends SessionEventType>(
+  event: SessionEventEnvelope,
+  type: K
+): SessionEventPayloads[K] | null {
+  if (event.type !== type) return null;
+  const parsed = sessionEventPayloadSchemas[type].safeParse(event.payload);
+  if (!parsed.success) return null;
+  return parsed.data as SessionEventPayloads[K];
+}
+
+function asKind<K extends TimelineItem['kind']>(
+  item: TimelineItem | undefined,
+  kind: K
+): TimelineItemOf<K> | undefined {
+  if (!item || item.kind !== kind) return undefined;
+  return item as TimelineItemOf<K>;
+}
+
+const MAX_SUMMARY = 160;
+const MAX_OUTPUT = 1200;
+
+function truncateText(text: string, max: number): string {
+  const trimmed = text.trim();
+  return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;
+}
+
+function stringifyUnknown(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  try {
+    return JSON.stringify(value) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function extractContentText(content: unknown): string {
+  if (!Array.isArray(content)) return '';
+  const parts: string[] = [];
+  for (const entry of content) {
+    if (typeof entry === 'string') {
+      parts.push(entry);
+      continue;
+    }
+    if (!isRecord(entry)) continue;
+    if (typeof entry['text'] === 'string') {
+      parts.push(entry['text']);
+      continue;
+    }
+    const inner = entry['content'];
+    if (isRecord(inner) && typeof inner['text'] === 'string') {
+      parts.push(inner['text']);
+      continue;
+    }
+    if (typeof inner === 'string') {
+      parts.push(inner);
+      continue;
+    }
+    const serialized = stringifyUnknown(entry);
+    if (serialized) parts.push(serialized);
+  }
+  return parts.join('\n');
+}
+
+function toolResultText(rawOutput: unknown, content: unknown): string {
+  const contentText = extractContentText(content);
+  if (contentText.trim()) return contentText;
+  return stringifyUnknown(rawOutput);
+}
+
+function firstLine(text: string, max = MAX_SUMMARY): string {
+  const normalized = text.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return '';
+  const line = normalized.split('\n').find((part) => part.trim().length > 0) ?? normalized;
+  return truncateText(line, max);
+}
+
+function mapToolName(kind: string | null | undefined, name: string | null | undefined): ToolName {
+  const k = (kind ?? '').toLowerCase();
+  const n = (name ?? '').toLowerCase();
+  if (k === 'read' || k === 'search_read' || n === 'read' || n.includes('read_file') || n === 'fs_read') {
+    return 'read_file';
+  }
+  if (
+    k === 'edit' ||
+    k === 'delete' ||
+    k === 'move' ||
+    n === 'write' ||
+    n === 'edit' ||
+    n.includes('write_file') ||
+    n.includes('edit') ||
+    n === 'fs_write'
+  ) {
+    return 'write_file';
+  }
+  if (k === 'execute' || n.includes('terminal') || n.includes('bash') || n.includes('shell')) {
+    return 'terminal';
+  }
+  if (k === 'search' || k === 'fetch' || k === 'think' || n.includes('search') || n.includes('grep')) {
+    return 'search';
+  }
+  if (n.includes('task_update')) return 'mcp_task_update';
+  if (n.includes('task_create')) return 'mcp_task_create';
+  if (n.includes('inbox')) return 'mcp_inbox_list';
+  return 'other';
+}
+
+function mapToolCallStatus(value: string | null | undefined): ToolStatus | undefined {
+  switch (value) {
+    case 'pending':
+    case 'in_progress':
+      return 'running';
+    case 'completed':
+      return 'completed';
+    case 'failed':
+    case 'cancelled':
+      return 'failed';
+    default:
+      return undefined;
+  }
+}
+
+function mapPermissionDecision(decision: string): PermissionStatus {
+  switch (decision) {
+    case 'allow_once':
+      return 'allowed_once';
+    case 'allow_session':
+      return 'allowed_session';
+    case 'reject':
+      return 'rejected';
+    case 'auto_allowed':
+      return 'auto_allowed';
+    case 'auto_denied':
+      return 'auto_denied';
+    case 'cancelled':
+      return 'cancelled';
+    default:
+      return 'cancelled';
+  }
+}
+
+function mapPermissionRisk(value: unknown): PermissionRisk | undefined {
+  return value === 'read' || value === 'write' || value === 'terminal' || value === 'outside'
+    ? value
+    : undefined;
+}
+
+function upsertToolCall(
+  map: Map<string, TimelineItem>,
+  id: string,
+  build: (existing: TimelineItemOf<'tool_call'> | undefined) => TimelineItemOf<'tool_call'>
+): void {
+  const existing = asKind(map.get(id), 'tool_call');
+  map.set(id, build(existing));
+}
+
+function sortEvents(events: SessionEventEnvelope[]): SessionEventEnvelope[] {
+  return [...events].sort((a, b) => a.seq - b.seq || a.eventId.localeCompare(b.eventId));
+}
+
+export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope[]): TimelineItem[] {
+  const map = new Map<string, TimelineItem>();
+  for (const event of sortEvents(events)) {
+    switch (event.type) {
+      case 'message.delta': {
+        const p = payloadOf(event, 'message.delta');
+        if (!p) break;
+        const id = p.role === 'user' ? `user:${p.messageId}` : `agent:${p.messageId}`;
+        if (p.role === 'user') {
+          const existing = asKind(map.get(id), 'user_message');
+          if (existing) existing.text += p.delta;
+          else map.set(id, { kind: 'user_message', id, text: p.delta });
+        } else {
+          const existing = asKind(map.get(id), 'agent_message');
+          if (existing) existing.text += p.delta;
+          else map.set(id, { kind: 'agent_message', id, text: p.delta, streaming: true });
+        }
+        break;
+      }
+      case 'message.completed': {
+        const p = payloadOf(event, 'message.completed');
+        if (!p) break;
+        if (p.role === 'user') {
+          const id = `user:${p.messageId}`;
+          const existing = asKind(map.get(id), 'user_message');
+          if (existing) {
+            if (p.text !== undefined) existing.text = p.text;
+          } else {
+            map.set(id, { kind: 'user_message', id, text: p.text ?? '' });
+          }
+        } else {
+          const id = `agent:${p.messageId}`;
+          const existing = asKind(map.get(id), 'agent_message');
+          if (existing) {
+            if (p.text !== undefined) existing.text = p.text;
+            existing.streaming = false;
+          } else {
+            map.set(id, { kind: 'agent_message', id, text: p.text ?? '', streaming: false });
+          }
+        }
+        break;
+      }
+      case 'thought.delta': {
+        const p = payloadOf(event, 'thought.delta');
+        if (!p) break;
+        const id = `thought:${p.messageId}`;
+        const existing = asKind(map.get(id), 'thought');
+        if (existing) existing.text += p.delta;
+        else map.set(id, { kind: 'thought', id, title: '思考过程', text: p.delta });
+        break;
+      }
+      case 'thought.completed': {
+        const p = payloadOf(event, 'thought.completed');
+        if (!p) break;
+        const id = `thought:${p.messageId}`;
+        const existing = asKind(map.get(id), 'thought');
+        if (existing) {
+          if (p.text !== undefined) existing.text = p.text;
+        } else {
+          map.set(id, { kind: 'thought', id, title: '思考过程', text: p.text ?? '' });
+        }
+        break;
+      }
+      case 'tool_call.upsert': {
+        const p = payloadOf(event, 'tool_call.upsert');
+        if (!p) break;
+        const id = p.toolCallId;
+        upsertToolCall(map, id, (existing) => {
+          const tool = existing?.tool ?? mapToolName(p.kind, p.name);
+          const title =
+            (p.title && p.title.trim()) ||
+            (p.name && p.name.trim()) ||
+            (p.kind && p.kind.trim()) ||
+            existing?.title ||
+            '工具调用';
+          const status = mapToolCallStatus(p.status) ?? existing?.status ?? 'running';
+          const resultText = toolResultText(p.rawOutput, p.content);
+          const rawInputPresent = p.rawInput !== undefined && p.rawInput !== null;
+          const rawInputText = rawInputPresent ? stringifyUnknown(p.rawInput) : '';
+          const params = rawInputPresent ? truncateText(rawInputText, MAX_OUTPUT) : existing?.params;
+          const output = resultText.trim() ? truncateText(resultText, MAX_OUTPUT) : existing?.output;
+          const summary = resultText.trim()
+            ? firstLine(resultText)
+            : existing?.summary ?? (rawInputText ? firstLine(rawInputText) : '');
+          return {
+            kind: 'tool_call',
+            id,
+            tool,
+            title,
+            status,
+            summary,
+            params,
+            output
+          };
+        });
+        break;
+      }
+      case 'plan.updated': {
+        const p = payloadOf(event, 'plan.updated');
+        if (!p) break;
+        map.set('plan', {
+          kind: 'plan',
+          id: 'plan',
+          title: '执行计划',
+          steps: p.entries.map((entry) => ({ text: entry.content, done: entry.status === 'completed' }))
+        });
+        break;
+      }
+      case 'permission.requested': {
+        const p = payloadOf(event, 'permission.requested');
+        if (!p) break;
+        const id = p.requestId;
+        const existing = asKind(map.get(id), 'permission_request');
+        map.set(id, {
+          kind: 'permission_request',
+          id,
+          sessionId,
+          tool: p.tool && p.tool.trim() ? p.tool.trim() : existing?.tool ?? 'tool',
+          risk: mapPermissionRisk(p.risk) ?? existing?.risk ?? 'write',
+          title: p.title.trim() ? p.title : existing?.title ?? '请求权限',
+          description: p.description ?? existing?.description ?? '',
+          target: p.target ?? existing?.target ?? '',
+          scopeNote: p.scopeNote || existing?.scopeNote || '仅对当前请求生效',
+          status: existing?.status ?? 'pending'
+        });
+        break;
+      }
+      case 'permission.resolved': {
+        const p = payloadOf(event, 'permission.resolved');
+        if (!p) break;
+        const existing = asKind(map.get(p.requestId), 'permission_request');
+        if (existing) existing.status = mapPermissionDecision(p.decision);
+        break;
+      }
+      case 'fs.read': {
+        const p = payloadOf(event, 'fs.read');
+        if (!p) break;
+        const id = `${p.requestId}:read`;
+        const allowed = p.status === 'allowed';
+        map.set(id, {
+          kind: 'tool_call',
+          id,
+          tool: 'fs_read',
+          title: `读取 ${p.path}`,
+          status: allowed ? 'completed' : 'failed',
+          summary: allowed ? `${p.bytes ?? 0} 字节` : `已拒绝${p.reason ? `：${p.reason}` : ''}`,
+          params: JSON.stringify({ path: p.path }),
+          output: allowed
+            ? `已读取 ${p.path}${
+                p.line !== null && p.line !== undefined
+                  ? `（起始行 ${p.line}${p.limit !== null && p.limit !== undefined ? `，最多 ${p.limit} 行` : ''}）`
+                  : ''
+              }`
+            : `拒绝原因：${p.reason ?? '不允许访问该路径'}`
+        });
+        break;
+      }
+      case 'fs.write': {
+        const p = payloadOf(event, 'fs.write');
+        if (!p) break;
+        const id = `${p.requestId}:write`;
+        const allowed = p.status === 'allowed';
+        map.set(id, {
+          kind: 'tool_call',
+          id,
+          tool: 'fs_write',
+          title: `写入 ${p.path}`,
+          status: allowed ? 'completed' : 'failed',
+          summary: allowed ? `${p.bytes} 字节` : `已拒绝${p.reason ? `：${p.reason}` : ''}`,
+          params: JSON.stringify({ path: p.path, bytes: p.bytes }),
+          output: allowed
+            ? `已写入 ${p.path}（${p.bytes} 字节）`
+            : `拒绝原因：${p.reason ?? '不允许写入该路径'}`
+        });
+        break;
+      }
+      case 'terminal.created': {
+        const p = payloadOf(event, 'terminal.created');
+        if (!p) break;
+        const allowed = p.status === 'allowed';
+        const commandLine = [p.command, ...p.args].join(' ').trim();
+        const title = commandLine ? `终端：${commandLine}` : '终端';
+        const summary = allowed
+          ? p.cwd
+            ? `工作目录：${p.cwd}`
+            : '命令执行中'
+          : `已拒绝${p.reason ? `：${p.reason}` : ''}`;
+        const params = JSON.stringify({
+          command: p.command,
+          args: p.args,
+          ...(p.cwd ? { cwd: p.cwd } : {})
+        });
+        upsertToolCall(map, p.terminalId, (existing) => ({
+          kind: 'tool_call',
+          id: p.terminalId,
+          tool: 'terminal_exec',
+          title,
+          status: allowed ? existing?.status ?? 'running' : 'failed',
+          summary,
+          params,
+          output: allowed ? existing?.output : `拒绝原因：${p.reason ?? '不允许执行该命令'}`
+        }));
+        break;
+      }
+      case 'terminal.output': {
+        const p = payloadOf(event, 'terminal.output');
+        if (!p) break;
+        const existing = asKind(map.get(p.terminalId), 'tool_call');
+        if (existing) {
+          existing.output = `${existing.output ?? ''}${p.output}`;
+        } else {
+          map.set(p.terminalId, {
+            kind: 'tool_call',
+            id: p.terminalId,
+            tool: 'terminal_exec',
+            title: '终端',
+            status: 'running',
+            summary: '',
+            output: p.output
+          });
+        }
+        break;
+      }
+      case 'terminal.exited': {
+        const p = payloadOf(event, 'terminal.exited');
+        if (!p) break;
+        const exitLabel = p.exitCode !== null ? String(p.exitCode) : p.signal ?? '无退出码';
+        const status: ToolStatus = p.exitCode === 0 ? 'completed' : 'failed';
+        const summary = `退出码：${exitLabel}${p.signal ? `（${p.signal}）` : ''}`;
+        const line = `退出码：${exitLabel}${p.signal ? `（${p.signal}）` : ''}`;
+        upsertToolCall(map, p.terminalId, (existing) => ({
+          kind: 'tool_call',
+          id: p.terminalId,
+          tool: 'terminal_exec',
+          title: existing?.title ?? '终端',
+          status,
+          summary,
+          params: existing?.params,
+          output: existing?.output ? `${existing.output}\n${line}` : line
+        }));
+        break;
+      }
+      case 'proactive.task': {
+        const p = payloadOf(event, 'proactive.task');
+        if (!p) break;
+        const id = `proactive:${p.auditId}`;
+        const existing = asKind(map.get(id), 'proactive_task');
+        map.set(id, {
+          kind: 'proactive_task',
+          id,
+          auditId: p.auditId,
+          tool: p.tool,
+          status: p.status,
+          title: p.title || existing?.title || '',
+          description: p.description ?? existing?.description ?? '',
+          priority: normalizePriority(p.priority) ?? existing?.priority ?? 'medium',
+          taskId: p.taskId ?? existing?.taskId ?? undefined,
+          autoAllowed: p.autoAllowed ?? existing?.autoAllowed,
+          errorCode: p.errorCode ?? existing?.errorCode ?? undefined
+        });
+        break;
+      }
+      case 'session.closed': {
+        const p = payloadOf(event, 'session.closed');
+        if (!p) break;
+        const reason = p.reason ?? '';
+        const text =
+          reason === 'agent_crashed'
+            ? '智能体会话意外断开，可点击「恢复会话」继续。'
+            : reason === 'app_restart'
+              ? '应用重启后会话已断开。'
+              : '会话已关闭。';
+        const id = `system:${event.eventId}`;
+        map.set(id, { kind: 'system_note', id, text, tone: 'warning' });
+        break;
+      }
+      case 'session.resumed': {
+        const id = `system:${event.eventId}`;
+        map.set(id, { kind: 'system_note', id, text: '会话已恢复。', tone: 'info' });
+        break;
+      }
+      case 'turn.completed': {
+        const p = payloadOf(event, 'turn.completed');
+        if (!p) break;
+        const id = `turn:${p.turnId ?? event.eventId}`;
+        map.set(id, {
+          kind: 'turn_footer',
+          id,
+          stopReason: p.stopReason ?? 'end_turn',
+          durationLabel: formatShortDuration(p.durationMs),
+          tokensLabel: '未上报'
+        });
+        break;
+      }
+      case 'usage.updated':
+      case 'session.info_updated':
+      default:
+        break;
+    }
+  }
+  return [...map.values()];
+}

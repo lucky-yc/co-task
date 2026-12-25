@@ -1,0 +1,73 @@
+import { z } from 'zod';
+
+export const AGENT_PERMISSION_MODES = ['read_only', 'ask', 'auto_edit', 'full_access'] as const;
+export type AgentPermissionMode = (typeof AGENT_PERMISSION_MODES)[number];
+
+export const DEFAULT_AGENT_PERMISSION_MODE: AgentPermissionMode = 'ask';
+export const DEFAULT_PROACTIVE_DAILY_LIMIT = 50;
+export const MAX_PROACTIVE_DAILY_LIMIT = 500;
+
+export const AGENT_PERMISSION_MODE_LABELS: Record<AgentPermissionMode, string> = {
+  read_only: '只读',
+  ask: '询问（默认）',
+  auto_edit: '自动接受编辑',
+  full_access: '全部放行'
+};
+
+export const AGENT_HEALTH_STATUSES = ['unknown', 'stopped', 'starting', 'connected', 'error'] as const;
+export type AgentHealthStatus = (typeof AGENT_HEALTH_STATUSES)[number];
+
+export const agentPermissionModeSchema = z.enum(AGENT_PERMISSION_MODES);
+export const agentHealthSchema = z.enum(AGENT_HEALTH_STATUSES);
+const nonEmptyString = z.string().min(1);
+
+export const agentPermissionDtoSchema = z
+  .object({
+    mode: agentPermissionModeSchema,
+    canCreateTasks: z.boolean(),
+    allowedRoots: z.array(z.string().min(1)),
+    proactiveDailyLimit: z.number().int().min(0).max(MAX_PROACTIVE_DAILY_LIMIT)
+  })
+  .strict();
+export type AgentPermissionDto = z.infer<typeof agentPermissionDtoSchema>;
+
+export const agentDtoSchema = z
+  .object({
+    id: nonEmptyString,
+    workspaceId: nonEmptyString,
+    name: z.string().min(1),
+    avatarSeed: z.string().nullable(),
+    command: z.string().min(1),
+    args: z.array(z.string()),
+    envRefs: z.array(z.unknown()),
+    capabilitiesSnapshot: z.record(z.string(), z.unknown()).nullable(),
+    health: agentHealthSchema,
+    enabled: z.boolean(),
+    permission: agentPermissionDtoSchema,
+    createdAt: z.string().min(1),
+    updatedAt: z.string().min(1)
+  })
+  .strict();
+export type AgentDto = z.infer<typeof agentDtoSchema>;
+
+export const agentUpdateInputSchema = z
+  .object({
+    agentId: nonEmptyString,
+    permissionMode: agentPermissionModeSchema.optional(),
+    canCreateTasks: z.boolean().optional(),
+    proactiveDailyLimit: z.number().int().min(0).max(MAX_PROACTIVE_DAILY_LIMIT).optional(),
+    allowedRoots: z.array(z.string().min(1)).max(32).optional()
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.permissionMode !== undefined ||
+      value.canCreateTasks !== undefined ||
+      value.proactiveDailyLimit !== undefined ||
+      value.allowedRoots !== undefined,
+    { message: '至少需要修改一项智能体设置' }
+  );
+export type AgentUpdateInput = z.infer<typeof agentUpdateInputSchema>;
+
+export const agentProbeInputSchema = z.object({ agentId: nonEmptyString }).strict();
+export type AgentProbeInput = z.infer<typeof agentProbeInputSchema>;

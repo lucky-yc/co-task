@@ -177,6 +177,7 @@ describe('session/prompt on the full profile', () => {
     expect(create.args).toEqual(['-e', "console.log('mock-terminal-ok')"]);
     expect(create.cwd).toBe(TEST_CWD);
     expect(create.sessionId).toBe(sessionId);
+    expect(create.env).toEqual([{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }]);
 
     for (const request of agent.clientRequests.slice(4)) {
       expect(request.params).toEqual({

@@ -4,10 +4,17 @@ import { CircleCheck, Clock, Plus, Rows3, SquareKanban, X } from 'lucide-react';
 import { Badge, Button, Segmented, cn } from '@cotast/ui';
 import type { Agent, Session, Task, TaskSourceType, TaskStatus } from '../fixtures/types';
 import { PROJECTS } from '../fixtures/data';
-import { TASK_STATUS_META, formatPercent, type BadgeToneName } from '../lib/format';
+import { TASK_STATUS_META, formatPercent, taskStatusLabel, taskStatusTone } from '../lib/format';
 import { usePrototypeStore } from '../store';
 import { AgentInline, PageHeader, PriorityMark } from '../components/common';
 import { CreateTaskDialog, TaskDetailDialog } from '../components/TaskDialogs';
+
+function matchesStatus(taskStatus: TaskStatus, filter: TaskStatus): boolean {
+  if (filter === 'in_progress') {
+    return taskStatus === 'in_progress' || taskStatus === 'waiting_user';
+  }
+  return taskStatus === filter;
+}
 
 const SOURCE_TYPES: ReadonlyArray<{ value: TaskSourceType; label: string }> = [
   { value: 'manual', label: '手动创建' },
@@ -17,23 +24,21 @@ const SOURCE_TYPES: ReadonlyArray<{ value: TaskSourceType; label: string }> = [
   { value: 'proactive', label: '主动建任务' }
 ];
 
-function statusTone(status: TaskStatus): BadgeToneName {
-  return TASK_STATUS_META.find((item) => item.status === status)?.tone ?? 'neutral';
-}
-
 function TaskCard({
   task,
+  projectName,
   agent,
   session,
   onOpen
 }: {
   task: Task;
+  projectName?: string;
   agent?: Agent;
   session?: Session;
   onOpen: (taskId: string) => void;
 }) {
-  const project = PROJECTS.find((item) => item.id === task.projectId);
-  const blocked = task.status === 'in_progress' && task.blockReason !== null;
+  const blocked = task.blockReason !== null || task.status === 'waiting_user';
+  const blockLabel = task.blockReason === 'permission' ? '等待授权' : '等你回复';
   const contextPercent =
     session?.usage.contextUsed !== undefined && session.usage.contextSize
       ? formatPercent(session.usage.contextUsed / session.usage.contextSize)
@@ -50,7 +55,7 @@ function TaskCard({
     >
       <span className="task-card__top">
         <PriorityMark priority={task.priority} />
-        <span className="task-card__project">{project?.name ?? '未归属项目'}</span>
+        <span className="task-card__project">{projectName ?? '未归属项目'}</span>
         {task.dueLabel ? (
           <span className={cn('task-card__due', task.dueSoon && 'is-soon')}>
             <Clock size={12} aria-hidden="true" />
@@ -62,7 +67,7 @@ function TaskCard({
       {blocked ? (
         <span className="task-card__block">
           <span className="pulse-dot" aria-hidden="true" />
-          等你回复 · {task.waitingFor ?? '等待你处理'}
+          {blockLabel} · {task.waitingFor ?? '等待你处理'}
         </span>
       ) : null}
       {task.status === 'waiting_acceptance' ? (
@@ -90,6 +95,7 @@ function TaskCard({
 
 export function TasksPage() {
   const store = usePrototypeStore();
+  const projects = store.projects.length > 0 ? store.projects : PROJECTS;
   const [searchParams, setSearchParams] = useSearchParams();
 
   const taskIdParam = searchParams.get('task');
@@ -122,7 +128,7 @@ export function TasksPage() {
     const q = query.trim().toLowerCase();
     return store.tasks
       .filter((task) => {
-        if (statusFilter && task.status !== statusFilter) {
+        if (statusFilter && !matchesStatus(task.status, statusFilter)) {
           return false;
         }
         if (dueFilter && !(task.dueSoon && task.status !== 'done' && task.status !== 'canceled')) {
@@ -156,6 +162,7 @@ export function TasksPage() {
     dueFilter;
   const agentFor = (agentId?: string) => (agentId ? store.agents.find((agent) => agent.id === agentId) : undefined);
   const sessionFor = (sessionId?: string) => (sessionId ? store.sessions.find((session) => session.id === sessionId) : undefined);
+  const projectNameFor = (projectId: string) => projects.find((project) => project.id === projectId)?.name;
 
   const clearFilters = () => {
     setQuery('');
@@ -206,7 +213,7 @@ export function TasksPage() {
             aria-label="按项目筛选"
           >
             <option value="">全部项目</option>
-            {PROJECTS.map((project) => (
+            {projects.map((project) => (
               <option key={project.id} value={project.id}>
                 {project.name}
               </option>
@@ -275,7 +282,7 @@ export function TasksPage() {
             data-testid="task-board"
           >
             {columns.map((column) => {
-              const columnTasks = visibleTasks.filter((task) => task.status === column.status);
+              const columnTasks = visibleTasks.filter((task) => matchesStatus(task.status, column.status));
               return (
                 <section
                   key={column.status}
@@ -299,6 +306,7 @@ export function TasksPage() {
                         <TaskCard
                           key={task.id}
                           task={task}
+                          projectName={projectNameFor(task.projectId)}
                           agent={agentFor(task.agentId)}
                           session={sessionFor(task.sessionId)}
                           onOpen={openTask}
@@ -335,16 +343,19 @@ export function TasksPage() {
                   </tr>
                 ) : (
                   visibleTasks.map((task) => {
-                    const project = PROJECTS.find((item) => item.id === task.projectId);
                     const agent = agentFor(task.agentId);
+                    const blocked = task.blockReason !== null || task.status === 'waiting_user';
                     return (
                       <tr key={task.id}>
                         <td>
-                          <Badge tone={statusTone(task.status)} dot>
-                            {TASK_STATUS_META.find((item) => item.status === task.status)?.label}
+                          <Badge tone={taskStatusTone(task.status)} dot>
+                            {taskStatusLabel(task.status)}
                           </Badge>
-                          {task.status === 'in_progress' && task.blockReason ? (
-                            <span className="table-block"> · 等你回复</span>
+                          {blocked ? (
+                            <span className="table-block">
+                              {' '}
+                              · {task.blockReason === 'permission' ? '等待授权' : '等你回复'}
+                            </span>
                           ) : null}
                         </td>
                         <td>
@@ -355,7 +366,7 @@ export function TasksPage() {
                             <PriorityMark priority={task.priority} />
                           </div>
                         </td>
-                        <td>{project?.name ?? '未归属项目'}</td>
+                        <td>{projectNameFor(task.projectId) ?? '未归属项目'}</td>
                         <td>{agent ? <AgentInline agent={agent} /> : <span className="muted-cell">未指派</span>}</td>
                         <td>
                           {task.dueLabel ? (

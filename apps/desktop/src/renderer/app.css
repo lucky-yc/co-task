@@ -115,6 +115,14 @@ ol {
   background: var(--status-neutral);
 }
 
+.dot--blue {
+  background: var(--status-blue);
+}
+
+.dot--red {
+  background: var(--status-red);
+}
+
 .card {
   display: flex;
   flex-direction: column;
@@ -306,6 +314,21 @@ ol {
 }
 
 .health-badge--stopped {
+  background: var(--status-neutral-soft);
+  color: var(--status-neutral-ink);
+}
+
+.health-badge--starting {
+  background: var(--status-blue-soft);
+  color: var(--status-blue-ink);
+}
+
+.health-badge--error {
+  background: var(--status-red-soft);
+  color: var(--status-red-ink);
+}
+
+.health-badge--unknown {
   background: var(--status-neutral-soft);
   color: var(--status-neutral-ink);
 }
@@ -3179,6 +3202,14 @@ ol {
 
 .agent-card[data-health='stopped'] {
   background: var(--bg-inset);
+}
+
+.agent-card[data-health='starting'] {
+  border-color: color-mix(in srgb, var(--status-blue) 32%, var(--border));
+}
+
+.agent-card[data-health='error'] {
+  border-color: color-mix(in srgb, var(--status-red) 38%, var(--border));
 }
 
 .agent-card__head {

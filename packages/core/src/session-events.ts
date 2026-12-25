@@ -17,7 +17,13 @@ export const SESSION_EVENT_TYPES = [
   'session.resumed',
   'session.closed',
   'usage.updated',
-  'turn.completed'
+  'turn.completed',
+  'fs.read',
+  'fs.write',
+  'terminal.created',
+  'terminal.output',
+  'terminal.exited',
+  'proactive.task'
 ] as const;
 export type SessionEventType = (typeof SESSION_EVENT_TYPES)[number];
 
@@ -105,7 +111,12 @@ export const sessionEventPayloadSchemas = {
       title: z.string(),
       toolCallId: z.string().nullable().optional(),
       options: z.array(permissionOptionSchema).optional(),
-      rawInput: z.unknown().optional()
+      rawInput: z.unknown().optional(),
+      tool: z.string().nullable().optional(),
+      risk: z.enum(['read', 'write', 'terminal', 'outside']).nullable().optional(),
+      description: z.string().nullable().optional(),
+      target: z.string().nullable().optional(),
+      scopeNote: z.string().nullable().optional()
     })
     .strict(),
   'permission.resolved': z
@@ -140,6 +151,72 @@ export const sessionEventPayloadSchemas = {
       turnId: z.string().nullable().optional(),
       stopReason: z.string().nullable().optional(),
       durationMs: z.number().nonnegative().nullable().optional()
+    })
+    .strict(),
+  'fs.read': z
+    .object({
+      requestId: z.string().min(1),
+      path: z.string().min(1),
+      status: z.enum(['allowed', 'denied']),
+      line: z.number().int().positive().nullable().optional(),
+      limit: z.number().int().positive().nullable().optional(),
+      bytes: z.number().int().nonnegative().nullable().optional(),
+      reason: z.string().nullable().optional()
+    })
+    .strict(),
+  'fs.write': z
+    .object({
+      requestId: z.string().min(1),
+      path: z.string().min(1),
+      bytes: z.number().int().nonnegative(),
+      status: z.enum(['allowed', 'denied']),
+      reason: z.string().nullable().optional()
+    })
+    .strict(),
+  'terminal.created': z
+    .object({
+      terminalId: z.string().min(1),
+      command: z.string(),
+      args: z.array(z.string()),
+      cwd: z.string().nullable().optional(),
+      status: z.enum(['allowed', 'denied']),
+      reason: z.string().nullable().optional()
+    })
+    .strict(),
+  'terminal.output': z
+    .object({
+      terminalId: z.string().min(1),
+      output: z.string(),
+      truncated: z.boolean().optional()
+    })
+    .strict(),
+  'terminal.exited': z
+    .object({
+      terminalId: z.string().min(1),
+      exitCode: z.number().int().nullable(),
+      signal: z.string().nullable().optional()
+    })
+    .strict(),
+  'proactive.task': z
+    .object({
+      auditId: z.string().min(1),
+      tool: z.enum(['task_create', 'task_update', 'todo_add']),
+      status: z.enum([
+        'auto_created',
+        'updated',
+        'pending_confirmation',
+        'confirmed',
+        'rejected',
+        'undone',
+        'denied',
+        'error'
+      ]),
+      title: z.string(),
+      description: z.string().nullable().optional(),
+      priority: z.string().nullable().optional(),
+      taskId: z.string().nullable().optional(),
+      autoAllowed: z.boolean().optional(),
+      errorCode: z.string().nullable().optional()
     })
     .strict()
 } satisfies Record<SessionEventType, z.ZodType>;
@@ -204,7 +281,14 @@ export function parseSessionEventEnvelope(raw: unknown): SessionEventEnvelope | 
   return parsed.success ? parsed.data : null;
 }
 
-export const TRANSCRIPT_ITEM_KINDS = ['user_message', 'agent_message', 'thought', 'tool_call', 'plan'] as const;
+export const TRANSCRIPT_ITEM_KINDS = [
+  'user_message',
+  'agent_message',
+  'thought',
+  'tool_call',
+  'plan',
+  'proactive_task'
+] as const;
 export type TranscriptItemKind = (typeof TRANSCRIPT_ITEM_KINDS)[number];
 
 export interface TranscriptItemProjection {
@@ -494,6 +578,66 @@ export function reduceSessionEvents(
           updatedSeq: event.seq,
           updatedAt: event.createdAt
         };
+        break;
+      }
+      case 'fs.read': {
+        const requestId = String(payload['requestId']);
+        const path = String(payload['path']);
+        touchItem('tool_call', `fs-read:${requestId}`, event, (current) => ({
+          text: `读取 ${path}`,
+          data: { ...(current?.data ?? {}), category: 'fs_read', ...definedEntries(payload) }
+        }));
+        break;
+      }
+      case 'fs.write': {
+        const requestId = String(payload['requestId']);
+        const path = String(payload['path']);
+        touchItem('tool_call', `fs-write:${requestId}`, event, (current) => ({
+          text: `写入 ${path}`,
+          data: { ...(current?.data ?? {}), category: 'fs_write', ...definedEntries(payload) }
+        }));
+        break;
+      }
+      case 'terminal.created': {
+        const terminalId = String(payload['terminalId']);
+        touchItem('tool_call', `terminal:${terminalId}`, event, (current) => ({
+          text: `终端 ${String(payload['command'] ?? '')}`,
+          data: { ...(current?.data ?? {}), category: 'terminal', ...definedEntries(payload) }
+        }));
+        break;
+      }
+      case 'terminal.output': {
+        const terminalId = String(payload['terminalId']);
+        touchItem('tool_call', `terminal:${terminalId}`, event, (current) => ({
+          data: {
+            ...(current?.data ?? {}),
+            category: 'terminal',
+            output: `${String((current?.data ?? {})['output'] ?? '')}${String(payload['output'] ?? '')}`,
+            ...(payload['truncated'] !== undefined ? { truncated: payload['truncated'] } : {})
+          }
+        }));
+        break;
+      }
+      case 'terminal.exited': {
+        const terminalId = String(payload['terminalId']);
+        touchItem('tool_call', `terminal:${terminalId}`, event, (current) => ({
+          data: {
+            ...(current?.data ?? {}),
+            category: 'terminal',
+            exitCode: payload['exitCode'],
+            ...(payload['signal'] !== undefined ? { signal: payload['signal'] } : {})
+          }
+        }));
+        break;
+      }
+      case 'proactive.task': {
+        const auditId = String(payload['auditId']);
+        const fields = definedEntries(payload);
+        delete fields['auditId'];
+        touchItem('proactive_task', auditId, event, (current) => ({
+          ...(typeof payload['title'] === 'string' ? { text: payload['title'] } : {}),
+          data: { ...(current?.data ?? {}), ...fields }
+        }));
         break;
       }
       case 'session.resumed':
