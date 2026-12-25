@@ -25,7 +25,8 @@ function attachErrorListeners(target: Page, errors: string[]): void {
 
 async function resizeContent(app: ElectronApplication, width: number, height: number): Promise<void> {
   await app.evaluate(({ BrowserWindow }, size) => {
-    const [win] = BrowserWindow.getAllWindows();
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
+    if (!win) throw new Error('main window not found');
     if (!win) {
       throw new Error('未找到主窗口');
     }

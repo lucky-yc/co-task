@@ -402,6 +402,39 @@
   text-decoration: line-through;
 }
 
+.widget-item__title--btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.widget-item__title--btn:hover {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.widget-item__title--btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.widget-item.is-done .widget-item__title--btn {
+  color: var(--text-tertiary);
+}
+
 .widget-item__meta {
   display: flex;
   align-items: center;
@@ -501,10 +534,18 @@
 .widget-capsule {
   flex-direction: row;
   align-items: center;
-  gap: 8px;
-  padding: 0 6px 0 14px;
+  gap: 6px;
+  padding: 0 4px 0 11px;
   border-radius: 999px;
   box-shadow: var(--shadow-md);
+  cursor: grab;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.widget-capsule button {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 
 .widget-capsule__dot {
@@ -519,11 +560,87 @@
 .widget-capsule__text {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------- Low opacity readability ------------------------- */
+
+.widget-root.is-low-opacity .widget-card {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md), 0 0 0 1px var(--widget-border);
+}
+
+.widget-root.is-low-opacity .widget-item__title,
+.widget-root.is-low-opacity .widget-head__title,
+.widget-root.is-low-opacity .widget-capsule__text,
+.widget-root.is-low-opacity .widget-item__meta,
+.widget-root.is-low-opacity .widget-add__input,
+.widget-root.is-low-opacity .widget-foot,
+.widget-root.is-low-opacity .widget-empty {
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+}
+
+/* ------------------------------ Undo/notice ------------------------------ */
+
+.widget-undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 10px 6px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.widget-undo__message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.widget-undo__btn {
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 6px;
+  padding: 2px 5px;
+  background: transparent;
+  color: var(--accent-ink);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.widget-undo__btn:hover {
+  background: var(--accent-soft);
+}
+
+.widget-undo__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.widget-notice {
+  margin: 0 10px 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--status-amber-soft);
+  color: var(--status-amber-ink);
+  font-size: 11px;
+  line-height: 1.35;
+  flex-shrink: 0;
 }

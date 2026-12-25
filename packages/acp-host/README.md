@@ -104,6 +104,40 @@ State rules:
 - `closeSession` treats `-32002` as success via the SDK's
   `treatSessionNotFoundAsSuccess` behavior.
 
+### Capability-gated session sync: `AcpSessionSync`
+
+`session/list`, `session/load`, `session/resume` and `session/close` are
+optional ACP capabilities. `AcpSessionSync` (exported with
+`createSessionSync`, `getSessionSyncSupport` and `resolveSessionSyncPlan`)
+wraps those raw host methods and never assumes a capability is present. Raw
+`AcpHostSession` methods keep sending protocol requests directly.
+
+```ts
+const sync = createSessionSync(host);
+const plan = sync.getPlan();
+if (plan.path === 'context-pack') {
+  // Explain plan.unsupported and offer a context-pack new session entry.
+}
+const listed = await sync.listAllSessions({ cwd: workspaceRoot });
+await sync.openSession({ sessionId });
+await sync.closeSession(sessionId);
+```
+
+| Member | Behavior |
+| --- | --- |
+| `getSupport()` / `supports(operation)` | Derives `{ list, load, resume, close }` from `loadSession` and `sessionCapabilities.{list,resume,close}`; `null` capabilities mean all unsupported. |
+| `getPlan()` | Returns `{ support, path, canOpenExisting, unsupported }`; `path` is `list-load` (list+load), `manual-load` (load only), `manual-resume` (resume only), or `context-pack` (neither load nor resume; UI should show reasons and the context-pack new-session entry). |
+| `listSessions(params?)` | Requires `list`; forwards `cwd`/`cursor` with a default `timeoutMs` of `15000`. |
+| `listAllSessions(params?)` | Requires `list`; pages with `nextCursor`, default `maxPages = 20`, `maxSessions = 500`, `15000` per-page timeout. Rejects repeated cursors with `protocol_error`. Returns `{ sessions, pages, truncated, nextCursor? }`. |
+| `loadSession(params)` / `resumeSession(params)` | Requires `load` / `resume`; default `timeoutMs` `15000`. Load replay updates still flow through `host.onUpdate`. |
+| `openSession(params)` | Picks `load` or `resume` (honoring `prefer`, falling back to the other) for a manual `sessionId`; rejects with `unsupported_capability` when neither exists. Returns `{ sessionId, method }`. |
+| `closeSession(sessionId, options?)` | Sends `session/close` only when `close` is supported (returns `true`); otherwise skips and returns `false`. |
+
+Unsupported gated calls reject with `AcpHostError.code === 'unsupported_capability'`
+and `details: { operation, capability }` before any JSON-RPC request is sent.
+`openSession` details use `{ operation: 'open', capability: ['loadSession',
+'sessionCapabilities.resume'] }`.
+
 ### Errors: `AcpHostError`
 
 `AcpHostError extends Error` with `code: AcpHostErrorCode` and `details: unknown`.
@@ -119,6 +153,7 @@ Codes:
 | `invalid_state` | Request before `initialize()`, connection not established, or invalid prompt input. |
 | `spawn_failed` | Agent executable could not be spawned or options were empty. |
 | `disposed` | Session is disposing or has been disposed. |
+| `unsupported_capability` | `AcpSessionSync` rejected a gated call because the Agent's initialize snapshot does not advertise the required optional capability. |
 
 When a client-side handler throws `AcpHostError`, the host converts it to an
 SDK `RequestError` so the Agent receives a JSON-RPC error with `data.code`:
@@ -358,7 +393,8 @@ streaming updates (chunks, tool calls, plan, usage snapshots, draft token usage,
 unknown updates), permission allow/deny/refusal and cancellation, fs guard
 escapes and handler error conversion, terminal execution, long-running kill and
 process-tree cleanup, terminal cwd escape, session list pagination,
-load replay, resume, close, prompt cancel, prompt timeout, agent crash
+load replay, resume, close, capability-gated session sync paths/limits/cursor
+guards, prompt cancel, prompt timeout, agent crash
 mid-request, dispose idempotency/pending rejection/process kill, and spawn
 failures.
 

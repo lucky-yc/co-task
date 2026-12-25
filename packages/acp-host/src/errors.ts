@@ -8,7 +8,8 @@ export type AcpHostErrorCode =
   | 'timeout'
   | 'invalid_state'
   | 'spawn_failed'
-  | 'disposed';
+  | 'disposed'
+  | 'unsupported_capability';
 
 export interface AcpHostErrorOptions {
   details?: unknown;

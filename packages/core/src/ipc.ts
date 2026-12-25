@@ -25,6 +25,13 @@ import {
   workspaceChangedEventSchema
 } from './tasks.js';
 import { sessionEventEnvelopeSchema } from './session-events.js';
+import {
+  draftCreateTaskInputSchema,
+  draftCreateTaskOutputSchema,
+  draftParseInputSchema,
+  draftParseOutputSchema,
+  llmStatusSchema
+} from './drafts.js';
 
 export const IPC_CHANNELS = {
   appearanceGet: 'appearance:get',
@@ -50,6 +57,9 @@ export const IPC_CHANNELS = {
   proactiveConfirm: 'proactive:confirm',
   proactiveReject: 'proactive:reject',
   proactiveUndo: 'proactive:undo',
+  draftParse: 'draft:parse',
+  draftCreateTask: 'draft:create-task',
+  llmGetStatus: 'llm:get-status',
   sessionEvent: 'session:event',
   workspaceChanged: 'workspace:changed'
 } as const;
@@ -150,6 +160,18 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.proactiveUndo]: {
     input: proactiveDecisionInputSchema,
     output: z.object({ record: mcpAuditRecordSchema }).strict()
+  },
+  [IPC_CHANNELS.draftParse]: {
+    input: draftParseInputSchema,
+    output: draftParseOutputSchema
+  },
+  [IPC_CHANNELS.draftCreateTask]: {
+    input: draftCreateTaskInputSchema,
+    output: draftCreateTaskOutputSchema
+  },
+  [IPC_CHANNELS.llmGetStatus]: {
+    input: z.undefined(),
+    output: llmStatusSchema
   }
 } as const;
 

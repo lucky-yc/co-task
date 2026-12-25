@@ -331,6 +331,7 @@ export interface TodoItem {
   dueLabel?: string;
   agentId?: string;
   waitingUser?: boolean;
+  dueSoon?: boolean;
 }
 
 /* -------------------------- Derived UI models ------------------------- */

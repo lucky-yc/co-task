@@ -15,10 +15,13 @@ function manifest(egress: string[]): DataSourceManifest {
     id: 'security-egress',
     name: 'Security egress test',
     version: '0.0.0',
-    contractVersion: 1,
+    apiVersion: 1,
+    entry: 'dist/index.js',
     readOnly: true,
-    capabilities: { incremental: false, pagination: 'page', auth: 'token', egress },
-    configFields: []
+    poll: { minIntervalSec: 300, defaultIntervalSec: 900 },
+    permissions: { network: egress, secrets: [] },
+    capabilities: { incremental: false, pagination: 'page', auth: 'token' },
+    configSchema: { type: 'object', required: [], properties: {} }
   };
 }
 

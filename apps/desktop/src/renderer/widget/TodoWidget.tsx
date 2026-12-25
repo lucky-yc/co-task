@@ -2,7 +2,7 @@ import { useState, type CSSProperties, type FormEvent } from 'react';
 import { Check, Ellipsis, EyeOff, Maximize2, Minus, MousePointerClick, Plus, X } from 'lucide-react';
 import { cn } from '@cotast/ui';
 import type { TodoItem } from '../fixtures/types';
-import { PRIORITY_RANK } from '../lib/format';
+import { sortTodoItems } from './widget-live';
 import './widget-ui.css';
 
 /** Proposal §4.5: show at most 8 rows, then "还有 N 项". */
@@ -13,21 +13,27 @@ export interface TodoWidgetProps {
   folded?: boolean;
   privacy?: boolean;
   clickThrough?: boolean;
-  /** 0.2 – 1.0, default 0.88. */
+  /** Background-only opacity, 0.2 – 1.0, default 0.88. */
   opacity?: number;
+  /** Whole-window opacity, 0.2 – 1.0, default 1.0. */
+  windowOpacity?: number;
   alwaysOnTop?: boolean;
   showCompleted?: boolean;
   embedded?: boolean;
   agentLabel?: (agentId: string) => string | undefined;
   onToggle?: (id: string) => void;
   onAdd?: (title: string) => void;
+  onOpen?: (id: string) => void;
   onFoldChange?: (folded: boolean) => void;
   onPrivacyChange?: (privacy: boolean) => void;
   onClickThroughChange?: (enabled: boolean) => void;
   onOpacityChange?: (opacity: number) => void;
+  onWindowOpacityChange?: (opacity: number) => void;
   onAlwaysOnTopChange?: (enabled: boolean) => void;
   onShowCompletedChange?: (show: boolean) => void;
   onClose?: () => void;
+  undo?: { message: string; onUndo: () => void } | null;
+  notice?: string | null;
 }
 
 function WidgetSwitch({
@@ -53,40 +59,51 @@ function WidgetSwitch({
   );
 }
 
+function clampOpacity(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(1, Math.max(0.2, value));
+}
+
 export function TodoWidget({
   items,
   folded = false,
   privacy = false,
   clickThrough = false,
   opacity = 0.88,
+  windowOpacity = 1,
   alwaysOnTop = true,
   showCompleted = false,
   embedded = false,
   agentLabel,
   onToggle,
   onAdd,
+  onOpen,
   onFoldChange,
   onPrivacyChange,
   onClickThroughChange,
   onOpacityChange,
+  onWindowOpacityChange,
   onAlwaysOnTopChange,
   onShowCompletedChange,
-  onClose
+  onClose,
+  undo = null,
+  notice = null
 }: TodoWidgetProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [draft, setDraft] = useState('');
 
-  const clampedOpacity = Math.min(1, Math.max(0.2, opacity));
+  const clampedOpacity = clampOpacity(opacity);
   const opacityPercent = Math.round(clampedOpacity * 100);
-  const openItems = items.filter((item) => !item.done);
-  const doneItems = items.filter((item) => item.done);
+  const clampedWindowOpacity = clampOpacity(windowOpacity);
+  const windowOpacityPercent = Math.round(clampedWindowOpacity * 100);
+  const lowOpacity = clampedOpacity < 0.5;
+  const restoreShortcut =
+    typeof window !== 'undefined' && window.api?.platform === 'darwin' ? 'Cmd+Alt+P' : 'Ctrl+Alt+P';
+  const sortedItems = sortTodoItems(items);
+  const openItems = sortedItems.filter((item) => !item.done);
+  const doneItems = sortedItems.filter((item) => item.done);
   const waitingCount = openItems.filter((item) => item.waitingUser).length;
-  const sortedOpen = [...openItems].sort(
-    (a, b) =>
-      Number(Boolean(b.waitingUser)) - Number(Boolean(a.waitingUser)) ||
-      PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
-  );
-  const baseList = showCompleted ? [...sortedOpen, ...doneItems] : sortedOpen;
+  const baseList = showCompleted ? sortedItems : openItems;
   const visible = baseList.slice(0, WIDGET_MAX_VISIBLE);
   const remaining = baseList.length - visible.length;
 
@@ -105,7 +122,12 @@ export function TodoWidget({
   if (folded) {
     return (
       <div
-        className={cn('widget-root', 'widget-root--folded', embedded && 'is-embedded')}
+        className={cn(
+          'widget-root',
+          'widget-root--folded',
+          lowOpacity && 'is-low-opacity',
+          embedded && 'is-embedded'
+        )}
         data-testid="todo-widget"
         data-folded="true"
         style={rootStyle}
@@ -131,7 +153,7 @@ export function TodoWidget({
 
   return (
     <div
-      className={cn('widget-root', embedded && 'is-embedded')}
+      className={cn('widget-root', lowOpacity && 'is-low-opacity', embedded && 'is-embedded')}
       data-testid="todo-widget"
       data-folded="false"
       style={rootStyle}
@@ -165,7 +187,7 @@ export function TodoWidget({
             type="button"
             className="widget-icon-btn"
             aria-label="折叠为胶囊"
-            title="折叠为胶囊（约 220×44）"
+            title="折叠为胶囊（约 180×48）"
             onClick={() => {
               setMenuOpen(false);
               onFoldChange?.(true);
@@ -231,13 +253,26 @@ export function TodoWidget({
               />
               <span className="widget-menu__value">{opacityPercent}%</span>
             </label>
+            <label className="widget-menu__slider">
+              <span className="widget-menu__label">整窗不透明度</span>
+              <input
+                type="range"
+                min={20}
+                max={100}
+                step={1}
+                value={windowOpacityPercent}
+                aria-label="整窗不透明度"
+                onChange={(event) => onWindowOpacityChange?.(Number(event.target.value) / 100)}
+              />
+              <span className="widget-menu__value">{windowOpacityPercent}%</span>
+            </label>
           </div>
         ) : null}
 
         {clickThrough ? (
           <div className="widget-hint" role="status">
             <MousePointerClick size={13} aria-hidden="true" />
-            <span>点击穿透已开启 · Ctrl+Alt+Shift+P 恢复鼠标交互</span>
+            <span>点击穿透已开启 · {restoreShortcut} 恢复鼠标交互</span>
           </div>
         ) : null}
 
@@ -290,7 +325,19 @@ export function TodoWidget({
                   {item.done ? <Check size={12} strokeWidth={3} aria-hidden="true" /> : null}
                 </button>
                 <div className="widget-item__body">
-                  <div className="widget-item__title">{privacy ? '••••••••••••' : item.title}</div>
+                  {onOpen ? (
+                    <button
+                      type="button"
+                      className="widget-item__title widget-item__title--btn"
+                      aria-label={privacy ? '打开任务（标题已隐藏）' : `打开任务：${item.title}`}
+                      title={privacy ? '打开任务详情' : '打开任务详情'}
+                      onClick={() => onOpen(item.id)}
+                    >
+                      {privacy ? '••••••••••••' : item.title}
+                    </button>
+                  ) : (
+                    <div className="widget-item__title">{privacy ? '••••••••••••' : item.title}</div>
+                  )}
                   {!privacy ? (
                     <div className="widget-item__meta">
                       <span className={`widget-prio widget-prio--${item.priority}`} aria-hidden="true" />
@@ -306,6 +353,21 @@ export function TodoWidget({
             ))}
           </ul>
         )}
+
+        {undo ? (
+          <div className="widget-undo" role="status">
+            <span className="widget-undo__message">{privacy ? '已完成一项待办' : undo.message}</span>
+            <button type="button" className="widget-undo__btn" onClick={undo.onUndo}>
+              撤销
+            </button>
+          </div>
+        ) : null}
+
+        {notice ? (
+          <div className="widget-notice" role="alert">
+            {notice}
+          </div>
+        ) : null}
 
         <footer className="widget-foot">
           <span className="widget-more">{remaining > 0 ? `还有 ${remaining} 项` : openItems.length > 0 ? `共 ${openItems.length} 项待办` : ''}</span>

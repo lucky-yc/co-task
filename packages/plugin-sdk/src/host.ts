@@ -5,18 +5,20 @@ import { isIP, type LookupFunction } from 'node:net';
 import type { Readable } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import {
-  DataSourceManifestSchema,
   InboxItemSchema,
   PluginError,
+  RateLimitInfoSchema,
+  assertDataSourcePlugin,
   dedupeKey,
   formatZodError,
   toInboxError,
+  validateDataSourceManifest,
   type DataSourceManifest,
-  type FetchItemsOptions,
-  type FetchItemsResult,
   type InboxItem,
-  type PluginContext,
-  type PluginLogger
+  type PluginLogger,
+  type PullOptions,
+  type PullResult,
+  type RateLimitInfo
 } from './contracts.js';
 import type { DataSourcePlugin } from './contracts.js';
 
@@ -75,7 +77,7 @@ const CONFIG_REF_PATTERN = /\$config\.([A-Za-z_][A-Za-z0-9_]*)/g;
 
 function resolveEgressPatterns(manifest: DataSourceManifest, config: Record<string, unknown>): string[] {
   const resolved: string[] = [];
-  for (const raw of manifest.capabilities.egress) {
+  for (const raw of manifest.permissions.network) {
     let unresolved = false;
     const replaced = raw.replace(CONFIG_REF_PATTERN, (_match: string, key: string) => {
       const value = config[key];
@@ -647,11 +649,7 @@ async function guardedFetch(input: string | URL | Request, init: RequestInit | u
  * `allowLoopbackForTests` is TEST-ONLY and relaxes loopback/localhost only.
  */
 export function createEgressGuard(options: EgressGuardOptions): EgressGuard {
-  const manifestResult = DataSourceManifestSchema.safeParse(options.manifest);
-  if (!manifestResult.success) {
-    throw new PluginError('schema_mismatch', `Invalid plugin manifest: ${formatZodError(manifestResult.error)}`);
-  }
-  const manifest = manifestResult.data;
+  const manifest = validateDataSourceManifest(options.manifest);
   const rules = resolveEgressPatterns(manifest, options.config)
     .map(parseAllowRule)
     .filter((rule): rule is AllowRule => rule !== undefined);
@@ -727,22 +725,45 @@ export interface RunPluginSyncResult {
   hasMore: boolean;
   nextCursor?: string;
   pages: number;
+  /** Latest rate-limit hint reported by the plugin, when present. */
+  rateLimit?: RateLimitInfo;
+}
+
+async function callPluginWithTimeout<T>(
+  label: string,
+  timeoutMs: number,
+  invoke: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort(new DOMException(`Plugin call timed out after ${timeoutMs}ms`, 'TimeoutError'));
+      reject(new PluginError('network', `Plugin "${label}" call timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => invoke(controller.signal)),
+      timeout
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /**
  * Run a full sync for a plugin: builds a guarded `PluginContext`, loops
- * `plugin.fetchItems` (bounded to 50 pages), dedupes by
- * `(sourceId, externalId, fingerprint)` keeping the first occurrence.
+ * `plugin.pull` (bounded to 50 pages, 15s default per call with AbortSignal),
+ * dedupes by `(sourceId, externalId, fingerprint)` keeping the first occurrence.
  *
  * Cross-run dedupe / fingerprint update semantics are the caller's (DB)
  * responsibility and are intentionally not implemented here.
  */
 export async function runPluginSync(plugin: DataSourcePlugin, options: RunPluginSyncOptions): Promise<RunPluginSyncResult> {
-  const manifestResult = DataSourceManifestSchema.safeParse(plugin.manifest);
-  if (!manifestResult.success) {
-    throw new PluginError('schema_mismatch', `Invalid plugin manifest: ${formatZodError(manifestResult.error)}`);
-  }
-  const manifest = manifestResult.data;
+  const validatedPlugin = assertDataSourcePlugin(plugin);
+  const manifest = validateDataSourceManifest(validatedPlugin.manifest);
   const guard = createEgressGuard({
     manifest,
     config: options.config,
@@ -750,7 +771,8 @@ export async function runPluginSync(plugin: DataSourcePlugin, options: RunPlugin
     timeoutMs: options.hostOptions?.timeoutMs,
     maxResponseBytes: options.hostOptions?.maxResponseBytes
   });
-  const ctx: PluginContext = {
+  const timeoutMs = options.hostOptions?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const baseContext = {
     config: { ...options.config },
     fetch: guard.fetch,
     now: options.now ?? (() => new Date()),
@@ -763,16 +785,19 @@ export async function runPluginSync(plugin: DataSourcePlugin, options: RunPlugin
   let cursor = options.cursor;
   let hasMore = false;
   let nextCursor: string | undefined;
+  let rateLimit: RateLimitInfo | undefined;
 
   while (pages < MAX_PAGES_PER_SYNC) {
-    const fetchOptions: FetchItemsOptions = { mode: options.mode };
-    if (options.since !== undefined) fetchOptions.since = options.since;
-    if (cursor !== undefined) fetchOptions.cursor = cursor;
-    if (options.pageSize !== undefined) fetchOptions.pageSize = options.pageSize;
+    const pullOptions: PullOptions = { mode: options.mode };
+    if (options.since !== undefined) pullOptions.since = options.since;
+    if (cursor !== undefined) pullOptions.cursor = cursor;
+    if (options.pageSize !== undefined) pullOptions.pageSize = options.pageSize;
 
-    let result: FetchItemsResult;
+    let result: PullResult;
     try {
-      result = await plugin.fetchItems(ctx, fetchOptions);
+      result = await callPluginWithTimeout(manifest.id, timeoutMs, (signal) =>
+        validatedPlugin.pull({ ...baseContext, signal }, pullOptions)
+      );
     } catch (err) {
       throw toInboxError(err);
     }
@@ -784,7 +809,17 @@ export async function runPluginSync(plugin: DataSourcePlugin, options: RunPlugin
       !Array.isArray(result.items) ||
       typeof result.hasMore !== 'boolean'
     ) {
-      throw new PluginError('schema_mismatch', `Plugin "${manifest.id}" returned an invalid FetchItemsResult`);
+      throw new PluginError('schema_mismatch', `Plugin "${manifest.id}" returned an invalid PullResult`);
+    }
+    if (result.rateLimit !== undefined) {
+      const parsedRateLimit = RateLimitInfoSchema.safeParse(result.rateLimit);
+      if (!parsedRateLimit.success) {
+        throw new PluginError(
+          'schema_mismatch',
+          `Plugin "${manifest.id}" returned an invalid rateLimit: ${formatZodError(parsedRateLimit.error)}`
+        );
+      }
+      rateLimit = parsedRateLimit.data;
     }
 
     for (const rawItem of result.items) {
@@ -809,7 +844,7 @@ export async function runPluginSync(plugin: DataSourcePlugin, options: RunPlugin
 
     if (!result.hasMore) break;
     if (nextCursor === undefined || nextCursor === '') {
-      ctx.logger.warn('plugin reported hasMore=true without nextCursor; stopping pagination');
+      baseContext.logger.warn('plugin reported hasMore=true without nextCursor; stopping pagination');
       break;
     }
     if (nextCursor === cursor) {
@@ -819,7 +854,7 @@ export async function runPluginSync(plugin: DataSourcePlugin, options: RunPlugin
   }
 
   const items = [...seen.values()];
-  return {
+  const output: RunPluginSyncResult = {
     items,
     dedupedCount: items.length,
     duplicates,
@@ -827,6 +862,8 @@ export async function runPluginSync(plugin: DataSourcePlugin, options: RunPlugin
     nextCursor,
     pages
   };
+  if (rateLimit !== undefined) output.rateLimit = rateLimit;
+  return output;
 }
 
 // ---------------------------------------------------------------------------

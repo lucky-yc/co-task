@@ -2,14 +2,14 @@
 
 Read-only ZenTao (禅道) data source plugin. M0: minimal adapter pinned to the mock contract (`tests/mock-services`); real ZenTao REST version/auth is verified later (ADR-0006).
 
-Exports: `PLUGIN_ID` (`"zentao"`), `manifest` (`DataSourceManifest`), `plugin` (`DataSourcePlugin`).
+Exports: `PLUGIN_ID` (`"zentao"`), `manifest` (`DataSourceManifest`), `plugin` (`DataSourcePlugin`, implementing `testConnection` + `pull`). Manifest declares `permissions.network: ['$config.baseUrl']` and `permissions.secrets: ['token']`.
 
 ## Config
 
 | Key | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `baseUrl` | `url` | yes | — | http/https; trailing slashes stripped; also the egress allowlist source (`$config.baseUrl`) |
-| `token` | `secret` | yes | — | sent as `Token: <token>` header |
+| `baseUrl` | `string` (`format: uri`) | yes | — | http/https; trailing slashes stripped; also the egress allowlist source (`$config.baseUrl`) |
+| `token` | `string` (`secret: true`) | yes | — | sent as `Token: <token>` header |
 | `pageSize` | `number` | no | `20` | 1..100; `options.pageSize` overrides |
 
 ## Requests

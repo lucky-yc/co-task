@@ -7,13 +7,15 @@ import {
   rateLimitResetDelayMs,
   readJsonBody,
   retryAfterMsFromHeaders,
+  toInboxError,
   type DataSourceManifest,
   type DataSourcePlugin,
-  type FetchItemsOptions,
-  type FetchItemsResult,
   type InboxItem,
   type InboxItemStatus,
-  type PluginContext
+  type PluginContext,
+  type PullOptions,
+  type PullResult,
+  type TestConnectionResult
 } from '@cotast/plugin-sdk';
 
 export const PLUGIN_ID = 'feishu-bitable' as const;
@@ -28,23 +30,34 @@ export const manifest: DataSourceManifest = {
   id: PLUGIN_ID,
   name: '飞书多维表格',
   version: '0.1.0',
-  contractVersion: 1,
+  apiVersion: 1,
+  entry: 'dist/index.js',
   description: '飞书多维表格记录只读数据源（M0：mock 契约适配层）',
   readOnly: true,
+  poll: { minIntervalSec: 300, defaultIntervalSec: 900 },
+  permissions: { network: ['$config.baseUrl'], secrets: ['appSecret'] },
   capabilities: {
     incremental: true,
     pagination: 'cursor',
-    auth: 'oauth_app',
-    egress: ['$config.baseUrl']
+    auth: 'oauth_app'
   },
-  configFields: [
-    { key: 'baseUrl', label: '飞书开放平台地址', type: 'url', required: true, placeholder: 'https://open.feishu.cn' },
-    { key: 'appId', label: 'App ID', type: 'string', required: true, placeholder: 'cli_xxxxxxxx' },
-    { key: 'appSecret', label: 'App Secret', type: 'secret', required: true },
-    { key: 'appToken', label: '多维表格 App Token', type: 'string', required: true, placeholder: 'bascnxxxxxxxx' },
-    { key: 'tableId', label: '数据表 Table ID', type: 'string', required: true, placeholder: 'tblxxxxxxxx' },
-    { key: 'pageSize', label: '每页数量', type: 'number', required: false, placeholder: '100' }
-  ]
+  configSchema: {
+    type: 'object',
+    required: ['baseUrl', 'appId', 'appSecret', 'appToken', 'tableId'],
+    properties: {
+      baseUrl: {
+        type: 'string',
+        title: '飞书开放平台地址',
+        format: 'uri',
+        placeholder: 'https://open.feishu.cn'
+      },
+      appId: { type: 'string', title: 'App ID', placeholder: 'cli_xxxxxxxx' },
+      appSecret: { type: 'string', title: 'App Secret', secret: true },
+      appToken: { type: 'string', title: '多维表格 App Token', placeholder: 'bascnxxxxxxxx' },
+      tableId: { type: 'string', title: '数据表 Table ID', placeholder: 'tblxxxxxxxx' },
+      pageSize: { type: 'number', title: '每页数量', placeholder: '100' }
+    }
+  }
 };
 
 const feishuConfigSchema = z.object({
@@ -215,7 +228,8 @@ async function getTenantToken(ctx: PluginContext, config: FeishuConfig, baseUrl:
       Accept: 'application/json',
       'content-type': 'application/json; charset=utf-8'
     },
-    body: JSON.stringify({ app_id: config.appId, app_secret: config.appSecret })
+    body: JSON.stringify({ app_id: config.appId, app_secret: config.appSecret }),
+    signal: ctx.signal
   });
   if (response.status === 401 || response.status === 429) {
     throw feishuError(undefined, response, 'Feishu tenant_access_token', undefined, 'unknown');
@@ -321,7 +335,7 @@ function normalizeRecord(rawRecord: unknown, index: number): { item: InboxItem; 
   return { item, updatedMs };
 }
 
-export async function fetchItems(ctx: PluginContext, options: FetchItemsOptions): Promise<FetchItemsResult> {
+export async function pull(ctx: PluginContext, options: PullOptions): Promise<PullResult> {
   const config = parseConfig(ctx.config);
   const baseUrl = normalizeBaseUrl(config.baseUrl);
   const pageSize = Math.max(1, Math.min(500, Math.trunc(options.pageSize ?? config.pageSize ?? DEFAULT_PAGE_SIZE)));
@@ -329,6 +343,9 @@ export async function fetchItems(ctx: PluginContext, options: FetchItemsOptions)
   const pageToken = options.cursor !== undefined && options.cursor !== '' ? options.cursor : undefined;
 
   const tenantToken = await getTenantToken(ctx, config, baseUrl);
+  if (ctx.signal.aborted) {
+    throw new PluginError('network', 'Feishu request aborted');
+  }
 
   const query = [`page_size=${pageSize}`];
   if (pageToken !== undefined) query.push(`page_token=${encodeURIComponent(pageToken)}`);
@@ -341,7 +358,8 @@ export async function fetchItems(ctx: PluginContext, options: FetchItemsOptions)
       Authorization: `Bearer ${tenantToken}`,
       'content-type': 'application/json; charset=utf-8'
     },
-    body: JSON.stringify({ page_size: pageSize })
+    body: JSON.stringify({ page_size: pageSize }),
+    signal: ctx.signal
   });
   if (response.status === 401 || response.status === 429) {
     throw feishuError(undefined, response, 'Feishu records search', undefined, 'schema_mismatch');
@@ -385,12 +403,22 @@ export async function fetchItems(ctx: PluginContext, options: FetchItemsOptions)
     });
   }
   const nextCursor = hasMore ? data.page_token : undefined;
-  const result: FetchItemsResult = { items, hasMore };
+  const result: PullResult = { items, hasMore };
   if (nextCursor !== undefined) result.nextCursor = nextCursor;
   return result;
 }
 
+export async function testConnection(ctx: PluginContext): Promise<TestConnectionResult> {
+  try {
+    await pull(ctx, { mode: 'full', pageSize: 1 });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: toInboxError(error).code };
+  }
+}
+
 export const plugin: DataSourcePlugin = {
   manifest,
-  fetchItems
+  testConnection,
+  pull
 };

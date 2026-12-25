@@ -33,7 +33,8 @@ function attachErrorListeners(target: Page): void {
 
 async function resizeContent(width: number, height: number): Promise<void> {
   await app.evaluate(({ BrowserWindow }, size) => {
-    const [win] = BrowserWindow.getAllWindows();
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
+    if (!win) throw new Error('main window not found');
     if (!win) {
       throw new Error('未找到主窗口');
     }
@@ -210,7 +211,7 @@ test.describe('CoTast M0 原型端到端走查', () => {
     await expect(frame.getByText('••••••••••••').first()).toBeVisible();
 
     await toggles.getByRole('button', { name: '点击穿透', exact: true }).click();
-    await expect(frame).toContainText('点击穿透已开启 · Ctrl+Alt+Shift+P 恢复鼠标交互');
+    await expect(frame).toContainText('点击穿透已开启 · Ctrl+Alt+P 恢复鼠标交互');
 
     await toggles.getByRole('button', { name: '折叠为胶囊', exact: true }).click();
     await expect(frame).toHaveAttribute('data-folded', 'true');

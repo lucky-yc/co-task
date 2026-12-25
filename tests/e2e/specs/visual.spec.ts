@@ -75,7 +75,8 @@ async function redactDrivePaths(): Promise<void> {
 
 async function resizeContent(width: number, height: number): Promise<void> {
   await app.evaluate(({ BrowserWindow }, size) => {
-    const [win] = BrowserWindow.getAllWindows();
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
+    if (!win) throw new Error('main window not found');
     if (!win) {
       throw new Error('未找到主窗口');
     }

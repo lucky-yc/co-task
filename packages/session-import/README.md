@@ -1,6 +1,6 @@
 # @cotast/session-import
 
-Minimal vendor-session replay importer for M0 (ADR-0002, proposal §4.3.2, smoke #5).
+Vendor-session replay importer with a frozen v1 import/staging contract (ADR-0002, proposal §4.3.2, smoke #5).
 
 It takes a normalized ACP `session/update` replay stream, stages it, and atomically
 replaces the local copy of a session. It guarantees:
@@ -121,16 +121,38 @@ and count columns reset to `NULL` because nothing was committed.
 
 ```ts
 import {
+  IMPORT_CONTRACT_VERSION,
   IMPORT_LIMITS,
   DEFAULT_LOCK_TTL_MS,
   KNOWN_SESSION_UPDATES,
+  REPLAY_EVENT_KINDS,
+  REPLAY_HASH_PREFIX,
   SessionReplayImporter,
   ImportError,
   ImportInProgressError,
   normalizeReplayEvent,
-  isKnownSessionUpdate
+  isKnownSessionUpdate,
+  type ReplayEvent,
+  type ReplayUpdate,
+  type NormalizedReplayEvent,
+  type StagedReplayEvent,
+  type ReplayStageSummary,
+  type ImportReplayResult
 } from '@cotast/session-import';
 ```
+
+### Frozen import/staging contract (v1)
+
+`IMPORT_CONTRACT_VERSION = 1` freezes the replay input, staging normalization,
+hash input and result shapes consumed by later session-sync/UI work:
+
+- **Input (`ReplayEvent`)**: an object with `update: { sessionUpdate: string, ... }`; optional `eventId`/`id` (string), `seq` (ignored), `timestamp`, `_meta`, `raw` and extra fields preserved in `raw_json`. Duplicate `eventId`/`id` — first occurrence wins.
+- **Normalized/staged (`NormalizedReplayEvent`, `StagedReplayEvent`)**: `{ eventId: string | null, kind: 'known' | 'unknown', sessionUpdate, rawJson, bytes }`; staging adds the 1-based `seq`. `REPLAY_EVENT_KINDS = ['known', 'unknown']`.
+- **Staging summary (`ReplayStageSummary`)**: `{ storedCount, byteCount, duplicateCount, unknownCount, droppedCount, truncated, replayHash }`; `ImportReplayResult` extends it with `sessionId`, `status`, `replacedPrevious`, `runId`.
+- **Replay hash**: `REPLAY_HASH_PREFIX = "cotast:replay:v1\n"` followed by `JSON.stringify([seq, eventIdOrNull, rawJson]) + "\n"` per stored row, then `truncated=<0|1>\n` and `stored=<count>\n` (SHA-256 hex).
+- **Limits/lock**: `IMPORT_LIMITS = { maxEvents: 20_000, maxBytes: 20 * 1024 * 1024 }`, `DEFAULT_LOCK_TTL_MS = 120_000`.
+
+Breaking changes to any of the above require bumping `IMPORT_CONTRACT_VERSION` and `REPLAY_HASH_PREFIX` together.
 
 ### `new SessionReplayImporter(options)`
 
@@ -306,8 +328,7 @@ corepack pnpm exec vitest run packages/session-import
 corepack pnpm exec eslint packages/session-import
 ```
 
-Tests (`test/*.test.ts`) use temp directories under `os.tmpdir()` and cover
-basic import (duplicates, unknown updates, tool history, meta), maxEvents /
+Tests (`test/*.test.ts`) use temp directories under `os.tmpdir()` and cover the frozen staging contract (constants, normalized event shape, hash prefix, unknown/invalid events), basic import (duplicates, unknown updates, tool history, meta), maxEvents /
 maxBytes truncation (sync iterables, drained async generators, zero-stored
 edge), atomic refresh, rollback via `onBeforeCommit`, idempotent refresh
 (including reordered keys and truncated snapshots), malformed-event and

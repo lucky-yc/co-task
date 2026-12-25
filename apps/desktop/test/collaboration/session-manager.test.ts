@@ -10,9 +10,9 @@ import {
   type TaskDto,
   type WorkspaceChangeScope
 } from '@cotast/core';
-import { SessionManager } from '../../src/main/services/collaboration/session-manager';
+import { SessionManager, type SessionNotice } from '../../src/main/services/collaboration/session-manager';
 import { McpRpcServer, SessionTokenRegistry } from '../../src/main/services/collaboration/mcp-rpc';
-import { ProactiveService } from '../../src/main/services/collaboration/proactive';
+import { ProactiveService, type ProactivePendingInfo } from '../../src/main/services/collaboration/proactive';
 import { makeAgent } from './fake-store';
 import { FakeRuntimeStore } from './runtime-store';
 
@@ -36,6 +36,8 @@ interface Harness {
   registry: SessionTokenRegistry;
   proactive: ProactiveService;
   events: SessionEventEnvelope[];
+  notices: SessionNotice[];
+  pendingConfirmations: ProactivePendingInfo[];
   changes: WorkspaceChangeScope[][];
   agentId: string;
   taskId: string;
@@ -90,9 +92,11 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
     { type: 'user' }
   );
   const registry = new SessionTokenRegistry();
+  const pendingConfirmations: ProactivePendingInfo[] = [];
   const proactive = new ProactiveService({
     store: store.proactive,
-    emitEvent: (sessionId, input) => manager.appendExternalEvent(sessionId, input)
+    emitEvent: (sessionId, input) => manager.appendExternalEvent(sessionId, input),
+    onPendingConfirmation: (info) => pendingConfirmations.push(info)
   });
   const rpc = new McpRpcServer({
     registry,
@@ -100,6 +104,7 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
   });
   const rpcUrl = await rpc.start();
   const events: SessionEventEnvelope[] = [];
+  const notices: SessionNotice[] = [];
   const changes: WorkspaceChangeScope[][] = [];
   const manager = new SessionManager({
     store,
@@ -110,6 +115,7 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
     workspaceRootForAgent: () => workspaceRoot,
     onSessionEvent: (envelope) => events.push(envelope),
     onWorkspaceChanged: (scopes) => changes.push(scopes),
+    onNotice: (notice) => notices.push(notice),
     ...(options.cancelGraceMs !== undefined ? { cancelGraceMs: options.cancelGraceMs } : {})
   });
   cleanups.push(() => {
@@ -125,6 +131,8 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
     registry,
     proactive,
     events,
+    notices,
+    pendingConfirmations,
     changes,
     agentId,
     taskId: task.id,
@@ -232,6 +240,7 @@ describe('SessionManager with the mock ACP agent', () => {
     writeFileSync(path.join(h.workspaceRoot, 'mock-agent-readme.txt'), 'readme-content', 'utf8');
     const session = await startSession(h);
     expect(session.status).toBe('idle');
+    expect(h.manager.hasRunningAgents()).toBe(true);
     expect(session.acpSessionId).toMatch(/^mock-session-\d+$/);
     expect(session.cwd).toBe(h.workspaceRoot);
     expect(session.permissionMode).toBe('full_access');
@@ -253,6 +262,10 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(turn.payload).toMatchObject({ stopReason: 'end_turn' });
     expect(h.store.getSession(session.id)?.status).toBe('idle');
     expect(taskOf(h)?.status).toBe('waiting_acceptance');
+    expect(h.notices).toContainEqual(
+      expect.objectContaining({ kind: 'acceptance', sessionId: session.id, taskId: h.taskId })
+    );
+    expect(h.notices.some((notice) => notice.kind === 'permission')).toBe(false);
 
     const types = h.events.filter((e) => e.sessionId === session.id).map((e) => e.type);
     for (const expected of [
@@ -331,6 +344,9 @@ describe('SessionManager with the mock ACP agent', () => {
     ]);
     await waitFor(() => h.store.getSession(session.id)?.status === 'waiting_user', 'waiting_user');
     expect(taskOf(h)).toMatchObject({ status: 'waiting_user', blockReason: 'permission' });
+    expect(h.notices).toContainEqual(
+      expect.objectContaining({ kind: 'permission', sessionId: session.id, taskId: h.taskId })
+    );
 
     h.manager.respondPermission(session.id, first.requestId, 'allow_once');
     const second = await waitForPermission(h, session.id, 1);
@@ -400,6 +416,13 @@ describe('SessionManager with the mock ACP agent', () => {
       summary: '智能体拒绝了请求，请补充说明后重试'
     });
     expect(taskOf(h)).toMatchObject({ status: 'waiting_user', blockReason: 'question' });
+    expect(h.notices).toContainEqual(
+      expect.objectContaining({
+        kind: 'waiting_user',
+        sessionId: session.id,
+        detail: '智能体拒绝了请求，请补充说明后重试'
+      })
+    );
     expect(() => h.manager.respondPermission(session.id, 'perm_missing', 'allow_once')).toThrowError(
       /权限请求不存在/
     );
@@ -601,6 +624,9 @@ describe('SessionManager with the mock ACP agent', () => {
     });
     expect(calls[0]!.params).toMatchObject({ title: '整理周报' });
     expect(h.store.proactive.tasks.size).toBe(1);
+    expect(h.pendingConfirmations).toEqual([
+      { sessionId: session.id, auditId: result.auditId, tool: 'task_create', title: '整理周报' }
+    ]);
     expect(payloadsOf(h, session.id, 'proactive.task')).toMatchObject([
       {
         auditId: result.auditId,
@@ -781,9 +807,14 @@ describe('SessionManager with the mock ACP agent', () => {
     const closed = h.events.find((e) => e.sessionId === session.id && e.type === 'session.closed');
     expect(closed?.payload).toMatchObject({ reason: 'cancel_forced' });
     expect(payloadsOf(h, session.id, 'turn.completed')).toMatchObject([{ stopReason: 'cancelled' }]);
+    expect(h.notices).toContainEqual(
+      expect.objectContaining({ kind: 'error', sessionId: session.id })
+    );
+    expect(h.manager.hasRunningAgents()).toBe(false);
 
     const recovered = await h.manager.recoverSession(session.id);
     expect(recovered.status).toBe('idle');
+    expect(h.manager.hasRunningAgents()).toBe(true);
     await h.manager.sendMessage(session.id, 'ping');
     const turn = await waitForTurn(h, session.id, 1);
     expect(turn.payload).toMatchObject({ stopReason: 'end_turn' });
@@ -808,6 +839,10 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(h.manager.hasLiveSession(session.id)).toBe(false);
     expect(h.registry.size()).toBe(0);
     expect(payloadsOf(h, session.id, 'turn.completed')).toMatchObject([{ stopReason: 'crashed' }]);
+    expect(h.notices).toContainEqual(
+      expect.objectContaining({ kind: 'error', sessionId: session.id, taskId: h.taskId })
+    );
+    expect(h.manager.hasRunningAgents()).toBe(false);
     await expect(h.manager.sendMessage(session.id, 'ping')).rejects.toMatchObject({ code: 'CONFLICT' });
 
     const attempts = await Promise.allSettled([
@@ -926,6 +961,7 @@ describe('SessionManager with the mock ACP agent', () => {
 
     await h.manager.shutdown();
     expect(h.manager.hasLiveSession(session.id)).toBe(false);
+    expect(h.manager.hasRunningAgents()).toBe(false);
     expect(h.registry.size()).toBe(0);
     await expect(h.manager.sendMessage(session.id, 'ping')).rejects.toMatchObject({ code: 'NOT_FOUND' });
   }, 20000);

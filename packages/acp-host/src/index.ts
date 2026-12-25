@@ -6,6 +6,26 @@ export type { PathGuardOptions } from './path-guard.js';
 export { AcpTerminalManager } from './terminal-manager.js';
 export type { AcpTerminalManagerOptions } from './terminal-manager.js';
 export { AcpHostSession, spawnAcpAgent } from './session.js';
+export {
+  AcpSessionSync,
+  SESSION_SYNC_MAX_LIST_PAGES,
+  SESSION_SYNC_MAX_LIST_SESSIONS,
+  SESSION_SYNC_TIMEOUT_MS,
+  createSessionSync,
+  getSessionSyncSupport,
+  resolveSessionSyncPlan
+} from './session-sync.js';
+export type {
+  AcpListAllSessionsParams,
+  AcpListAllSessionsResult,
+  AcpOpenSessionParams,
+  AcpOpenSessionResult,
+  AcpSessionSyncHost,
+  AcpSessionSyncOperation,
+  AcpSessionSyncPath,
+  AcpSessionSyncPlan,
+  AcpSessionSyncSupport
+} from './session-sync.js';
 export type {
   AcpAgentCapabilitySnapshot,
   AcpAgentExitEvent,

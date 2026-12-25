@@ -197,7 +197,8 @@ function makeContext(config: Record<string, unknown>): PluginContext {
     config,
     fetch: guard.fetch,
     now: () => new Date(),
-    logger: { info: () => undefined, warn: () => undefined, error: () => undefined }
+    logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+    signal: new AbortController().signal
   };
 }
 
@@ -215,7 +216,8 @@ describe('github-issues plugin contract', () => {
     expect(manifest.readOnly).toBe(true);
     expect(manifest.capabilities.pagination).toBe('link');
     expect(manifest.capabilities.auth).toBe('pat');
-    expect(manifest.capabilities.egress).toEqual(['$config.baseUrl', 'https://api.github.com']);
+    expect(manifest.permissions.network).toEqual(['$config.baseUrl', 'https://api.github.com']);
+    expect(manifest.permissions.secrets).toEqual(['token']);
   });
 
   it('allows the default api.github.com base URL when baseUrl is omitted', () => {
@@ -332,7 +334,7 @@ describe('github-issues plugin contract', () => {
   it('resumes pagination from the nextCursor URL', async () => {
     const config = makeConfig('ghp_mocktoken');
     const ctx = makeContext(config);
-    const firstPage = await plugin.fetchItems(ctx, { mode: 'full', pageSize: 2 });
+    const firstPage = await plugin.pull(ctx, { mode: 'full', pageSize: 2 });
     expect(firstPage.hasMore).toBe(true);
     expect(firstPage.nextCursor).toBeDefined();
     expect(firstPage.nextCursor).toContain('page=2');
@@ -427,5 +429,22 @@ describe('github-issues plugin contract', () => {
       runPluginSync(plugin, { config: makeConfig('ghp_mocktoken'), mode: 'full' })
     ).rejects.toMatchObject({ name: 'PluginError', code: 'network' });
     expect(requestCount).toBe(before);
+  });
+
+  it('forwards ctx.signal to fetch requests', async () => {
+    const controller = new AbortController();
+    const seen: Array<AbortSignal | null | undefined> = [];
+    const ctx: PluginContext = {
+      config: makeConfig('ghp_mocktoken'),
+      fetch: async (_input, init) => {
+        seen.push(init?.signal);
+        throw new PluginError('network', 'Request aborted');
+      },
+      now: () => new Date(),
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      signal: controller.signal
+    };
+    await expect(plugin.pull(ctx, { mode: 'full' })).rejects.toMatchObject({ code: 'network' });
+    expect(seen).toEqual([controller.signal]);
   });
 });

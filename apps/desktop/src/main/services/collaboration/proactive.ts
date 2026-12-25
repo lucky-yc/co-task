@@ -113,9 +113,17 @@ export interface ToolScope {
   agentId: string;
 }
 
+export interface ProactivePendingInfo {
+  sessionId: string;
+  auditId: string;
+  tool: 'task_create' | 'task_update' | 'todo_add';
+  title: string;
+}
+
 export interface ProactiveServiceOptions {
   store: ProactiveStore;
   emitEvent: (sessionId: string, input: SessionEventInput) => void;
+  onPendingConfirmation?: (info: ProactivePendingInfo) => void;
   now?: () => Date;
   sessionCallsPerMinute?: number;
 }
@@ -141,12 +149,14 @@ function definedPayload(record: Record<string, unknown>): Record<string, unknown
 export class ProactiveService {
   private readonly store: ProactiveStore;
   private readonly emitEvent: (sessionId: string, input: SessionEventInput) => void;
+  private readonly onPendingConfirmation: ((info: ProactivePendingInfo) => void) | undefined;
   private readonly now: () => Date;
   private readonly sessionCallsPerMinute: number;
 
   constructor(options: ProactiveServiceOptions) {
     this.store = options.store;
     this.emitEvent = options.emitEvent;
+    this.onPendingConfirmation = options.onPendingConfirmation;
     this.now = options.now ?? ((): Date => new Date());
     this.sessionCallsPerMinute = options.sessionCallsPerMinute ?? 60;
   }
@@ -182,6 +192,18 @@ export class ProactiveService {
       });
     } catch {
       // The session may already be gone; audit records remain authoritative.
+    }
+    if (payload.status === 'pending_confirmation' && this.onPendingConfirmation) {
+      try {
+        this.onPendingConfirmation({
+          sessionId,
+          auditId: payload.auditId,
+          tool: payload.tool,
+          title: payload.title
+        });
+      } catch {
+        // Notification failure must not block MCP tool responses.
+      }
     }
   }
 

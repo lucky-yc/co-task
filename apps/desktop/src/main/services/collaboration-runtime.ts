@@ -15,6 +15,8 @@ import {
   type WorkspaceChangeScope
 } from '@cotast/core';
 import { getAgentDto, listAgentDtos, listProjectDtos, updateAgentPermissionRecord } from '../db/repos/agents';
+import { createSettingsRepo } from '../db/repos/settings';
+import { insertUsageRecord } from '../db/repos/usage';
 import { listSessionEvents } from '../db/repos/session-events';
 import {
   createTaskRecord,
@@ -30,6 +32,9 @@ import { DbCollabStore, DbProactiveStore } from './collaboration/collab-store';
 import { McpRpcServer, SessionTokenRegistry } from './collaboration/mcp-rpc';
 import { ProactiveService } from './collaboration/proactive';
 import { SessionManager } from './collaboration/session-manager';
+import { DraftService } from './drafts/draft-service';
+import { readLlmConfigFromEnv } from './drafts/llm-client';
+import { sessionNoticeToNotification, type NotificationInput } from './notifications/notification-service';
 
 export const MOCK_AGENT_ID = 'agent_mock';
 
@@ -40,12 +45,14 @@ export interface CollaborationRuntimeOptions {
   mainDir: string;
   broadcastSessionEvent: (envelope: SessionEventEnvelope) => void;
   broadcastWorkspaceChanged: (scopes: WorkspaceChangeScope[]) => void;
+  notify?: (input: NotificationInput) => void;
   log?: (message: string) => void;
 }
 
 export interface CollaborationRuntime {
   workspaceId: string;
   handlers: IpcHandlers;
+  hasRunningAgents(): boolean;
   dispose(): Promise<void>;
 }
 
@@ -92,9 +99,30 @@ export async function createCollaborationRuntime(
   const collabStore = new DbCollabStore(appDb);
   const proactiveStore = new DbProactiveStore(appDb);
   let manager: SessionManager | null = null;
+  const notify = (input: NotificationInput): void => {
+    try {
+      options.notify?.(input);
+    } catch (error) {
+      log(`notification dispatch failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   const proactive = new ProactiveService({
     store: proactiveStore,
-    emitEvent: (sessionId, input) => manager?.appendExternalEvent(sessionId, input)
+    emitEvent: (sessionId, input) => manager?.appendExternalEvent(sessionId, input),
+    onPendingConfirmation: (info) => {
+      const label =
+        info.tool === 'task_create'
+          ? '智能体请求创建任务'
+          : info.tool === 'todo_add'
+            ? '智能体请求添加待办'
+            : '智能体请求更新任务';
+      notify({
+        type: 'proactive',
+        title: label,
+        body: `待你确认：「${info.title}」`,
+        targetRoute: '/agents'
+      });
+    }
   });
   const rpc = new McpRpcServer({
     registry,
@@ -111,6 +139,7 @@ export async function createCollaborationRuntime(
     workspaceRootForAgent: (agentId) => join(options.dataDir, 'agents', agentId),
     onSessionEvent: (envelope) => options.broadcastSessionEvent(envelope),
     onWorkspaceChanged: (scopes) => options.broadcastWorkspaceChanged(scopes),
+    onNotice: (notice) => notify(sessionNoticeToNotification(notice)),
     onLog: log
   });
   manager = sessionManager;
@@ -144,6 +173,67 @@ export async function createCollaborationRuntime(
   };
 
   const listProjects = (): ProjectDto[] => listProjectDtos(appDb, workspaceId);
+
+  const settingsRepo = createSettingsRepo(appDb);
+  const draftService = new DraftService({
+    workspaceId,
+    llmConfig: readLlmConfigFromEnv(),
+    getProjects: () => listProjects().map((project) => ({ id: project.id, name: project.name })),
+    getAgents: () =>
+      listAgentDtos(appDb, workspaceId).map((agent) => {
+        const description = agent.capabilitiesSnapshot?.['description'];
+        return {
+          id: agent.id,
+          name: agent.name,
+          description: typeof description === 'string' ? description : null
+        };
+      }),
+    getTask: (taskId) => getTaskRecord(appDb, taskId, workspaceId),
+    createTask: (payload) =>
+      createTaskRecord(
+        appDb,
+        {
+          workspaceId,
+          title: payload.draft.title,
+          ...(payload.description !== null ? { description: payload.description } : {}),
+          priority: payload.draft.priority,
+          ...(payload.projectId !== null
+            ? { projectId: payload.projectId }
+            : projectId !== null
+              ? { projectId }
+              : {}),
+          ...(payload.assigneeAgentId !== null ? { assigneeAgentId: payload.assigneeAgentId } : {}),
+          ...(payload.draft.dueAt !== null ? { dueAt: payload.draft.dueAt } : {}),
+          ...(payload.draft.acceptanceCriteria.length > 0
+            ? { acceptanceCriteria: payload.draft.acceptanceCriteria }
+            : {}),
+          sourceType: payload.sourceType,
+          sourceRef: payload.sourceRef,
+          createdBy: payload.createdBy
+        },
+        { type: 'user' }
+      ),
+    getSetting: (key) => settingsRepo.get(key),
+    setSetting: (key, value) => settingsRepo.set(key, value),
+    recordUsage: (record) => {
+      if (!ready || workspaceId.length === 0) return null;
+      return insertUsageRecord(appDb, {
+        workspaceId,
+        source: 'app_llm',
+        kind: 'llm_call',
+        purpose: 'task_draft',
+        provider: record.provider,
+        model: record.model,
+        inputTokens: record.inputTokens,
+        outputTokens: record.outputTokens,
+        totalTokens: record.totalTokens,
+        durationMs: record.durationMs,
+        stopReason: record.stopReason,
+        status: record.status,
+        rawJson: record.raw
+      });
+    }
+  });
 
   const handlers: IpcHandlers = {
     [IPC_CHANNELS.tasksList]: (input) => {
@@ -258,13 +348,23 @@ export async function createCollaborationRuntime(
       const result = proactive.undo(input.auditId, workspaceId);
       broadcast(['proactive', 'tasks']);
       return result;
-    }
+    },
+    [IPC_CHANNELS.draftParse]: async (input) => draftService.parse(input),
+    [IPC_CHANNELS.draftCreateTask]: (input) => {
+      const result = draftService.createTask(input);
+      if (result.created) {
+        broadcast(['tasks']);
+      }
+      return result;
+    },
+    [IPC_CHANNELS.llmGetStatus]: () => draftService.getStatus()
   };
 
   let disposed = false;
   return {
     workspaceId,
     handlers,
+    hasRunningAgents: () => sessionManager.hasRunningAgents(),
     async dispose(): Promise<void> {
       if (disposed) return;
       disposed = true;

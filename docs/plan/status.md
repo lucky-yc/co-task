@@ -1,7 +1,7 @@
 # CoTast 执行状态账本
 
 - 更新时间：2026-12-25
-- 当前阶段：M2 已关闭（带缺口；mock 主线通过、审查关闭）并合并 main（`milestone-m2`）；下一步 M3（E2 完 + E4 + E3 尾：收件箱/数据源/待办/用量实时接入）
+- 当前阶段：M3 已关闭（带缺口；mock 主线通过、审查关闭）并合并 main（`milestone-m3`）；下一步 M4（E5 主干 + E6 后端：收件箱/数据源/同步引擎/会话导入）
 - 计划文件：`C:\Users\JCraft\.qoder-cn\plans\tidal-stream-lark.md`
 
 ## 里程碑账本
@@ -11,7 +11,7 @@
 | M0 W1–2 | E0 预研与原型 | 完成（审查关闭、mock 级六项通过） | `milestone-m0` | `pnpm verify`、`pnpm test:security`、`pnpm test:db`、`pnpm test:e2e`、`pnpm test:visual`、`pnpm m0:smoke` 全绿（6/6 冒烟区域、161 项主检查 + 3 项 worker 辅助检查；单测 38 文件 315 项） | 真实 2 Agent、三源账号、签名证书、Apple 公证、macOS 13+、升级安装/卸载、真实 staging 待补；GitHub ETag 持久化延期 M4；perf 基准延期 M5/M6 |
 | M1 W3–4 | E1 底座 | 完成（审查关闭、门禁全绿并合并 main） | `milestone-m1` | `pnpm verify`（typecheck/lint；vitest 41 文件 346 项；契约 3 项；递归构建）、`pnpm test:security` 6 文件 40 项、`pnpm test:db` 33 项（Electron 内 6 项 SQLite + 27 项 DB-smoke）、`pnpm test:e2e` 6/6、`pnpm test:visual` 9/9（设置页 2 张基线更新）；审查次要项修复后复验 `verify`/安全 40/E2E 6 通过 | 真实 2 Agent、三源账号、签名/公证/macOS 13+、崩溃率未验证；设置页 V1 仅外观（无快捷键/通知/数据与隐私）；打包冒烟钩子残余风险；视觉基线仅 Windows 11；`fs.*`/`terminal.*` 事件类型延期 M2 |
 | M2 W5–7 | E2 主干 + E3 | 完成（带缺口；mock 主线通过、审查关闭并合并 main） | `milestone-m2` | `pnpm verify`（typecheck/lint；vitest 49 文件 413 项；契约 3 项；递归构建）、`pnpm test:security` 7 文件 45 项、`pnpm test:db` 38 项、`pnpm test:e2e` 12/12、`pnpm test:visual` 9/9；审查 2 严重 + 4 次要 + 4 细节修复后复验 | 会话/权限/MCP 链路全部由 mock ACP Agent 驱动，未与真实 2 个 ACP Agent 联调（§8.4 #3）；打包路径下 mcp-bridge 真实主进程 RPC 联动未单独验证；收件箱/数据源/待办/用量与统计仍为原型 fixture（M3/M4 接入）；真实三源账号、Windows 签名/Apple 公证/macOS 13+、崩溃率未验证；视觉基线仅 Windows 11 |
-| M3 W8–9 | E2 完 + E4 + E3 尾 | 待开始 | — | — | — |
+| M3 W8–9 | E2 完 + E4 + E3 尾 | 完成（带缺口；mock 主线通过、审查关闭并合并 main） | `milestone-m3` | `pnpm verify`（typecheck/lint；vitest 59 文件 490 项；契约 7 项；递归构建）、`pnpm test:security` 7 文件 45 项、`pnpm test:db` 39 项、`pnpm test:e2e` 19/19、`pnpm test:visual` 9/9（9 张 Windows 基线因 M3 实时空态/移除 fixture 徽标刷新，且 `sessions-light` 因等你回复任务计入待办窗数量二次刷新并人工检查）、`pnpm m0:smoke` 6/6（widget 16 项；证据文件恢复已提交版本）；审查 2 严重 + 4 次要 + 1 细节修复后完整复验 | LLM 仅用本地 mock OpenAI 兼容服务验证，未联调真实模型服务商；真实 2 个 ACP Agent（§8.4 #3）、真实三源账号（§8.4 #4）、Windows 签名/Apple 公证/macOS 13+（§8.4 #11）、崩溃率 ≥99.5% 未验证；物理全局快捷键触发/系统通知点击、真实多显示器热插拔未自动化；系统通知不随待办窗隐私模式隐藏（已知边界）；ACP 会话同步仅提供 host API 未接桌面会话中心（M5）；plugin-sdk 许可证/仓库归属待用户确认；session-import 仅冻结契约类型未接桌面导入（M4/M5）；视觉基线仅 Windows 11 |
 | M4 W10–11 | E5 主干 + E6 后端 | 待开始 | — | — | — |
 | M5 W12–13 | E6 完 + E9 | 待开始 | — | — | — |
 | M6 W13–14 | E7 + 安全/性能/可访问性加固 | 待开始 | — | — | — |
@@ -21,11 +21,11 @@
 
 | owner | 模块 | WBS | 分支 | 状态 |
 |---|---|---|---|---|
-| 项目经理 / 全栈 A | M2 契约/状态机/数据库迁移、会话编排、MCP RPC 与主动建任务策略、ADR-0009/状态账本 | E2/E3 | feat/e2-m2-collaboration（已合并 main） | 已完成 |
-| 全栈 B | M2 任务/会话/智能体界面接入真实 IPC（看板四列、时间线、权限卡、主动创建卡片） | E2/E3 | feat/e2-m2-collaboration（已合并 main） | 已完成 |
-| 全栈 C | MCP bridge 工具 schema 与 core 契约对齐（task_create 扩展字段） | E2 | feat/e2-m2-collaboration（已合并 main） | 已完成 |
-| 测试工程师 | 权限策略/MCP RPC 安全测试、mock ACP Agent 扩展（MCP 调用/崩溃/轻量 ping/`/stubborn`）、M2 E2E 与视觉基线 | E2/E3 | feat/e2-m2-collaboration（已合并 main） | 已完成 |
-| 代码审查员 | M2 全量代码与安全基线审查 | E2/E3 | — | 已完成（修复后通过：无阻断；2 严重 + 4 次要 + 4 细节已处理/关闭） |
+| 项目经理 / 全栈 A | M3 草稿/降级契约、LLM provider 与用量记录、托盘/快捷键/通知/退出确认、ACP session sync、plugin-sdk 与 session-import 契约冻结、ADR-0010/状态账本 | E2/E4/E5 | feat/m3-capture-todo（已合并 main） | 已完成 |
+| 全栈 B | 总览一句话创建与「需要我」/实时待办、透明待办窗多入口/双不透明度/穿透/折叠/隐私/多屏恢复、主窗口与待办窗实时同步 | E2/E4 | feat/m3-capture-todo（已合并 main） | 已完成 |
+| 全栈 C | plugin-sdk v1 契约与三内置适配器迁移、session-import 暂存契约类型与哈希前缀冻结 | E4/E5 | feat/m3-capture-todo（已合并 main） | 已完成 |
+| 测试工程师 | M3 E2E（LLM mock/降级、待办窗、系统集成）、widget 几何/实时与通知单测、视觉基线刷新 | E2/E4 | feat/m3-capture-todo（已合并 main） | 已完成 |
+| 代码审查员 | M3 全量代码与安全基线审查 | E2/E4 | — | 见 M3 审查关闭记录 |
 
 ### M0 审查问题关闭记录（里程碑已归档）
 
@@ -49,6 +49,18 @@
 - 细节 #3 直接 `task_update` 审计语义：新增 `updated` 状态与「已更新」显示，不再复用 `auto_created`。
 - 细节 #4 `tasks:transition` 接受客户端 `actor`：契约移除 `actor`，主进程固定写 `user`。
 
+### M3 审查问题关闭记录（里程碑已归档）
+
+- 审查结论：修复后通过（无阻断项；2 项严重、4 项次要、1 项细节均已在合入前处理并复验，详见 ADR-0010 审查关闭记录）。
+- 严重 #1 本地日期解析无法组合星期/时段/明确日期且跨月/跨年计算错误：重写 `parseLocalDueAt` 组合解析与标题清理，真实日历进位、非法日期返回 null；`drafts.test.ts` 新增 3 项用例。
+- 严重 #2 隐私模式完成后撤销条泄露任务标题：`widget.tsx` 隐私变化时清理撤销并按隐私渲染通用文案，`TodoWidget` 兜底遮罩；E2E `m3-widget.spec.ts` 新增隐私完成/撤销不泄露标题断言。
+- 次要 #3 超长未知 `@项目` 提示超 schema 上限：项目名截断 80、单条 ≤300、最多 20 条，`drafts.test.ts` 校验 `taskDraftSchema`。
+- 次要 #4 待办窗加载失败未销毁清理、`loadURL` 拒绝未处理：`widget-window.ts` 统一 `failLoad` 幂等销毁并清理 IPC/快捷键/显示器监听，`ready-to-show` 已失败即忽略；新增 `widget-window.test.ts` 3 项。
+- 次要 #5 总览/待办预览/待办窗待办映射与排序不同源：抽取 `sortTodoItems`/`todoItemsFromTasks` 共享映射排序（`todo`/`waiting_user`/`done`、待回复 > 今日到期/逾期 > 优先级、已完成置后），store live/fixture、总览、预览、待办窗共用；`widget-live.test.ts` 增加排序断言；`sessions-light` 视觉基线随「等你回复」计入待办窗数量刷新并人工确认。
+- 次要 #6 三内置适配器 `ctx.fetch` 未透传 `ctx.signal`、飞书 token 后未检查取消：4 处请求添加 `signal: ctx.signal`，飞书 token 后检查 `ctx.signal.aborted` 短路；三适配器测试新增 4 项。
+- 细节 #7 `reopenTask` 对不支持状态/未找到仍提示成功：live 与 fixture 分支改为校验状态与存在性，不支持状态给 warning 提示。
+- 已知边界：系统通知不随待办窗隐私模式隐藏（脱敏摘要仍在系统通知与主窗口展示）；登记于 ADR-0010。
+
 ## 角色与共享文件 owner 表
 
 | 范围 | owner |
@@ -68,7 +80,6 @@
 - 汇报格式：目标 / 已完成 / 命令与结果 / 未验证项 / 下一步。
 
 ## 验证记录
-
 | 日期 | 里程碑/模块 | 命令 | 结果 | 证据 | 未覆盖 |
 |---|---|---|---|---|---|
 | 2026-12-25 | 环境核对 | npm view 基线版本 | 全部存在 | 终端输出 | 实际安装兼容性待 C3 |
@@ -92,11 +103,18 @@
 | 2026-12-25 | M2 E2E 与视觉（E2/E3） | `corepack pnpm test:e2e`；`corepack pnpm test:visual` | e2e 12/12：M0 原型 3 项 + M1 外观 3 项无回归；M2 协作闭环 6 项（任务→会话→流式→验收、ask 权限矩阵逐项确认与拒绝、主动建任务默认关闭草稿确认/撤销/忽略、开启后自动创建与审计及撤销、取消慢速回合→崩溃恢复→继续并提交验收、工作区外访问逐次确认且拒绝不落盘）；视觉 9/9（M2 期间按实时数据刷新基线并人工检查，新增实时会话基线 1 张，智能体基线经 `redactDrivePaths` 脱敏本机路径后重新生成；复审修复后全部通过） | Playwright 输出；`tests/e2e/specs/collaboration.spec.ts`；`tests/e2e/specs/visual.spec.ts-snapshots/*-win32.png` | 全部会话链路基于 mock ACP Agent；视觉基线仅 Windows 11；系统级崩溃/断电恢复未做端到端注入 |
 | 2026-12-25 | M2 总门禁（E2/E3） | `corepack pnpm verify`（typecheck/lint/test/test:contract/build）；`corepack pnpm test:security`；`corepack pnpm test:db`；`corepack pnpm test:e2e`；`corepack pnpm test:visual` | 全部通过：全工作区 typecheck；lint 0 错；vitest 49 文件 413 项；契约 3 项；递归构建（core → desktop 等）；安全 45 项；DB 38 项；E2E 12/12；视觉 9/9（复审修复后完整复跑） | 终端输出；`docs/adr/0009-m2-collaboration-session-permission-proactive.md` | 真实 2 个 ACP Agent 联调（§8.4 #3）、真实三源账号、Windows 签名/Apple 公证/macOS 13+、崩溃率 ≥99.5% 未验证；收件箱/数据源/待办/用量与统计仍为 fixture（M3/M4 接入）；M2 仅“带缺口里程碑”，不构成可发布结论 |
 
+| 2026-12-25 | M3 数据库/通知（E3/E4） | `corepack pnpm test:db` | 通过 39/39：Electron SQLite 冒烟（6 项，WAL/FTS5/读写）+ DB-smoke 32 项（含 M3 新增通知持久化/未读标记/非法输入校验）+ 外层完成标记；原迁移/备份/投影/只读降级无回归 | `pnpm test:db` 输出；`apps/desktop/src/main/db/repos/notifications.ts` | 到期保留与迁移路径由注入时间模拟；通知未做导出/清理 UI |
+| 2026-12-25 | M3 安全测试（E2/E4） | `corepack pnpm test:security` | 通过 7 文件 45/45：M3 未新增安全测试文件，原有 CSP/IPC/PathGuard/egress/MCP/协作安全全部无回归；`egress.test.ts` 的 manifest fixture 随 plugin-sdk v1（`permissions.network`）更新 | `tests/security/test/*` 输出 | 打包后真实 mcp-bridge → 主进程 RPC 联动未在打包环境单独验证 |
+| 2026-12-25 | M3 单测与契约（E2/E4/E5） | `corepack pnpm verify`（typecheck/lint/test/test:contract/build）；`corepack pnpm exec vitest run packages/session-import` | 通过：全工作区 typecheck；lint 0 错；vitest 59 文件 490 项（含 drafts 草稿解析/降级/组合日期/hint 截断、LLM 客户端、DraftService、widget 几何/实时/排序/窗口生命周期、托盘/快捷键/通知/退出确认、ACP session-sync、plugin-sdk v1、三适配器 signal 透传、session-import 契约、协作与会话回归）；契约 7 项；递归构建 | 终端输出；`docs/adr/0010-m3-capture-todo-widget-contracts.md` | 真实 LLM/ACP Agent/三源账号未覆盖（见缺口） |
+| 2026-12-25 | M3 E2E 与视觉（E2/E4） | `corepack pnpm test:e2e`；`corepack pnpm test:visual`（更新基线后复跑） | e2e 19/19：M0 原型 3 + M1 外观 3 + M2 协作 6 无回归；M3 新增 7 项（无配置本地草稿建任务并同步总览/看板、mock LLM 最小上下文草稿建任务、模型 500 自动降级建任务、快速捕获快捷键注册与主窗口 Ctrl+N、会话等待授权/验收通知持久化脱敏、待办窗快速添加/勾选撤销/打开详情/主窗口同步、双不透明度/隐私（含完成/撤销不泄露标题）/折叠/点击穿透恢复/置顶/重启持久化与关闭）；视觉 9/9（9 张 Windows 基线按实时空态/移除 fixture 徽标刷新，`sessions-light` 因等你回复任务计入待办窗数量再次刷新并人工检查） | Playwright 输出；`tests/e2e/specs/m3-capture.spec.ts`、`m3-widget.spec.ts`、`m3-system.spec.ts`；`tests/e2e/specs/visual.spec.ts-snapshots/*-win32.png` | 物理全局快捷键触发/系统通知点击/真实多显示器热插拔未自动化；视觉基线仅 Windows 11；LLM 为本地 mock |
+| 2026-12-25 | M3 冒烟回归（M0） | `corepack pnpm m0:smoke` | 通过 6/6：widget 16/16（较 M0 增加 2 项）、acp 64/64、mcp 20/20、plugins 17/17、session 34/34、release 12/12；冒烟重写的 `docs/evidence/m0/*` 已恢复为已提交版本 | 终端输出（日志 `.tmp/m3-m0-smoke.log`，未入库） | 同 M0 未覆盖项；真实签名/公证/macOS/升级安装仍待补 |
+| 2026-12-25 | M3 总门禁（E2/E4/E5） | `corepack pnpm verify`；`corepack pnpm test:security`；`corepack pnpm test:db`；`corepack pnpm test:e2e`；`corepack pnpm test:visual`；`corepack pnpm m0:smoke` | 全部通过（审查修复后完整复验）：单测 59 文件 490 项、契约 7 项、安全 45 项、DB 39 项、E2E 19/19、视觉 9/9、冒烟 6/6 | 终端输出；`docs/adr/0010-m3-capture-todo-widget-contracts.md` | 真实 LLM 服务商、真实 2 个 ACP Agent（§8.4 #3）、真实三源账号（§8.4 #4）、Windows 签名/Apple 公证/macOS 13+（§8.4 #11）、崩溃率 ≥99.5% 与性能基准未验证；系统通知不随待办窗隐私模式隐藏（已知边界）；M3 仅“带缺口里程碑”，不构成可发布结论 |
+
 ## M0 冒烟与真实补验清单
 
 | # | 冒烟项 | mock 状态 | 真实待补 |
 |---|---|---|---|
-| 1 | 透明窗体 | 通过 14/14（Windows 11 真实窗口，截图 `widget-expanded.png` / `widget-folded.png`） | macOS 13+、物理快捷键按键、异常显卡降级实测 |
+| 1 | 透明窗体 | 通过 14/14（Windows 11 真实窗口，截图 `widget-expanded.png` / `widget-folded.png`）；M3 回归 16/16 | macOS 13+、物理快捷键按键、异常显卡降级实测 |
 | 2 | ACP（握手/流式/权限/取消/list/load/resume/close/用量） | 通过 64/64（独立 mock Agent + 官方 SDK 客户端） | 2 个真实 ACP Agent 能力矩阵与用量实测（8.4 #3） |
 | 3 | MCP 建任务（默认关闭/开启/作用域） | 通过 20/20（mcp-bridge stdio + 本地 RPC stub：token→session/workspace 注册表、6 工具、仅 header token） | 真实 Agent 调 MCP 兼容性；真实主进程 RPC（M2） |
 | 4 | 插件宿主 + 三源（mock 服务） | 通过 17/17 + worker 3/3（utilityProcess + 出网白名单 + DNS 钉选/重定向重校验；loopback 仅未打包冒烟宿主按请求放行） | 真实账号；禅道 REST 版本与鉴权假设 |

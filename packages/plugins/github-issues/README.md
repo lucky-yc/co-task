@@ -2,7 +2,7 @@
 
 Read-only GitHub Issues data source plugin. M0: minimal adapter pinned to the mock contract (`tests/mock-services`); real GitHub API behavior is verified later (ADR-0006).
 
-Exports: `PLUGIN_ID` (`"github-issues"`), `manifest` (`DataSourceManifest`), `plugin` (`DataSourcePlugin`).
+Exports: `PLUGIN_ID` (`"github-issues"`), `manifest` (`DataSourceManifest`), `plugin` (`DataSourcePlugin`, implementing `testConnection` + `pull`).
 
 ## Config
 
@@ -12,7 +12,7 @@ Exports: `PLUGIN_ID` (`"github-issues"`), `manifest` (`DataSourceManifest`), `pl
 | `token` | `secret` | yes | — | sent as `Authorization: Bearer <token>` |
 | `owner` | `string` | yes | — | repository owner |
 | `repo` | `string` | yes | — | repository name |
-| `includePullRequests` | `boolean` \| `string` | no | `false` | not declared in `configFields` (M0 manifest field types only cover `string`/`secret`/`url`/`number`); accepts `true`/`"true"`/`"1"`/`"yes"` |
+| `includePullRequests` | `boolean` \| `string` | no | `false` | declared in `configSchema` as `boolean`; accepts `true`/`"true"`/`"1"`/`"yes"` |
 | `perPage` | `number` | no | `30` | 1..100; `options.pageSize` overrides |
 
 ## Requests
@@ -58,6 +58,5 @@ Headers: `Authorization: Bearer {token}`, `Accept: application/vnd.github+json`,
 - PAT scope: fine-grained PAT with **Issues: Read** (and Metadata: Read, required for private repos) on the target repository; classic PAT `repo` for private repos. Only read permissions are used; no writeback.
 - `state=open` is always requested in M0 (closed issues are still normalized to `closed` if the server returns them).
 - GitHub Enterprise Server may require `baseUrl = https://host/api/v3`; `Link` next URLs are followed only if their origin passes the egress allowlist (same origin as `baseUrl`).
-- `includePullRequests` is configurable via config JSON but not yet rendered by `configFields` (manifest schema lacks a boolean field type in M0).
-- ETag/`If-None-Match` persistence and `X-RateLimit-Remaining` proactive throttling are not implemented in M0; rate limiting relies on 403/429 responses with retry hints.
+- ETag/`If-None-Match` persistence and `X-RateLimit-Remaining` proactive throttling are not implemented yet; rate limiting relies on 403/429 responses with retry hints.
 - M0 reads one repository's issues; the proposal's "repository list + Issues" multi-repo selection is not implemented yet.

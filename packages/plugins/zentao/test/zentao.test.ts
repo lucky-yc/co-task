@@ -4,8 +4,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   DataSourceManifestSchema,
   PluginError,
+  createEgressGuard,
   fingerprintOf,
-  runPluginSync
+  runPluginSync,
+  type PluginContext
 } from '@cotast/plugin-sdk';
 import { PLUGIN_ID, manifest, plugin } from '../src/index.js';
 
@@ -135,6 +137,17 @@ function makeConfig(token: string, extra: Record<string, unknown> = {}): Record<
   return { baseUrl: `http://127.0.0.1:${port}`, token, ...extra };
 }
 
+function makeContext(config: Record<string, unknown>): PluginContext {
+  const guard = createEgressGuard({ manifest, config, allowLoopbackForTests: true });
+  return {
+    config,
+    fetch: guard.fetch,
+    now: () => new Date(),
+    logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+    signal: new AbortController().signal
+  };
+}
+
 const hostOptions = { allowLoopbackForTests: true } as const;
 
 describe('zentao plugin contract', () => {
@@ -143,7 +156,20 @@ describe('zentao plugin contract', () => {
     expect(manifest.id).toBe('zentao');
     expect(DataSourceManifestSchema.safeParse(manifest).success).toBe(true);
     expect(manifest.readOnly).toBe(true);
-    expect(manifest.capabilities.egress).toEqual(['$config.baseUrl']);
+    expect(manifest.permissions.network).toEqual(['$config.baseUrl']);
+    expect(manifest.permissions.secrets).toEqual(['token']);
+  });
+
+  it('testConnection probes credentials and reports normalized error codes', async () => {
+    await expect(plugin.testConnection(makeContext(makeConfig('zt-valid-token')))).resolves.toEqual({ ok: true });
+    await expect(plugin.testConnection(makeContext(makeConfig('bad-token')))).resolves.toEqual({
+      ok: false,
+      message: 'auth_expired'
+    });
+    await expect(plugin.testConnection(makeContext(makeConfig('rate-limit-token')))).resolves.toEqual({
+      ok: false,
+      message: 'rate_limited'
+    });
   });
 
   it('pages through all my-tasks and normalizes fields', async () => {
@@ -300,5 +326,22 @@ describe('zentao plugin contract', () => {
     await expect(
       runPluginSync(plugin, { config: makeConfig('zt-valid-token'), mode: 'full' })
     ).rejects.toMatchObject({ name: 'PluginError', code: 'network' });
+  });
+
+  it('forwards ctx.signal to fetch requests', async () => {
+    const controller = new AbortController();
+    const seen: Array<AbortSignal | null | undefined> = [];
+    const ctx: PluginContext = {
+      config: makeConfig('zt-valid-token'),
+      fetch: async (_input, init) => {
+        seen.push(init?.signal);
+        throw new PluginError('network', 'Request aborted');
+      },
+      now: () => new Date(),
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      signal: controller.signal
+    };
+    await expect(plugin.pull(ctx, { mode: 'full' })).rejects.toMatchObject({ code: 'network' });
+    expect(seen).toEqual([controller.signal]);
   });
 });

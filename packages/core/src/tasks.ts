@@ -31,7 +31,8 @@ export const TASK_ACTIONS = [
   'accept',
   'reject_acceptance',
   'complete_manually',
-  'cancel'
+  'cancel',
+  'reopen'
 ] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 
@@ -166,7 +167,8 @@ const TRANSITIONS: Record<TaskAction, TransitionRule> = {
   accept: { from: ['waiting_acceptance'], to: 'done' },
   reject_acceptance: { from: ['waiting_acceptance'], to: 'in_progress' },
   complete_manually: { from: ['todo'], to: 'done' },
-  cancel: { from: ['todo', 'in_progress', 'waiting_user', 'waiting_acceptance'], to: 'canceled' }
+  cancel: { from: ['todo', 'in_progress', 'waiting_user', 'waiting_acceptance'], to: 'canceled' },
+  reopen: { from: ['done', 'canceled'], to: 'todo' }
 };
 
 export function isTerminalTaskStatus(status: TaskStatus): boolean {
@@ -204,7 +206,12 @@ export function applyTaskTransition(
     acceptanceMethod = 'acceptance';
   } else if (action === 'complete_manually') {
     acceptanceMethod = 'manual';
-  } else if (action === 'reject_acceptance' || action === 'cancel' || action === 'start') {
+  } else if (
+    action === 'reject_acceptance' ||
+    action === 'cancel' ||
+    action === 'start' ||
+    action === 'reopen'
+  ) {
     acceptanceMethod = null;
   }
 

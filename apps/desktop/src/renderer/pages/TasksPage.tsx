@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CircleCheck, Clock, Plus, Rows3, SquareKanban, X } from 'lucide-react';
 import { Badge, Button, Segmented, cn } from '@cotast/ui';
@@ -99,6 +99,7 @@ export function TasksPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const taskIdParam = searchParams.get('task');
+  const newTaskParam = searchParams.get('new') === '1';
   const statusFilter = TASK_STATUS_META.find((item) => item.status === searchParams.get('status'))?.status ?? null;
   const dueFilter = searchParams.get('due') === 'soon';
 
@@ -120,6 +121,16 @@ export function TasksPage() {
     }
     setSearchParams(next, { replace: true });
   };
+
+  useEffect(() => {
+    if (!newTaskParam) {
+      return;
+    }
+    setCreateOpen(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete('new');
+    setSearchParams(next, { replace: true });
+  }, [newTaskParam, searchParams, setSearchParams]);
 
   const openTask = (taskId: string) => updateParams({ task: taskId });
   const closeTask = () => updateParams({ task: null });

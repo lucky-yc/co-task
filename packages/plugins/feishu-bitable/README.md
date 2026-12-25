@@ -2,15 +2,15 @@
 
 Read-only Feishu (飞书) Bitable data source plugin. M0: minimal adapter pinned to the mock contract (`tests/mock-services`); real tenant token / search behavior is verified later (ADR-0006).
 
-Exports: `PLUGIN_ID` (`"feishu-bitable"`), `manifest` (`DataSourceManifest`), `plugin` (`DataSourcePlugin`).
+Exports: `PLUGIN_ID` (`"feishu-bitable"`), `manifest` (`DataSourceManifest`), `plugin` (`DataSourcePlugin`, implementing `testConnection` + `pull`). Manifest declares `permissions.network: ['$config.baseUrl']` and `permissions.secrets: ['appSecret']`.
 
 ## Config
 
 | Key | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `baseUrl` | `url` | yes | — | e.g. `https://open.feishu.cn`; also the egress allowlist source (`$config.baseUrl`) |
+| `baseUrl` | `string` (`format: uri`) | yes | — | e.g. `https://open.feishu.cn`; also the egress allowlist source (`$config.baseUrl`) |
 | `appId` | `string` | yes | — | self-built app `app_id` |
-| `appSecret` | `secret` | yes | — | `app_secret` |
+| `appSecret` | `string` (`secret: true`) | yes | — | `app_secret` |
 | `appToken` | `string` | yes | — | bitable app token (from the `/base/` URL) |
 | `tableId` | `string` | yes | — | `tbl...` |
 | `pageSize` | `number` | no | `100` | 1..500 (Feishu max 500); `options.pageSize` overrides |
