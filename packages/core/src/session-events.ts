@@ -23,7 +23,8 @@ export const SESSION_EVENT_TYPES = [
   'terminal.created',
   'terminal.output',
   'terminal.exited',
-  'proactive.task'
+  'proactive.task',
+  'session.unknown_update'
 ] as const;
 export type SessionEventType = (typeof SESSION_EVENT_TYPES)[number];
 
@@ -218,6 +219,12 @@ export const sessionEventPayloadSchemas = {
       autoAllowed: z.boolean().optional(),
       errorCode: z.string().nullable().optional()
     })
+    .strict(),
+  'session.unknown_update': z
+    .object({
+      sessionUpdate: z.string().nullable(),
+      raw: z.unknown()
+    })
     .strict()
 } satisfies Record<SessionEventType, z.ZodType>;
 
@@ -287,7 +294,8 @@ export const TRANSCRIPT_ITEM_KINDS = [
   'thought',
   'tool_call',
   'plan',
-  'proactive_task'
+  'proactive_task',
+  'unsupported_update'
 ] as const;
 export type TranscriptItemKind = (typeof TRANSCRIPT_ITEM_KINDS)[number];
 
@@ -637,6 +645,19 @@ export function reduceSessionEvents(
         touchItem('proactive_task', auditId, event, (current) => ({
           ...(typeof payload['title'] === 'string' ? { text: payload['title'] } : {}),
           data: { ...(current?.data ?? {}), ...fields }
+        }));
+        break;
+      }
+      case 'session.unknown_update': {
+        const sessionUpdate = typeof payload['sessionUpdate'] === 'string' ? payload['sessionUpdate'] : null;
+        const refId = `unknown:${event.eventId}`;
+        touchItem('unsupported_update', refId, event, (current) => ({
+          ...(current?.text ? {} : { text: '不支持的更新类型' }),
+          data: {
+            ...(current?.data ?? {}),
+            sessionUpdate,
+            rawPayload: payload['raw']
+          }
         }));
         break;
       }

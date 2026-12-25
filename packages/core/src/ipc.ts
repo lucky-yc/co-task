@@ -33,6 +33,18 @@ import {
   llmStatusSchema
 } from './drafts.js';
 import {
+  sessionCancelImportInputSchema,
+  sessionCancelImportOutputSchema,
+  sessionDiscoverInputSchema,
+  sessionDiscoverOutputSchema,
+  sessionImportInputSchema,
+  sessionImportOutputSchema,
+  sessionImportRunsInputSchema,
+  sessionImportRunsOutputSchema,
+  sessionRemoveImportedInputSchema,
+  sessionRemoveImportedOutputSchema
+} from './session-sync.js';
+import {
   inboxConvertInputSchema,
   inboxConvertOutputSchema,
   inboxItemIdInputSchema,
@@ -68,6 +80,11 @@ export const IPC_CHANNELS = {
   sessionsCancel: 'sessions:cancel',
   sessionsRecover: 'sessions:recover',
   sessionsRespondPermission: 'sessions:respond-permission',
+  sessionsDiscover: 'sessions:discover',
+  sessionsImport: 'sessions:import',
+  sessionsImportRuns: 'sessions:import-runs',
+  sessionsCancelImport: 'sessions:cancel-import',
+  sessionsRemoveImported: 'sessions:remove-imported',
   proactiveList: 'proactive:list',
   proactiveConfirm: 'proactive:confirm',
   proactiveReject: 'proactive:reject',
@@ -170,6 +187,26 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.sessionsRespondPermission]: {
     input: permissionRespondInputSchema,
     output: z.object({ session: sessionDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.sessionsDiscover]: {
+    input: sessionDiscoverInputSchema,
+    output: sessionDiscoverOutputSchema
+  },
+  [IPC_CHANNELS.sessionsImport]: {
+    input: sessionImportInputSchema,
+    output: sessionImportOutputSchema
+  },
+  [IPC_CHANNELS.sessionsImportRuns]: {
+    input: sessionImportRunsInputSchema,
+    output: sessionImportRunsOutputSchema
+  },
+  [IPC_CHANNELS.sessionsCancelImport]: {
+    input: sessionCancelImportInputSchema,
+    output: sessionCancelImportOutputSchema
+  },
+  [IPC_CHANNELS.sessionsRemoveImported]: {
+    input: sessionRemoveImportedInputSchema,
+    output: sessionRemoveImportedOutputSchema
   },
   [IPC_CHANNELS.proactiveList]: {
     input: z.undefined(),

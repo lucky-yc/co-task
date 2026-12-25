@@ -206,6 +206,36 @@ describe('core: session event reduction', () => {
     });
   });
 
+  it('projects unsupported updates with their raw payload and tag', () => {
+    const events = envelopes([
+      {
+        origin: 'acp_replay',
+        type: 'session.unknown_update',
+        payload: { sessionUpdate: 'future_x', raw: { sessionUpdate: 'future_x', nested: [1, 2] } }
+      },
+      {
+        origin: 'acp_replay',
+        type: 'session.unknown_update',
+        payload: { sessionUpdate: null, raw: { weird: true } }
+      }
+    ]);
+    const state = reduceSessionEvents(SESSION, events);
+    expect(state.transcriptItems).toHaveLength(2);
+    expect(state.transcriptItems[0]).toMatchObject({
+      kind: 'unsupported_update',
+      text: '不支持的更新类型',
+      data: {
+        sessionUpdate: 'future_x',
+        rawPayload: { sessionUpdate: 'future_x', nested: [1, 2] }
+      }
+    });
+    expect(state.transcriptItems[1]).toMatchObject({
+      kind: 'unsupported_update',
+      text: '不支持的更新类型',
+      data: { sessionUpdate: null, rawPayload: { weird: true } }
+    });
+  });
+
   it('sorts by seq, ignores other sessions and skips unknown or malformed events', () => {
     const events: SessionEventEnvelope[] = [
       event(5, 'message.delta', { role: 'agent', messageId: 'a1', delta: ' world' }),
