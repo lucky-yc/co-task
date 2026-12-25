@@ -2,7 +2,7 @@ import { useState, type CSSProperties, type FormEvent } from 'react';
 import { Check, Ellipsis, EyeOff, Maximize2, Minus, MousePointerClick, Plus, X } from 'lucide-react';
 import { cn } from '@cotast/ui';
 import type { TodoItem } from '../fixtures/types';
-import { PRIORITY_RANK } from '../lib/format';
+import { sortTodoItems } from './widget-live';
 import './widget-ui.css';
 
 /** Proposal §4.5: show at most 8 rows, then "还有 N 项". */
@@ -99,16 +99,11 @@ export function TodoWidget({
   const lowOpacity = clampedOpacity < 0.5;
   const restoreShortcut =
     typeof window !== 'undefined' && window.api?.platform === 'darwin' ? 'Cmd+Alt+P' : 'Ctrl+Alt+P';
-  const openItems = items.filter((item) => !item.done);
-  const doneItems = items.filter((item) => item.done);
+  const sortedItems = sortTodoItems(items);
+  const openItems = sortedItems.filter((item) => !item.done);
+  const doneItems = sortedItems.filter((item) => item.done);
   const waitingCount = openItems.filter((item) => item.waitingUser).length;
-  const sortedOpen = [...openItems].sort(
-    (a, b) =>
-      Number(Boolean(b.waitingUser)) - Number(Boolean(a.waitingUser)) ||
-      Number(Boolean(b.dueSoon)) - Number(Boolean(a.dueSoon)) ||
-      PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
-  );
-  const baseList = showCompleted ? [...sortedOpen, ...doneItems] : sortedOpen;
+  const baseList = showCompleted ? sortedItems : openItems;
   const visible = baseList.slice(0, WIDGET_MAX_VISIBLE);
   const remaining = baseList.length - visible.length;
 
@@ -361,7 +356,7 @@ export function TodoWidget({
 
         {undo ? (
           <div className="widget-undo" role="status">
-            <span className="widget-undo__message">{undo.message}</span>
+            <span className="widget-undo__message">{privacy ? '已完成一项待办' : undo.message}</span>
             <button type="button" className="widget-undo__btn" onClick={undo.onUndo}>
               撤销
             </button>

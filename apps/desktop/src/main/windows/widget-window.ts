@@ -536,7 +536,14 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
 
   return new Promise<WidgetController>((resolve, reject) => {
     let settled = false;
+    const failLoad = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      controller.destroy();
+      reject(error);
+    };
     win.once('ready-to-show', () => {
+      if (settled) return;
       applyWindowOpacity(state.windowOpacity);
       if (state.clickThrough) {
         win.setIgnoreMouseEvents(true, { forward: true });
@@ -545,17 +552,14 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
       win.showInactive();
       sendState();
       saveState();
-      if (!settled) {
-        settled = true;
-        resolve(controller);
-      }
+      settled = true;
+      resolve(controller);
     });
     win.webContents.once('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
-      if (!settled) {
-        settled = true;
-        reject(new Error(`Widget failed to load (${errorCode} ${errorDescription}): ${validatedURL}`));
-      }
+      failLoad(new Error(`Widget failed to load (${errorCode} ${errorDescription}): ${validatedURL}`));
     });
-    void win.loadURL(options.widgetUrl);
+    win.loadURL(options.widgetUrl).catch((error: unknown) => {
+      failLoad(error instanceof Error ? error : new Error(String(error)));
+    });
   });
 }

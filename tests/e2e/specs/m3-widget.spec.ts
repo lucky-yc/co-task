@@ -184,6 +184,17 @@ test.describe('M3 透明待办窗', () => {
     await expect(widget.getByRole('button', { name: '打开任务（标题已隐藏）', exact: true })).toBeVisible();
     await expect(widget.getByText('回复客户')).toHaveCount(0);
 
+    await widget.getByRole('checkbox', { name: '完成待办（标题已隐藏）', exact: true }).click();
+    await expect(widget.getByRole('status').filter({ hasText: '已完成一项待办' })).toBeVisible();
+    await expect(widget.getByRole('status')).not.toContainText('回复客户');
+    await expect(widget.getByText('回复客户')).toHaveCount(0);
+    await expect(widget.locator('.widget-head__title')).toHaveText('•••（0 项待办）');
+    await widget.getByRole('button', { name: '撤销', exact: true }).click();
+    await expect(widget.getByRole('status')).toHaveCount(0);
+    await expect(widget.locator('.widget-head__title')).toHaveText('•••（1 项待办）');
+    await expect(widget.getByRole('button', { name: '打开任务（标题已隐藏）', exact: true })).toBeVisible();
+    await expect(widget.getByText('回复客户')).toHaveCount(0);
+
     await widget.getByRole('button', { name: '折叠为胶囊', exact: true }).click();
     await expect(widget.getByTestId('todo-widget')).toHaveAttribute('data-folded', 'true');
     await expect.poll(async () => (await readWidgetWindowInfo(electronApp))?.bounds ?? null).toMatchObject({ width: 180, height: 48 });

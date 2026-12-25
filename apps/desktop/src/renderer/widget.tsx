@@ -107,6 +107,12 @@ function Widget() {
   useEffect(() => () => clearUndoTimer(), [clearUndoTimer]);
 
   useEffect(() => {
+    if (!flags.privacy) return;
+    clearUndoTimer();
+    setUndo(null);
+  }, [flags.privacy, clearUndoTimer]);
+
+  useEffect(() => {
     const onHashChange = () => setFlags(readFlags());
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -276,7 +282,7 @@ function Widget() {
       alwaysOnTop={alwaysOnTop}
       showCompleted={showCompleted}
       agentLabel={agentLabel}
-      undo={undo ? { message: `已完成「${undo.title}」`, onUndo: () => void handleUndo() } : null}
+      undo={undo ? { message: flags.privacy ? '已完成一项待办' : `已完成「${undo.title}」`, onUndo: () => void handleUndo() } : null}
       notice={notice}
       onToggle={(id) => void handleToggle(id)}
       onAdd={(raw) => void handleAdd(raw)}

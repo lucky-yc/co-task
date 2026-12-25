@@ -53,6 +53,7 @@ import {
   mapTaskDto,
   parseDueLabelToIso
 } from './live';
+import { sortTodoItems, todoItemsFromTasks } from './widget/widget-live';
 
 let idSequence = 0;
 function nextId(prefix: string): string {
@@ -161,16 +162,20 @@ function cloneInitial<T>(value: T): T {
 }
 
 function todosFromTasks(tasks: Task[]): TodoItem[] {
-  return tasks
-    .filter((task) => task.status === 'todo' || task.status === 'done')
-    .map((task) => ({
-      id: task.id,
-      title: task.title,
-      done: task.status === 'done',
-      priority: task.priority,
-      dueLabel: task.dueLabel,
-      agentId: task.agentId
-    }));
+  return sortTodoItems(
+    tasks
+      .filter((task) => task.status === 'todo' || task.status === 'waiting_user' || task.status === 'done')
+      .map((task) => ({
+        id: task.id,
+        title: task.title,
+        done: task.status === 'done',
+        priority: task.priority,
+        ...(task.dueLabel ? { dueLabel: task.dueLabel } : {}),
+        ...(task.agentId ? { agentId: task.agentId } : {}),
+        ...(task.status === 'waiting_user' ? { waitingUser: true } : {}),
+        dueSoon: task.status !== 'done' && Boolean(task.dueSoon)
+      }))
+  );
 }
 
 function newIdempotencyKey(prefix: string): string {
@@ -414,11 +419,23 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
             return;
           }
           await refreshScopes(api, ['tasks']);
-          get().pushToast('任务已重新打开', 'info');
+          get().pushToast(
+            task ? '仅「已完成」或「已取消」的任务可重新打开' : '未找到该任务，已刷新任务列表',
+            'warning'
+          );
         } catch (error) {
           get().pushToast(errorMessage(error), 'error');
           await refreshScopes(api, ['tasks']);
         }
+        return;
+      }
+      const fixtureTask = get().tasks.find((item) => item.id === taskId);
+      if (!fixtureTask) {
+        pushToast('未找到该任务', 'warning');
+        return;
+      }
+      if (fixtureTask.status !== 'done' && fixtureTask.status !== 'canceled' && fixtureTask.status !== 'todo') {
+        pushToast('仅「已完成」或「已取消」的任务可重新打开', 'warning');
         return;
       }
       set((state) => ({
@@ -1366,7 +1383,7 @@ async function refreshScopes(api: CotastApi, scopes: WorkspaceChangeScope[]): Pr
       mapTaskDto(dto, { agents, sessions, defaultProjectId, now })
     );
     update.tasks = tasks;
-    update.todos = todosFromTasks(tasks);
+    update.todos = todoItemsFromTasks(tasksRes.tasks, new Date(now));
   }
   if (sessionsDtos) {
     update.sessions = sessions;
@@ -1465,9 +1482,8 @@ async function hydrateAll(api: CotastApi): Promise<void> {
   const projects = projectsRes ? projectsRes.projects.map(mapProjectDto) : [];
   const defaultProjectId = projects[0]?.id ?? '';
   const sessions = sessionsDtos.map((dto) => mapSessionDto(dto, now));
-  const tasks = (tasksRes ? tasksRes.tasks : []).map((dto) =>
-    mapTaskDto(dto, { agents, sessions, defaultProjectId, now })
-  );
+  const taskDtos = tasksRes ? tasksRes.tasks : [];
+  const tasks = taskDtos.map((dto) => mapTaskDto(dto, { agents, sessions, defaultProjectId, now }));
   const proactive = mapProactiveRecords(proactiveRes ? proactiveRes.records : [], {
     defaultProjectId,
     now
@@ -1480,7 +1496,7 @@ async function hydrateAll(api: CotastApi): Promise<void> {
   usePrototypeStore.setState({
     liveMode: true,
     tasks,
-    todos: todosFromTasks(tasks),
+    todos: todoItemsFromTasks(taskDtos, new Date(now)),
     sessions,
     timelines,
     agents,

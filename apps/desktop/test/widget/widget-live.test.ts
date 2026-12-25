@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TaskDto } from '@cotast/core';
-import { isTaskDueSoon, mapTasksToTodoItems } from '../../src/renderer/widget/widget-live';
+import { isTaskDueSoon, mapTasksToTodoItems, sortTodoItems, todoItemsFromTasks } from '../../src/renderer/widget/widget-live';
 
 const NOW = new Date('2026-12-25T09:00:00');
 
@@ -67,5 +67,30 @@ describe('widget live todo mapping', () => {
     expect(byId.get('done_overdue')).toMatchObject({ done: true, dueSoon: false });
     expect(isTaskDueSoon(null, NOW)).toBe(false);
     expect(isTaskDueSoon('not-a-date', NOW)).toBe(false);
+  });
+
+  it('shares widget ordering: waiting_user, then due-soon and priority, with done items last', () => {
+    const dueToday = new Date(2026, 11, 25, 20, 0).toISOString();
+    const dueTomorrow = new Date(2026, 11, 26, 10, 0).toISOString();
+    const items = todoItemsFromTasks(
+      [
+        task({ id: 't_low_today', title: '低优先当天', priority: 'low', dueAt: dueToday, sortOrder: 0 }),
+        task({ id: 't_high_later', title: '高优先明天', priority: 'high', dueAt: dueTomorrow, sortOrder: 1 }),
+        task({ id: 't_wait', title: '等你回复', status: 'waiting_user', priority: 'low', sortOrder: 2 }),
+        task({ id: 't_high_today', title: '高优先当天', priority: 'high', dueAt: dueToday, sortOrder: 3 }),
+        task({ id: 't_done', title: '已完成', status: 'done', priority: 'high', dueAt: dueToday, sortOrder: 4 }),
+        task({ id: 't_med_today', title: '中优先当天', priority: 'medium', dueAt: dueToday, sortOrder: 5 })
+      ],
+      NOW
+    );
+    expect(items.map((item) => item.id)).toEqual([
+      't_wait',
+      't_high_today',
+      't_med_today',
+      't_low_today',
+      't_high_later',
+      't_done'
+    ]);
+    expect(sortTodoItems([...items].reverse()).map((item) => item.id)).toEqual(items.map((item) => item.id));
   });
 });

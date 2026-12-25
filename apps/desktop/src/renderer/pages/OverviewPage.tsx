@@ -28,6 +28,7 @@ import { PROJECTS, TODAY_GREETING, TODAY_LABEL, TODAY_WEEKDAY } from '../fixture
 import { selectNeeds, selectTaskMetrics, usePrototypeStore } from '../store';
 import { PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
 import { requestWidgetPreview } from '../lib/widgetPreview';
+import { sortTodoItems } from '../widget/widget-live';
 import { AgentInline, PageHeader } from '../components/common';
 import { StatsView } from './StatsView';
 
@@ -448,7 +449,7 @@ function OverviewNow() {
         .sort((a, b) => a.sortOrder - b.sortOrder),
     [store.tasks]
   );
-  const openTodos = store.todos.filter((todo) => !todo.done);
+  const openTodos = sortTodoItems(store.todos.filter((todo) => !todo.done));
   const agentFor = (agentId?: string) => (agentId ? store.agents.find((agent) => agent.id === agentId) : undefined);
 
   const scrollToNeeds = () => {
