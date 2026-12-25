@@ -1,6 +1,6 @@
 # @cotast/plugin-github-issues
 
-Read-only GitHub Issues data source plugin. M0: minimal adapter pinned to the mock contract (`tests/mock-services`); real GitHub API behavior is verified later (ADR-0006).
+Read-only GitHub Issues data source plugin. M4: minimal adapter pinned to the mock contract (`tests/mock-services`); real GitHub API behavior is verified later (ADR-0006).
 
 Exports: `PLUGIN_ID` (`"github-issues"`), `manifest` (`DataSourceManifest`), `plugin` (`DataSourcePlugin`, implementing `testConnection` + `pull`).
 
@@ -23,7 +23,7 @@ Headers: `Authorization: Bearer {token}`, `Accept: application/vnd.github+json`,
 
 - **Pagination (`link`)**: parses the `Link` response header for `rel="next"` (absolute or relative, resolved against the request URL) and returns it as `nextCursor` with `hasMore: true`. On resume, `options.cursor` is treated as the next request URL (resolved against `baseUrl`). The host bounds pagination to 50 pages.
 - **Incremental**: `mode: 'incremental'` passes `since` to the API (server-side filtering). Invalid `since` is left to GitHub (`422` → `unknown`).
-- **304 Not Modified**: returns `{ items: [], hasMore: false }`. M0 does not persist/send `ETag` (`If-None-Match`), so conditional requests only occur if a caller supplies them later; ETag storage is M4 host/DB work.
+- **304 Not Modified**: returns `{ items: [], hasMore: false }`. M4 does not persist/send `ETag` (`If-None-Match`), so conditional requests only occur if a caller supplies them later; The plugin accepts `PullOptions.etag` (sends `If-None-Match` on the first request) and returns the response ETag in `PullResult.etag` (including HTTP 304); the host persists it in the source cursor JSON.
 - **PR exclusion**: items containing `pull_request` are skipped unless `includePullRequests` is enabled.
 
 ## Normalization
@@ -56,7 +56,7 @@ Headers: `Authorization: Bearer {token}`, `Accept: application/vnd.github+json`,
 ## Assumptions / uncertainties for real GitHub
 
 - PAT scope: fine-grained PAT with **Issues: Read** (and Metadata: Read, required for private repos) on the target repository; classic PAT `repo` for private repos. Only read permissions are used; no writeback.
-- `state=open` is always requested in M0 (closed issues are still normalized to `closed` if the server returns them).
+- `state=open` is always requested in M4 (closed issues are still normalized to `closed` if the server returns them).
 - GitHub Enterprise Server may require `baseUrl = https://host/api/v3`; `Link` next URLs are followed only if their origin passes the egress allowlist (same origin as `baseUrl`).
 - ETag/`If-None-Match` persistence and `X-RateLimit-Remaining` proactive throttling are not implemented yet; rate limiting relies on 403/429 responses with retry hints.
-- M0 reads one repository's issues; the proposal's "repository list + Issues" multi-repo selection is not implemented yet.
+- M4 reads one repository's issues; the proposal's "repository list + Issues" multi-repo selection is not implemented yet.

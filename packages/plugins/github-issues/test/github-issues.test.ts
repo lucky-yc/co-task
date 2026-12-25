@@ -65,6 +65,7 @@ const ITEMS = [
 let server: Server;
 let port: number;
 let lastQuery: URLSearchParams | undefined;
+let lastIfNoneMatch: string | undefined;
 let requestCount = 0;
 
 function writeJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -98,6 +99,8 @@ beforeAll(async () => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     requestCount += 1;
     lastQuery = url.searchParams;
+    const ifNoneMatch = req.headers['if-none-match'];
+    lastIfNoneMatch = typeof ifNoneMatch === 'string' ? ifNoneMatch : undefined;
     const match = /^\/repos\/([^/]+)\/([^/]+)\/issues$/.exec(url.pathname);
     if (req.method !== 'GET' || !match) {
       writeJson(res, 404, { message: 'Not Found' });
@@ -160,7 +163,7 @@ beforeAll(async () => {
     const pageItems = filtered.slice(start, start + perPage);
     const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
     const link = buildLinkHeader(req.headers.host ?? `127.0.0.1:${port}`, url.pathname, { state, perPage, since }, page, totalPages, owner === 'relorg');
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { etag: '"etag-page"' };
     if (link !== undefined) headers['link'] = link;
     writeJson(res, 200, pageItems, headers);
   });
@@ -362,6 +365,29 @@ describe('github-issues plugin contract', () => {
     expect(result.items).toEqual([]);
     expect(result.hasMore).toBe(false);
     expect(result.nextCursor).toBeUndefined();
+  });
+
+  it('sends If-None-Match from options.etag and surfaces response ETags', async () => {
+    lastIfNoneMatch = undefined;
+    const config = makeConfig('ghp_mocktoken');
+    const first = await plugin.pull(makeContext(config), {
+      mode: 'incremental',
+      since: '2026-12-21T09:00:00Z',
+      pageSize: 3,
+      etag: '"etag-prev"'
+    });
+    expect(lastIfNoneMatch).toBe('"etag-prev"');
+    expect(first.etag).toBe('"etag-page"');
+    expect(first.items.map((item) => item.externalId)).toEqual(['github:1002', 'github:1005']);
+
+    const notModified = await plugin.pull(makeContext(makeConfig('etag-token')), {
+      mode: 'incremental',
+      since: '2026-12-21T09:00:00Z',
+      etag: '"etag-1"'
+    });
+    expect(notModified.items).toEqual([]);
+    expect(notModified.etag).toBe('"etag-1"');
+    expect(notModified.hasMore).toBe(false);
   });
 
   it('handles a single page with no Link header', async () => {
