@@ -1,1 +1,1 @@
-export const PLUGIN_ID = 'github-issues' as const;
+export { PLUGIN_ID, manifest, plugin } from './adapter.js';

@@ -1,1 +1,1 @@
-export const PLUGIN_ID = 'zentao' as const;
+export { PLUGIN_ID, manifest, plugin } from './adapter.js';
