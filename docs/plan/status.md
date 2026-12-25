@@ -1,14 +1,14 @@
 # CoTast 执行状态账本
 
 - 更新时间：2026-12-25
-- 当前阶段：M0 预研与原型（进行中）
+- 当前阶段：M0 预研与原型完成（代码审查「修复后通过」，六项冒烟 mock 级全部通过；已打 `milestone-m0`；下一步 M1 底座）
 - 计划文件：`C:\Users\JCraft\.qoder-cn\plans\tidal-stream-lark.md`
 
 ## 里程碑账本
 
 | 里程碑 | 工作包 | 状态 | tag | 验证摘要 | 缺口 / 待补 |
 |---|---|---|---|---|---|
-| M0 W1–2 | E0 预研与原型 | 进行中 | — | — | 真实 2 Agent、三源账号、签名证书、macOS 待补 |
+| M0 W1–2 | E0 预研与原型 | 完成（审查关闭、mock 级六项通过） | `milestone-m0` | `pnpm verify`、`pnpm test:security`、`pnpm test:db`、`pnpm test:e2e`、`pnpm test:visual`、`pnpm m0:smoke` 全绿（6/6 冒烟区域、161 项主检查 + 3 项 worker 辅助检查；单测 38 文件 315 项） | 真实 2 Agent、三源账号、签名证书、Apple 公证、macOS 13+、升级安装/卸载、真实 staging 待补；GitHub ETag 持久化延期 M4；perf 基准延期 M5/M6 |
 | M1 W3–4 | E1 底座 | 待开始 | — | — | — |
 | M2 W5–7 | E2 主干 + E3 | 待开始 | — | — | — |
 | M3 W8–9 | E2 完 + E4 + E3 尾 | 待开始 | — | — | — |
@@ -21,7 +21,18 @@
 
 | owner | 模块 | WBS | 分支 | 状态 |
 |---|---|---|---|---|
-| 项目经理 / 全栈 A | 仓库初始化 + ADR + 状态账本 + C3 工具链锁定 | E0 | main | C1–C3 完成，进入 M0 模块开发 |
+| 项目经理 / 全栈 A | 安全 Electron 壳 + 打包/更新 + 冒烟编排 + 状态账本 | E0 | main | 完成并提交（含 P1/P2/P3 修复） |
+| 全栈 B | 原型 UI + 设计系统 + 透明待办窗渲染 + 视觉基线 | E0 | main | 完成并提交（e2e/视觉通过，悬停与尺寸稳定性修复） |
+| 全栈 C | acp-host / mcp-bridge / plugin-host + 三源 / session-import | E0 | main | 完成并提交（单测与冒烟通过，飞书 token 跨运行缓存） |
+| 测试工程师 | mock-acp-agent / mock-services / 六项冒烟脚本 / E2E / 安全测试 / test:db | E0 | main | 完成并提交（冒烟 6/6、安全 22 项、test:db 6 项） |
+| 代码审查员 | M0 全量代码与安全基线审查 | E0 | — | 已完成：结论「修复后通过」 |
+
+### M0 审查问题关闭记录
+
+- P1 #1、P2 #2–#7、P3 #8–#10：已修复并由单测/安全测试/冒烟覆盖，复验通过。
+- P3 #11（GitHub ETag/304 持久化）：登记 M4 同步引擎实现，已写入矩阵与风险清单。
+- 性能基准（`tests/perf` 与 `pnpm perf`）：登记 M5/M6 延期；当前根脚本不提供失效的 `perf` 命令。
+- 残余风险：打包应用仍可由 `COTAST_SMOKE_SQLITE_OUT` / `COTAST_UPDATE_SMOKE_FEED` 环境变量触发冒烟钩子（打包冒烟所需）；已登记矩阵风险清单，M3/M6 加固时评估移除或限制。
 
 ## 角色与共享文件 owner 表
 
@@ -31,7 +42,7 @@
 | `apps/desktop` renderer / `packages/ui` / 待办窗 / 统计视图 | 全栈 B |
 | `packages/plugin-sdk` / `packages/plugins/*` / `plugin-host` / `packages/session-import` | 全栈 C |
 | `tests/mock-acp-agent` / `tests/mock-services` / E2E / 安全 / 性能 | 测试工程师 |
-| `docs/adr` / `docs/plan` | 项目经理 |
+| `docs/adr` / `docs/plan` / `docs/release` | 项目经理 |
 
 ## 工作规则（摘要）
 
@@ -48,19 +59,30 @@
 | 2026-12-25 | 环境核对 | npm view 基线版本 | 全部存在 | 终端输出 | 实际安装兼容性待 C3 |
 | 2026-12-25 | 环境核对 | git config user.name/email、node/pnpm/git/python、桌面会话 | 就绪 | 终端输出 | cl/MSVC 不在 PATH，待 C3 验证 |
 | 2026-12-25 | C3 工具链锁定 | `corepack pnpm verify`（typecheck/lint/test/test:contract/build）；`electron out/main/index.js` 启动 | 通过：12 包 typecheck、lint 0 错、vitest 2、契约 2、electron-vite 多入口构建；启动存活至超时（124），缺 CSP 警告属预期 | `pnpm-lock.yaml`；ADR-0005 C3 实测结果 | better-sqlite3 Electron ABI 重建筑 M0 #9；CSP 安全壳属 M0 |
+| 2026-12-25 | M0 透明待办窗 | `pnpm m0:smoke --only=widget`（真实 Electron 45.8.2 窗口） | 通过 14/14：无边框/透明/置顶/不进任务栏、alpha 20–100 钳制、折叠 220×44、点击穿透 + 快捷键恢复、位置记忆、`window.api.widget` IPC 桥（getState/setFolded + DOM 同步）、CSP 内联脚本阻断、截图 | `docs/evidence/m0/widget-smoke.json`、`widget-expanded.png`、`widget-folded.png` | 物理按键触发全局快捷键；macOS 13+；异常显卡降级 |
+| 2026-12-25 | M0 acp-host | `node tests/smoke/acp-smoke.mjs`；`packages/acp-host/test` | 冒烟通过 64/64：握手/流式/权限/fs/terminal/取消/list/load/resume/close/usage_update/Draft token_usage/未知 update/4 种 profile；单测全绿 | `docs/evidence/m0/acp-smoke.json` | 2 个真实 ACP Agent 能力矩阵与用量（8.4 #3） |
+| 2026-12-25 | M0 mcp-bridge | `node tests/smoke/mcp-smoke.mjs`；`packages/mcp-bridge/test`（47 项）；`tests/security/test/mcp-bridge.test.ts` | 冒烟通过 20/20：stdio JSON-RPC、默认关闭 → pending/deny、开启 → task_create、`session_token` 仅经环境变量且不可伪造/仅放 header 不入 RPC body、token→session/workspace 注册表隔离、6 工具 schema 拒绝身份与 workspace 字段、401/500/业务错误透传、严格 zod 拒绝多余字段 | `docs/evidence/m0/mcp-smoke.json` | 真实 Agent 调 MCP 兼容性；真实主进程 RPC 联动（M2） |
+| 2026-12-25 | M0 plugin-host + 三源 | `node tests/smoke/plugin-smoke.mjs`；`packages/plugin-sdk/test`（51 项）；`tests/security/test/egress.test.ts` | 冒烟通过 17/17 + utilityProcess 3/3（electron 45.8.2 / node 24.24.0）：三源首次/增量/分页/去重/401/429/结构异常，loopback 默认被出网守卫拦截；仅由未打包冒烟宿主按请求字段 `allowLoopbackForTests` 放行（`app.isPackaged` 拒绝、worker 不读 loopback 环境变量、环境变量白名单）；DNS 钉选与每跳重定向重校验；飞书 tenant token 跨运行缓存并过期重取 | `docs/evidence/m0/plugin-smoke.json`、`plugin-worker-smoke.json`；安全测试 22 项 | 真实账号；禅道 REST 版本/鉴权与 `+08:00` 假设；GitHub ETag 持久化延期 M4 |
+| 2026-12-25 | M0 session-import | `node tests/smoke/session-smoke.mjs`；`packages/session-import/test`（34 项） | 冒烟通过 34/34：mock Agent 回放（重复 id、未知类型、工具历史）、临时 SQLite 暂存、`BEGIN IMMEDIATE` 原子替换、幂等刷新、超限截断、锁冲突与故障注入回滚 | `docs/evidence/m0/session-smoke.json` | 真实 Agent 回放时长/上限/续聊 |
+| 2026-12-25 | M0 打包与更新 | `node tests/smoke/release-smoke.mjs --rebuild-release`（r5，v0.0.1-r5 / v0.0.2-r5） | 通过 12/12：未签名 NSIS v0.0.1/v0.0.2 与 `latest.yml` sha512/size 一致、打包后 better-sqlite3 从 `app.asar.unpacked` 加载且 WAL/FTS5 可用、v0.0.1 对 v0.0.1 feed 判定 up-to-date、经本地 feed 下载 v0.0.2 且 sha512 校验一致 | `docs/evidence/m0/release-smoke.json`、`packaged-sqlite.json`、`update-up-to-date.json`、`update-downloaded.json` | Authenticode 签名、Apple 签名/公证、`quitAndInstall` 升级安装、NSIS 差分、真实 staging、macOS（详见 `docs/release/signing-runbook.md`） |
+| 2026-12-25 | M0 原型 E2E 与视觉 | `corepack pnpm test:e2e`；`corepack pnpm test:visual` | e2e 3/3 通过（六页导航、点击链路、收件箱/待办窗边界）；视觉正常模式 9/9 通过（Windows 11 基线，截图前指针复位并等待待办窗尺寸稳定到 340×460） | Playwright 输出；`tests/e2e/specs/visual.spec.ts-snapshots/*-win32.png` | 视觉基线仅 Windows 11；macOS/Linux 字体渲染未建立基线 |
+| 2026-12-25 | M0 安全测试与 SQLite 开发环境 | `corepack pnpm test:security`；`corepack pnpm test:db` | 安全测试 5 文件 22/22 通过（CSP 与资源路径解析、PathGuard 边界/符号链接、出网 IP 分类/允许列表/DNS 重绑定/重定向、MCP bridge 配置与 schema/header-only token、Agent 进程环境变量脱敏）；test:db 6/6 通过（Electron 45.8.2 / Node 24.24.0 / modules 150 / SQLite 3.54.1，WAL、FTS5 可查询、表读写往返） | `tests/security/test/*`、`scripts/test-db.mjs`；`pnpm test:db` 输出 | 安全测试后续随 M1 起新增模块扩展；WAL/FTS5 在打包应用的验证见 release 冒烟 |
+| 2026-12-25 | M0 总门禁 | `corepack pnpm verify`（typecheck/lint/test/test:contract/build）、`corepack pnpm m0:smoke` | 全部通过：全工作区 typecheck；lint 0 错；vitest 38 文件 315 项；契约 2 项；electron-vite 多入口构建；冒烟 6/6 区域、161 项主检查（另 3 项 worker 辅助检查） | `docs/evidence/m0/m0-smoke-summary.json` | 见各模块「未覆盖」与 ADR-0006 真实补验清单 |
 
 ## M0 冒烟与真实补验清单
 
 | # | 冒烟项 | mock 状态 | 真实待补 |
 |---|---|---|---|
-| 1 | 透明窗体 | 待做 | macOS 13+、异常显卡降级实测 |
-| 2 | ACP（握手/流式/权限/取消/list/load/resume/close/用量） | 待做 | 2 个真实 ACP Agent 能力矩阵与用量实测（8.4 #3） |
-| 3 | MCP 建任务（默认关闭/开启/作用域） | 待做 | 真实 Agent 调 MCP 兼容性 |
-| 4 | 插件宿主 + 三源（mock 服务） | 待做 | 真实账号；禅道 REST 版本与鉴权假设 |
-| 5 | 厂商会话回放导入（暂存/原子替换/幂等/截断） | 待做 | 真实 Agent 回放时长/上限/续聊 |
-| 6 | 签名 / 更新（未签名 NSIS + 本地更新源） | 待做 | Windows 签名证书、Apple 公证、真实 staging、macOS |
+| 1 | 透明窗体 | 通过 14/14（Windows 11 真实窗口，截图 `widget-expanded.png` / `widget-folded.png`） | macOS 13+、物理快捷键按键、异常显卡降级实测 |
+| 2 | ACP（握手/流式/权限/取消/list/load/resume/close/用量） | 通过 64/64（独立 mock Agent + 官方 SDK 客户端） | 2 个真实 ACP Agent 能力矩阵与用量实测（8.4 #3） |
+| 3 | MCP 建任务（默认关闭/开启/作用域） | 通过 20/20（mcp-bridge stdio + 本地 RPC stub：token→session/workspace 注册表、6 工具、仅 header token） | 真实 Agent 调 MCP 兼容性；真实主进程 RPC（M2） |
+| 4 | 插件宿主 + 三源（mock 服务） | 通过 17/17 + worker 3/3（utilityProcess + 出网白名单 + DNS 钉选/重定向重校验；loopback 仅未打包冒烟宿主按请求放行） | 真实账号；禅道 REST 版本与鉴权假设 |
+| 5 | 厂商会话回放导入（暂存/原子替换/幂等/截断） | 通过 34/34（mock Agent load 回放 + 真实 SQLite 文件） | 真实 Agent 回放时长/上限/续聊 |
+| 6 | 签名 / 更新（未签名 NSIS + 本地更新源） | 通过 12/12（未签名；本地 generic feed；打包后 SQLite WAL/FTS5 可用） | Windows 签名证书、Apple 公证、`quitAndInstall` 升级安装/卸载、真实 staging、macOS |
 
 ## 阻塞 / 待用户确认
 
-- 插件 SDK 许可证与独立仓库归属（M0 汇报时确认；建议 Apache-2.0、V1 暂留 monorepo）。
+- 插件 SDK 许可证与仓库归属（M0 汇报时确认；建议 Apache-2.0、V1 暂留 monorepo）。
+- 残余风险：打包应用仍可由 `COTAST_SMOKE_SQLITE_OUT` / `COTAST_UPDATE_SMOKE_FEED` 触发冒烟钩子（打包冒烟所需），待 M3/M6 加固评估移除或限制。
+- 延期登记：GitHub ETag/304 持久化 → M4 同步引擎；`tests/perf` 基准与 `pnpm perf` → M5/M6。
 - 真实 2 个 ACP Agent、禅道/飞书多维表格/GitHub Issues 测试账号、Windows 签名证书、Apple Developer ID + 公证、macOS 13+ 机器（不阻塞 M0–M5 的 mock 主线）。

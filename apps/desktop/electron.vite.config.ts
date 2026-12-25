@@ -23,7 +23,11 @@ export default defineConfig({
     build: {
       rollupOptions: {
         input: {
-          index: r('./src/main/index.ts')
+          index: r('./src/main/index.ts'),
+          'smoke-widget': r('./src/main/smoke-widget.ts'),
+          'smoke-plugin-host': r('./src/main/smoke-plugin-host.ts'),
+          'workers/acp-host': r('./src/workers/acp-host.ts'),
+          'workers/plugin-host': r('./src/workers/plugin-host.ts')
         }
       }
     }

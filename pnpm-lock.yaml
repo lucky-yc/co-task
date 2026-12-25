@@ -436,6 +436,8 @@ importers:
 
   tests/mock-services: {}
 
+  tests/security: {}
+
 packages:
 
   '@agentclientprotocol/sdk@2.16.1':

@@ -1,0 +1,316 @@
+import type { AvatarTone } from '@cotast/ui';
+
+/**
+ * Prototype fixture types. M1 replaces these with @cotast/core IPC contracts;
+ * keep field names close to the data model in docs/项目方案书.md §5.
+ */
+
+export type Priority = 'high' | 'medium' | 'low';
+export type TaskStatus = 'todo' | 'in_progress' | 'waiting_acceptance' | 'done' | 'canceled';
+export type TaskSourceType = 'manual' | 'nl' | 'inbox' | 'agent' | 'proactive';
+export type BlockReason = 'permission' | 'question' | null;
+
+export type Tone = AvatarTone;
+
+export interface Project {
+  id: string;
+  name: string;
+  tone: Tone;
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  /** Blocking substate of in_progress: waiting on the user. */
+  blockReason: BlockReason;
+  priority: Priority;
+  projectId: string;
+  agentId?: string;
+  sessionId?: string;
+  dueLabel?: string;
+  dueSoon?: boolean;
+  sourceType: TaskSourceType;
+  sourceLabel: string;
+  createdByLabel: string;
+  acceptanceCriteria: string[];
+  acceptanceMethod?: string;
+  updatedLabel: string;
+  waitingFor?: string;
+  sortOrder: number;
+}
+
+/* ------------------------------- Agents ------------------------------- */
+
+export type PermissionMode = 'read_only' | 'ask' | 'auto_edit' | 'full_access';
+
+export type CapabilityKey = 'sessionList' | 'loadSession' | 'resume' | 'usageUpdate' | 'tokenUsageDraft';
+
+export type HealthStatus = 'connected' | 'auth_required' | 'stopped';
+
+export type UsageReporting = 'usage_update' | 'metadata_only' | 'none';
+
+export interface Agent {
+  id: string;
+  name: string;
+  glyph: string;
+  tone: Tone;
+  kind: 'builtin' | 'configured';
+  description: string;
+  command: string;
+  health: HealthStatus;
+  capabilities: CapabilityKey[];
+  usageReporting: UsageReporting;
+  permissionMode: PermissionMode;
+  /** Proactive task creation (task_create / todo_add). Default OFF, per-device. */
+  canCreateTasks: boolean;
+  proactiveDailyLimit: number;
+  model?: string;
+  version: string;
+}
+
+/* ------------------------------ Sessions ------------------------------ */
+
+export type SessionOrigin = 'local' | 'acp_imported';
+export type SessionStatus = 'running' | 'waiting_user' | 'idle' | 'completed' | 'error';
+export type ResumeMode = 'load' | 'resume';
+
+export interface TokenCounts {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  thought: number;
+  total: number;
+}
+
+export interface CostEntry {
+  amount: number;
+  currency: string;
+  source: 'agent_reported' | 'estimated';
+}
+
+export interface SessionUsage {
+  contextUsed?: number;
+  contextSize?: number;
+  costs?: CostEntry[];
+  tokens?: TokenCounts;
+  tokensModel?: string;
+  tokensReportedAtLabel?: string;
+  snapshotAtLabel?: string;
+}
+
+export interface PendingQuestion {
+  text: string;
+  quickReplies: string[];
+}
+
+export interface Session {
+  id: string;
+  title: string;
+  agentId: string;
+  taskId?: string;
+  origin: SessionOrigin;
+  resumeMode?: ResumeMode;
+  status: SessionStatus;
+  permissionMode: PermissionMode;
+  cwd: string;
+  model?: string;
+  summary: string;
+  updatedLabel: string;
+  importedAtLabel?: string;
+  truncated?: boolean;
+  usage: SessionUsage;
+  pendingQuestion?: PendingQuestion;
+}
+
+export type ToolName =
+  | 'read_file'
+  | 'write_file'
+  | 'terminal'
+  | 'search'
+  | 'mcp_task_update'
+  | 'mcp_task_create'
+  | 'mcp_inbox_list';
+
+export type ToolStatus = 'running' | 'completed' | 'failed' | 'pending';
+
+export type PermissionStatus = 'pending' | 'allowed_once' | 'allowed_session' | 'rejected';
+
+export type PermissionRisk = 'write' | 'terminal' | 'outside';
+
+export type TimelineItem =
+  | { kind: 'user_message'; id: string; text: string }
+  | { kind: 'agent_message'; id: string; text: string; streaming?: boolean; untrusted?: boolean }
+  | { kind: 'thought'; id: string; title: string; text: string }
+  | {
+      kind: 'tool_call';
+      id: string;
+      tool: ToolName;
+      title: string;
+      status: ToolStatus;
+      summary: string;
+      params?: string;
+      output?: string;
+      diff?: string[];
+      replay?: boolean;
+    }
+  | { kind: 'plan'; id: string; title: string; steps: Array<{ text: string; done: boolean }> }
+  | {
+      kind: 'permission_request';
+      id: string;
+      sessionId: string;
+      tool: string;
+      risk: PermissionRisk;
+      title: string;
+      description: string;
+      target: string;
+      scopeNote: string;
+      status: PermissionStatus;
+    }
+  | { kind: 'turn_footer'; id: string; stopReason: string; durationLabel: string; tokensLabel: string; costLabel?: string }
+  | { kind: 'system_note'; id: string; text: string; tone: 'info' | 'warning' | 'success' };
+
+export interface DiscoveredSession {
+  id: string;
+  agentId: string;
+  title: string;
+  cwd: string;
+  updatedLabel: string;
+  imported: boolean;
+  supportsLoad: boolean;
+  supportsResume: boolean;
+  messageCount: number;
+}
+
+/* ------------------------------- Inbox -------------------------------- */
+
+export type InboxSourceId = 'zentao' | 'feishu' | 'github';
+export type InboxSourceStatus = 'synced' | 'error' | 'paused';
+export type InboxItemType = 'bug' | 'story' | 'row' | 'issue' | 'pr';
+export type InboxItemStatus = 'unread' | 'converted' | 'ignored';
+
+export interface InboxSource {
+  id: InboxSourceId;
+  name: string;
+  pluginId: string;
+  status: InboxSourceStatus;
+  lastSyncLabel: string;
+  errorMessage?: string;
+  pausedFromError?: boolean;
+}
+
+export interface InboxItem {
+  id: string;
+  sourceId: InboxSourceId;
+  externalId: string;
+  type: InboxItemType;
+  title: string;
+  body: string;
+  urlLabel: string;
+  externalStatus: string;
+  priority: Priority;
+  assignees: string[];
+  labels: string[];
+  receivedLabel: string;
+  status: InboxItemStatus;
+  convertedTaskId?: string;
+}
+
+export interface InboxConvertDraft {
+  title: string;
+  priority: Priority;
+  projectId: string;
+  agentId: string;
+}
+
+/* ------------------------------- Usage -------------------------------- */
+
+export type UsageSource = 'app_llm' | 'acp_usage_update' | 'acp_token_usage_draft' | 'turn_meta';
+
+export interface UsageRecord {
+  id: string;
+  /** 0 = today, 1 = yesterday, ... deterministic fixture data (no live clocks). */
+  dayOffset: number;
+  agentId?: string;
+  model?: string;
+  projectId?: string;
+  sessionIds: string[];
+  source: UsageSource;
+  purpose?: 'task_draft' | 'summary';
+  turns: number;
+  ok: number;
+  cancelled: number;
+  failed: number;
+  avgDurationMs: number;
+  p95DurationMs: number;
+  ttftMs?: number;
+  /** Present only for turns where the Agent/LLM reported token details. */
+  tokens?: TokenCounts;
+  costs: CostEntry[];
+  contextSnapshots: number;
+  tokenDetailTurns: number;
+}
+
+export interface ModelPrice {
+  id: string;
+  provider: string;
+  model: string;
+  currency: string;
+  inputPerMtok: number;
+  outputPerMtok: number;
+  cacheReadPerMtok: number;
+  cacheWritePerMtok: number;
+  effectiveFromLabel: string;
+}
+
+export interface AuditRecord {
+  id: string;
+  agentId: string;
+  sessionId?: string;
+  tool: 'task_create' | 'todo_add' | 'task_update' | 'inbox_list';
+  paramsSummary: string;
+  result: 'auto_allowed' | 'draft_pending' | 'confirmed' | 'rejected';
+  atLabel: string;
+}
+
+export interface ProactiveDraft {
+  id: string;
+  agentId: string;
+  sessionId?: string;
+  tool: 'task_create' | 'todo_add';
+  title: string;
+  description: string;
+  priority: Priority;
+  projectId: string;
+  createdAtLabel: string;
+}
+
+/* ------------------------------- Todos -------------------------------- */
+
+export interface TodoItem {
+  id: string;
+  title: string;
+  done: boolean;
+  priority: Priority;
+  dueLabel?: string;
+  agentId?: string;
+  waitingUser?: boolean;
+}
+
+/* -------------------------- Derived UI models ------------------------- */
+
+export type NeedType = 'permission' | 'question' | 'acceptance' | 'draft';
+
+export interface NeedItem {
+  id: string;
+  type: NeedType;
+  title: string;
+  meta: string;
+  agentId?: string;
+  taskId?: string;
+  sessionId?: string;
+  draftId?: string;
+  actionLabel: string;
+}

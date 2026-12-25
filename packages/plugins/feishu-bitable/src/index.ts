@@ -1,1 +1,1 @@
-export const PLUGIN_ID = 'feishu-bitable' as const;
+export { PLUGIN_ID, manifest, plugin } from './adapter.js';

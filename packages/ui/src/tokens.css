@@ -1,0 +1,349 @@
+/*
+ * CoTast design tokens (proposal §4.6.4).
+ * Tokens are plain CSS custom properties; components must not hard-code colors.
+ * Themes: html[data-theme="light|dark"]; accents: html[data-accent="jade|amber|ink|crimson|violet"].
+ * Accent palettes only replace the --accent-* family; neutrals and status colors stay stable.
+ */
+
+:root {
+  /* typography */
+  --font-sans: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC',
+    sans-serif;
+  --font-mono: ui-monospace, 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 20px;
+  --text-xl: 24px;
+  --text-2xl: 28px;
+  --leading-tight: 1.28;
+  --leading-normal: 1.58;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* spacing: 4 / 8 / 12 / 16 / 24 / 32 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+
+  /* radius: 8 / 12 / 16 */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* motion: 150-200ms ease-out */
+  --dur-fast: 150ms;
+  --dur-base: 180ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* shadows (light defaults) */
+  --shadow-xs: 0 1px 2px rgb(28 32 38 / 0.05);
+  --shadow-sm: 0 1px 2px rgb(28 32 38 / 0.04), 0 4px 12px -6px rgb(28 32 38 / 0.12);
+  --shadow-md: 0 2px 4px rgb(28 32 38 / 0.05), 0 14px 30px -14px rgb(28 32 38 / 0.24);
+  --shadow-lg: 0 8px 16px rgb(20 24 28 / 0.1), 0 28px 60px -22px rgb(20 24 28 / 0.38);
+
+  /* status colors — fixed across accents */
+  --status-amber: #b26a00;
+  --status-amber-soft: #f7edd9;
+  --status-amber-ink: #7a4800;
+  --status-blue: #2e6fa3;
+  --status-blue-soft: #e4eef6;
+  --status-blue-ink: #23557d;
+  --status-green: #1c7c5b;
+  --status-green-soft: #e3f1eb;
+  --status-green-ink: #145c44;
+  --status-red: #b83a3a;
+  --status-red-soft: #f9e6e6;
+  --status-red-ink: #8c2a2a;
+  --status-neutral: #6b7280;
+  --status-neutral-soft: #eceae4;
+  --status-neutral-ink: #4b5563;
+
+  /* geometric avatar tones */
+  --tone-jade-bg: #dcefe7;
+  --tone-jade-fg: #165c45;
+  --tone-ochre-bg: #f6e8d2;
+  --tone-ochre-fg: #855200;
+  --tone-slate-bg: #e2e8ef;
+  --tone-slate-fg: #38516b;
+  --tone-plum-bg: #ece3f5;
+  --tone-plum-fg: #5d3f8b;
+  --tone-teal-bg: #ddf0ef;
+  --tone-teal-fg: #13625d;
+  --tone-rose-bg: #f7e2e6;
+  --tone-rose-fg: #8b3346;
+
+  /* widget (todo window) background alpha defaults */
+  --widget-surface-rgb: 255 255 255;
+  --widget-opacity: 0.88;
+}
+
+/* ------------------------------------------------------------------ */
+/* Light theme (default jade accent)                                   */
+/* ------------------------------------------------------------------ */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-canvas: #f5f4f0;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eceae4;
+  --bg-hover: #f1efe9;
+  --bg-inset: #faf9f6;
+  --bg-sidebar: #eeede7;
+  --bg-scrim: rgb(24 27 31 / 0.42);
+  --border: #e2dfd7;
+  --border-strong: #cec9be;
+  --text-primary: #1f2328;
+  --text-secondary: #5f6873;
+  --text-tertiary: #8b929b;
+  --text-inverse: #ffffff;
+  --code-bg: #f2f0eb;
+  --code-border: #e4e1d9;
+  --kbd-bg: #ffffff;
+  --widget-border: rgb(31 35 40 / 0.14);
+  --widget-surface-rgb: 255 255 255;
+
+  --accent: #1c7c5b;
+  --accent-hover: #16654a;
+  --accent-press: #12543d;
+  --accent-soft: #e3f1eb;
+  --accent-soft-hover: #d5e9e0;
+  --accent-border: #b7d9ca;
+  --accent-ink: #134c39;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgb(28 124 91 / 0.18);
+}
+
+/* ------------------------------------------------------------------ */
+/* Dark theme (default jade accent)                                    */
+/* ------------------------------------------------------------------ */
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-canvas: #111417;
+  --bg-surface: #181c20;
+  --bg-subtle: #20252b;
+  --bg-hover: #272e35;
+  --bg-inset: #14181b;
+  --bg-sidebar: #14181b;
+  --bg-scrim: rgb(2 4 6 / 0.62);
+  --border: #2b323a;
+  --border-strong: #3d4651;
+  --text-primary: #e9e7e2;
+  --text-secondary: #9ba5b0;
+  --text-tertiary: #6e7985;
+  --text-inverse: #0f1215;
+  --code-bg: #12161a;
+  --code-border: #2b323a;
+  --kbd-bg: #20252b;
+  --widget-border: rgb(233 231 226 / 0.16);
+  --widget-surface-rgb: 24 28 32;
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 16px -8px rgb(0 0 0 / 0.5);
+  --shadow-md: 0 2px 6px rgb(0 0 0 / 0.35), 0 18px 36px -16px rgb(0 0 0 / 0.6);
+  --shadow-lg: 0 10px 20px rgb(0 0 0 / 0.4), 0 32px 64px -24px rgb(0 0 0 / 0.7);
+
+  --status-amber: #d9a03c;
+  --status-amber-soft: #3a2d17;
+  --status-amber-ink: #f0c67c;
+  --status-blue: #6aa7d8;
+  --status-blue-soft: #1b2d3d;
+  --status-blue-ink: #a9d0ee;
+  --status-green: #46b58a;
+  --status-green-soft: #17352b;
+  --status-green-ink: #9be2c7;
+  --status-red: #db6b6b;
+  --status-red-soft: #3b2222;
+  --status-red-ink: #f3b0b0;
+  --status-neutral: #9ba5b0;
+  --status-neutral-soft: #262c33;
+  --status-neutral-ink: #c7ced6;
+
+  --tone-jade-bg: #17352b;
+  --tone-jade-fg: #8fdcc0;
+  --tone-ochre-bg: #3a2d17;
+  --tone-ochre-fg: #e8bf7c;
+  --tone-slate-bg: #22303f;
+  --tone-slate-fg: #a6c4e0;
+  --tone-plum-bg: #2c2240;
+  --tone-plum-fg: #c8b2ea;
+  --tone-teal-bg: #153433;
+  --tone-teal-fg: #8fd8d2;
+  --tone-rose-bg: #3a2229;
+  --tone-rose-fg: #eab0bd;
+
+  --accent: #46b58a;
+  --accent-hover: #5cc79c;
+  --accent-press: #79d3af;
+  --accent-soft: #17352b;
+  --accent-soft-hover: #1d4235;
+  --accent-border: #2c5a48;
+  --accent-ink: #a6e3cd;
+  --accent-contrast: #0e1f19;
+  --accent-glow: rgb(70 181 138 / 0.22);
+}
+
+/* ------------------------------------------------------------------ */
+/* Accent palettes — light                                             */
+/* ------------------------------------------------------------------ */
+[data-theme='light'][data-accent='jade'] {
+  --accent: #1c7c5b;
+  --accent-hover: #16654a;
+  --accent-press: #12543d;
+  --accent-soft: #e3f1eb;
+  --accent-soft-hover: #d5e9e0;
+  --accent-border: #b7d9ca;
+  --accent-ink: #134c39;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgb(28 124 91 / 0.18);
+}
+[data-theme='light'][data-accent='amber'] {
+  --accent: #a35f0b;
+  --accent-hover: #8a4f08;
+  --accent-press: #713f06;
+  --accent-soft: #f7ecd9;
+  --accent-soft-hover: #f1e0c1;
+  --accent-border: #e2c492;
+  --accent-ink: #6f4005;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgb(163 95 11 / 0.18);
+}
+[data-theme='light'][data-accent='ink'] {
+  --accent: #2a5c8f;
+  --accent-hover: #214a75;
+  --accent-press: #19395c;
+  --accent-soft: #e1eaf4;
+  --accent-soft-hover: #d0deee;
+  --accent-border: #a9c2dc;
+  --accent-ink: #1c4167;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgb(42 92 143 / 0.18);
+}
+[data-theme='light'][data-accent='crimson'] {
+  --accent: #a63a4b;
+  --accent-hover: #8a2f3d;
+  --accent-press: #712531;
+  --accent-soft: #f7e4e8;
+  --accent-soft-hover: #f0d2d8;
+  --accent-border: #e3b2bd;
+  --accent-ink: #7d2737;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgb(166 58 75 / 0.18);
+}
+[data-theme='light'][data-accent='violet'] {
+  --accent: #6b4a9e;
+  --accent-hover: #583b84;
+  --accent-press: #462e6a;
+  --accent-soft: #ece5f6;
+  --accent-soft-hover: #e0d5f0;
+  --accent-border: #c9b5e4;
+  --accent-ink: #523775;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgb(107 74 158 / 0.18);
+}
+
+/* ------------------------------------------------------------------ */
+/* Accent palettes — dark                                              */
+/* ------------------------------------------------------------------ */
+[data-theme='dark'][data-accent='jade'] {
+  --accent: #46b58a;
+  --accent-hover: #5cc79c;
+  --accent-press: #79d3af;
+  --accent-soft: #17352b;
+  --accent-soft-hover: #1d4235;
+  --accent-border: #2c5a48;
+  --accent-ink: #a6e3cd;
+  --accent-contrast: #0e1f19;
+  --accent-glow: rgb(70 181 138 / 0.22);
+}
+[data-theme='dark'][data-accent='amber'] {
+  --accent: #d9a03c;
+  --accent-hover: #e5b35a;
+  --accent-press: #efc57a;
+  --accent-soft: #3b2d17;
+  --accent-soft-hover: #4a391d;
+  --accent-border: #6b5326;
+  --accent-ink: #f2cf90;
+  --accent-contrast: #1e1608;
+  --accent-glow: rgb(217 160 60 / 0.22);
+}
+[data-theme='dark'][data-accent='ink'] {
+  --accent: #7aa9dc;
+  --accent-hover: #93bce6;
+  --accent-press: #abd0f0;
+  --accent-soft: #1a2d42;
+  --accent-soft-hover: #213a55;
+  --accent-border: #345577;
+  --accent-ink: #b6d6f2;
+  --accent-contrast: #0e1620;
+  --accent-glow: rgb(122 169 220 / 0.22);
+}
+[data-theme='dark'][data-accent='crimson'] {
+  --accent: #e27d90;
+  --accent-hover: #ea94a4;
+  --accent-press: #f1acb9;
+  --accent-soft: #3b2027;
+  --accent-soft-hover: #4a2831;
+  --accent-border: #6f3a47;
+  --accent-ink: #f3bcc6;
+  --accent-contrast: #1f0c11;
+  --accent-glow: rgb(226 125 144 / 0.22);
+}
+[data-theme='dark'][data-accent='violet'] {
+  --accent: #ae93e4;
+  --accent-hover: #bfa8ea;
+  --accent-press: #d0bef0;
+  --accent-soft: #2b2242;
+  --accent-soft-hover: #362b52;
+  --accent-border: #51407a;
+  --accent-ink: #d6c7f2;
+  --accent-contrast: #160f24;
+  --accent-glow: rgb(174 147 228 / 0.22);
+}
+
+/* ------------------------------------------------------------------ */
+/* Accent preview swatches (settings page; independent of active attr) */
+/* ------------------------------------------------------------------ */
+[data-accent-preview='jade'] {
+  --sample-light: #1c7c5b;
+  --sample-dark: #46b58a;
+  --sample-soft-light: #e3f1eb;
+  --sample-soft-dark: #17352b;
+}
+[data-accent-preview='amber'] {
+  --sample-light: #a35f0b;
+  --sample-dark: #d9a03c;
+  --sample-soft-light: #f7ecd9;
+  --sample-soft-dark: #3b2d17;
+}
+[data-accent-preview='ink'] {
+  --sample-light: #2a5c8f;
+  --sample-dark: #7aa9dc;
+  --sample-soft-light: #e1eaf4;
+  --sample-soft-dark: #1a2d42;
+}
+[data-accent-preview='crimson'] {
+  --sample-light: #a63a4b;
+  --sample-dark: #e27d90;
+  --sample-soft-light: #f7e4e8;
+  --sample-soft-dark: #3b2027;
+}
+[data-accent-preview='violet'] {
+  --sample-light: #6b4a9e;
+  --sample-dark: #ae93e4;
+  --sample-soft-light: #ece5f6;
+  --sample-soft-dark: #2b2242;
+}

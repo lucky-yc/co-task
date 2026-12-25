@@ -3,8 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Mock HTTP services (ZenTao, Feishu Bitable, GitHub Issues, OpenAI-compatible) for CoTast tests",
+  "description": "Mock HTTP services (ZenTao, Feishu Bitable, GitHub Issues, OpenAI-compatible LLM) for CoTast tests",
   "scripts": {
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "test": "vitest run --config ../../vitest.config.mts"
   }
 }

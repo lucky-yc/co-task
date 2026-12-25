@@ -12,6 +12,9 @@
     }
   },
   "files": ["dist"],
+  "bin": {
+    "cotast-mcp-bridge": "./dist/cli.js"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json"

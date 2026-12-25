@@ -1,0 +1,575 @@
+{
+  "passed": true,
+  "startedAt": "2026-12-25T05:12:09.522Z",
+  "finishedAt": "2026-12-25T05:12:12.702Z",
+  "agent": "tests/mock-acp-agent (independent mock, JSON-RPC over stdio)",
+  "client": "packages/acp-host (built dist, @agentclientprotocol/sdk 2.16.1)",
+  "realAgentGap": "NOT VERIFIED: requires 2 real ACP agents (proposal §8.4 #3)",
+  "checks": [
+    {
+      "name": "newSession-before-initialize-rejected",
+      "passed": true,
+      "detail": {
+        "code": "invalid_state",
+        "message": "Cannot session/new: initialize() must complete before using sessions"
+      }
+    },
+    {
+      "name": "initialize-full-profile-capabilities",
+      "passed": true,
+      "detail": {
+        "loadSession": true,
+        "sessionCapabilities": {
+          "list": true,
+          "resume": true,
+          "close": true,
+          "delete": false,
+          "additionalDirectories": false,
+          "systemPrompt": false,
+          "options": false,
+          "title": false
+        },
+        "promptCapabilities": {
+          "image": true,
+          "audio": false,
+          "embeddedContext": true
+        },
+        "mcpCapabilities": {
+          "http": true,
+          "sse": false
+        },
+        "agentInfo": {
+          "name": "cotast-mock-acp-agent",
+          "title": "CoTast Mock ACP Agent",
+          "version": "0.0.0"
+        }
+      }
+    },
+    {
+      "name": "initialize-idempotent",
+      "passed": true
+    },
+    {
+      "name": "newSession-id",
+      "passed": true,
+      "detail": {
+        "sessionId": "mock-session-4"
+      }
+    },
+    {
+      "name": "default-permission-cancelled-refusal",
+      "passed": true,
+      "detail": {
+        "stopReason": "refusal"
+      }
+    },
+    {
+      "name": "prompt-stream-update-order",
+      "passed": true,
+      "detail": {
+        "kinds": [
+          "agent_thought_chunk",
+          "agent_message_chunk",
+          "agent_message_chunk",
+          "agent_message_chunk",
+          "tool_call",
+          "tool_call_update",
+          "plan",
+          "usage_update",
+          "unknown"
+        ]
+      }
+    },
+    {
+      "name": "prompt-message-chunks-text",
+      "passed": true,
+      "detail": {
+        "messageText": "mock agent 收到消息：帮你记录待办\n（mock-agent 已完成模拟处理）"
+      }
+    },
+    {
+      "name": "tool-call-normalization",
+      "passed": true,
+      "detail": {
+        "toolCallId": "mock-tool-1",
+        "name": "mock_echo",
+        "updateStatus": "completed"
+      }
+    },
+    {
+      "name": "plan-entries",
+      "passed": true,
+      "detail": {
+        "entries": [
+          {
+            "content": "接收并理解请求",
+            "priority": "high",
+            "status": "completed"
+          },
+          {
+            "content": "执行 mock 工具",
+            "priority": "medium",
+            "status": "completed"
+          },
+          {
+            "content": "返回响应",
+            "priority": "low",
+            "status": "in_progress"
+          }
+        ]
+      }
+    },
+    {
+      "name": "usage-update-snapshot",
+      "passed": true,
+      "detail": {
+        "used": 420,
+        "size": 128000,
+        "cost": {
+          "amount": 0.0042,
+          "currency": "USD"
+        }
+      }
+    },
+    {
+      "name": "getLastUsage",
+      "passed": true,
+      "detail": {
+        "used": 420
+      }
+    },
+    {
+      "name": "unknown-update-preserved",
+      "passed": true,
+      "detail": {
+        "sessionUpdate": "vendor_future_update",
+        "raw": {
+          "sessionUpdate": "vendor_future_update",
+          "vendorField": "preserve-me",
+          "nested": {
+            "foo": "bar",
+            "items": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "default-handlers-no-write-on-refusal",
+      "passed": true
+    },
+    {
+      "name": "listSessions-fixtures",
+      "passed": true,
+      "detail": {
+        "sessions": [
+          {
+            "sessionId": "mock-session-1",
+            "title": "M0 评审待办梳理",
+            "updatedAt": "2026-12-01T10:00:00.000Z"
+          },
+          {
+            "sessionId": "mock-session-2",
+            "title": "登录问题排查",
+            "updatedAt": "2026-12-02T09:30:00.000Z"
+          },
+          {
+            "sessionId": "mock-session-3",
+            "title": "发布说明草稿",
+            "updatedAt": "2026-12-03T15:45:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "closeSession-new-session",
+      "passed": true
+    },
+    {
+      "name": "custom-permission-allow-end_turn",
+      "passed": true,
+      "detail": {
+        "stopReason": "end_turn",
+        "permissionRequests": 1
+      }
+    },
+    {
+      "name": "fs-write-inside-workspace",
+      "passed": true,
+      "detail": {
+        "exists": true
+      }
+    },
+    {
+      "name": "fs-read-handler-seen",
+      "passed": true
+    },
+    {
+      "name": "terminal-flow-completed-updates-count",
+      "passed": true,
+      "detail": {
+        "count": 9
+      }
+    },
+    {
+      "name": "custom-permission-reject-refusal",
+      "passed": true,
+      "detail": {
+        "stopReason": "refusal",
+        "permissionRequests": 2
+      }
+    },
+    {
+      "name": "slow-prompt-cancel",
+      "passed": true,
+      "detail": {
+        "stopReason": "cancelled",
+        "chunks": 3
+      }
+    },
+    {
+      "name": "loadSession-unknown-session-protocol_error",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "message": "Resource not found",
+        "details": {
+          "rpcCode": -32002,
+          "rpcData": {
+            "sessionId": "unknown-session"
+          }
+        }
+      }
+    },
+    {
+      "name": "closeSession-unknown-session-success",
+      "passed": true
+    },
+    {
+      "name": "initialize-draft-token-usage-not-advertised",
+      "passed": true
+    },
+    {
+      "name": "load-replay-update-kinds",
+      "passed": true,
+      "detail": {
+        "kinds": [
+          "user_message_chunk",
+          "agent_thought_chunk",
+          "agent_message_chunk",
+          "tool_call",
+          "tool_call_update",
+          "agent_message_chunk",
+          "agent_message_chunk",
+          "plan",
+          "usage_update",
+          "draft_token_usage",
+          "unknown"
+        ]
+      }
+    },
+    {
+      "name": "load-replay-duplicate-event-delivered",
+      "passed": true,
+      "detail": {
+        "count": 2,
+        "messageId": "replay-msg-agent-1"
+      }
+    },
+    {
+      "name": "load-replay-tool-history",
+      "passed": true,
+      "detail": {
+        "toolCallId": "replay-tool-1",
+        "status": "completed"
+      }
+    },
+    {
+      "name": "draft-token-usage-normalized",
+      "passed": true,
+      "detail": {
+        "draft": true,
+        "model": "mock-model",
+        "usage": {
+          "totalTokens": 150,
+          "inputTokens": 100,
+          "outputTokens": 50,
+          "thoughtTokens": null,
+          "cachedReadTokens": null,
+          "cachedWriteTokens": null
+        }
+      }
+    },
+    {
+      "name": "load-replay-usage-snapshot",
+      "passed": true,
+      "detail": {
+        "used": 1200,
+        "cost": {
+          "amount": 0.0123,
+          "currency": "USD"
+        }
+      }
+    },
+    {
+      "name": "load-replay-unknown-preserved",
+      "passed": true
+    },
+    {
+      "name": "getLastUsage-session-match",
+      "passed": true,
+      "detail": {
+        "used": 1200
+      }
+    },
+    {
+      "name": "resumeSession",
+      "passed": true
+    },
+    {
+      "name": "profile-list-only-capabilities",
+      "passed": true,
+      "detail": {
+        "loadSession": false,
+        "list": true,
+        "resume": false,
+        "close": false
+      }
+    },
+    {
+      "name": "profile-list-only-list-allowed",
+      "passed": true
+    },
+    {
+      "name": "profile-list-only-load-gated",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "rpcCode": -32601
+      }
+    },
+    {
+      "name": "profile-list-only-resume-gated",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "rpcCode": -32601
+      }
+    },
+    {
+      "name": "profile-list-only-close-gated",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "rpcCode": -32601
+      }
+    },
+    {
+      "name": "profile-list-only-prompt-end_turn",
+      "passed": true,
+      "detail": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "name": "profile-load-only-capabilities",
+      "passed": true,
+      "detail": {
+        "loadSession": true,
+        "list": false,
+        "resume": false,
+        "close": false
+      }
+    },
+    {
+      "name": "profile-load-only-list-gated",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "rpcCode": -32601
+      }
+    },
+    {
+      "name": "profile-load-only-load-allowed",
+      "passed": true
+    },
+    {
+      "name": "profile-load-only-resume-gated",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "rpcCode": -32601
+      }
+    },
+    {
+      "name": "profile-load-only-close-gated",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "rpcCode": -32601
+      }
+    },
+    {
+      "name": "profile-load-only-prompt-end_turn",
+      "passed": true,
+      "detail": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "name": "profile-resume-only-capabilities",
+      "passed": true,
+      "detail": {
+        "loadSession": false,
+        "list": false,
+        "resume": true,
+        "close": false
+      }
+    },
+    {
+      "name": "profile-resume-only-list-gated",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "rpcCode": -32601
+      }
+    },
+    {
+      "name": "profile-resume-only-load-gated",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "rpcCode": -32601
+      }
+    },
+    {
+      "name": "profile-resume-only-resume-allowed",
+      "passed": true
+    },
+    {
+      "name": "profile-resume-only-close-gated",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "rpcCode": -32601
+      }
+    },
+    {
+      "name": "profile-resume-only-prompt-end_turn",
+      "passed": true,
+      "detail": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "name": "profile-unsupported-capabilities",
+      "passed": true,
+      "detail": {
+        "loadSession": false,
+        "list": false,
+        "resume": false,
+        "close": false
+      }
+    },
+    {
+      "name": "profile-unsupported-list-gated",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "rpcCode": -32601
+      }
+    },
+    {
+      "name": "profile-unsupported-load-gated",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "rpcCode": -32601
+      }
+    },
+    {
+      "name": "profile-unsupported-resume-gated",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "rpcCode": -32601
+      }
+    },
+    {
+      "name": "profile-unsupported-close-gated",
+      "passed": true,
+      "detail": {
+        "code": "protocol_error",
+        "rpcCode": -32601
+      }
+    },
+    {
+      "name": "profile-unsupported-prompt-end_turn",
+      "passed": true,
+      "detail": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "name": "host-pid-present",
+      "passed": true,
+      "detail": {
+        "pid": 25428
+      }
+    },
+    {
+      "name": "agent-crash-onExit-unexpected",
+      "passed": true,
+      "detail": {
+        "code": 1,
+        "signal": null,
+        "expected": false,
+        "reason": "unexpected_exit"
+      }
+    },
+    {
+      "name": "call-after-crash-rejects-agent_crashed",
+      "passed": true,
+      "detail": {
+        "code": "agent_crashed",
+        "message": "ACP agent exited unexpectedly (code=1, signal=null); stderr: [mock-acp-agent] starting (profile=full, draftTokenUsage=false, cwd=C:\\Users\\JCraft\\AppData\\Local\\Temp\\cotast-acp-smoke-jD2CnO)\n[mock-acp-agent] initialized (profile=full, protocolVersion=1, client=CoTast)"
+      }
+    },
+    {
+      "name": "call-after-dispose-rejects-disposed",
+      "passed": true,
+      "detail": {
+        "code": "disposed",
+        "message": "Cannot session/new: ACP host session has been disposed"
+      }
+    },
+    {
+      "name": "dispose-idempotent",
+      "passed": true
+    },
+    {
+      "name": "pathguard-read-outside-denied",
+      "passed": true,
+      "detail": {
+        "code": "fs_denied"
+      }
+    },
+    {
+      "name": "pathguard-write-escape-denied",
+      "passed": true,
+      "detail": {
+        "code": "fs_denied"
+      }
+    },
+    {
+      "name": "pathguard-read-line-slice",
+      "passed": true,
+      "detail": {
+        "content": "line two"
+      }
+    }
+  ]
+}

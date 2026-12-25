@@ -1,56 +1,56 @@
 import { join } from 'node:path';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, session } from 'electron';
+import { registerAppProtocol } from './protocol';
+import { installNavigationGuards, installSecurityPolicy } from './security';
+import { createMainWindow } from './windows/main-window';
 
-function createMainWindow(): BrowserWindow {
-  const win = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    show: false,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      webSecurity: true
-    }
-  });
+const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
+const isDev = !app.isPackaged && Boolean(rendererUrl);
+const rendererDir = join(__dirname, '../renderer');
+const preloadPath = join(__dirname, '../preload/index.js');
 
-  win.once('ready-to-show', () => {
-    win.show();
-  });
-
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (event) => {
-    event.preventDefault();
-  });
-
-  const devServerUrl = process.env['ELECTRON_RENDERER_URL'];
-  if (!app.isPackaged && devServerUrl) {
-    void win.loadURL(devServerUrl);
-  } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'));
-  }
-
-  return win;
+app.setName('CoTast');
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.cotast.app');
 }
 
-app.on('web-contents-created', (_event, contents) => {
-  contents.on('will-attach-webview', (event) => {
-    event.preventDefault();
-  });
-});
+installNavigationGuards(isDev ? rendererUrl : undefined);
 
-void app.whenReady().then(() => {
-  createMainWindow();
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow();
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    const [win] = BrowserWindow.getAllWindows();
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
     }
   });
-});
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
-});
+  void app.whenReady().then(() => {
+    registerAppProtocol(rendererDir);
+    installSecurityPolicy(session.defaultSession, { isDev, rendererUrl });
+    createMainWindow({ isDev, rendererUrl, preloadPath });
+    const updateSmokeFeed = process.env['COTAST_UPDATE_SMOKE_FEED'];
+    if (updateSmokeFeed) {
+      void import('./update-smoke').then(({ runUpdateSmoke }) => runUpdateSmoke(updateSmokeFeed));
+    }
+    const sqliteSmokeOut = process.env['COTAST_SMOKE_SQLITE_OUT'];
+    if (sqliteSmokeOut) {
+      void import('./sqlite-smoke').then(({ runSqliteSmoke }) => runSqliteSmoke(sqliteSmokeOut));
+    }
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createMainWindow({ isDev, rendererUrl, preloadPath });
+      }
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+}

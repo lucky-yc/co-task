@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "electron": "45.8.2",
+  "node": "24.24.0",
+  "modules": "150",
+  "packaged": true,
+  "executablePath": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.1-r5\\win-unpacked\\CoTast.exe",
+  "sqliteVersion": "3.54.1",
+  "fts5": true,
+  "journalMode": "wal",
+  "row": {
+    "id": 1,
+    "name": "packaged-better-sqlite3"
+  },
+  "ftsRow": "packaged better sqlite full text search"
+}

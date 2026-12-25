@@ -1,0 +1,14 @@
+{
+  "electron": "45.8.2",
+  "node": "24.24.0",
+  "modules": "150",
+  "sqlite": {
+    "ok": true,
+    "row": {
+      "v": "a"
+    },
+    "fts": {
+      "v": "hello world"
+    }
+  }
+}
