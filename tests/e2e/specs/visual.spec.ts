@@ -170,7 +170,8 @@ test.describe('@visual 原型页面视觉基线', () => {
   test('浅色主题：收件箱', async () => {
     await bootAt({ mode: 'light', accent: 'jade' }, '#/inbox');
     await expect(page.getByRole('heading', { level: 1, name: '收件箱', exact: true })).toBeVisible();
-    await expect(page.getByTestId('source-error-feishu')).toBeVisible();
+    await expect(page.locator('.source-strip .source-card')).toHaveCount(3);
+    await expect(page.locator('.panel').filter({ hasText: '没有符合条件的事项' })).toBeVisible();
     await freezeViewport();
     await expect(page).toHaveScreenshot('inbox-light.png', SCREENSHOT_OPTIONS);
   });

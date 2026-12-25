@@ -221,7 +221,7 @@ export interface DiscoveredSession {
 /* ------------------------------- Inbox -------------------------------- */
 
 export type InboxSourceId = 'zentao' | 'feishu' | 'github';
-export type InboxSourceStatus = 'synced' | 'error' | 'paused';
+export type InboxSourceStatus = 'idle' | 'synced' | 'error' | 'paused';
 export type InboxItemType = 'bug' | 'story' | 'row' | 'issue' | 'pr' | 'task';
 export type InboxItemStatus = 'unread' | 'converted' | 'ignored';
 

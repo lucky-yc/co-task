@@ -80,7 +80,14 @@ export function mapSourceDto(dto: SourceDto, now = Date.now()): InboxSource {
     id: mapInboxSourceId(dto.id, dto.pluginId),
     name: dto.name,
     pluginId: dto.pluginId,
-    status: dto.status === 'error' ? 'error' : dto.status === 'paused' ? 'paused' : 'synced',
+    status:
+      dto.status === 'error'
+        ? 'error'
+        : dto.status === 'paused'
+          ? 'paused'
+          : dto.status === 'idle'
+            ? 'idle'
+            : 'synced',
     lastSyncLabel:
       dto.status === 'syncing'
         ? '同步中…'

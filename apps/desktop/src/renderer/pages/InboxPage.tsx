@@ -257,6 +257,13 @@ function sourceStatusBadge(source: InboxSource) {
       </Badge>
     );
   }
+  if (source.status === 'idle') {
+    return (
+      <Badge tone="neutral" dot>
+        待同步
+      </Badge>
+    );
+  }
   return (
     <Badge tone="neutral" dot>
       已暂停
@@ -547,7 +554,7 @@ function SourceConfigCard({ source }: { source: InboxSource }) {
             </Button>
           </>
         ) : null}
-        {source.status === 'synced' ? (
+        {source.status === 'synced' || source.status === 'idle' ? (
           <>
             <Button variant="ghost" size="sm" onClick={() => void store.retrySource(source.id)}>
               <RefreshCw size={14} aria-hidden="true" />
