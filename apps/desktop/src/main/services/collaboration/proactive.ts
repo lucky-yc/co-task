@@ -156,7 +156,15 @@ export class ProactiveService {
     payload: {
       auditId: string;
       tool: 'task_create' | 'task_update' | 'todo_add';
-      status: 'auto_created' | 'pending_confirmation' | 'confirmed' | 'rejected' | 'undone' | 'denied' | 'error';
+      status:
+        | 'auto_created'
+        | 'updated'
+        | 'pending_confirmation'
+        | 'confirmed'
+        | 'rejected'
+        | 'undone'
+        | 'denied'
+        | 'error';
       title: string;
       description?: string | null;
       priority?: string | null;
@@ -610,7 +618,7 @@ export class ProactiveService {
       tool: 'task_update',
       params,
       paramsSummary: summary,
-      status: 'auto_created',
+      status: 'updated',
       autoAllowed: true,
       taskId: task.id
     });
@@ -655,11 +663,11 @@ export class ProactiveService {
         };
       const updatedTask = this.store.updateTask(task.id, scope.workspaceId, patch, event);
       const result = { status: 'updated', auditId: record.id, taskId: updatedTask.id };
-      this.store.updateCall(record.id, { status: 'auto_created', taskId: updatedTask.id, result });
+      this.store.updateCall(record.id, { status: 'updated', taskId: updatedTask.id, result });
       this.emitProactive(scope.sessionId, {
         auditId: record.id,
         tool: 'task_update',
-        status: 'auto_created',
+        status: 'updated',
         title: updatedTask.title,
         taskId: updatedTask.id,
         autoAllowed: true
@@ -847,6 +855,9 @@ export class ProactiveService {
 
   undo(auditId: string, workspaceId: string): { record: McpAuditRecord } {
     const record = this.requireCall(auditId, workspaceId);
+    if (record.tool !== 'task_create' && record.tool !== 'todo_add') {
+      throw new AppError('CONFLICT', '只有创建任务的调用可以撤销');
+    }
     if (record.status === 'undone') {
       return { record };
     }

@@ -154,6 +154,7 @@ export type PermissionRisk = 'read' | 'write' | 'terminal' | 'outside';
 export type ProactiveTaskStatus =
   | 'pending_confirmation'
   | 'auto_created'
+  | 'updated'
   | 'confirmed'
   | 'rejected'
   | 'undone'
@@ -312,7 +313,7 @@ export interface ProactiveDraft {
   id: string;
   agentId: string;
   sessionId?: string;
-  tool: 'task_create' | 'todo_add';
+  tool: 'task_create' | 'todo_add' | 'task_update';
   title: string;
   description: string;
   priority: Priority;

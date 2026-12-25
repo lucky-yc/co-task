@@ -102,8 +102,7 @@ export const createTaskInputSchema = z
     acceptanceCriteria: z.array(z.string().trim().min(1).max(300)).max(30).optional(),
     sourceType: taskSourceTypeSchema.optional(),
     sourceRef: jsonRecordSchema.optional(),
-    createdBy: jsonRecordSchema.optional(),
-    idempotencyKey: z.string().min(1).max(128).optional()
+    createdBy: jsonRecordSchema.optional()
   })
   .strict();
 export type CreateTaskInput = z.infer<typeof createTaskInputSchema>;
@@ -113,8 +112,7 @@ export const taskTransitionInputSchema = z
     taskId: nonEmptyString,
     action: taskActionSchema,
     blockReason: taskBlockReasonSchema.optional(),
-    reason: z.string().max(1000).optional(),
-    actor: taskActorTypeSchema.optional()
+    reason: z.string().max(1000).optional()
   })
   .strict()
   .refine((value) => value.action !== 'block' || value.blockReason !== undefined, {

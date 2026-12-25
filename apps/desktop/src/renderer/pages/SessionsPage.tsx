@@ -89,6 +89,7 @@ const RESOLVED_PERMISSION_LABEL: Record<Exclude<PermissionStatus, 'pending'>, st
 const PROACTIVE_STATUS_META: Record<ProactiveTaskStatus, { label: string; tone: BadgeToneName }> = {
   pending_confirmation: { label: '待确认', tone: 'amber' },
   auto_created: { label: '已自动创建', tone: 'green' },
+  updated: { label: '已更新', tone: 'green' },
   confirmed: { label: '已确认', tone: 'green' },
   rejected: { label: '已忽略', tone: 'neutral' },
   undone: { label: '已撤销', tone: 'neutral' },
@@ -186,7 +187,8 @@ function ProactiveTaskCard({ item }: { item: ProactiveItem }) {
   const undoProactive = usePrototypeStore((state) => state.undoProactive);
   const [busy, setBusy] = useState(false);
   const pending = item.status === 'pending_confirmation';
-  const canUndo = item.status === 'auto_created' || item.status === 'confirmed';
+  const isUpdate = item.tool === 'task_update';
+  const canUndo = !isUpdate && (item.status === 'auto_created' || item.status === 'confirmed');
   const statusMeta = PROACTIVE_STATUS_META[item.status];
   const runAction = async (action: () => Promise<void>) => {
     if (busy) {
@@ -230,7 +232,7 @@ function ProactiveTaskCard({ item }: { item: ProactiveItem }) {
             disabled={busy}
             onClick={() => void runAction(() => confirmDraft(item.auditId))}
           >
-            确认创建
+            {isUpdate ? '确认更新' : '确认创建'}
           </Button>
           <Button
             variant="secondary"

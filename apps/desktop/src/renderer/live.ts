@@ -308,6 +308,10 @@ function hasUsageCapability(snapshot: Record<string, unknown> | null): boolean {
   return false;
 }
 
+function capabilityEnabled(value: unknown): boolean {
+  return value === true || (typeof value === 'object' && value !== null);
+}
+
 function mapAgentVersion(snapshot: Record<string, unknown> | null): string {
   if (!snapshot) return 'ACP v1 · 待检测';
   const protocolVersion = typeof snapshot['protocolVersion'] === 'number' ? snapshot['protocolVersion'] : null;
@@ -328,10 +332,10 @@ export function mapAgentDto(dto: AgentDto): Agent {
   const glyph = Array.from(name)[0] ?? '智';
   const snapshot = isRecord(dto.capabilitiesSnapshot) ? dto.capabilitiesSnapshot : null;
   const capabilities: CapabilityKey[] = [];
-  if (snapshot?.['loadSession'] === true) capabilities.push('loadSession');
+  if (capabilityEnabled(snapshot?.['loadSession'])) capabilities.push('loadSession');
   const sessionCaps = snapshot && isRecord(snapshot['sessionCapabilities']) ? snapshot['sessionCapabilities'] : null;
-  if (sessionCaps?.['list'] === true) capabilities.push('sessionList');
-  if (sessionCaps?.['resume'] === true) capabilities.push('resume');
+  if (capabilityEnabled(sessionCaps?.['list'])) capabilities.push('sessionList');
+  if (capabilityEnabled(sessionCaps?.['resume'])) capabilities.push('resume');
   const usageReporting: UsageReporting = hasUsageCapability(snapshot) ? 'usage_update' : 'none';
   const health: HealthStatus = dto.health;
   const agent: Agent = {
@@ -360,6 +364,7 @@ function normalizePriority(value: unknown): Priority | undefined {
 function mapAuditResult(status: McpAuditStatus): AuditRecord['result'] {
   switch (status) {
     case 'auto_created':
+    case 'updated':
       return 'auto_allowed';
     case 'pending_confirmation':
       return 'draft_pending';
@@ -405,7 +410,9 @@ export function mapProactiveRecords(
       atLabel: formatRelativeLabel(record.decidedAt ?? record.createdAt, now)
     });
     if (record.status !== 'pending_confirmation') continue;
-    if (record.tool !== 'task_create' && record.tool !== 'todo_add') continue;
+    if (record.tool !== 'task_create' && record.tool !== 'todo_add' && record.tool !== 'task_update') {
+      continue;
+    }
     const title =
       (typeof params['title'] === 'string' && params['title'].trim()) ||
       (typeof params['text'] === 'string' && params['text'].trim()) ||

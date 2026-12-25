@@ -24,6 +24,7 @@ export const FORBIDDEN_MCP_ARGUMENT_KEYS = [
 export const MCP_AUDIT_STATUSES = [
   'pending_confirmation',
   'auto_created',
+  'updated',
   'confirmed',
   'rejected',
   'undone',

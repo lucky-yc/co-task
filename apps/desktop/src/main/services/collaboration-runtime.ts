@@ -205,7 +205,7 @@ export async function createCollaborationRuntime(
           acceptanceMethod: result.acceptanceMethod
         },
         {
-          actor: { type: input.actor ?? 'user' },
+          actor: { type: 'user' },
           type: 'transitioned',
           data: result.eventData
         }

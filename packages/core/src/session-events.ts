@@ -203,6 +203,7 @@ export const sessionEventPayloadSchemas = {
       tool: z.enum(['task_create', 'task_update', 'todo_add']),
       status: z.enum([
         'auto_created',
+        'updated',
         'pending_confirmation',
         'confirmed',
         'rejected',

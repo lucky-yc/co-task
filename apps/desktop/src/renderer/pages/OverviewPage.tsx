@@ -474,7 +474,7 @@ function OverviewNow() {
                       {need.type === 'draft' && need.draftId ? (
                         <>
                           <Button variant="primary" size="sm" onClick={() => handleNeedAction(need)}>
-                            确认创建
+                            {need.actionLabel}
                           </Button>
                           <Button
                             variant="ghost"

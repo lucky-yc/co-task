@@ -147,12 +147,31 @@ describe('ProactiveService task_update and task_list', () => {
 
   it('auto-applies description and status updates to own tasks', async () => {
     const { store, service, scope, taskId } = await setupWithTask();
-    await service.call(scope, 'task_update', { taskId, description: '新说明' });
+    const auditCount = store.calls.length;
+    const direct = (await service.call(scope, 'task_update', { taskId, description: '新说明' })) as {
+      auditId: string;
+    };
     expect(store.tasks.get(taskId)!.description).toBe('新说明');
+    expect(store.calls.slice(auditCount).find((call) => call.id === direct.auditId)?.status).toBe('updated');
     const started = (await service.call(scope, 'task_update', { taskId, status: 'in_progress' })) as { status: string };
     expect(started.status).toBe('updated');
     expect(store.tasks.get(taskId)!.status).toBe('in_progress');
     await expectToolError(service.call(scope, 'task_update', { taskId, status: 'done' }), 'conflict');
+  });
+
+  it('does not allow undo to cancel a task that was only updated by the agent', async () => {
+    const { store, service, scope, taskId } = await setupWithTask();
+    const updated = (await service.call(scope, 'task_update', { taskId, description: '新说明' })) as {
+      auditId: string;
+    };
+    expect(store.calls.find((call) => call.id === updated.auditId)?.status).toBe('updated');
+    expect(() => service.undo(updated.auditId, 'ws-1')).toThrowError(/只有创建任务的调用可以撤销/);
+    expect(store.tasks.get(taskId)?.status).toBe('todo');
+
+    const draft = (await service.call(scope, 'task_update', { taskId, title: '新标题' })) as { auditId: string };
+    service.confirm(draft.auditId, 'ws-1');
+    expect(() => service.undo(draft.auditId, 'ws-1')).toThrowError(/只有创建任务的调用可以撤销/);
+    expect(store.tasks.get(taskId)).toMatchObject({ title: '新标题', status: 'todo' });
   });
 
   it('requires confirmation for title and due date changes and applies them on confirm', async () => {

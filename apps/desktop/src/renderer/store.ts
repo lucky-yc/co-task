@@ -1450,14 +1450,19 @@ export function selectNeeds(state: PrototypeState): NeedItem[] {
 
   const drafts: NeedItem[] = state.drafts.map((draft) => {
     const agent = state.agents.find((entry) => entry.id === draft.agentId);
+    const isUpdate = draft.tool === 'task_update';
     return {
       id: `need_draft_${draft.id}`,
       type: 'draft' as const,
-      title: `${agent?.name ?? '智能体'} 想创建任务「${draft.title}」`,
-      meta: '未开启「允许主动建任务」，已转为待确认草稿；确认后带来源标记并可撤销',
+      title: isUpdate
+        ? `${agent?.name ?? '智能体'} 想更新任务「${draft.title}」`
+        : `${agent?.name ?? '智能体'} 想创建任务「${draft.title}」`,
+      meta: isUpdate
+        ? '修改标题或截止日期需要你确认；确认后才会写入任务'
+        : '未开启「允许主动建任务」，已转为待确认草稿；确认后带来源标记并可撤销',
       agentId: draft.agentId,
       draftId: draft.id,
-      actionLabel: '确认创建'
+      actionLabel: isUpdate ? '确认更新' : '确认创建'
     };
   });
 
