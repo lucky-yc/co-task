@@ -1,0 +1,25 @@
+{
+  "name": "cotast",
+  "private": true,
+  "version": "0.0.0",
+  "description": "CoTast — 本地优先、以任务为轴、厂商中立的 ACP 智能体工作台",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=24.16.0 <25"
+  },
+  "scripts": {
+    "build": "pnpm -r --if-present build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:contract": "pnpm --filter @cotast/contract-tests test",
+    "test:db": "pnpm --filter @cotast/desktop test:db",
+    "test:e2e": "pnpm --filter @cotast/e2e test",
+    "test:security": "pnpm --filter @cotast/security-tests test",
+    "test:visual": "pnpm --filter @cotast/e2e test:visual",
+    "perf": "pnpm --filter @cotast/perf-tests test",
+    "package:win": "pnpm --filter @cotast/desktop package:win",
+    "m0:smoke": "node tests/smoke/m0-smoke.mjs",
+    "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:contract && pnpm build"
+  }
+}

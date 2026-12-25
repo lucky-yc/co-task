@@ -1,0 +1,56 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# build outputs
+out/
+dist/
+dist-electron/
+release/
+build/
+*.tsbuildinfo
+
+# test artifacts
+coverage/
+playwright-report/
+test-results/
+
+# logs & runtime data
+*.log
+logs/
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.db
+*.db-*
+*-wal
+*-shm
+*-journal
+
+# env & secrets
+.env
+.env.*
+!.env.example
+certs/
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+.notarize/
+
+# caches & temp
+.cache/
+.tmp/
+tmp/
+
+# electron-builder
+*.blockmap
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
