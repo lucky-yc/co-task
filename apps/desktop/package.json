@@ -1,6 +1,6 @@
 {
   "name": "@cotast/desktop",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "CoTast desktop application (Electron main + preload + renderer)",
   "main": "./out/main/index.js",
@@ -9,8 +9,8 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
-    "test:db": "node -e \"console.error('test:db not configured yet'); process.exit(1)\"",
-    "package:win": "node -e \"console.error('package:win not configured yet'); process.exit(1)\""
+    "test:db": "node ../../scripts/test-db.mjs",
+    "package:win": "node ../../scripts/package-win.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.16.1",
