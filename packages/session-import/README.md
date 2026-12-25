@@ -336,6 +336,35 @@ source-error staging failures, in-process and cross-connection single-flight
 locking, stale lock reclamation, lock-loss protection, WAL mode, injected `db`
 lifecycle, and invalid-input handling.
 
+## Desktop orchestration helpers (M4)
+
+Additional pure helpers support the desktop session-sync flow without touching
+the frozen M0 tables or contract:
+
+- `resolveSessionSyncCapability(support)` — maps ACP capability flags to one of
+  `SESSION_SYNC_CAPABILITY_STATES` (`import_resume`, `resume_only`,
+  `metadata_only`, `unsupported`) with the proposal §4.3.2 labels/hints, route
+  booleans (`canDiscover`, `canImport`, `canResume`, `canOpenExisting`,
+  `manualSessionId`) and missing capability list. Unsupported agents fall back
+  to the context-pack entry (`contextPackAvailable: true`).
+- `normalizeDiscoveredSessions(raw, options)` — validates/dedupes/filters
+  `session/list` rows, marks already-imported sessions, sorts newest first,
+  applies `maxSessions` truncation and returns a `DiscoveryBatch`
+  (`candidates`, `total`, `skippedCount`, `truncated`, `capability`,
+  `discoveredAt`). Supports optional `cwdFilter`.
+- `ReplayCollector` — consumes `session/load` update frames for one target
+  session (rejects foreign `sessionId` frames), suppresses exact duplicate
+  deliveries by stable `eventId`/`messageId`/`toolCallId` identity, keeps
+  conflicting payloads for the same id and reports them via `getConflicts()`,
+  preserves unknown updates, enforces `IMPORT_LIMITS` with truncation/drop
+  accounting, and exposes deterministic `deriveReplayEventId` /
+  `replaySnapshotDigest`. Its iterable output feeds `SessionReplayImporter`.
+- `sessionImportLockKey` / `ImportLockTable` — scoped
+  `workspace + agent + session` single-flight lock keys and an in-process TTL
+  lease table for app-level orchestration (the app DB gains no extra tables).
+- Constants: `REPLAY_TIMEOUT_MS = 120_000`, `IMPORT_CONCURRENCY = 2`,
+  `SESSION_DISCOVERY_LIMITS = { timeoutMs: 15_000, maxPages: 20, maxSessions: 500 }`.
+
 ## Known M0 limitations / open items
 
 - Staging writes one autocommit row per event so concurrent lock probes never
