@@ -22,22 +22,36 @@ export function cleanupDataDir(dir: string): void {
   }
 }
 
-export function buildElectronEnv(dataDir: string): Record<string, string> {
+export function buildElectronEnv(
+  dataDir: string,
+  extraEnv: Record<string, string> = {}
+): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && key !== 'ELECTRON_RENDERER_URL') {
+    if (
+      value !== undefined &&
+      key !== 'ELECTRON_RENDERER_URL' &&
+      key !== 'COTAST_LLM_BASE_URL' &&
+      key !== 'COTAST_LLM_API_KEY' &&
+      key !== 'COTAST_LLM_MODEL' &&
+      key !== 'COTAST_LLM_TIMEOUT_MS'
+    ) {
       env[key] = value;
     }
   }
   env.COTAST_DATA_DIR = dataDir;
+  Object.assign(env, extraEnv);
   return env;
 }
 
-export async function launchElectron(dataDir: string): Promise<{ app: ElectronApplication; page: Page }> {
+export async function launchElectron(
+  dataDir: string,
+  extraEnv: Record<string, string> = {}
+): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
     executablePath: electronExecutablePath,
     args: [mainEntry],
-    env: buildElectronEnv(dataDir)
+    env: buildElectronEnv(dataDir, extraEnv)
   });
   const page = await app.firstWindow();
   await page.waitForLoadState('domcontentloaded');

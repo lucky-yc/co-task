@@ -1638,6 +1638,28 @@ ol {
   font-size: var(--text-2xs);
 }
 
+.capture-draft__full {
+  grid-column: 1 / -1;
+}
+
+.capture-draft__grid .capture-draft__textarea {
+  height: auto;
+  min-height: 52px;
+  padding: 7px 9px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.capture-draft__hints {
+  margin: 0;
+  padding: 8px 10px 8px 26px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warning-soft, #f59e0b20) 65%, var(--bg-surface));
+  color: var(--text-secondary, var(--text-tertiary));
+  font-size: var(--text-2xs);
+  line-height: 1.6;
+}
+
 .capture-draft__actions {
   display: flex;
   align-items: center;

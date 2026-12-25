@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -17,6 +17,13 @@ import {
 } from 'lucide-react';
 import { Avatar, Badge, Button, EmptyState, Segmented } from '@cotast/ui';
 import type { NeedItem, NeedType, Priority } from '../fixtures/types';
+import {
+  buildFallbackDraft,
+  describeDraftDate,
+  type DraftContext,
+  type LlmStatus,
+  type TaskDraft
+} from '@cotast/core';
 import { PROJECTS, TODAY_GREETING, TODAY_LABEL, TODAY_WEEKDAY } from '../fixtures/data';
 import { selectNeeds, selectTaskMetrics, usePrototypeStore } from '../store';
 import { PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
@@ -26,119 +33,154 @@ import { StatsView } from './StatsView';
 
 /* ----------------------------- Quick capture ---------------------------- */
 
-interface CaptureDraft {
-  title: string;
-  priority: Priority;
-  projectId: string;
-  agentId: string;
-  dueLabel: string;
+const CONFIDENCE_LABEL: Record<TaskDraft['confidence'], string> = {
+  high: '高置信度',
+  medium: '中置信度',
+  low: '低置信度'
+};
+
+function newDraftKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `draft-${crypto.randomUUID()}`;
+  }
+  return `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-interface CaptureOption {
-  id: string;
-  name: string;
+function toLocalDateTimeInput(iso: string | null): string {
+  if (!iso) {
+    return '';
+  }
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function pickProjectId(raw: string, projects: CaptureOption[]): string {
-  const groups: Array<[RegExp, string, string[]]> = [
-    [/客户|反馈|续约|工单|禅道/, 'proj_feedback', ['客户', '反馈', '续约', '工单']],
-    [/设计|评审|原型|界面/, 'proj_design', ['设计', '评审', '原型']],
-    [/脚本|工具|自动化|修复|导出/, 'proj_tools', ['工具', '自动化', '脚本']]
-  ];
-  for (const [pattern, fixtureId, keywords] of groups) {
-    if (!pattern.test(raw)) {
-      continue;
-    }
-    const byId = projects.find((project) => project.id === fixtureId);
-    if (byId) {
-      return byId.id;
-    }
-    const byName = projects.find((project) => keywords.some((keyword) => project.name.includes(keyword)));
-    if (byName) {
-      return byName.id;
-    }
+function fromLocalDateTimeInput(value: string): string | null {
+  if (!value) {
+    return null;
   }
-  return projects[0]?.id ?? '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-function pickAgentId(raw: string, agents: CaptureOption[]): string {
-  const groups: Array<[RegExp, string, string[]]> = [
-    [/周报|汇总|汇报/, 'agent_weekly', ['周报', '汇总', '汇报']],
-    [/调研|研究|核对|竞品|资料/, 'agent_research', ['调研', '研究', '竞品', '资料']],
-    [/脚本|代码|修复|导出|csv/i, 'agent_code', ['代码', '脚本', '开发', '工程']]
-  ];
-  for (const [pattern, fixtureId, keywords] of groups) {
-    if (!pattern.test(raw)) {
-      continue;
-    }
-    const byId = agents.find((agent) => agent.id === fixtureId);
-    if (byId) {
-      return byId.id;
-    }
-    const byName = agents.find((agent) => keywords.some((keyword) => agent.name.includes(keyword)));
-    if (byName) {
-      return byName.id;
-    }
-  }
-  return '';
-}
-
-/** Deterministic local parsing: no network / model call in the prototype. */
-function buildCaptureDraft(raw: string, projects: CaptureOption[], agents: CaptureOption[]): CaptureDraft {
-  const cleaned = raw.replace(/[!！]高/g, '').replace(/\s+/g, ' ').trim();
-  let priority: Priority = 'medium';
-  if (/[!！]高|加急|尽快/.test(raw)) {
-    priority = 'high';
-  } else if (/不急|低优先/.test(raw)) {
-    priority = 'low';
-  }
-
-  let dueLabel = '';
-  if (/今天|下午|今晚/.test(raw)) {
-    dueLabel = '今天 18:00';
-  } else if (/明天/.test(raw)) {
-    dueLabel = '明天 18:00';
-  } else if (/本周/.test(raw)) {
-    dueLabel = '本周五 18:00';
-  }
-
-  return {
-    title: cleaned,
-    priority,
-    projectId: pickProjectId(raw, projects),
-    agentId: pickAgentId(raw, agents),
-    dueLabel
-  };
+function splitLines(value: string): string[] {
+  return value
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
 }
 
 function QuickCapture() {
-  const addTask = usePrototypeStore((state) => state.addTask);
+  const createTaskFromDraft = usePrototypeStore((state) => state.createTaskFromDraft);
   const pushToast = usePrototypeStore((state) => state.pushToast);
   const agents = usePrototypeStore((state) => state.agents);
   const storeProjects = usePrototypeStore((state) => state.projects);
   const projects = storeProjects.length > 0 ? storeProjects : PROJECTS;
   const [text, setText] = useState('');
-  const [draft, setDraft] = useState<CaptureDraft | null>(null);
+  const [draft, setDraft] = useState<TaskDraft | null>(null);
+  const [draftKey, setDraftKey] = useState('');
+  const [llmStatus, setLlmStatus] = useState<LlmStatus | null>(null);
+  const [parsing, setParsing] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const parseSeq = useRef(0);
 
-  const handleParse = (event: FormEvent<HTMLFormElement>) => {
+  const context = useMemo<DraftContext>(
+    () => ({
+      projects: projects.map((project) => ({ id: project.id, name: project.name })),
+      agents: agents.map((agent) => ({
+        id: agent.id,
+        name: agent.name,
+        description: agent.description ?? null
+      })),
+      now: new Date()
+    }),
+    [agents, projects]
+  );
+
+  useEffect(() => {
+    const api = typeof window === 'undefined' ? undefined : window.api;
+    if (!api) {
+      return;
+    }
+    let active = true;
+    void api.llm
+      .getStatus()
+      .then((status) => {
+        if (active) {
+          setLlmStatus(status);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleParse = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = text.trim();
     if (!trimmed) {
       setError('先用一句话描述要做的事');
       return;
     }
-    setDraft(buildCaptureDraft(trimmed, projects, agents));
     setError('');
+    setSubmitting(false);
+    const api = typeof window === 'undefined' ? undefined : window.api;
+    const seq = parseSeq.current + 1;
+    parseSeq.current = seq;
+    const key = newDraftKey();
+    setDraftKey(key);
+    const localDraft = buildFallbackDraft(trimmed, context, {
+      status: 'skipped',
+      message: api ? '正在调用模型，可继续其他操作…' : '已使用本地规则草稿'
+    });
+    setDraft(localDraft);
+    if (!api) {
+      setParsing(false);
+      return;
+    }
+    setParsing(true);
+    try {
+      const result = await api.drafts.parse({ text: trimmed, captureMethod: 'nl' });
+      if (parseSeq.current !== seq) {
+        return;
+      }
+      setDraft(result.draft);
+    } catch (parseError) {
+      if (parseSeq.current !== seq) {
+        return;
+      }
+      const reason = parseError instanceof Error ? parseError.message : '未知错误';
+      setDraft(
+        buildFallbackDraft(trimmed, context, {
+          status: 'failed',
+          message: `模型调用失败（${reason}），已使用本地规则草稿`
+        })
+      );
+    } finally {
+      if (parseSeq.current === seq) {
+        setParsing(false);
+      }
+    }
   };
 
-  const patchDraft = (patch: Partial<CaptureDraft>) => {
+  const patchDraft = (patch: Partial<TaskDraft>) => {
     setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
   };
 
+  const cancelDraft = () => {
+    parseSeq.current += 1;
+    setParsing(false);
+    setDraft(null);
+    setError('');
+  };
+
   const handleCreate = async () => {
-    if (!draft || submitting) {
+    if (!draft || submitting || parsing) {
       return;
     }
     const title = draft.title.trim();
@@ -146,25 +188,33 @@ function QuickCapture() {
       setError('草稿标题不能为空');
       return;
     }
+    setError('');
     setSubmitting(true);
-    const taskId = await addTask({
-      title,
-      priority: draft.priority,
-      projectId: draft.projectId,
-      agentId: draft.agentId || undefined,
-      dueLabel: draft.dueLabel.trim() || undefined,
-      dueSoon: /今天|明天/.test(draft.dueLabel),
-      sourceType: 'nl',
-      sourceLabel: '一句话创建'
-    });
+    const result = await createTaskFromDraft({ ...draft, title }, draftKey || newDraftKey());
     setSubmitting(false);
-    if (!taskId) {
+    if (!result) {
       return;
     }
-    pushToast(`已创建任务「${title}」，放入「未执行」`, 'success');
+    pushToast(
+      result.created ? `已创建任务「${title}」，放入「未执行」` : '该草稿已创建过任务，未重复创建',
+      result.created ? 'success' : 'info'
+    );
     setDraft(null);
     setText('');
   };
+
+  const llmStatusText = (() => {
+    if (!llmStatus) {
+      return '未配置模型：使用本地规则草稿，无需网络；配置 COTAST_LLM_* 后自动启用模型解析。';
+    }
+    if (llmStatus.configured) {
+      const host = llmStatus.endpointHost ?? llmStatus.provider ?? '已配置端点';
+      return `模型已配置：${llmStatus.model}（${host}）· 仅发送原文、时间/时区、项目与智能体最小上下文；${llmStatus.timeoutMs}ms 超时自动本地降级。`;
+    }
+    return '未配置模型：使用本地规则草稿，功能始终可用；配置 COTAST_LLM_* 后自动启用模型解析。';
+  })();
+
+  const draftMessage = draft && draft.llm.message && !draft.hints.includes(draft.llm.message) ? draft.llm.message : '';
 
   return (
     <section className="quick-capture" aria-label="一句话创建任务">
@@ -174,11 +224,13 @@ function QuickCapture() {
         </span>
         <div className="quick-capture__titles">
           <div className="quick-capture__title">一句话创建</div>
-          <div className="quick-capture__sub">自然语言 → 本地规则解析草稿 → 确认后才创建任务；不发起网络请求。</div>
+          <div className="quick-capture__sub" data-testid="llm-status">
+            {llmStatusText}
+          </div>
         </div>
       </div>
 
-      <form className="quick-capture__form" onSubmit={handleParse}>
+      <form className="quick-capture__form" onSubmit={(event) => void handleParse(event)}>
         <input
           className="ui-input quick-capture__input"
           value={text}
@@ -186,12 +238,12 @@ function QuickCapture() {
             setText(event.target.value);
             setError('');
           }}
-          placeholder="例如：明天跟进客户续约反馈 !高"
+          placeholder="例如：明天跟进客户续约反馈 !高 @项目"
           aria-label="一句话描述任务"
           autoComplete="off"
         />
-        <Button type="submit" variant="soft">
-          解析为草稿
+        <Button type="submit" variant="soft" disabled={parsing}>
+          {parsing ? '解析中…' : '解析为草稿'}
         </Button>
       </form>
       {error ? <div className="field__error quick-capture__error">{error}</div> : null}
@@ -199,9 +251,21 @@ function QuickCapture() {
       {draft ? (
         <div className="capture-draft" aria-label="草稿预览">
           <div className="capture-draft__head">
-            <span className="capture-draft__label">本地草稿预览</span>
-            <span className="hint">尚未创建；可修改后确认</span>
+            <span className="capture-draft__label" data-testid="draft-source">
+              {draft.source === 'llm' ? '模型草稿' : '本地降级草稿'} · {CONFIDENCE_LABEL[draft.confidence]}
+            </span>
+            <span className="hint">
+              {parsing ? '正在调用模型；当前先显示本地规则草稿' : '尚未创建；所有字段可修改后确认'}
+            </span>
           </div>
+          {draft.hints.length > 0 || draftMessage ? (
+            <ul className="capture-draft__hints" aria-label="草稿提示" data-testid="draft-hints">
+              {draft.hints.map((hint, index) => (
+                <li key={`${index}-${hint}`}>{hint}</li>
+              ))}
+              {draftMessage ? <li>{draftMessage}</li> : null}
+            </ul>
+          ) : null}
           <div className="capture-draft__grid">
             <label className="field capture-draft__title">
               <span className="field__label">标题</span>
@@ -210,6 +274,7 @@ function QuickCapture() {
                 value={draft.title}
                 onChange={(event) => patchDraft({ title: event.target.value })}
                 aria-label="草稿标题"
+                disabled={parsing}
               />
             </label>
             <label className="field">
@@ -219,6 +284,7 @@ function QuickCapture() {
                 value={draft.priority}
                 onChange={(event) => patchDraft({ priority: event.target.value as Priority })}
                 aria-label="草稿优先级"
+                disabled={parsing}
               >
                 {(['high', 'medium', 'low'] as const).map((value) => (
                   <option key={value} value={value}>
@@ -231,10 +297,12 @@ function QuickCapture() {
               <span className="field__label">项目</span>
               <select
                 className="ui-select"
-                value={draft.projectId}
-                onChange={(event) => patchDraft({ projectId: event.target.value })}
+                value={draft.projectId ?? ''}
+                onChange={(event) => patchDraft({ projectId: event.target.value || null })}
                 aria-label="草稿项目"
+                disabled={parsing}
               >
+                <option value="">不指定项目</option>
                 {projects.map((project) => (
                   <option key={project.id} value={project.id}>
                     {project.name}
@@ -246,9 +314,10 @@ function QuickCapture() {
               <span className="field__label">智能体</span>
               <select
                 className="ui-select"
-                value={draft.agentId}
-                onChange={(event) => patchDraft({ agentId: event.target.value })}
+                value={draft.suggestedAgentId ?? ''}
+                onChange={(event) => patchDraft({ suggestedAgentId: event.target.value || null })}
                 aria-label="草稿智能体"
+                disabled={parsing}
               >
                 <option value="">暂不指派</option>
                 {agents.map((agent) => (
@@ -262,27 +331,65 @@ function QuickCapture() {
               <span className="field__label">截止</span>
               <input
                 className="ui-input"
-                value={draft.dueLabel}
-                onChange={(event) => patchDraft({ dueLabel: event.target.value })}
-                placeholder="如：明天 18:00"
+                type="datetime-local"
+                value={toLocalDateTimeInput(draft.dueAt)}
+                onChange={(event) => patchDraft({ dueAt: fromLocalDateTimeInput(event.target.value) })}
                 aria-label="草稿截止时间"
+                disabled={parsing}
+              />
+              {draft.dueAt ? (
+                <span className="hint" data-testid="draft-due-label">
+                  {describeDraftDate(draft.dueAt)}
+                </span>
+              ) : null}
+            </label>
+            <label className="field capture-draft__full">
+              <span className="field__label">描述（可选）</span>
+              <textarea
+                className="ui-input capture-draft__textarea"
+                rows={2}
+                value={draft.description ?? ''}
+                onChange={(event) => patchDraft({ description: event.target.value || null })}
+                aria-label="草稿描述"
+                disabled={parsing}
+              />
+            </label>
+            <label className="field capture-draft__full">
+              <span className="field__label">验收标准（每行一条）</span>
+              <textarea
+                className="ui-input capture-draft__textarea"
+                rows={2}
+                value={draft.acceptanceCriteria.join('\n')}
+                onChange={(event) => patchDraft({ acceptanceCriteria: splitLines(event.target.value) })}
+                aria-label="草稿验收标准"
+                disabled={parsing}
+              />
+            </label>
+            <label className="field capture-draft__full">
+              <span className="field__label">子任务（每行一条）</span>
+              <textarea
+                className="ui-input capture-draft__textarea"
+                rows={2}
+                value={draft.subtasks.join('\n')}
+                onChange={(event) => patchDraft({ subtasks: splitLines(event.target.value) })}
+                aria-label="草稿子任务"
+                disabled={parsing}
               />
             </label>
           </div>
           <div className="capture-draft__actions">
-            <span className="hint">标题「已创建」前不会写入任务列表。</span>
+            <span className="hint">点击「创建任务」前不会写入任务列表。</span>
             <div className="modal-actions">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setDraft(null);
-                }}
-              >
+              <Button variant="ghost" size="sm" onClick={cancelDraft}>
                 取消
               </Button>
-              <Button variant="primary" size="sm" disabled={submitting} onClick={() => void handleCreate()}>
-                创建任务
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={submitting || parsing}
+                onClick={() => void handleCreate()}
+              >
+                {submitting ? '创建中…' : '创建任务'}
               </Button>
             </div>
           </div>

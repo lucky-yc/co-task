@@ -1,9 +1,11 @@
 import { create } from 'zustand';
-import type {
-  SessionDto,
-  SessionEventEnvelope,
-  WorkspaceChangeScope,
-  WorkspaceChangedEvent
+import {
+  describeDraftDate,
+  type SessionDto,
+  type SessionEventEnvelope,
+  type TaskDraft,
+  type WorkspaceChangeScope,
+  type WorkspaceChangedEvent
 } from '@cotast/core';
 import type {
   Agent,
@@ -82,6 +84,7 @@ export interface AddTaskInput {
 export type UiPermissionDecision = 'allowed_once' | 'allowed_session' | 'rejected';
 
 export interface PrototypeState {
+  liveMode: boolean;
   tasks: Task[];
   sessions: Session[];
   timelines: Record<string, TimelineItem[]>;
@@ -134,9 +137,14 @@ export interface PrototypeState {
   rejectDraft: (draftId: string) => Promise<void>;
   undoProactive: (auditId: string) => Promise<void>;
 
+  createTaskFromDraft: (
+    draft: TaskDraft,
+    idempotencyKey: string
+  ) => Promise<{ taskId: string; created: boolean } | null>;
+
   /* todos */
-  addTodo: (title: string) => void;
-  toggleTodo: (todoId: string) => void;
+  addTodo: (title: string) => Promise<void>;
+  toggleTodo: (todoId: string) => Promise<void>;
 
   /* usage */
   addSamplePrices: () => void;
@@ -150,6 +158,26 @@ export interface PrototypeState {
 
 function cloneInitial<T>(value: T): T {
   return structuredClone(value);
+}
+
+function todosFromTasks(tasks: Task[]): TodoItem[] {
+  return tasks
+    .filter((task) => task.status === 'todo' || task.status === 'done')
+    .map((task) => ({
+      id: task.id,
+      title: task.title,
+      done: task.status === 'done',
+      priority: task.priority,
+      dueLabel: task.dueLabel,
+      agentId: task.agentId
+    }));
+}
+
+function newIdempotencyKey(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 export const usePrototypeStore = create<PrototypeState>((set, get) => {
@@ -181,6 +209,10 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     }));
   };
 
+  const syncFixtureTodos = (setState: typeof set): void => {
+    setState((state) => ({ todos: todosFromTasks(state.tasks) }));
+  };
+
   const addAudit = (record: Omit<AuditRecord, 'id' | 'atLabel'>): void => {
     set((state) => ({
       audits: [{ ...record, id: nextId('aud'), atLabel: '刚刚' }, ...state.audits]
@@ -200,6 +232,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
   };
 
   return {
+    liveMode: false,
     tasks: cloneInitial(TASKS),
     sessions: cloneInitial(SESSIONS),
     timelines: cloneInitial(TIMELINES),
@@ -265,7 +298,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         updatedLabel: '刚刚',
         sortOrder: maxOrder + 1
       };
-      set((state) => ({ tasks: [...state.tasks, task] }));
+      set((state) => ({ tasks: [...state.tasks, task], todos: [todosFromTasks([task])[0]!, ...state.todos] }));
       return id;
     },
 
@@ -367,30 +400,43 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       const api = getApi();
       if (api) {
         const task = get().tasks.find((item) => item.id === taskId);
-        if (task?.status === 'todo') {
-          try {
+        try {
+          if (task?.status === 'done' || task?.status === 'canceled') {
+            await api.tasks.transition({ taskId, action: 'reopen' });
+            await refreshScopes(api, ['tasks']);
+            get().pushToast('任务已重新打开，回到「未执行」', 'info');
+            return;
+          }
+          if (task?.status === 'todo') {
             await api.tasks.transition({ taskId, action: 'start' });
             await refreshScopes(api, ['tasks']);
-            get().pushToast('任务已重新打开并回到「执行中」', 'info');
-          } catch (error) {
-            get().pushToast(errorMessage(error), 'error');
-            await refreshScopes(api, ['tasks']);
+            get().pushToast('任务已开始执行', 'info');
+            return;
           }
-          return;
+          await refreshScopes(api, ['tasks']);
+          get().pushToast('任务已重新打开', 'info');
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['tasks']);
         }
-        await refreshScopes(api, ['tasks']);
-        get().pushToast('已完成/已取消的任务不可重新打开', 'info');
         return;
       }
-      patchTask(taskId, (task) => ({
-        ...task,
-        status: 'in_progress',
-        blockReason: null,
-        waitingFor: undefined,
-        acceptanceMethod: undefined,
-        updatedLabel: '刚刚'
+      set((state) => ({
+        tasks: state.tasks.map((task) =>
+          task.id === taskId && (task.status === 'done' || task.status === 'canceled' || task.status === 'todo')
+            ? {
+                ...task,
+                status: 'todo',
+                blockReason: null,
+                waitingFor: undefined,
+                acceptanceMethod: undefined,
+                updatedLabel: '刚刚'
+              }
+            : task
+        )
       }));
-      pushToast('任务已重新打开并回到「执行中」', 'info');
+      syncFixtureTodos(set);
+      pushToast('任务已重新打开，回到「未执行」', 'info');
     },
 
     resolvePermission: async (sessionId, eventId, decision) => {
@@ -1079,9 +1125,69 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       }
     },
 
-    addTodo: (title) => {
+    createTaskFromDraft: async (draft, idempotencyKey) => {
+      const api = getApi();
+      const title = draft.title.trim();
+      if (!title) {
+        pushToast('请先填写任务标题', 'warning');
+        return null;
+      }
+      const normalized: TaskDraft = {
+        ...draft,
+        title,
+        description: draft.description?.trim() ? draft.description.trim() : null
+      };
+      if (api) {
+        try {
+          const result = await api.drafts.createTask({
+            draft: normalized,
+            idempotencyKey,
+            captureMethod: 'nl'
+          });
+          await refreshScopes(api, ['tasks']);
+          return { taskId: result.task.id, created: result.created };
+        } catch (error) {
+          pushToast(errorMessage(error), 'error');
+          return null;
+        }
+      }
+      const projectId = normalized.projectId ?? get().projects[0]?.id ?? '';
+      const dueLabel = describeDraftDate(normalized.dueAt);
+      const taskId = await get().addTask({
+        title,
+        ...(normalized.description ? { description: normalized.description } : {}),
+        priority: normalized.priority,
+        projectId,
+        ...(normalized.suggestedAgentId ? { agentId: normalized.suggestedAgentId } : {}),
+        ...(dueLabel ? { dueLabel } : {}),
+        sourceType: 'nl',
+        sourceLabel: '自然语言',
+        ...(normalized.acceptanceCriteria.length > 0
+          ? { acceptanceCriteria: normalized.acceptanceCriteria }
+          : {})
+      });
+      return taskId ? { taskId, created: true } : null;
+    },
+
+    addTodo: async (title) => {
       const trimmed = title.trim();
       if (!trimmed) {
+        return;
+      }
+      const api = getApi();
+      if (api) {
+        try {
+          const parsed = await api.drafts.parse({ text: trimmed, mode: 'local', captureMethod: 'widget' });
+          const result = await api.drafts.createTask({
+            draft: parsed.draft,
+            idempotencyKey: newIdempotencyKey('todo'),
+            captureMethod: 'widget'
+          });
+          await refreshScopes(api, ['tasks']);
+          pushToast(result.created ? '已添加到待办' : '该待办已存在', 'success');
+        } catch (error) {
+          pushToast(errorMessage(error), 'error');
+        }
         return;
       }
       const high = trimmed.includes('!高') || trimmed.includes('！高');
@@ -1096,10 +1202,44 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast('已添加到待办', 'success');
     },
 
-    toggleTodo: (todoId) => {
-      set((state) => ({
-        todos: state.todos.map((todo) => (todo.id === todoId ? { ...todo, done: !todo.done } : todo))
-      }));
+    toggleTodo: async (todoId) => {
+      const api = getApi();
+      if (api) {
+        const task = get().tasks.find((item) => item.id === todoId);
+        if (!task) {
+          pushToast('仅任务「未执行」列可在此完成', 'info');
+          return;
+        }
+        try {
+          if (task.status === 'todo') {
+            await api.tasks.transition({ taskId: todoId, action: 'complete_manually' });
+            await refreshScopes(api, ['tasks']);
+            pushToast('已完成待办', 'success');
+          } else if (task.status === 'done') {
+            await api.tasks.transition({ taskId: todoId, action: 'reopen' });
+            await refreshScopes(api, ['tasks']);
+            pushToast('已恢复为未执行', 'info');
+          } else {
+            pushToast('仅任务「未执行」列可在此完成', 'info');
+          }
+        } catch (error) {
+          pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['tasks']);
+        }
+        return;
+      }
+      set((state) => {
+        const todos = state.todos.map((todo) => (todo.id === todoId ? { ...todo, done: !todo.done } : todo));
+        const target = todos.find((todo) => todo.id === todoId);
+        const tasks = target
+          ? state.tasks.map((task) =>
+              task.id === todoId
+                ? { ...task, status: target.done ? ('done' as const) : ('todo' as const), updatedLabel: '刚刚' }
+                : task
+            )
+          : state.tasks;
+        return { todos, tasks };
+      });
     },
 
     addSamplePrices: () => {
@@ -1222,9 +1362,11 @@ async function refreshScopes(api: CotastApi, scopes: WorkspaceChangeScope[]): Pr
   const sessions = sessionsDtos ? sessionsDtos.map((dto) => mapSessionDto(dto, now)) : prev.sessions;
   const update: Partial<PrototypeState> = {};
   if (tasksRes) {
-    update.tasks = tasksRes.tasks.map((dto) =>
+    const tasks = tasksRes.tasks.map((dto) =>
       mapTaskDto(dto, { agents, sessions, defaultProjectId, now })
     );
+    update.tasks = tasks;
+    update.todos = todosFromTasks(tasks);
   }
   if (sessionsDtos) {
     update.sessions = sessions;
@@ -1336,7 +1478,9 @@ async function hydrateAll(api: CotastApi): Promise<void> {
     timelines[id] = mapSessionEvents(id, liveEvents[id] ?? []);
   }
   usePrototypeStore.setState({
+    liveMode: true,
     tasks,
+    todos: todosFromTasks(tasks),
     sessions,
     timelines,
     agents,

@@ -95,6 +95,8 @@ test.describe('CoTast M1 外观持久化与安全基线', () => {
       expect(surface.apiKeys).toEqual([
         'agents',
         'appearance',
+        'drafts',
+        'llm',
         'platform',
         'proactive',
         'projects',
