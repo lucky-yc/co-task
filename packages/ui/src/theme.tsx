@@ -5,6 +5,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode
 } from 'react';
@@ -45,11 +46,18 @@ export interface AppearanceState {
   accent: Accent;
 }
 
+export interface ThemePersistence {
+  load(): Promise<AppearanceState>;
+  save(patch: Partial<AppearanceState>): Promise<AppearanceState>;
+  subscribe?(listener: (state: AppearanceState) => void): () => void;
+}
+
 export interface ThemeContextValue extends AppearanceState {
   resolvedTheme: ResolvedTheme;
   setMode: (mode: ThemeMode) => void;
   setAccent: (accent: Accent) => void;
   toggleTheme: () => void;
+  syncError: string | null;
 }
 
 const DEFAULT_APPEARANCE: AppearanceState = { mode: 'system', accent: 'jade' };
@@ -62,21 +70,25 @@ function isAccent(value: unknown): value is Accent {
   return typeof value === 'string' && (ACCENTS as readonly string[]).includes(value);
 }
 
-/** Read persisted appearance; falls back to light/system defaults when storage is unavailable. */
+function sanitizeAppearance(raw: unknown, fallback: AppearanceState): AppearanceState {
+  if (typeof raw !== 'object' || raw === null) {
+    return fallback;
+  }
+  const record = raw as Record<string, unknown>;
+  return {
+    mode: isThemeMode(record['mode']) ? record['mode'] : fallback.mode,
+    accent: isAccent(record['accent']) ? record['accent'] : fallback.accent
+  };
+}
+
+/** Read cached appearance; falls back to defaults when storage is unavailable. */
 export function readStoredAppearance(): AppearanceState {
   try {
     const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
     if (!raw) {
       return DEFAULT_APPEARANCE;
     }
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed === 'object' && parsed !== null) {
-      const record = parsed as Record<string, unknown>;
-      return {
-        mode: isThemeMode(record['mode']) ? record['mode'] : DEFAULT_APPEARANCE.mode,
-        accent: isAccent(record['accent']) ? record['accent'] : DEFAULT_APPEARANCE.accent
-      };
-    }
+    return sanitizeAppearance(JSON.parse(raw), DEFAULT_APPEARANCE);
   } catch {
     // Ignore malformed or unavailable storage and use defaults.
   }
@@ -87,7 +99,7 @@ function writeStoredAppearance(state: AppearanceState): void {
   try {
     window.localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(state));
   } catch {
-    // Persistence is best-effort for the prototype.
+    // The cached copy is best-effort; the main process holds the authoritative value.
   }
 }
 
@@ -112,13 +124,24 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export interface ThemeProviderProps {
   children: ReactNode;
+  persistence?: ThemePersistence;
 }
 
-export function ThemeProvider({ children }: ThemeProviderProps) {
+export function ThemeProvider({ children, persistence }: ThemeProviderProps) {
   const [appearance, setAppearance] = useState<AppearanceState>(() => readStoredAppearance());
   const [systemDark, setSystemDark] = useState<boolean>(() => readSystemDark());
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const appearanceRef = useRef(appearance);
+  const revisionRef = useRef(0);
+  const pendingSavesRef = useRef(0);
 
   const resolvedTheme: ResolvedTheme = appearance.mode === 'system' ? (systemDark ? 'dark' : 'light') : appearance.mode;
+
+  const commitAppearance = useCallback((next: AppearanceState): void => {
+    appearanceRef.current = next;
+    setAppearance(next);
+    writeStoredAppearance(next);
+  }, []);
 
   // Follow OS appearance changes while mode === 'system'.
   useEffect(() => {
@@ -140,26 +163,51 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     applyDomAppearance(resolvedTheme, appearance.accent);
   }, [resolvedTheme, appearance.accent]);
 
-  // Persist and broadcast to other windows (main window <-> todo widget).
+  // Main-process persistence: authoritative load + broadcast subscription.
   useEffect(() => {
-    writeStoredAppearance(appearance);
-  }, [appearance]);
+    if (!persistence) {
+      return undefined;
+    }
+    let cancelled = false;
+    const unsubscribe = persistence.subscribe?.((incoming) => {
+      if (cancelled || pendingSavesRef.current > 0) {
+        return;
+      }
+      const next = sanitizeAppearance(incoming, appearanceRef.current);
+      revisionRef.current += 1;
+      commitAppearance(next);
+      setSyncError(null);
+    });
+    const revisionAtStart = revisionRef.current;
+    void persistence
+      .load()
+      .then((loaded) => {
+        if (cancelled || revisionRef.current !== revisionAtStart) {
+          return;
+        }
+        commitAppearance(sanitizeAppearance(loaded, appearanceRef.current));
+      })
+      .catch(() => {
+        // Keep the cached appearance when the main process is unreachable.
+      });
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [persistence, commitAppearance]);
 
+  // Fallback without a preload bridge: follow localStorage updates from other windows.
   useEffect(() => {
+    if (persistence) {
+      return undefined;
+    }
     const onStorage = (event: StorageEvent): void => {
       if (event.key !== THEME_STORAGE_KEY || event.newValue === null) {
         return;
       }
       try {
         const parsed: unknown = JSON.parse(event.newValue);
-        if (typeof parsed !== 'object' || parsed === null) {
-          return;
-        }
-        const record = parsed as Record<string, unknown>;
-        setAppearance((prev) => ({
-          mode: isThemeMode(record['mode']) ? record['mode'] : prev.mode,
-          accent: isAccent(record['accent']) ? record['accent'] : prev.accent
-        }));
+        commitAppearance(sanitizeAppearance(parsed, appearanceRef.current));
       } catch {
         // Ignore malformed payloads from other windows.
       }
@@ -168,27 +216,73 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     return () => {
       window.removeEventListener('storage', onStorage);
     };
-  }, []);
+  }, [persistence, commitAppearance]);
 
-  const setMode = useCallback((mode: ThemeMode): void => {
-    setAppearance((prev) => ({ ...prev, mode }));
-  }, []);
+  const applyPatch = useCallback(
+    (patch: Partial<AppearanceState>): void => {
+      const previous = appearanceRef.current;
+      const next: AppearanceState = {
+        mode: patch.mode ?? previous.mode,
+        accent: patch.accent ?? previous.accent
+      };
+      if (next.mode === previous.mode && next.accent === previous.accent) {
+        return;
+      }
+      const revision = revisionRef.current + 1;
+      revisionRef.current = revision;
+      commitAppearance(next);
+      setSyncError(null);
+      if (!persistence) {
+        return;
+      }
+      pendingSavesRef.current += 1;
+      void persistence
+        .save(patch)
+        .then((savedRaw) => {
+          if (revisionRef.current !== revision) {
+            return;
+          }
+          commitAppearance(sanitizeAppearance(savedRaw, next));
+          setSyncError(null);
+        })
+        .catch((error: unknown) => {
+          if (revisionRef.current !== revision) {
+            return;
+          }
+          commitAppearance(previous);
+          setSyncError(error instanceof Error && error.message ? error.message : '外观设置保存失败，请稍后重试');
+        })
+        .finally(() => {
+          pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1);
+        });
+    },
+    [persistence, commitAppearance]
+  );
 
-  const setAccent = useCallback((accent: Accent): void => {
-    setAppearance((prev) => ({ ...prev, accent }));
-  }, []);
+  const setMode = useCallback(
+    (mode: ThemeMode): void => {
+      applyPatch({ mode });
+    },
+    [applyPatch]
+  );
+
+  const setAccent = useCallback(
+    (accent: Accent): void => {
+      applyPatch({ accent });
+    },
+    [applyPatch]
+  );
 
   const toggleTheme = useCallback((): void => {
-    setAppearance((prev) => {
-      const current: ResolvedTheme =
-        prev.mode === 'system' ? (readSystemDark() ? 'dark' : 'light') : prev.mode;
-      return { ...prev, mode: current === 'dark' ? 'light' : 'dark' };
-    });
-  }, []);
+    const current = appearanceRef.current;
+    const resolved: ResolvedTheme =
+      current.mode === 'system' ? (readSystemDark() ? 'dark' : 'light') : current.mode;
+    applyPatch({ mode: resolved === 'dark' ? 'light' : 'dark' });
+  }, [applyPatch]);
 
   const value = useMemo<ThemeContextValue>(
-    () => ({ ...appearance, resolvedTheme, setMode, setAccent, toggleTheme }),
-    [appearance, resolvedTheme, setMode, setAccent, toggleTheme]
+    () => ({ ...appearance, resolvedTheme, setMode, setAccent, toggleTheme, syncError }),
+    [appearance, resolvedTheme, setMode, setAccent, toggleTheme, syncError]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

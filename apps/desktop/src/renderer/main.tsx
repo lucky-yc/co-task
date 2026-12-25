@@ -4,6 +4,7 @@ import { HashRouter } from 'react-router-dom';
 import { ThemeProvider } from '@cotast/ui';
 import './app.css';
 import { App } from './App';
+import { createAppearancePersistence } from './appearance-persistence';
 
 const container = document.getElementById('root');
 
@@ -13,7 +14,7 @@ if (!container) {
 
 createRoot(container).render(
   <StrictMode>
-    <ThemeProvider>
+    <ThemeProvider persistence={createAppearancePersistence()}>
       <HashRouter>
         <App />
       </HashRouter>

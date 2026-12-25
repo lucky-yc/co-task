@@ -14,6 +14,7 @@ export {
   type ResolvedTheme,
   type ThemeContextValue,
   type ThemeMode,
+  type ThemePersistence,
   type ThemeProviderProps
 } from './theme';
 export {
