@@ -3,3 +3,17 @@ packages:
   - "packages/*"
   - "packages/plugins/*"
   - "tests/*"
+
+allowBuilds:
+  electron: true
+  esbuild: true
+  better-sqlite3: true
+  electron-winstaller: true
+
+minimumReleaseAgeExclude:
+  - "@agentclientprotocol/sdk@2.16.1"
+  - vite@8.4.6
+
+permissions:
+  ai:
+    skills: false

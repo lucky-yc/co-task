@@ -1,0 +1,10 @@
+{
+  "name": "@cotast/mock-acp-agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Independent JSON-RPC ACP agent mock for CoTast tests",
+  "scripts": {
+    "start": "node src/index.js"
+  }
+}

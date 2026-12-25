@@ -21,7 +21,7 @@
 
 | owner | 模块 | WBS | 分支 | 状态 |
 |---|---|---|---|---|
-| 项目经理 | 仓库初始化 + ADR + 状态账本 | E0 | main | 进行中 |
+| 项目经理 / 全栈 A | 仓库初始化 + ADR + 状态账本 + C3 工具链锁定 | E0 | main | C1–C3 完成，进入 M0 模块开发 |
 
 ## 角色与共享文件 owner 表
 
@@ -47,6 +47,7 @@
 |---|---|---|---|---|---|
 | 2026-12-25 | 环境核对 | npm view 基线版本 | 全部存在 | 终端输出 | 实际安装兼容性待 C3 |
 | 2026-12-25 | 环境核对 | git config user.name/email、node/pnpm/git/python、桌面会话 | 就绪 | 终端输出 | cl/MSVC 不在 PATH，待 C3 验证 |
+| 2026-12-25 | C3 工具链锁定 | `corepack pnpm verify`（typecheck/lint/test/test:contract/build）；`electron out/main/index.js` 启动 | 通过：12 包 typecheck、lint 0 错、vitest 2、契约 2、electron-vite 多入口构建；启动存活至超时（124），缺 CSP 警告属预期 | `pnpm-lock.yaml`；ADR-0005 C3 实测结果 | better-sqlite3 Electron ABI 重建筑 M0 #9；CSP 安全壳属 M0 |
 
 ## M0 冒烟与真实补验清单
 

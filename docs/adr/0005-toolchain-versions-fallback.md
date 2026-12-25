@@ -1,6 +1,6 @@
 # ADR-0005: 工具链、版本锁定与回退策略
 
-- 状态：Accepted（C3 实测结果待补记）
+- 状态：Accepted（C3 实测完成）
 - 日期：2026-12-25
 - 相关：方案书 §2.2、§7.3；ADR-0001；WBS E0
 
@@ -36,3 +36,17 @@
 - 使用 latest/caret 范围：不可复现，否决。
 - 坚持 TS 7.1.2 并放弃 typescript-eslint：lint 能力下降且工具链风险大，暂不采用；若 TS 7 生态成熟再评估。
 - npm / yarn：与方案书 pnpm workspace 决策不一致，否决。
+
+## C3 实测结果（2026-12-25）
+
+- **pnpm 12.30.1**：经 `corepack pnpm` 使用（本机 PATH 上的 pnpm 为 12.18.0，嵌套调用会触发 `ERR_PNPM_BAD_PM_VERSION`）。根 `package.json` 组合脚本统一改为 `corepack pnpm ...`，保证全链路只使用 12.30.1，不混跑。
+- **pnpm 12 供应链门禁**：
+  - 构建脚本需在 `pnpm-workspace.yaml` 的 `allowBuilds` 中批准（旧 `onlyBuiltDependencies` 会被迁移替换）。实际批准：`electron-winstaller`、`esbuild`、`better-sqlite3`、`electron`。实测 `better-sqlite3@13.2.0` 不依赖安装期编译（包内自带各平台 prebuilds，Node ABI 已可用）；`electron@45.8.2` 已无 postinstall，首次执行时经 `install.js` 懒下载二进制（已用 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` 下载并验证 `electron --version` → `v45.8.2`）。
+  - 依赖 `ai@7.1.20` 请求 `skills` 能力，按安全基线拒绝：`pnpm approve --capability=skills '!ai'`，记录为 `permissions.ai.skills: false`。
+  - pnpm 12 自动写入 `minimumReleaseAgeExclude`（`@agentclientprotocol/sdk@2.16.1`、`vite@8.4.6`），随 `pnpm-workspace.yaml` 一并提交。
+- **锁定与安装**：全部依赖精确版本（无 `^`/`~`），共安装 622 个包；`pnpm-lock.yaml`（7513 行）已提交。
+- **配置**：`tsconfig.base.json`（strict、noUncheckedIndexedAccess、verbatimModuleSyntax、isolatedModules；库包 NodeNext + `.js` 相对导入，desktop/ui 用 Bundler）、`eslint.config.mjs`（ESLint 10 + typescript-eslint 8.77 + react-hooks）、`vitest.config.mts`（改名以消除 Vite 8 native config loader 警告，workspace 包经 alias 指向源码）、`apps/desktop/electron.vite.config.ts`（main/preload/renderer 多入口：`index.html` + `widget.html`，主进程构建排除 workspace 包以便内联）。
+- **验证结果**：
+  - `corepack pnpm verify` 通过：typecheck（12 个 workspace 包 + desktop node/web 两套配置）、`eslint .` 0 错误、vitest（2 tests）、契约测试（2 tests）、build（tsc 库包 + electron-vite 产出 `out/main/index.js`、`out/preload/index.js`、`out/renderer/{index.html,widget.html}`）。
+  - 启动冒烟：`electron out/main/index.js` 成功加载渲染页并保持运行至 8 秒超时（退出码 124）；终端出现 Electron 缺 CSP 的安全警告，属预期——CSP/自定义协议在 M0 安全壳任务中实现。
+- **偏差 / 遗留**：除已记录的 TypeScript 6.0.3 回退外无新增回退；`better-sqlite3` 在 Electron ABI 下加载与 `install-app-deps` 重建、打包后 asar 外 `.node` 加载留待 M0/E1 实测（#9）。
