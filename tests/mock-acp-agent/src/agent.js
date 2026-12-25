@@ -9,6 +9,7 @@ import {
   buildPromptStreamUpdates,
   buildReplayUpdates
 } from './fixtures.js';
+import { runMockAgentToolCall } from './mcp-client.js';
 
 /** Timestamp used for newly created sessions (deterministic, never "now"). */
 const NEW_SESSION_UPDATED_AT = '2026-12-25T00:00:00.000Z';
@@ -555,7 +556,12 @@ export class MockAcpAgent {
       .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
       .map((block) => block.text)
       .join('\n');
-    const slow = /slow/i.test(text);
+    const trimmed = text.trim();
+    const ping = /^ping$/i.test(trimmed);
+    const crash = /^\/crash$/i.test(trimmed);
+    const mcpTrigger = /^mcp:([a-z_]+)(?:\s+([\s\S]*))?$/i.exec(trimmed);
+    const outside = /^\/outside$/i.test(trimmed);
+    const slow = !ping && !crash && !mcpTrigger && !outside && /slow/i.test(text);
 
     const turn = {
       id: (this.turnCounter += 1),
@@ -576,9 +582,20 @@ export class MockAcpAgent {
     this.log(`session/prompt ${sessionId} (turn=${turn.id}, slow=${slow}, chars=${text.length})`);
 
     try {
-      const stopReason = slow
-        ? await this.runSlowTurn(turn, session, text)
-        : await this.runNormalTurn(turn, session, text);
+      let stopReason;
+      if (crash) {
+        stopReason = await this.runCrashTurn(turn, session);
+      } else if (ping) {
+        stopReason = await this.runPingTurn(turn, session);
+      } else if (mcpTrigger) {
+        stopReason = await this.runMcpToolTurn(turn, session, mcpTrigger[1].toLowerCase(), mcpTrigger[2] ?? '');
+      } else if (outside) {
+        stopReason = await this.runOutsideTurn(turn, session);
+      } else if (slow) {
+        stopReason = await this.runSlowTurn(turn, session, text);
+      } else {
+        stopReason = await this.runNormalTurn(turn, session, text);
+      }
       this.log(`session/prompt ${sessionId} (turn=${turn.id}) -> ${stopReason}`);
       return { stopReason };
     } catch (error) {
@@ -594,6 +611,127 @@ export class MockAcpAgent {
       this.turns.delete(turn.id);
       resolveDone();
     }
+  }
+
+  async runPingTurn(turn, session) {
+    if (turn.cancelled) return 'cancelled';
+    this.sendSessionUpdate(session.sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: `mock-turn-${turn.id}-ping`,
+      content: { type: 'text', text: 'pong' }
+    });
+    return 'end_turn';
+  }
+
+  async runCrashTurn(turn, session) {
+    if (turn.cancelled) return 'cancelled';
+    this.sendSessionUpdate(session.sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: `mock-turn-${turn.id}-crash`,
+      content: { type: 'text', text: 'mock agent 即将崩溃' }
+    });
+    await this.sleep(20, turn);
+    this.log(`session/prompt ${session.sessionId} crashing as requested`);
+    process.exit(1);
+  }
+
+  async runMcpToolTurn(turn, session, tool, argsText) {
+    const summaryMessageId = `mock-turn-${turn.id}-mcp`;
+    const servers = Array.isArray(session.mcpServers) ? session.mcpServers : [];
+    const server = servers.find((item) => item && item.name === 'cotast') ?? servers[0] ?? null;
+    if (!server || !Array.isArray(server.args) || typeof server.args[0] !== 'string') {
+      return this.sendMcpSummary(session, summaryMessageId, 'error', { code: 'mcp_not_configured', tool });
+    }
+    const argsTrimmed = argsText.trim();
+    let args = {};
+    if (argsTrimmed.length > 0) {
+      try {
+        const parsed = JSON.parse(argsTrimmed);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('arguments must be a JSON object');
+        }
+        args = parsed;
+      } catch (error) {
+        return this.sendMcpSummary(session, summaryMessageId, 'error', {
+          code: 'invalid_json_arguments',
+          tool,
+          message: error instanceof Error ? error.message : String(error)
+        });
+      }
+    }
+    const env = { ...process.env };
+    for (const item of Array.isArray(server.env) ? server.env : []) {
+      if (item && typeof item.name === 'string') {
+        env[item.name] = typeof item.value === 'string' ? item.value : '';
+      }
+    }
+    try {
+      const result = await runMockAgentToolCall({
+        cliPath: server.args[0],
+        cwd: session.cwd,
+        env,
+        tool,
+        args,
+        clientInfo: { name: 'cotast-mock-acp-agent', version: '0.0.0' }
+      });
+      this.log(`mcp tool ${tool} -> isError=${result.isError}`);
+      if (result.isError) {
+        return this.sendMcpSummary(session, summaryMessageId, 'error', result.parsed ?? result.raw ?? null);
+      }
+      return this.sendMcpSummary(session, summaryMessageId, 'result', result.parsed ?? null);
+    } catch (error) {
+      return this.sendMcpSummary(session, summaryMessageId, 'error', {
+        code: 'bridge_failed',
+        tool,
+        message: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
+  async runOutsideTurn(turn, session) {
+    const parent = path.dirname(session.cwd);
+    const readTarget = path.join(parent, 'cotast-outside-read.txt');
+    const writeTarget = path.join(parent, 'cotast-outside-write.txt');
+    const send = (label, text) => {
+      this.sendSessionUpdate(session.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        messageId: `mock-turn-${turn.id}-outside-${label}`,
+        content: { type: 'text', text }
+      });
+    };
+    const read = await this.requestClient(turn, 'fs/read_text_file', {
+      sessionId: session.sessionId,
+      path: readTarget
+    });
+    if (turn.cancelled) return 'cancelled';
+    if (read.ok) {
+      send('read', `OUTSIDE_READ_OK ${String(read.result?.content ?? '')}`);
+    } else {
+      send('read', `OUTSIDE_READ_FAILED ${describeRpcError(read.error)}`);
+    }
+    const write = await this.requestClient(turn, 'fs/write_text_file', {
+      sessionId: session.sessionId,
+      path: writeTarget,
+      content: 'outside write ok'
+    });
+    if (turn.cancelled) return 'cancelled';
+    if (write.ok) {
+      send('write', 'OUTSIDE_WRITE_OK');
+    } else {
+      send('write', `OUTSIDE_WRITE_FAILED ${describeRpcError(write.error)}`);
+    }
+    return 'end_turn';
+  }
+
+  sendMcpSummary(session, messageId, kind, payload) {
+    const prefix = kind === 'error' ? 'MCP_ERROR' : 'MCP_RESULT';
+    const text = `${prefix} ${JSON.stringify(payload === undefined ? null : payload)}`;
+    this.sendSessionUpdate(session.sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId,
+      content: { type: 'text', text }
+    });
+    return 'end_turn';
   }
 
   async runNormalTurn(turn, session, text) {
