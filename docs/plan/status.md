@@ -1,7 +1,7 @@
 # CoTast 执行状态账本
 
 - 更新时间：2026-12-25
-- 当前阶段：M0 预研与原型完成（代码审查「修复后通过」，六项冒烟 mock 级全部通过；已打 `milestone-m0`；下一步 M1 底座）
+- 当前阶段：M1 底座完成验证（E1；`pnpm verify`、安全/DB/E2E/视觉全绿；审查关闭后合并 main 并打 `milestone-m1`；下一步 M2 主干）
 - 计划文件：`C:\Users\JCraft\.qoder-cn\plans\tidal-stream-lark.md`
 
 ## 里程碑账本
@@ -9,7 +9,7 @@
 | 里程碑 | 工作包 | 状态 | tag | 验证摘要 | 缺口 / 待补 |
 |---|---|---|---|---|---|
 | M0 W1–2 | E0 预研与原型 | 完成（审查关闭、mock 级六项通过） | `milestone-m0` | `pnpm verify`、`pnpm test:security`、`pnpm test:db`、`pnpm test:e2e`、`pnpm test:visual`、`pnpm m0:smoke` 全绿（6/6 冒烟区域、161 项主检查 + 3 项 worker 辅助检查；单测 38 文件 315 项） | 真实 2 Agent、三源账号、签名证书、Apple 公证、macOS 13+、升级安装/卸载、真实 staging 待补；GitHub ETag 持久化延期 M4；perf 基准延期 M5/M6 |
-| M1 W3–4 | E1 底座 | 待开始 | — | — | — |
+| M1 W3–4 | E1 底座 | 完成（验证全绿，审查关闭后合并） | `milestone-m1`（待打） | `pnpm verify`（typecheck/lint；vitest 41 文件 346 项；契约 3 项；递归构建）、`pnpm test:security` 6 文件 39 项、`pnpm test:db` 33 项（Electron 内 6 项 SQLite + 27 项 DB-smoke）、`pnpm test:e2e` 6/6、`pnpm test:visual` 9/9（设置页 2 张基线更新） | 真实 2 Agent、三源账号、签名/公证/macOS 13+、崩溃率未验证；设置页 V1 仅外观（无快捷键/通知/数据与隐私）；打包冒烟钩子残余风险；视觉基线仅 Windows 11 |
 | M2 W5–7 | E2 主干 + E3 | 待开始 | — | — | — |
 | M3 W8–9 | E2 完 + E4 + E3 尾 | 待开始 | — | — | — |
 | M4 W10–11 | E5 主干 + E6 后端 | 待开始 | — | — | — |
@@ -21,18 +21,15 @@
 
 | owner | 模块 | WBS | 分支 | 状态 |
 |---|---|---|---|---|
-| 项目经理 / 全栈 A | 安全 Electron 壳 + 打包/更新 + 冒烟编排 + 状态账本 | E0 | main | 完成并提交（含 P1/P2/P3 修复） |
-| 全栈 B | 原型 UI + 设计系统 + 透明待办窗渲染 + 视觉基线 | E0 | main | 完成并提交（e2e/视觉通过，悬停与尺寸稳定性修复） |
-| 全栈 C | acp-host / mcp-bridge / plugin-host + 三源 / session-import | E0 | main | 完成并提交（单测与冒烟通过，飞书 token 跨运行缓存） |
-| 测试工程师 | mock-acp-agent / mock-services / 六项冒烟脚本 / E2E / 安全测试 / test:db | E0 | main | 完成并提交（冒烟 6/6、安全 22 项、test:db 6 项） |
-| 代码审查员 | M0 全量代码与安全基线审查 | E0 | — | 已完成：结论「修复后通过」 |
+| 项目经理 / 全栈 A | IPC 契约/错误模型、DB 迁移/备份/仓储、事件日志与投影重建、安全 IPC 网关/预加载/外观服务、ADR-0008/状态账本 | E1 | feat/e1-m1-foundation | 完成并提交（4410979/9426b2c/00bffd9，审查中） |
+| 全栈 B | ThemeProvider 主进程持久化、设置页外观状态提示、视觉基线更新 | E1 | feat/e1-m1-foundation | 完成并提交（ea9db68/d72387b/22ab9e3） |
+| 全栈 C | 会话事件契约与归约/投影字段评审 | E1 | — | 无代码变更（契约由 4410979 固化） |
+| 测试工程师 | ipc-foundation 安全测试、E2E 数据目录隔离与外观/重启/待办窗广播用例、视觉基线刷新 | E1 | feat/e1-m1-foundation | 完成并提交（b554922/22ab9e3；安全 39、E2E 6、视觉 9） |
+| 代码审查员 | M1 全量代码与安全基线审查 | E1 | — | 进行中 |
 
-### M0 审查问题关闭记录
+### M0 审查问题关闭记录（里程碑已归档）
 
-- P1 #1、P2 #2–#7、P3 #8–#10：已修复并由单测/安全测试/冒烟覆盖，复验通过。
-- P3 #11（GitHub ETag/304 持久化）：登记 M4 同步引擎实现，已写入矩阵与风险清单。
-- 性能基准（`tests/perf` 与 `pnpm perf`）：登记 M5/M6 延期；当前根脚本不提供失效的 `perf` 命令。
-- 残余风险：打包应用仍可由 `COTAST_SMOKE_SQLITE_OUT` / `COTAST_UPDATE_SMOKE_FEED` 环境变量触发冒烟钩子（打包冒烟所需）；已登记矩阵风险清单，M3/M6 加固时评估移除或限制。
+- M0 结论「修复后通过」（P1 #1、P2 #2–#7、P3 #8–#10 已修复复验；P3 #11 GitHub ETag 延期 M4；性能基准延期 M5/M6；打包冒烟钩子残余风险登记）。
 
 ## 角色与共享文件 owner 表
 
@@ -68,6 +65,10 @@
 | 2026-12-25 | M0 原型 E2E 与视觉 | `corepack pnpm test:e2e`；`corepack pnpm test:visual` | e2e 3/3 通过（六页导航、点击链路、收件箱/待办窗边界）；视觉正常模式 9/9 通过（Windows 11 基线，截图前指针复位并等待待办窗尺寸稳定到 340×460） | Playwright 输出；`tests/e2e/specs/visual.spec.ts-snapshots/*-win32.png` | 视觉基线仅 Windows 11；macOS/Linux 字体渲染未建立基线 |
 | 2026-12-25 | M0 安全测试与 SQLite 开发环境 | `corepack pnpm test:security`；`corepack pnpm test:db` | 安全测试 5 文件 22/22 通过（CSP 与资源路径解析、PathGuard 边界/符号链接、出网 IP 分类/允许列表/DNS 重绑定/重定向、MCP bridge 配置与 schema/header-only token、Agent 进程环境变量脱敏）；test:db 6/6 通过（Electron 45.8.2 / Node 24.24.0 / modules 150 / SQLite 3.54.1，WAL、FTS5 可查询、表读写往返） | `tests/security/test/*`、`scripts/test-db.mjs`；`pnpm test:db` 输出 | 安全测试后续随 M1 起新增模块扩展；WAL/FTS5 在打包应用的验证见 release 冒烟 |
 | 2026-12-25 | M0 总门禁 | `corepack pnpm verify`（typecheck/lint/test/test:contract/build）、`corepack pnpm m0:smoke` | 全部通过：全工作区 typecheck；lint 0 错；vitest 38 文件 315 项；契约 2 项；electron-vite 多入口构建；冒烟 6/6 区域、161 项主检查（另 3 项 worker 辅助检查） | `docs/evidence/m0/m0-smoke-summary.json` | 见各模块「未覆盖」与 ADR-0006 真实补验清单 |
+| 2026-12-25 | M1 数据库层（E1） | `corepack pnpm test:db` | 通过 33/33：6 项 Electron SQLite（WAL/FTS5/读写）+ 27 项 DB-smoke（19 表迁移、WAL/FK、每日/迁移前/手动备份与保留 7 份、设置/工作区/会话仓储、事件顺序 seq 与 eventId 幂等/冲突、投影重建/幂等/损坏恢复/未知事件跳过、全量重建、失败迁移回滚并只读、损坏库降级、重开持久化与次日备份） | `pnpm test:db` 输出；`apps/desktop/drizzle` | 到期保留由注入时间模拟；真实长期升级路径待后续迁移；备份恢复 UI 未做 |
+| 2026-12-25 | M1 IPC/外观/安全（E1） | `corepack pnpm test:security` | 通过 6 文件 39/39：新增 `ipc-foundation.test.ts` 17 项（发送方 URL/主框架信任、开发 origin 限定、路由校验/未知通道/缺处理器/AppError 序列化/内部错误脱敏/非法出参、外观服务加载/持久化/广播/校验失败/存储失败回滚、打包忽略 `COTAST_DATA_DIR`、安全 webPreferences）；原 22 项无回归 | `tests/security/test/ipc-foundation.test.ts` | `register.ts` 的 Electron 事件集成由 E2E 的渲染进程隔离与 API 调用间接覆盖，未做伪造 senderFrame 的主进程注入测试 |
+| 2026-12-25 | M1 E2E 与视觉（E1） | `corepack pnpm test:e2e`；`corepack pnpm test:visual` | e2e 6/6（渲染进程无 require/process 且 `window.api` 冻结窄接口、DB 就绪、主题/配色即时切换且无刷新、nativeTheme 同步、广播至独立待办窗窗口、非法请求文案、设置页写入后重启保留、跟随系统；M0 原型 3 项无回归）；视觉 9/9（设置页 2 张基线因文案更新重新生成并人工检查，其余 7 张逐字节一致） | Playwright 输出；`tests/e2e/specs/visual.spec.ts-snapshots/*-win32.png` | 只读/不可用降级的 UI 提示未做端到端故障注入；视觉基线仅 Windows 11 |
+| 2026-12-25 | M1 总门禁（E1） | `corepack pnpm verify`（typecheck/lint/test/test:contract/build） | 全部通过：全工作区 typecheck；lint 0 错；vitest 41 文件 346 项；契约 3 项；全包递归构建（core → desktop 等） | 终端输出；`docs/adr/0008-m1-foundation.md` | 真实 2 Agent、三源账号、签名/公证/macOS 13+、崩溃率见缺口清单 |
 
 ## M0 冒烟与真实补验清单
 
