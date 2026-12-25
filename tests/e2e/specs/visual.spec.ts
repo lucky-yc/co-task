@@ -57,6 +57,22 @@ async function redactSessionPaths(dir: string): Promise<void> {
   }, dir);
 }
 
+async function redactDrivePaths(): Promise<void> {
+  await page.evaluate(() => {
+    const surface = globalThis as unknown as RedactSurface;
+    const walker = surface.document.createTreeWalker(surface.document.body, 4);
+    let node = walker.nextNode();
+    while (node) {
+      const text = node.textContent ?? '';
+      const redacted = text.replace(/[A-Za-z]:\\[^\s]*/g, 'C:\\Users\\demo\\cotast');
+      if (redacted !== text) {
+        node.textContent = redacted;
+      }
+      node = walker.nextNode();
+    }
+  });
+}
+
 async function resizeContent(width: number, height: number): Promise<void> {
   await app.evaluate(({ BrowserWindow }, size) => {
     const [win] = BrowserWindow.getAllWindows();
@@ -162,6 +178,7 @@ test.describe('@visual 原型页面视觉基线', () => {
     await bootAt({ mode: 'light', accent: 'jade' }, '#/agents');
     await expect(page.getByRole('heading', { level: 1, name: '智能体', exact: true })).toBeVisible();
     await expect(page.getByTestId('agent-card-agent_mock')).toBeVisible();
+    await redactDrivePaths();
     await freezeViewport();
     await expect(page).toHaveScreenshot('agents-light.png', SCREENSHOT_OPTIONS);
   });
