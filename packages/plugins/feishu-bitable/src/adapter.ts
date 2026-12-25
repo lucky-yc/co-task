@@ -228,7 +228,8 @@ async function getTenantToken(ctx: PluginContext, config: FeishuConfig, baseUrl:
       Accept: 'application/json',
       'content-type': 'application/json; charset=utf-8'
     },
-    body: JSON.stringify({ app_id: config.appId, app_secret: config.appSecret })
+    body: JSON.stringify({ app_id: config.appId, app_secret: config.appSecret }),
+    signal: ctx.signal
   });
   if (response.status === 401 || response.status === 429) {
     throw feishuError(undefined, response, 'Feishu tenant_access_token', undefined, 'unknown');
@@ -342,6 +343,9 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
   const pageToken = options.cursor !== undefined && options.cursor !== '' ? options.cursor : undefined;
 
   const tenantToken = await getTenantToken(ctx, config, baseUrl);
+  if (ctx.signal.aborted) {
+    throw new PluginError('network', 'Feishu request aborted');
+  }
 
   const query = [`page_size=${pageSize}`];
   if (pageToken !== undefined) query.push(`page_token=${encodeURIComponent(pageToken)}`);
@@ -354,7 +358,8 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
       Authorization: `Bearer ${tenantToken}`,
       'content-type': 'application/json; charset=utf-8'
     },
-    body: JSON.stringify({ page_size: pageSize })
+    body: JSON.stringify({ page_size: pageSize }),
+    signal: ctx.signal
   });
   if (response.status === 401 || response.status === 429) {
     throw feishuError(undefined, response, 'Feishu records search', undefined, 'schema_mismatch');

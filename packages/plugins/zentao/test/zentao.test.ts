@@ -327,4 +327,21 @@ describe('zentao plugin contract', () => {
       runPluginSync(plugin, { config: makeConfig('zt-valid-token'), mode: 'full' })
     ).rejects.toMatchObject({ name: 'PluginError', code: 'network' });
   });
+
+  it('forwards ctx.signal to fetch requests', async () => {
+    const controller = new AbortController();
+    const seen: Array<AbortSignal | null | undefined> = [];
+    const ctx: PluginContext = {
+      config: makeConfig('zt-valid-token'),
+      fetch: async (_input, init) => {
+        seen.push(init?.signal);
+        throw new PluginError('network', 'Request aborted');
+      },
+      now: () => new Date(),
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      signal: controller.signal
+    };
+    await expect(plugin.pull(ctx, { mode: 'full' })).rejects.toMatchObject({ code: 'network' });
+    expect(seen).toEqual([controller.signal]);
+  });
 });

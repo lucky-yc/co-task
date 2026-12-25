@@ -216,7 +216,8 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
       Authorization: `Bearer ${config.token}`,
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': USER_AGENT
-    }
+    },
+    signal: ctx.signal
   });
 
   if (response.status === 304) {

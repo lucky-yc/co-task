@@ -5,7 +5,8 @@ import {
   DataSourceManifestSchema,
   PluginError,
   fingerprintOf,
-  runPluginSync
+  runPluginSync,
+  type PluginContext
 } from '@cotast/plugin-sdk';
 import { PLUGIN_ID, manifest, plugin } from '../src/index.js';
 import { clearTenantTokenCacheForTests } from '../src/adapter.js';
@@ -482,5 +483,52 @@ describe('feishu-bitable plugin contract', () => {
       name: 'PluginError',
       code: 'network'
     });
+  });
+
+  it('forwards ctx.signal to token and records search requests', async () => {
+    const controller = new AbortController();
+    const seen: Array<AbortSignal | null | undefined> = [];
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    const ctx: PluginContext = {
+      config: makeConfig(),
+      fetch: async (input, init) => {
+        seen.push(init?.signal);
+        if (String(input).endsWith('/auth/v3/tenant_access_token/internal')) {
+          return json({ code: 0, msg: 'ok', tenant_access_token: 't-mock-valid', expire: 7200 });
+        }
+        return json({ code: 0, msg: 'success', data: { items: [], has_more: false, total: 0 } });
+      },
+      now: () => new Date(),
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      signal: controller.signal
+    };
+    await expect(plugin.pull(ctx, { mode: 'full' })).resolves.toMatchObject({ items: [] });
+    expect(seen).toEqual([controller.signal, controller.signal]);
+  });
+
+  it('stops before the records request when aborted after fetching the tenant token', async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const ctx: PluginContext = {
+      config: makeConfig(),
+      fetch: async () => {
+        calls += 1;
+        controller.abort();
+        return new Response(
+          JSON.stringify({ code: 0, msg: 'ok', tenant_access_token: 't-mock-valid', expire: 7200 }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+      now: () => new Date(),
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      signal: controller.signal
+    };
+    await expect(plugin.pull(ctx, { mode: 'full' })).rejects.toMatchObject({
+      name: 'PluginError',
+      code: 'network',
+      message: 'Feishu request aborted'
+    });
+    expect(calls).toBe(1);
   });
 });

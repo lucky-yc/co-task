@@ -430,4 +430,21 @@ describe('github-issues plugin contract', () => {
     ).rejects.toMatchObject({ name: 'PluginError', code: 'network' });
     expect(requestCount).toBe(before);
   });
+
+  it('forwards ctx.signal to fetch requests', async () => {
+    const controller = new AbortController();
+    const seen: Array<AbortSignal | null | undefined> = [];
+    const ctx: PluginContext = {
+      config: makeConfig('ghp_mocktoken'),
+      fetch: async (_input, init) => {
+        seen.push(init?.signal);
+        throw new PluginError('network', 'Request aborted');
+      },
+      now: () => new Date(),
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      signal: controller.signal
+    };
+    await expect(plugin.pull(ctx, { mode: 'full' })).rejects.toMatchObject({ code: 'network' });
+    expect(seen).toEqual([controller.signal]);
+  });
 });

@@ -263,7 +263,8 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
     headers: {
       Accept: 'application/json',
       Token: config.token
-    }
+    },
+    signal: ctx.signal
   });
   if (response.status === 401) {
     throw new PluginError('auth_expired', 'ZenTao rejected the API token (HTTP 401)', { status: 401 });
