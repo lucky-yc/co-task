@@ -15,6 +15,8 @@ import {
   type WorkspaceChangeScope
 } from '@cotast/core';
 import { getAgentDto, listAgentDtos, listProjectDtos, updateAgentPermissionRecord } from '../db/repos/agents';
+import { createSettingsRepo } from '../db/repos/settings';
+import { insertUsageRecord } from '../db/repos/usage';
 import { listSessionEvents } from '../db/repos/session-events';
 import {
   createTaskRecord,
@@ -30,6 +32,8 @@ import { DbCollabStore, DbProactiveStore } from './collaboration/collab-store';
 import { McpRpcServer, SessionTokenRegistry } from './collaboration/mcp-rpc';
 import { ProactiveService } from './collaboration/proactive';
 import { SessionManager } from './collaboration/session-manager';
+import { DraftService } from './drafts/draft-service';
+import { readLlmConfigFromEnv } from './drafts/llm-client';
 
 export const MOCK_AGENT_ID = 'agent_mock';
 
@@ -145,6 +149,67 @@ export async function createCollaborationRuntime(
 
   const listProjects = (): ProjectDto[] => listProjectDtos(appDb, workspaceId);
 
+  const settingsRepo = createSettingsRepo(appDb);
+  const draftService = new DraftService({
+    workspaceId,
+    llmConfig: readLlmConfigFromEnv(),
+    getProjects: () => listProjects().map((project) => ({ id: project.id, name: project.name })),
+    getAgents: () =>
+      listAgentDtos(appDb, workspaceId).map((agent) => {
+        const description = agent.capabilitiesSnapshot?.['description'];
+        return {
+          id: agent.id,
+          name: agent.name,
+          description: typeof description === 'string' ? description : null
+        };
+      }),
+    getTask: (taskId) => getTaskRecord(appDb, taskId, workspaceId),
+    createTask: (payload) =>
+      createTaskRecord(
+        appDb,
+        {
+          workspaceId,
+          title: payload.draft.title,
+          ...(payload.description !== null ? { description: payload.description } : {}),
+          priority: payload.draft.priority,
+          ...(payload.projectId !== null
+            ? { projectId: payload.projectId }
+            : projectId !== null
+              ? { projectId }
+              : {}),
+          ...(payload.assigneeAgentId !== null ? { assigneeAgentId: payload.assigneeAgentId } : {}),
+          ...(payload.draft.dueAt !== null ? { dueAt: payload.draft.dueAt } : {}),
+          ...(payload.draft.acceptanceCriteria.length > 0
+            ? { acceptanceCriteria: payload.draft.acceptanceCriteria }
+            : {}),
+          sourceType: payload.sourceType,
+          sourceRef: payload.sourceRef,
+          createdBy: payload.createdBy
+        },
+        { type: 'user' }
+      ),
+    getSetting: (key) => settingsRepo.get(key),
+    setSetting: (key, value) => settingsRepo.set(key, value),
+    recordUsage: (record) => {
+      if (!ready || workspaceId.length === 0) return null;
+      return insertUsageRecord(appDb, {
+        workspaceId,
+        source: 'app_llm',
+        kind: 'llm_call',
+        purpose: 'task_draft',
+        provider: record.provider,
+        model: record.model,
+        inputTokens: record.inputTokens,
+        outputTokens: record.outputTokens,
+        totalTokens: record.totalTokens,
+        durationMs: record.durationMs,
+        stopReason: record.stopReason,
+        status: record.status,
+        rawJson: record.raw
+      });
+    }
+  });
+
   const handlers: IpcHandlers = {
     [IPC_CHANNELS.tasksList]: (input) => {
       const filter: TaskListFilter = {};
@@ -258,7 +323,16 @@ export async function createCollaborationRuntime(
       const result = proactive.undo(input.auditId, workspaceId);
       broadcast(['proactive', 'tasks']);
       return result;
-    }
+    },
+    [IPC_CHANNELS.draftParse]: async (input) => draftService.parse(input),
+    [IPC_CHANNELS.draftCreateTask]: (input) => {
+      const result = draftService.createTask(input);
+      if (result.created) {
+        broadcast(['tasks']);
+      }
+      return result;
+    },
+    [IPC_CHANNELS.llmGetStatus]: () => draftService.getStatus()
   };
 
   let disposed = false;

@@ -4,6 +4,11 @@ import type {
   AppearancePatch,
   AppearanceState,
   CreateTaskInput,
+  DraftCreateTaskInput,
+  DraftCreateTaskOutput,
+  DraftParseInput,
+  DraftParseOutput,
+  LlmStatus,
   McpAuditRecord,
   PermissionDecision,
   ProjectDto,
@@ -87,6 +92,15 @@ declare global {
     undo(input: { auditId: string }): Promise<{ record: McpAuditRecord }>;
   }
 
+  interface CotastDraftsBridge {
+    parse(input: DraftParseInput): Promise<DraftParseOutput>;
+    createTask(input: DraftCreateTaskInput): Promise<DraftCreateTaskOutput>;
+  }
+
+  interface CotastLlmBridge {
+    getStatus(): Promise<LlmStatus>;
+  }
+
   interface CotastWorkspaceBridge {
     onChanged(listener: (event: WorkspaceChangedEvent) => void): () => void;
   }
@@ -105,6 +119,8 @@ declare global {
     agents: CotastAgentsBridge;
     sessions: CotastSessionsBridge;
     proactive: CotastProactiveBridge;
+    drafts: CotastDraftsBridge;
+    llm: CotastLlmBridge;
     workspace: CotastWorkspaceBridge;
   }
 

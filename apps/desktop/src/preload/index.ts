@@ -4,6 +4,11 @@ import type {
   AgentPermissionMode,
   AgentUpdateInput,
   CreateTaskInput,
+  DraftCreateTaskInput,
+  DraftCreateTaskOutput,
+  DraftParseInput,
+  DraftParseOutput,
+  LlmStatus,
   McpAuditRecord,
   PermissionDecision,
   ProjectDto,
@@ -82,6 +87,9 @@ const CHANNELS = {
   proactiveConfirm: 'proactive:confirm',
   proactiveReject: 'proactive:reject',
   proactiveUndo: 'proactive:undo',
+  draftParse: 'draft:parse',
+  draftCreateTask: 'draft:create-task',
+  llmGetStatus: 'llm:get-status',
   sessionEvent: 'session:event',
   workspaceChanged: 'workspace:changed'
 } as const;
@@ -174,6 +182,17 @@ const proactive = Object.freeze({
     invoke<{ record: McpAuditRecord }>(CHANNELS.proactiveUndo, input)
 });
 
+const drafts = Object.freeze({
+  parse: (input: DraftParseInput): Promise<DraftParseOutput> =>
+    invoke<DraftParseOutput>(CHANNELS.draftParse, input),
+  createTask: (input: DraftCreateTaskInput): Promise<DraftCreateTaskOutput> =>
+    invoke<DraftCreateTaskOutput>(CHANNELS.draftCreateTask, input)
+});
+
+const llm = Object.freeze({
+  getStatus: (): Promise<LlmStatus> => invoke<LlmStatus>(CHANNELS.llmGetStatus, undefined)
+});
+
 const workspace = Object.freeze({
   onChanged: (listener: (event: WorkspaceChangedEvent) => void): (() => void) =>
     subscribe<WorkspaceChangedEvent>(CHANNELS.workspaceChanged, listener)
@@ -211,6 +230,8 @@ const api = Object.freeze({
   agents,
   sessions,
   proactive,
+  drafts,
+  llm,
   workspace
 });
 
