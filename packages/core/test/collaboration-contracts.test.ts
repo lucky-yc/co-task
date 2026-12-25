@@ -96,6 +96,21 @@ describe('core: task state machine', () => {
     expectConflict(() => applyTaskTransition(state({ status: 'canceled' }), 'cancel'));
   });
 
+  it('allows reopen from done or canceled and clears acceptance/block state', () => {
+    for (const status of ['done', 'canceled'] as const) {
+      const reopened = applyTaskTransition(
+        state({ status, blockReason: status === 'canceled' ? 'question' : null, acceptanceMethod: status === 'done' ? 'manual' : null }),
+        'reopen'
+      );
+      expect(reopened.status).toBe('todo');
+      expect(reopened.blockReason).toBeNull();
+      expect(reopened.acceptanceMethod).toBeNull();
+      expect(reopened.eventData).toMatchObject({ action: 'reopen', from: status, to: 'todo' });
+    }
+    expectConflict(() => applyTaskTransition(state(), 'reopen'));
+    expectConflict(() => applyTaskTransition(state({ status: 'in_progress' }), 'reopen'));
+  });
+
   it('rejects illegal transitions and terminal state changes', () => {
     expectConflict(() => applyTaskTransition(state(), 'accept'));
     expectConflict(() => applyTaskTransition(state(), 'submit_acceptance'));
