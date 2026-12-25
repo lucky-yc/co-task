@@ -905,6 +905,8 @@ export class MockAcpAgent {
         sessionId,
         command: process.execPath,
         args: ['-e', "console.log('mock-terminal-ok')"],
+        // Under Electron E2E process.execPath is electron.exe; run it as Node.
+        env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }],
         cwd: session.cwd
       });
       if (!create.ok) {
