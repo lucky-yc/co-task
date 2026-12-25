@@ -85,8 +85,8 @@ function readBody(req: IncomingMessage, maxBytes: number): Promise<{ ok: true; t
       size += chunk.length;
       if (size > maxBytes) {
         settled = true;
+        chunks.length = 0;
         resolve({ ok: false, code: 'payload_too_large', message: `Request body exceeds ${maxBytes} bytes` });
-        req.destroy();
         return;
       }
       chunks.push(chunk);
@@ -183,7 +183,12 @@ export class McpRpcServer {
       }
       const body = await readBody(req, this.maxBodyBytes);
       if (!body.ok) {
-        fail(res, body.code === 'payload_too_large' ? 413 : 400, body.code, body.message);
+        if (body.code === 'payload_too_large') {
+          res.setHeader('connection', 'close');
+          fail(res, 413, body.code, body.message);
+        } else {
+          fail(res, 400, body.code, body.message);
+        }
         return;
       }
       let parsedJson: unknown;

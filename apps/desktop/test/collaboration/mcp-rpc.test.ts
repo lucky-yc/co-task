@@ -86,7 +86,8 @@ describe('McpRpcServer', () => {
       method: 'POST',
       headers: { 'x-cotast-session-token': 'token-1' },
       body: 'x'.repeat(MCP_RPC_MAX_BODY_BYTES + 10)
-    }).catch(() => null);
-    if (huge) expect([413, 400]).toContain(huge.status);
+    });
+    expect(huge.status).toBe(413);
+    expect((await huge.json()).error.code).toBe('payload_too_large');
   });
 });
