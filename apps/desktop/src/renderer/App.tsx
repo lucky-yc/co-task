@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bot,
   CircleCheck,
@@ -87,8 +87,19 @@ function AppShell() {
   const store = usePrototypeStore();
   const { resolvedTheme, toggleTheme } = useTheme();
   const location = useLocation();
+  const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const [widgetOpen, setWidgetOpen] = useState(false);
+
+  useEffect(() => {
+    const system = window.api?.system;
+    if (!system?.onNavigate) {
+      return;
+    }
+    return system.onNavigate((path) => {
+      navigate(path);
+    });
+  }, [navigate]);
 
   useEffect(() => {
     const openPreview = () => setWidgetOpen(true);

@@ -87,7 +87,7 @@ async function run(): Promise<void> {
       initialBounds.height === WIDGET_HEIGHT &&
       win.isAlwaysOnTop() &&
       win.isVisible() &&
-      near(win.getOpacity(), 0.9),
+      near(win.getOpacity(), 1.0),
     JSON.stringify({
       bounds: initialBounds,
       alwaysOnTop: win.isAlwaysOnTop(),
@@ -100,27 +100,39 @@ async function run(): Promise<void> {
   trace('captured:expanded');
 
   controller.setAlpha(5);
-  const lowOpacity = win.getOpacity();
   record(
     'alpha-clamp-low',
-    controller.getState().alpha === 20 && near(lowOpacity, 0.2),
-    JSON.stringify({ stateAlpha: controller.getState().alpha, opacity: lowOpacity })
+    controller.getState().alpha === 20 && near(win.getOpacity(), 1.0),
+    JSON.stringify({ stateAlpha: controller.getState().alpha, windowOpacity: win.getOpacity() })
   );
 
   controller.setAlpha(250);
-  const highOpacity = win.getOpacity();
   record(
     'alpha-clamp-high',
-    controller.getState().alpha === 100 && near(highOpacity, 1.0),
-    JSON.stringify({ stateAlpha: controller.getState().alpha, opacity: highOpacity })
+    controller.getState().alpha === 100 && near(win.getOpacity(), 1.0),
+    JSON.stringify({ stateAlpha: controller.getState().alpha, windowOpacity: win.getOpacity() })
   );
 
   controller.setAlpha(60);
   record(
     'alpha-set-mid',
-    controller.getState().alpha === 60 && near(win.getOpacity(), 0.6),
-    JSON.stringify({ stateAlpha: controller.getState().alpha, opacity: win.getOpacity() })
+    controller.getState().alpha === 60 && near(win.getOpacity(), 1.0),
+    JSON.stringify({ stateAlpha: controller.getState().alpha, windowOpacity: win.getOpacity() })
   );
+
+  controller.setWindowOpacity(60);
+  record(
+    'window-opacity-set-mid',
+    controller.getState().windowOpacity === 60 && near(win.getOpacity(), 0.6),
+    JSON.stringify({ stateWindowOpacity: controller.getState().windowOpacity, windowOpacity: win.getOpacity() })
+  );
+  controller.setWindowOpacity(5);
+  record(
+    'window-opacity-clamp-low',
+    controller.getState().windowOpacity === 20 && near(win.getOpacity(), 0.2),
+    JSON.stringify({ stateWindowOpacity: controller.getState().windowOpacity, windowOpacity: win.getOpacity() })
+  );
+  controller.setWindowOpacity(100);
   record('clamp-alpha-pure', clampAlpha(Number.NaN) === 20 && clampAlpha(19.4) === 20 && clampAlpha(100.6) === 100, 'clampAlpha(0/19.4/100.6/NaN)');
 
   controller.setPrivacy(true);

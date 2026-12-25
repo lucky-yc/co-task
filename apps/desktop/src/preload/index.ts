@@ -26,10 +26,18 @@ import type {
 export interface WidgetBridgeState {
   x?: number;
   y?: number;
+  displayId?: number;
   alpha: number;
+  windowOpacity: number;
   folded: boolean;
   privacy: boolean;
   clickThrough: boolean;
+  alwaysOnTop: boolean;
+}
+
+export interface WidgetOpenTarget {
+  taskId?: string;
+  sessionId?: string;
 }
 
 export type AppearanceMode = 'light' | 'dark' | 'system';
@@ -91,7 +99,8 @@ const CHANNELS = {
   draftCreateTask: 'draft:create-task',
   llmGetStatus: 'llm:get-status',
   sessionEvent: 'session:event',
-  workspaceChanged: 'workspace:changed'
+  workspaceChanged: 'workspace:changed',
+  appNavigate: 'app:navigate'
 } as const;
 
 async function invoke<T>(channel: string, input?: unknown): Promise<T> {
@@ -121,7 +130,13 @@ const appearance = Object.freeze({
 });
 
 const system = Object.freeze({
-  getStatus: (): Promise<SystemStatus> => invoke<SystemStatus>(CHANNELS.systemGetStatus, undefined)
+  getStatus: (): Promise<SystemStatus> => invoke<SystemStatus>(CHANNELS.systemGetStatus, undefined),
+  onNavigate: (listener: (path: string) => void): (() => void) =>
+    subscribe<string>(CHANNELS.appNavigate, (path) => {
+      if (typeof path === 'string' && path.startsWith('/')) {
+        listener(path);
+      }
+    })
 });
 
 const tasks = Object.freeze({
@@ -208,6 +223,24 @@ const widget = Object.freeze({
   },
   setClickThrough: (enabled: boolean): void => {
     ipcRenderer.send('widget:set-click-through', enabled);
+  },
+  setAlpha: (alpha: number): void => {
+    ipcRenderer.send('widget:set-alpha', alpha);
+  },
+  setWindowOpacity: (opacity: number): void => {
+    ipcRenderer.send('widget:set-window-opacity', opacity);
+  },
+  setAlwaysOnTop: (enabled: boolean): void => {
+    ipcRenderer.send('widget:set-always-on-top', enabled);
+  },
+  hide: (): void => {
+    ipcRenderer.send('widget:hide');
+  },
+  openTask: (target: WidgetOpenTarget): void => {
+    const payload: WidgetOpenTarget = {};
+    if (typeof target.taskId === 'string') payload.taskId = target.taskId;
+    if (typeof target.sessionId === 'string') payload.sessionId = target.sessionId;
+    ipcRenderer.send('widget:open-task', payload);
   },
   restore: (): void => {
     ipcRenderer.send('widget:restore');

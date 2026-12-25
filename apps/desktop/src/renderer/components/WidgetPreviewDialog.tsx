@@ -23,6 +23,7 @@ export function WidgetPreviewDialog({
   const [privacy, setPrivacy] = useState(false);
   const [clickThrough, setClickThrough] = useState(false);
   const [opacity, setOpacity] = useState(OPACITY_DEFAULT_PERCENT / 100);
+  const [windowOpacity, setWindowOpacity] = useState(1);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [showCompleted, setShowCompleted] = useState(false);
 
@@ -54,7 +55,7 @@ export function WidgetPreviewDialog({
                 className={cn('widget-frame', folded && 'widget-frame--folded')}
                 data-testid="widget-preview-frame"
                 data-folded={folded ? 'true' : 'false'}
-                style={{ width: folded ? 220 : 340, height: folded ? 44 : 460 }}
+                style={{ width: folded ? 180 : 340, height: folded ? 48 : 460 }}
               >
                 <TodoWidget
                   items={todos}
@@ -62,6 +63,7 @@ export function WidgetPreviewDialog({
                   privacy={privacy}
                   clickThrough={clickThrough}
                   opacity={opacity}
+                  windowOpacity={windowOpacity}
                   alwaysOnTop={alwaysOnTop}
                   showCompleted={showCompleted}
                   embedded
@@ -72,13 +74,14 @@ export function WidgetPreviewDialog({
                   onPrivacyChange={setPrivacy}
                   onClickThroughChange={setClickThrough}
                   onOpacityChange={setOpacity}
+                  onWindowOpacityChange={setWindowOpacity}
                   onAlwaysOnTopChange={setAlwaysOnTop}
                   onShowCompletedChange={setShowCompleted}
                   onClose={() => onOpenChange(false)}
                 />
               </div>
               <div className="widget-frame__caption">
-                {folded ? '折叠胶囊视图 · 约 220×44' : '展开视图 · 340×460'} · 背景不透明度 {Math.round(opacity * 100)}%
+                {folded ? '折叠胶囊视图 · 约 180×48' : '展开视图 · 340×460'} · 背景不透明度 {Math.round(opacity * 100)}%
               </div>
             </div>
 
@@ -147,10 +150,10 @@ export function WidgetPreviewDialog({
                 <div className="card__title">窗口规格</div>
                 <ul className="spec-list">
                   <li>独立渲染入口 <code>widget.html</code>，透明背景样式只在该入口加载，不会泄漏到主窗口。</li>
-                  <li>展开 340×460；折叠胶囊约 220×44（URL 文档标题栏 / 主进程控制窗口尺寸）。</li>
-                  <li>仅显示未完成与今天/已逾期优先，最多 8 条，超出显示「还有 N 项」。</li>
-                  <li>点击穿透开启后显示恢复提示，全局快捷键 Ctrl+Alt+Shift+P（备选 Alt+Shift+P）由待办窗控制器注册。</li>
-                  <li>窗口置顶、位置记忆、托盘隐藏由主进程负责；本页仅演示渲染层状态。</li>
+                  <li>展开 340×460；折叠胶囊 180×48（主进程控制窗口尺寸），胶囊可拖动移动。</li>
+                  <li>未完成 + 今天/已逾期优先，最多 8 条，超出显示「还有 N 项」；勾选可完成并撤销。</li>
+                  <li>点击穿透开启后显示恢复提示，全局快捷键 Ctrl/Cmd+Alt+P（备选 Alt+Shift+P）恢复鼠标交互。</li>
+                  <li>窗口置顶、多屏位置记忆、托盘隐藏由主进程负责；本页仅演示渲染层状态。</li>
                 </ul>
               </div>
             </div>

@@ -28,10 +28,18 @@ declare global {
   interface WidgetBridgeState {
     x?: number;
     y?: number;
+    displayId?: number;
     alpha: number;
+    windowOpacity: number;
     folded: boolean;
     privacy: boolean;
     clickThrough: boolean;
+    alwaysOnTop: boolean;
+  }
+
+  interface WidgetOpenTarget {
+    taskId?: string;
+    sessionId?: string;
   }
 
   interface CotastWidgetBridge {
@@ -39,6 +47,11 @@ declare global {
     setFolded(folded: boolean): void;
     setPrivacy(privacy: boolean): void;
     setClickThrough(enabled: boolean): void;
+    setAlpha(alpha: number): void;
+    setWindowOpacity(opacity: number): void;
+    setAlwaysOnTop(enabled: boolean): void;
+    hide(): void;
+    openTask(target: WidgetOpenTarget): void;
     restore(): void;
     onState(listener: (state: WidgetBridgeState) => void): () => void;
   }
@@ -51,6 +64,7 @@ declare global {
 
   interface CotastSystemBridge {
     getStatus(): Promise<SystemStatus>;
+    onNavigate(listener: (path: string) => void): () => void;
   }
 
   interface CotastTasksBridge {

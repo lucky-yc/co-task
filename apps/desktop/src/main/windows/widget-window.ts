@@ -3,85 +3,87 @@ import { dirname } from 'node:path';
 import { BrowserWindow, globalShortcut, ipcMain, screen, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
 import { SECURE_WEB_PREFERENCES } from '../security-core';
+import {
+  WIDGET_RESTORE_ACCELERATORS,
+  clampAlpha,
+  defaultWidgetState,
+  normalizeWidgetState,
+  revalidateWidgetRect,
+  resolveInitialPlacement,
+  widgetSize,
+  type WidgetDisplay,
+  type WidgetState,
+  type WidgetStateStore
+} from './widget-geometry';
 
-export const WIDGET_WIDTH = 340;
-export const WIDGET_HEIGHT = 460;
-export const WIDGET_FOLDED_WIDTH = 220;
-export const WIDGET_FOLDED_HEIGHT = 44;
-export const WIDGET_MIN_ALPHA = 20;
-export const WIDGET_MAX_ALPHA = 100;
-export const WIDGET_RESTORE_ACCELERATOR = 'CommandOrControl+Alt+Shift+P';
-export const WIDGET_RESTORE_ACCELERATORS = [WIDGET_RESTORE_ACCELERATOR, 'Alt+Shift+P'] as const;
+export {
+  clampPositionToWorkArea,
+  WIDGET_FOLDED_HEIGHT,
+  WIDGET_FOLDED_WIDTH,
+  WIDGET_HEIGHT,
+  WIDGET_MAX_ALPHA,
+  WIDGET_MIN_ALPHA,
+  WIDGET_RESTORE_ACCELERATOR,
+  WIDGET_RESTORE_ACCELERATORS,
+  WIDGET_WIDTH,
+  clampAlpha,
+  defaultWidgetState,
+  normalizeWidgetState,
+  resolveInitialPlacement,
+  revalidateWidgetRect,
+  widgetSize
+} from './widget-geometry';
+export type { DisplayWorkArea, WidgetDisplay, WidgetState, WidgetStateStore } from './widget-geometry';
 
-const widgetStateSchema = z.object({
-  x: z.number().int().optional(),
-  y: z.number().int().optional(),
-  alpha: z.number().default(90),
-  folded: z.boolean().default(false),
-  privacy: z.boolean().default(false),
-  clickThrough: z.boolean().default(false)
-});
-
-export type WidgetState = {
-  x?: number;
-  y?: number;
-  alpha: number;
-  folded: boolean;
-  privacy: boolean;
-  clickThrough: boolean;
-};
-
-export interface DisplayWorkArea {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+export interface WidgetOpenTarget {
+  taskId?: string;
+  sessionId?: string;
 }
 
 export interface WidgetWindowOptions {
   preloadPath: string;
-  statePath: string;
   widgetUrl: string;
+  statePath?: string;
+  stateStore?: WidgetStateStore;
+  onOpenTask?: (target: WidgetOpenTarget) => void;
+  onHide?: () => void;
+  onStateChange?: (state: WidgetState) => void;
 }
 
 export interface WidgetController {
   readonly window: BrowserWindow;
   getState(): WidgetState;
+  isVisible(): boolean;
   isRestoreShortcutRegistered(): boolean;
   getRestoreAccelerator(): string | null;
   setAlpha(alpha: number): void;
+  setWindowOpacity(value: number): void;
   setFolded(folded: boolean): void;
   setPrivacy(privacy: boolean): void;
   setClickThrough(enabled: boolean): void;
+  setAlwaysOnTop(enabled: boolean): void;
   restoreFromClickThrough(): void;
+  show(): void;
+  hide(): void;
   persistState(): void;
   destroy(): void;
 }
 
-export function defaultWidgetState(): WidgetState {
-  return { alpha: 90, folded: false, privacy: false, clickThrough: false };
-}
-
-export function clampAlpha(alpha: number): number {
-  if (!Number.isFinite(alpha)) return WIDGET_MIN_ALPHA;
-  return Math.min(WIDGET_MAX_ALPHA, Math.max(WIDGET_MIN_ALPHA, Math.round(alpha)));
+export function createFileWidgetStateStore(statePath: string): WidgetStateStore {
+  return {
+    load: () => {
+      if (!existsSync(statePath)) return null;
+      return JSON.parse(readFileSync(statePath, 'utf8')) as unknown;
+    },
+    save: (state: WidgetState) => {
+      saveWidgetState(statePath, state);
+    }
+  };
 }
 
 export function loadWidgetState(statePath: string): WidgetState {
   try {
-    if (!existsSync(statePath)) return defaultWidgetState();
-    const raw: unknown = JSON.parse(readFileSync(statePath, 'utf8'));
-    const parsed = widgetStateSchema.safeParse(raw);
-    if (!parsed.success) return defaultWidgetState();
-    const data = parsed.data;
-    return {
-      ...(data.x !== undefined ? { x: data.x } : {}),
-      ...(data.y !== undefined ? { y: data.y } : {}),
-      alpha: clampAlpha(data.alpha),
-      folded: data.folded,
-      privacy: data.privacy,
-      clickThrough: data.clickThrough
-    };
+    return normalizeWidgetState(createFileWidgetStateStore(statePath).load());
   } catch {
     return defaultWidgetState();
   }
@@ -89,70 +91,60 @@ export function loadWidgetState(statePath: string): WidgetState {
 
 export function saveWidgetState(statePath: string, state: WidgetState): void {
   mkdirSync(dirname(statePath), { recursive: true });
-  const normalized: WidgetState = { ...state, alpha: clampAlpha(state.alpha) };
+  const normalized = normalizeWidgetState({ ...state, alpha: clampAlpha(state.alpha) });
   const tmp = `${statePath}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(normalized, null, 2), 'utf8');
   renameSync(tmp, statePath);
 }
 
-export function clampPositionToWorkArea(
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  workAreas: DisplayWorkArea[]
-): { x: number; y: number } {
-  if (workAreas.length === 0) return { x, y };
-  let best = workAreas[0] as DisplayWorkArea;
-  let bestDist = Number.POSITIVE_INFINITY;
-  for (const area of workAreas) {
-    const cx = Math.max(area.x, Math.min(x, area.x + area.width));
-    const cy = Math.max(area.y, Math.min(y, area.y + area.height));
-    const dist = (cx - x) ** 2 + (cy - y) ** 2;
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = area;
-    }
-  }
-  const maxX = best.x + Math.max(0, best.width - width);
-  const maxY = best.y + Math.max(0, best.height - height);
-  return {
-    x: Math.min(Math.max(x, best.x), maxX),
-    y: Math.min(Math.max(y, best.y), maxY)
-  };
+function currentDisplays(): WidgetDisplay[] {
+  return screen.getAllDisplays().map((display) => ({ id: display.id, workArea: display.workArea }));
 }
 
-export function widgetSize(state: Pick<WidgetState, 'folded'>): { width: number; height: number } {
-  return state.folded
-    ? { width: WIDGET_FOLDED_WIDTH, height: WIDGET_FOLDED_HEIGHT }
-    : { width: WIDGET_WIDTH, height: WIDGET_HEIGHT };
+function primaryDisplayId(): number {
+  try {
+    return screen.getPrimaryDisplay().id;
+  } catch {
+    return currentDisplays()[0]?.id ?? 0;
+  }
 }
+
+const ID_PATTERN = /^[A-Za-z0-9_.:-]{1,160}$/;
+const openTaskSchema = z
+  .object({
+    taskId: z.string().regex(ID_PATTERN).optional(),
+    sessionId: z.string().regex(ID_PATTERN).optional()
+  })
+  .strict();
 
 export function createWidgetWindow(options: WidgetWindowOptions): Promise<WidgetController> {
-  const state = loadWidgetState(options.statePath);
-  const workAreas = screen.getAllDisplays().map((display) => display.workArea);
-  const size = widgetSize(state);
-  const primaryArea = screen.getPrimaryDisplay().workArea;
-  const defaultX = primaryArea.x + primaryArea.width - size.width - 24;
-  const defaultY = primaryArea.y + primaryArea.height - size.height - 48;
-  const hasSavedPosition = state.x !== undefined && state.y !== undefined;
-  const position = clampPositionToWorkArea(
-    hasSavedPosition ? (state.x as number) : defaultX,
-    hasSavedPosition ? (state.y as number) : defaultY,
-    size.width,
-    size.height,
-    workAreas
-  );
+  const store = options.stateStore ?? (options.statePath ? createFileWidgetStateStore(options.statePath) : null);
+  if (!store) {
+    return Promise.reject(new Error('Widget state store is required'));
+  }
+
+  let loadedRaw: unknown;
+  try {
+    loadedRaw = store.load();
+  } catch {
+    loadedRaw = null;
+  }
+  const state = normalizeWidgetState(loadedRaw);
+  const displays = currentDisplays();
+  const initial = resolveInitialPlacement(state, displays, primaryDisplayId());
+  state.x = initial.x;
+  state.y = initial.y;
+  if (initial.displayId !== null) state.displayId = initial.displayId;
 
   const win = new BrowserWindow({
-    x: position.x,
-    y: position.y,
-    width: size.width,
-    height: size.height,
+    x: initial.x,
+    y: initial.y,
+    width: initial.width,
+    height: initial.height,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
-    alwaysOnTop: true,
+    alwaysOnTop: state.alwaysOnTop,
     skipTaskbar: true,
     resizable: false,
     maximizable: false,
@@ -167,13 +159,21 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
     }
   });
 
-  win.setAlwaysOnTop(true, 'floating');
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  if (state.alwaysOnTop) {
+    win.setAlwaysOnTop(true, 'floating');
+  } else {
+    win.setAlwaysOnTop(false);
+  }
+  try {
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  } catch {
+    // Not all platforms/window managers support this hint.
+  }
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
-  const applyOpacity = (alpha: number): void => {
+  const applyWindowOpacity = (value: number): void => {
     try {
-      win.setOpacity(clampAlpha(alpha) / 100);
+      win.setOpacity(clampAlpha(value) / 100);
     } catch {
       // Opacity is best-effort on platforms/window managers that reject it.
     }
@@ -215,31 +215,87 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
     }
   };
 
+  let moveTimer: ReturnType<typeof setTimeout> | null = null;
+  let displayListenersAttached = false;
+  let ipcRegistered = false;
+  let allowDestroy = false;
+  let destroyed = false;
+
+  const syncBoundsToState = (): void => {
+    if (win.isDestroyed()) return;
+    const bounds = win.getBounds();
+    state.x = bounds.x;
+    state.y = bounds.y;
+    try {
+      state.displayId = screen.getDisplayMatching(bounds).id;
+    } catch {
+      // keep previous display id when display lookup fails
+    }
+  };
+  const saveState = (): void => {
+    try {
+      store.save({ ...state });
+    } catch {
+      // Persisting state is best-effort; the widget must stay usable on a readonly database.
+    }
+    try {
+      options.onStateChange?.({ ...state });
+    } catch {
+      // listener failures must not break the widget
+    }
+  };
+  const persistState = (): void => {
+    syncBoundsToState();
+    saveState();
+  };
+
+  const clearMoveTimer = (): void => {
+    if (moveTimer) {
+      clearTimeout(moveTimer);
+      moveTimer = null;
+    }
+  };
+
   const controller: WidgetController = {
     window: win,
     getState: () => ({ ...state }),
+    isVisible: () => !win.isDestroyed() && win.isVisible(),
     isRestoreShortcutRegistered: () => activeAccelerator !== null,
     getRestoreAccelerator: () => activeAccelerator,
     setAlpha: (alpha: number) => {
       state.alpha = clampAlpha(alpha);
-      applyOpacity(state.alpha);
       sendState();
+      persistState();
+    },
+    setWindowOpacity: (value: number) => {
+      state.windowOpacity = clampAlpha(value);
+      applyWindowOpacity(state.windowOpacity);
+      sendState();
+      persistState();
     },
     setFolded: (folded: boolean) => {
       state.folded = folded;
       const target = widgetSize(state);
-      const [currentX, currentY] = win.getPosition();
       const bounds = win.getBounds();
-      const nextX = currentX ?? bounds.x;
-      const nextY = currentY ?? bounds.y;
+      const placement = revalidateWidgetRect(
+        { x: bounds.x, y: bounds.y, width: target.width, height: target.height },
+        state.displayId ?? null,
+        currentDisplays(),
+        primaryDisplayId()
+      );
       win.setResizable(true);
-      win.setBounds({ x: nextX, y: nextY, width: target.width, height: target.height });
+      win.setBounds({ x: placement.x, y: placement.y, width: target.width, height: target.height });
       win.setResizable(false);
+      state.x = placement.x;
+      state.y = placement.y;
+      if (placement.displayId !== null) state.displayId = placement.displayId;
       sendState();
+      saveState();
     },
     setPrivacy: (privacy: boolean) => {
       state.privacy = privacy;
       sendState();
+      persistState();
     },
     setClickThrough: (enabled: boolean) => {
       state.clickThrough = enabled;
@@ -247,9 +303,21 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
         win.setIgnoreMouseEvents(true, { forward: true });
         ensureRestoreShortcut();
       } else {
+        unregisterRestoreShortcut();
         win.setIgnoreMouseEvents(false);
       }
       sendState();
+      persistState();
+    },
+    setAlwaysOnTop: (enabled: boolean) => {
+      state.alwaysOnTop = enabled;
+      if (enabled) {
+        win.setAlwaysOnTop(true, 'floating');
+      } else {
+        win.setAlwaysOnTop(false);
+      }
+      sendState();
+      persistState();
     },
     restoreFromClickThrough: () => {
       unregisterRestoreShortcut();
@@ -258,60 +326,114 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
       if (!win.isDestroyed()) {
         win.setIgnoreMouseEvents(false);
         win.show();
-        win.webContents.send('widget:state', { ...state });
+        sendState();
+        persistState();
+      }
+    },
+    show: () => {
+      if (win.isDestroyed()) return;
+      if (state.clickThrough) {
+        win.setIgnoreMouseEvents(true, { forward: true });
+      }
+      win.show();
+      sendState();
+    },
+    hide: () => {
+      if (win.isDestroyed()) return;
+      win.hide();
+      persistState();
+      try {
+        options.onHide?.();
+      } catch {
+        // ignore listener errors
       }
     },
     persistState: () => {
-      if (!win.isDestroyed()) {
-        const bounds = win.getBounds();
-        if (!state.folded) {
-          state.x = bounds.x;
-          state.y = bounds.y;
-        }
-      }
-      saveWidgetState(options.statePath, state);
+      persistState();
     },
     destroy: () => {
-      if (moveTimer) {
-        clearTimeout(moveTimer);
-        moveTimer = null;
-      }
+      if (destroyed) return;
+      destroyed = true;
+      clearMoveTimer();
       try {
-        controller.persistState();
+        persistState();
       } catch {
         // Persisting state is best-effort during teardown.
       }
       cleanupIpc();
       unregisterRestoreShortcut();
+      cleanupDisplayListeners();
       if (!win.isDestroyed()) {
+        allowDestroy = true;
         win.destroy();
       }
     }
   };
 
-  let moveTimer: ReturnType<typeof setTimeout> | null = null;
   const schedulePersistOnMove = (): void => {
-    if (moveTimer) clearTimeout(moveTimer);
+    clearMoveTimer();
     moveTimer = setTimeout(() => {
       moveTimer = null;
-      if (!win.isDestroyed()) controller.persistState();
+      if (!destroyed && !win.isDestroyed()) persistState();
     }, 400);
     moveTimer.unref?.();
   };
-  win.on('move', schedulePersistOnMove);
-  win.on('close', () => {
-    if (moveTimer) {
-      clearTimeout(moveTimer);
-      moveTimer = null;
+  const onDisplaysChanged = (): void => {
+    if (destroyed || win.isDestroyed()) return;
+    const bounds = win.getBounds();
+    const placement = revalidateWidgetRect(
+      { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+      state.displayId ?? null,
+      currentDisplays(),
+      primaryDisplayId()
+    );
+    if (placement.x !== bounds.x || placement.y !== bounds.y) {
+      win.setBounds({ x: placement.x, y: placement.y, width: bounds.width, height: bounds.height });
     }
+    state.x = placement.x;
+    state.y = placement.y;
+    if (placement.displayId !== null) state.displayId = placement.displayId;
+    sendState();
+    saveState();
+  };
+  screen.on('display-added', onDisplaysChanged);
+  screen.on('display-removed', onDisplaysChanged);
+  screen.on('display-metrics-changed', onDisplaysChanged);
+  displayListenersAttached = true;
+  function cleanupDisplayListeners(): void {
+    if (!displayListenersAttached) return;
+    displayListenersAttached = false;
+    screen.removeListener('display-added', onDisplaysChanged);
+    screen.removeListener('display-removed', onDisplaysChanged);
+    screen.removeListener('display-metrics-changed', onDisplaysChanged);
+  }
+
+  win.on('move', schedulePersistOnMove);
+  win.on('close', (event) => {
+    if (allowDestroy) {
+      clearMoveTimer();
+      try {
+        persistState();
+      } catch {
+        // ignore persist errors during close
+      }
+      return;
+    }
+    event.preventDefault();
+    clearMoveTimer();
     try {
-      controller.persistState();
+      persistState();
     } catch {
-      // Persisting state is best-effort while closing.
+      // ignore persist errors while hiding
+    }
+    win.hide();
+    try {
+      options.onHide?.();
+    } catch {
+      // ignore listener errors
     }
   });
 
-  let ipcRegistered = false;
   const isTrustedWidgetSender = (event: IpcMainEvent | IpcMainInvokeEvent): boolean => {
     if (event.sender !== win.webContents) return false;
     const url = event.senderFrame?.url ?? '';
@@ -319,6 +441,10 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
   };
   const readBoolean = (value: unknown): boolean | null => {
     const parsed = z.boolean().safeParse(value);
+    return parsed.success ? parsed.data : null;
+  };
+  const readNumber = (value: unknown): number | null => {
+    const parsed = z.number().safeParse(value);
     return parsed.success ? parsed.data : null;
   };
   const onSetFolded = (event: IpcMainEvent, value: unknown): void => {
@@ -336,9 +462,39 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
     const enabled = readBoolean(value);
     if (enabled !== null) controller.setClickThrough(enabled);
   };
+  const onSetAlpha = (event: IpcMainEvent, value: unknown): void => {
+    if (!isTrustedWidgetSender(event)) return;
+    const alpha = readNumber(value);
+    if (alpha !== null) controller.setAlpha(alpha);
+  };
+  const onSetWindowOpacity = (event: IpcMainEvent, value: unknown): void => {
+    if (!isTrustedWidgetSender(event)) return;
+    const opacity = readNumber(value);
+    if (opacity !== null) controller.setWindowOpacity(opacity);
+  };
+  const onSetAlwaysOnTop = (event: IpcMainEvent, value: unknown): void => {
+    if (!isTrustedWidgetSender(event)) return;
+    const enabled = readBoolean(value);
+    if (enabled !== null) controller.setAlwaysOnTop(enabled);
+  };
+  const onHide = (event: IpcMainEvent): void => {
+    if (!isTrustedWidgetSender(event)) return;
+    controller.hide();
+  };
   const onRestoreClickThrough = (event: IpcMainEvent): void => {
     if (!isTrustedWidgetSender(event)) return;
     controller.restoreFromClickThrough();
+  };
+  const onOpenTask = (event: IpcMainEvent, value: unknown): void => {
+    if (!isTrustedWidgetSender(event)) return;
+    const parsed = openTaskSchema.safeParse(value);
+    if (!parsed.success) return;
+    if (!parsed.data.taskId && !parsed.data.sessionId) return;
+    try {
+      options.onOpenTask?.(parsed.data);
+    } catch {
+      // navigation failure must not throw inside ipcMain.on
+    }
   };
   const cleanupIpc = (): void => {
     if (!ipcRegistered) return;
@@ -347,7 +503,12 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
     ipcMain.removeListener('widget:set-folded', onSetFolded);
     ipcMain.removeListener('widget:set-privacy', onSetPrivacy);
     ipcMain.removeListener('widget:set-click-through', onSetClickThrough);
+    ipcMain.removeListener('widget:set-alpha', onSetAlpha);
+    ipcMain.removeListener('widget:set-window-opacity', onSetWindowOpacity);
+    ipcMain.removeListener('widget:set-always-on-top', onSetAlwaysOnTop);
+    ipcMain.removeListener('widget:hide', onHide);
     ipcMain.removeListener('widget:restore', onRestoreClickThrough);
+    ipcMain.removeListener('widget:open-task', onOpenTask);
   };
   ipcRegistered = true;
   ipcMain.handle('widget:get-state', (event: IpcMainInvokeEvent) => {
@@ -359,26 +520,30 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
   ipcMain.on('widget:set-folded', onSetFolded);
   ipcMain.on('widget:set-privacy', onSetPrivacy);
   ipcMain.on('widget:set-click-through', onSetClickThrough);
+  ipcMain.on('widget:set-alpha', onSetAlpha);
+  ipcMain.on('widget:set-window-opacity', onSetWindowOpacity);
+  ipcMain.on('widget:set-always-on-top', onSetAlwaysOnTop);
+  ipcMain.on('widget:hide', onHide);
   ipcMain.on('widget:restore', onRestoreClickThrough);
+  ipcMain.on('widget:open-task', onOpenTask);
   win.once('closed', () => {
-    if (moveTimer) {
-      clearTimeout(moveTimer);
-      moveTimer = null;
-    }
+    clearMoveTimer();
     cleanupIpc();
     unregisterRestoreShortcut();
+    cleanupDisplayListeners();
   });
 
   return new Promise<WidgetController>((resolve, reject) => {
     let settled = false;
     win.once('ready-to-show', () => {
-      applyOpacity(state.alpha);
+      applyWindowOpacity(state.windowOpacity);
       if (state.clickThrough) {
         win.setIgnoreMouseEvents(true, { forward: true });
         ensureRestoreShortcut();
       }
       win.showInactive();
       sendState();
+      saveState();
       if (!settled) {
         settled = true;
         resolve(controller);

@@ -87,6 +87,18 @@ function QuickCapture() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const parseSeq = useRef(0);
+  const captureInputRef = useRef<HTMLInputElement | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  useEffect(() => {
+    if (searchParams.get('capture') !== '1') {
+      return;
+    }
+    captureInputRef.current?.focus();
+    const next = new URLSearchParams(searchParams);
+    next.delete('capture');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   const context = useMemo<DraftContext>(
     () => ({
@@ -232,6 +244,7 @@ function QuickCapture() {
 
       <form className="quick-capture__form" onSubmit={(event) => void handleParse(event)}>
         <input
+          ref={captureInputRef}
           className="ui-input quick-capture__input"
           value={text}
           onChange={(event) => {
