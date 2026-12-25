@@ -176,27 +176,15 @@ test.describe('CoTast M0 原型端到端走查', () => {
     await expect(widgetDialog).toBeHidden();
   });
 
-  test('收件箱与待办窗边界状态：数据源错误、转任务、隐私模式与点击穿透', async () => {
+  test('收件箱空状态与待办窗边界状态：隐私模式与点击穿透', async () => {
     const nav = page.getByRole('navigation', { name: '主导航' });
     await nav.getByRole('link', { name: '收件箱', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: '收件箱', exact: true })).toBeVisible();
 
-    const errorBanner = page.getByTestId('source-error-feishu');
-    await expect(errorBanner).toBeVisible();
-    await expect(errorBanner).toContainText('invalid_token');
-    await expect(page.locator('.inbox-item')).toHaveCount(7);
-
-    const inboxItem = page.getByTestId('inbox-item-in_zt_4827');
-    await expect(inboxItem).toHaveAttribute('data-status', 'unread');
-    await inboxItem.getByRole('button', { name: '转为任务', exact: true }).click();
-    const convertDialog = page.getByTestId('convert-dialog');
-    await expect(convertDialog).toBeVisible();
-    await convertDialog.getByRole('button', { name: '转为任务', exact: true }).click();
-    await expect(convertDialog).toBeHidden();
-    await expect(inboxItem).toHaveAttribute('data-status', 'converted');
-    await expect(
-      page.locator('.toast').filter({ hasText: '已转为任务并保留来源关联：禅道 #4827' })
-    ).toBeVisible();
+    await expect(page.locator('.source-card')).toHaveCount(3);
+    await expect(page.getByTestId('source-error-feishu')).toHaveCount(0);
+    await expect(page.locator('.inbox-item')).toHaveCount(0);
+    await expect(page.locator('.panel').filter({ hasText: '没有符合条件的事项' })).toBeVisible();
 
     // 待办窗：隐私遮蔽 + 点击穿透恢复提示
     await page.getByRole('button', { name: '待办窗', exact: true }).click();
@@ -204,6 +192,10 @@ test.describe('CoTast M0 原型端到端走查', () => {
     await expect(widgetDialog).toBeVisible();
     const frame = page.getByTestId('widget-preview-frame');
     const toggles = widgetDialog.locator('.widget-preview-toggles');
+
+    await frame.getByLabel('添加待办').fill('验证隐私模式待办');
+    await frame.getByLabel('添加待办').press('Enter');
+    await expect(frame.locator('.widget-item').filter({ hasText: '验证隐私模式待办' })).toBeVisible();
 
     await toggles.getByRole('button', { name: '隐私模式', exact: true }).click();
     await expect(frame).toContainText('隐私模式：标题与详情已隐藏，仅显示数量');

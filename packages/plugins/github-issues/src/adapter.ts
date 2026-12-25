@@ -29,7 +29,7 @@ export const manifest: DataSourceManifest = {
   version: '0.1.0',
   apiVersion: 1,
   entry: 'dist/index.js',
-  description: 'GitHub 仓库 Issues 只读数据源（M0：mock 契约适配层，默认排除 Pull Request）',
+  description: 'GitHub 仓库 Issues 只读数据源（M4：契约适配层，支持 ETag 增量条件请求，默认排除 Pull Request）',
   readOnly: true,
   poll: { minIntervalSec: 300, defaultIntervalSec: 900 },
   permissions: { network: ['$config.baseUrl', DEFAULT_BASE_URL], secrets: ['token'] },
@@ -209,21 +209,28 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
   const includePullRequests = parseIncludePullRequests(config.includePullRequests);
   const requestUrl = resolveStartUrl(baseUrl, config, perPage, options);
 
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${config.token}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': USER_AGENT
+  };
+  if (options.etag !== undefined && options.etag.trim() !== '') {
+    headers['If-None-Match'] = options.etag.trim();
+  }
   const response = await ctx.fetch(requestUrl, {
     method: 'GET',
-    headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${config.token}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': USER_AGENT
-    },
+    headers,
     signal: ctx.signal
   });
 
   if (response.status === 304) {
     // Not modified (conditional request): no changes to report.
     await response.body?.cancel().catch(() => undefined);
-    return { items: [], hasMore: false };
+    const etag = response.headers.get('etag') ?? options.etag;
+    const notModified: PullResult = { items: [], hasMore: false };
+    if (etag !== undefined && etag.trim() !== '') notModified.etag = etag;
+    return notModified;
   }
   if (!response.ok) {
     throw errorForResponse(response, 'GitHub issues');
@@ -249,6 +256,8 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
   const nextUrl = parseNextLink(response.headers.get('link'), requestUrl);
   const result: PullResult = { items, hasMore: nextUrl !== undefined };
   if (nextUrl !== undefined) result.nextCursor = nextUrl;
+  const etag = response.headers.get('etag');
+  if (etag !== null && etag.trim() !== '') result.etag = etag;
   return result;
 }
 

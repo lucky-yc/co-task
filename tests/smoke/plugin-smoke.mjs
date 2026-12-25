@@ -77,7 +77,7 @@ const evidence = {
   runner: 'electron main out/main/smoke-plugin-host.js + utilityProcess workers (plugin-host, acp-host)',
   pluginWorkerResult: sentinelPath,
   notes: [
-    'allowLoopbackForTests is passed as a per-request field from the unpackaged smoke harness (app.isPackaged is rejected); the worker does not read any loopback environment variable, and a second worker without the field proves loopback is blocked (error code network)',
+    'allowLoopbackForTests is only honored when the unpackaged smoke harness sets COTAST_PLUGIN_HOST_TEST_MODE=1 in the test worker env and sends the per-request field (app.isPackaged is rejected); a second worker without either gate proves loopback is blocked (error code network)',
     'ZenTao lastEditedDate has no timezone in the API and is assumed +08:00 by the M0 adapter'
   ],
   checks: checker.checks

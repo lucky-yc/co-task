@@ -46,10 +46,12 @@ import {
 } from './fixtures/data';
 import {
   mapAgentDto,
+  mapInboxItemDto,
   mapProactiveRecords,
   mapProjectDto,
   mapSessionDto,
   mapSessionEvents,
+  mapSourceDto,
   mapTaskDto,
   parseDueLabelToIso
 } from './live';
@@ -67,6 +69,14 @@ export interface ToastMessage {
   id: string;
   text: string;
   tone: ToastTone;
+}
+
+export interface SourceConfigInput {
+  name?: string;
+  config?: Record<string, unknown>;
+  secrets?: Record<string, string | null>;
+  allowLoopback?: boolean;
+  pollIntervalSec?: number;
 }
 
 export interface AddTaskInput {
@@ -123,9 +133,12 @@ export interface PrototypeState {
   ignoreInboxItem: (itemId: string) => void;
   restoreInboxItem: (itemId: string) => void;
   analyzeInboxItem: (itemId: string, agentId: string) => string;
-  retrySource: (sourceId: InboxSourceId) => void;
-  pauseSource: (sourceId: InboxSourceId) => void;
-  resumeSource: (sourceId: InboxSourceId) => void;
+  retrySource: (sourceId: InboxSourceId) => Promise<void>;
+  pauseSource: (sourceId: InboxSourceId) => Promise<void>;
+  resumeSource: (sourceId: InboxSourceId) => Promise<void>;
+  testSource: (sourceId: InboxSourceId) => Promise<void>;
+  saveSourceConfig: (sourceId: InboxSourceId, input: SourceConfigInput) => Promise<boolean>;
+  updateSourceFieldMapping: (sourceId: InboxSourceId, fieldMapping: Record<string, string>) => Promise<boolean>;
 
   /* agents */
   setAgentPermission: (agentId: string, mode: PermissionMode) => Promise<void>;
@@ -772,22 +785,37 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         return '';
       }
       const sourceName = state.sources.find((entry) => entry.id === item.sourceId)?.name ?? item.sourceId;
-      let projectId = draft.projectId;
-      let agentId = draft.agentId;
       if (api) {
-        if (!state.projects.some((project) => project.id === projectId)) {
-          projectId = state.projects[0]?.id ?? '';
-        }
-        if (agentId && !state.agents.some((agent) => agent.id === agentId)) {
-          agentId = '';
+        const projectId = state.projects.some((project) => project.id === draft.projectId) ? draft.projectId : undefined;
+        const assigneeAgentId =
+          draft.agentId && state.agents.some((agent) => agent.id === draft.agentId) ? draft.agentId : undefined;
+        try {
+          const result = await api.inbox.convert({
+            itemId,
+            title: draft.title,
+            priority: draft.priority,
+            ...(projectId ? { projectId } : {}),
+            ...(assigneeAgentId ? { assigneeAgentId } : {})
+          });
+          await refreshScopes(api, ['tasks', 'inbox']);
+          pushToast(
+            result.created
+              ? `已转为任务并保留来源关联：${sourceName} #${item.externalId}`
+              : `该事项已转为任务：${sourceName} #${item.externalId}`,
+            'success'
+          );
+          return result.task.id;
+        } catch (error) {
+          pushToast(errorMessage(error), 'error');
+          return '';
         }
       }
       const taskId = await get().addTask({
         title: draft.title,
         description: `${item.body}\n\n来源：${sourceName} #${item.externalId}（${item.urlLabel}）`,
         priority: draft.priority,
-        projectId,
-        agentId: agentId || undefined,
+        projectId: draft.projectId,
+        agentId: draft.agentId || undefined,
         sourceType: 'inbox',
         sourceLabel: `${sourceName} #${item.externalId}`
       });
@@ -803,7 +831,18 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       return taskId;
     },
 
-    ignoreInboxItem: (itemId) => {
+    ignoreInboxItem: async (itemId) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.inbox.ignore({ itemId });
+          await refreshScopes(api, ['inbox']);
+          pushToast('已忽略该事项', 'info');
+        } catch (error) {
+          pushToast(errorMessage(error), 'error');
+        }
+        return;
+      }
       set((state) => ({
         inboxItems: state.inboxItems.map((entry) =>
           entry.id === itemId ? { ...entry, status: 'ignored' } : entry
@@ -812,7 +851,18 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast('已忽略该事项', 'info');
     },
 
-    restoreInboxItem: (itemId) => {
+    restoreInboxItem: async (itemId) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.inbox.restore({ itemId });
+          await refreshScopes(api, ['inbox']);
+          pushToast('已恢复到未处理列表', 'info');
+        } catch (error) {
+          pushToast(errorMessage(error), 'error');
+        }
+        return;
+      }
       set((state) => ({
         inboxItems: state.inboxItems.map((entry) =>
           entry.id === itemId ? { ...entry, status: 'unread', convertedTaskId: entry.convertedTaskId } : entry
@@ -889,8 +939,24 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       return id;
     },
 
-    retrySource: (sourceId) => {
+    retrySource: async (sourceId) => {
+      const api = getApi();
       const source = get().sources.find((entry) => entry.id === sourceId);
+      if (api) {
+        try {
+          const result = await api.sources.sync({ sourceId });
+          await refreshScopes(api, ['inbox']);
+          const suffix = result.warning ? `（${result.warning}）` : '';
+          pushToast(
+            `「${source?.name ?? sourceId}」同步完成：获取 ${result.fetched} 条，新增 ${result.stored} 条，去重 ${result.duplicates} 条${suffix}`,
+            result.truncated ? 'info' : 'success'
+          );
+        } catch (error) {
+          await refreshScopes(api, ['inbox']);
+          pushToast(errorMessage(error), 'error');
+        }
+        return;
+      }
       set((state) => ({
         sources: state.sources.map((entry) =>
           entry.id === sourceId
@@ -901,7 +967,18 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast(source ? `「${source.name}」同步已恢复` : '同步已恢复', 'success');
     },
 
-    pauseSource: (sourceId) => {
+    pauseSource: async (sourceId) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.sources.pause({ sourceId });
+          await refreshScopes(api, ['inbox']);
+          pushToast('已暂停该数据源的增量同步', 'info');
+        } catch (error) {
+          pushToast(errorMessage(error), 'error');
+        }
+        return;
+      }
       set((state) => ({
         sources: state.sources.map((entry) =>
           entry.id === sourceId ? { ...entry, status: 'paused', pausedFromError: entry.status === 'error' } : entry
@@ -910,10 +987,29 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast('已暂停该数据源的增量同步', 'info');
     },
 
-    resumeSource: (sourceId) => {
+    resumeSource: async (sourceId) => {
+      const api = getApi();
       const source = get().sources.find((entry) => entry.id === sourceId);
+      if (api) {
+        try {
+          await api.sources.resume({ sourceId });
+          try {
+            await api.sources.sync({ sourceId });
+          } catch (error) {
+            await refreshScopes(api, ['inbox']);
+            pushToast(errorMessage(error), 'error');
+            return;
+          }
+          await refreshScopes(api, ['inbox']);
+          pushToast(`「${source?.name ?? sourceId}」同步已恢复`, 'success');
+        } catch (error) {
+          await refreshScopes(api, ['inbox']);
+          pushToast(errorMessage(error), 'error');
+        }
+        return;
+      }
       if (source?.pausedFromError && source.errorMessage) {
-        get().retrySource(sourceId);
+        await get().retrySource(sourceId);
         return;
       }
       set((state) => ({
@@ -922,6 +1018,76 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         )
       }));
       pushToast('已恢复同步', 'success');
+    },
+
+    testSource: async (sourceId) => {
+      const api = getApi();
+      const source = get().sources.find((entry) => entry.id === sourceId);
+      const name = source?.name ?? sourceId;
+      if (!api) {
+        pushToast(`「${name}」连接正常（插件宿主应答）`, 'success');
+        return;
+      }
+      try {
+        const result = await api.sources.test({ sourceId });
+        if (result.ok) {
+          pushToast(`「${name}」连接正常（插件宿主应答）`, 'success');
+        } else {
+          const message = result.message ?? '';
+          const label =
+            message === 'auth_expired'
+              ? '认证失败，请检查令牌'
+              : message === 'rate_limited'
+                ? '被限流，请稍后重试'
+                : message === 'network'
+                  ? '网络不可达或出网被拦截'
+                  : message === 'schema_mismatch'
+                    ? '外部返回格式不符合预期'
+                    : message || '请检查配置';
+          pushToast(`「${name}」连接失败：${label}`, 'error');
+        }
+      } catch (error) {
+        pushToast(errorMessage(error), 'error');
+      }
+    },
+
+    saveSourceConfig: async (sourceId, input) => {
+      const api = getApi();
+      if (!api) {
+        pushToast('数据源配置仅在桌面应用中保存', 'error');
+        return false;
+      }
+      try {
+        await api.sources.upsert({ sourceId, ...input });
+        await refreshScopes(api, ['inbox']);
+        pushToast('数据源配置已保存', 'success');
+        return true;
+      } catch (error) {
+        pushToast(errorMessage(error), 'error');
+        return false;
+      }
+    },
+
+    updateSourceFieldMapping: async (sourceId, fieldMapping) => {
+      const api = getApi();
+      if (!api) {
+        set((state) => ({
+          sources: state.sources.map((entry) =>
+            entry.id === sourceId ? { ...entry, fieldMapping: { ...fieldMapping } } : entry
+          )
+        }));
+        pushToast('字段映射已保存', 'success');
+        return true;
+      }
+      try {
+        const result = await api.sources.updateFieldMapping({ sourceId, fieldMapping });
+        await refreshScopes(api, ['inbox']);
+        pushToast(`字段映射已保存，已重映射 ${result.remappedItems} 条事项`, 'success');
+        return true;
+      } catch (error) {
+        pushToast(errorMessage(error), 'error');
+        return false;
+      }
     },
 
     setAgentPermission: async (agentId, mode) => {
@@ -1360,12 +1526,14 @@ async function loadSessionEvents(api: CotastApi, sessions: SessionDto[], force: 
 
 async function refreshScopes(api: CotastApi, scopes: WorkspaceChangeScope[]): Promise<void> {
   const wanted = new Set(scopes);
-  const [tasksRes, sessionsRes, agentsRes, projectsRes, proactiveRes] = await Promise.all([
+  const [tasksRes, sessionsRes, agentsRes, projectsRes, proactiveRes, sourcesRes, inboxRes] = await Promise.all([
     wanted.has('tasks') ? settle(api.tasks.list()) : Promise.resolve(null),
     wanted.has('sessions') ? settle(api.sessions.list()) : Promise.resolve(null),
     wanted.has('agents') ? settle(api.agents.list()) : Promise.resolve(null),
     wanted.has('projects') ? settle(api.projects.list()) : Promise.resolve(null),
-    wanted.has('proactive') ? settle(api.proactive.list()) : Promise.resolve(null)
+    wanted.has('proactive') ? settle(api.proactive.list()) : Promise.resolve(null),
+    wanted.has('inbox') ? settle(api.sources.list()) : Promise.resolve(null),
+    wanted.has('inbox') ? settle(api.inbox.list({ includeIgnored: true })) : Promise.resolve(null)
   ]);
   const sessionsDtos = sessionsRes ? sessionsRes.sessions : null;
   if (sessionsDtos) {
@@ -1403,6 +1571,12 @@ async function refreshScopes(api: CotastApi, scopes: WorkspaceChangeScope[]): Pr
     const proactive = mapProactiveRecords(proactiveRes.records, { defaultProjectId, now });
     update.drafts = proactive.drafts;
     update.audits = proactive.audits;
+  }
+  if (sourcesRes) {
+    update.sources = sourcesRes.sources.map((dto) => mapSourceDto(dto, now));
+  }
+  if (inboxRes) {
+    update.inboxItems = inboxRes.items.map((dto) => mapInboxItemDto(dto, now));
   }
   usePrototypeStore.setState(update);
 }
@@ -1468,12 +1642,14 @@ export function teardownIpcSubscriptions(): void {
 }
 
 async function hydrateAll(api: CotastApi): Promise<void> {
-  const [tasksRes, projectsRes, agentsRes, sessionsRes, proactiveRes] = await Promise.all([
+  const [tasksRes, projectsRes, agentsRes, sessionsRes, proactiveRes, sourcesRes, inboxRes] = await Promise.all([
     settle(api.tasks.list()),
     settle(api.projects.list()),
     settle(api.agents.list()),
     settle(api.sessions.list()),
-    settle(api.proactive.list())
+    settle(api.proactive.list()),
+    settle(api.sources.list()),
+    settle(api.inbox.list({ includeIgnored: true }))
   ]);
   const sessionsDtos = sessionsRes ? sessionsRes.sessions : [];
   await loadSessionEvents(api, sessionsDtos, true);
@@ -1501,10 +1677,14 @@ async function hydrateAll(api: CotastApi): Promise<void> {
     timelines,
     agents,
     projects,
+    sources: sourcesRes ? sourcesRes.sources.map((dto) => mapSourceDto(dto, now)) : [],
+    inboxItems: inboxRes ? inboxRes.items.map((dto) => mapInboxItemDto(dto, now)) : [],
     drafts: proactive.drafts,
     audits: proactive.audits
   });
-  if ([tasksRes, projectsRes, agentsRes, sessionsRes, proactiveRes].some((item) => item === null)) {
+  if (
+    [tasksRes, projectsRes, agentsRes, sessionsRes, proactiveRes, sourcesRes, inboxRes].some((item) => item === null)
+  ) {
     usePrototypeStore.getState().pushToast('部分本地数据加载失败，请稍后重试', 'error');
   }
 }

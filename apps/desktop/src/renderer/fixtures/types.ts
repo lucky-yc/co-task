@@ -221,8 +221,8 @@ export interface DiscoveredSession {
 /* ------------------------------- Inbox -------------------------------- */
 
 export type InboxSourceId = 'zentao' | 'feishu' | 'github';
-export type InboxSourceStatus = 'synced' | 'error' | 'paused';
-export type InboxItemType = 'bug' | 'story' | 'row' | 'issue' | 'pr';
+export type InboxSourceStatus = 'idle' | 'synced' | 'error' | 'paused';
+export type InboxItemType = 'bug' | 'story' | 'row' | 'issue' | 'pr' | 'task';
 export type InboxItemStatus = 'unread' | 'converted' | 'ignored';
 
 export interface InboxSource {
@@ -233,6 +233,13 @@ export interface InboxSource {
   lastSyncLabel: string;
   errorMessage?: string;
   pausedFromError?: boolean;
+  config?: Record<string, unknown>;
+  secretKeys?: string[];
+  secretConfigured?: string[];
+  allowLoopback?: boolean;
+  fieldMapping?: Record<string, string>;
+  pollIntervalSec?: number;
+  lastErrorCode?: string;
 }
 
 export interface InboxItem {

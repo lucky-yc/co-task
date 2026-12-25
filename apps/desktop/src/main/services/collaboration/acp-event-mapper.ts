@@ -110,8 +110,33 @@ export class AcpEventMapper {
           }
         ];
       }
-      default:
+      default: {
+        if (update.kind === 'unknown' && update.sessionUpdate === 'session_info_update') {
+          const raw =
+            typeof update.raw === 'object' && update.raw !== null && !Array.isArray(update.raw)
+              ? (update.raw as Record<string, unknown>)
+              : {};
+          const payload: { title?: string | null; updatedAt?: string | null } = {};
+          if (typeof raw['title'] === 'string' || raw['title'] === null) {
+            payload.title = raw['title'] as string | null;
+          }
+          if (typeof raw['updatedAt'] === 'string' || raw['updatedAt'] === null) {
+            payload.updatedAt = raw['updatedAt'] as string | null;
+          }
+          if (payload.title === undefined && payload.updatedAt === undefined) return [];
+          return [{ origin: this.origin, type: 'session.info_updated', payload }];
+        }
+        if (update.kind === 'unknown') {
+          return [
+            {
+              origin: this.origin,
+              type: 'session.unknown_update',
+              payload: { sessionUpdate: update.sessionUpdate, raw: update.raw ?? null }
+            }
+          ];
+        }
         return [];
+      }
     }
   }
 

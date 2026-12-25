@@ -14,6 +14,10 @@ import {
   manifest as githubManifest,
   plugin as githubPlugin
 } from '@cotast/plugin-github-issues';
+import {
+  manifest as demoManifest,
+  plugin as demoPlugin
+} from '../../../packages/plugin-sdk/example/demo-source-plugin.js';
 
 describe('@cotast/plugin-sdk frozen v1 contract', () => {
   it('exposes the frozen api version and validation helpers', () => {
@@ -23,8 +27,13 @@ describe('@cotast/plugin-sdk frozen v1 contract', () => {
   });
 
   it('validates all built-in data source manifests against the v1 schema', () => {
-    const manifests = [zentaoManifest, feishuManifest, githubManifest];
-    expect(manifests.map((manifest) => manifest.id)).toEqual(['zentao', 'feishu-bitable', 'github-issues']);
+    const manifests = [zentaoManifest, feishuManifest, githubManifest, demoManifest];
+    expect(manifests.map((manifest) => manifest.id)).toEqual([
+      'zentao',
+      'feishu-bitable',
+      'github-issues',
+      'demo-source'
+    ]);
     for (const manifest of manifests) {
       const parsed = validateDataSourceManifest(manifest);
       expect(parsed.apiVersion).toBe(PLUGIN_API_VERSION);
@@ -38,7 +47,7 @@ describe('@cotast/plugin-sdk frozen v1 contract', () => {
   });
 
   it('exposes built-in plugins implementing testConnection and pull', () => {
-    const plugins: DataSourcePlugin[] = [zentaoPlugin, feishuPlugin, githubPlugin];
+    const plugins: DataSourcePlugin[] = [zentaoPlugin, feishuPlugin, githubPlugin, demoPlugin];
     for (const candidate of plugins) {
       expect(assertDataSourcePlugin(candidate)).toBe(candidate);
       expect(typeof candidate.testConnection).toBe('function');

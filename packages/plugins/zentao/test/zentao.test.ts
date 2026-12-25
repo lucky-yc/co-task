@@ -46,6 +46,7 @@ const TASKS = [
     name: '部署预发',
     status: 'wait',
     assignedTo: { realname: '赵六' },
+    desc: '<p>部署到预发环境并验证</p>',
     lastEditedDate: '2026-12-18 12:00:00'
   }
 ];
@@ -221,6 +222,7 @@ describe('zentao plugin contract', () => {
     expect(result.items[3]?.assignee).toBe('王五');
     expect(result.items[4]?.status).toBe('open');
     expect(result.items[4]?.assignee).toBe('赵六');
+    expect(result.items[4]?.description).toBe('<p>部署到预发环境并验证</p>');
 
     const fingerprints = result.items.map((item) => item.fingerprint);
     expect(new Set(fingerprints).size).toBe(5);

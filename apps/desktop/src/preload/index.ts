@@ -8,14 +8,29 @@ import type {
   DraftCreateTaskOutput,
   DraftParseInput,
   DraftParseOutput,
+  InboxConvertInput,
+  InboxConvertOutput,
+  InboxFieldMapping,
+  InboxItemDto,
   LlmStatus,
   McpAuditRecord,
   PermissionDecision,
   ProjectDto,
+  SessionCancelImportInput,
+  SessionDiscoverInput,
+  SessionDiscoverOutput,
   SessionDto,
   SessionEventEnvelope,
+  SessionImportInput,
+  SessionImportOutput,
+  SessionImportRunsInput,
+  SessionImportRunsOutput,
   SessionSendInput,
   SessionStartInput,
+  SourceDto,
+  SourceSyncMode,
+  SourceSyncOutput,
+  SourceUpsertInput,
   TaskDto,
   TaskEventDto,
   TaskListFilter,
@@ -91,6 +106,11 @@ const CHANNELS = {
   sessionsCancel: 'sessions:cancel',
   sessionsRecover: 'sessions:recover',
   sessionsRespondPermission: 'sessions:respond-permission',
+  sessionsDiscover: 'sessions:discover',
+  sessionsImport: 'sessions:import',
+  sessionsImportRuns: 'sessions:import-runs',
+  sessionsCancelImport: 'sessions:cancel-import',
+  sessionsRemoveImported: 'sessions:remove-imported',
   proactiveList: 'proactive:list',
   proactiveConfirm: 'proactive:confirm',
   proactiveReject: 'proactive:reject',
@@ -98,6 +118,17 @@ const CHANNELS = {
   draftParse: 'draft:parse',
   draftCreateTask: 'draft:create-task',
   llmGetStatus: 'llm:get-status',
+  sourcesList: 'sources:list',
+  sourcesUpsert: 'sources:upsert',
+  sourcesTest: 'sources:test',
+  sourcesSync: 'sources:sync',
+  sourcesPause: 'sources:pause',
+  sourcesResume: 'sources:resume',
+  sourcesUpdateFieldMapping: 'sources:update-field-mapping',
+  inboxList: 'inbox:list',
+  inboxConvert: 'inbox:convert',
+  inboxIgnore: 'inbox:ignore',
+  inboxRestore: 'inbox:restore',
   sessionEvent: 'session:event',
   workspaceChanged: 'workspace:changed',
   appNavigate: 'app:navigate'
@@ -182,6 +213,16 @@ const sessions = Object.freeze({
     decision: PermissionDecision;
   }): Promise<{ session: SessionDto }> =>
     invoke<{ session: SessionDto }>(CHANNELS.sessionsRespondPermission, input),
+  discover: (input: SessionDiscoverInput): Promise<SessionDiscoverOutput> =>
+    invoke<SessionDiscoverOutput>(CHANNELS.sessionsDiscover, input),
+  importSelected: (input: SessionImportInput): Promise<SessionImportOutput> =>
+    invoke<SessionImportOutput>(CHANNELS.sessionsImport, input),
+  importRuns: (input?: SessionImportRunsInput): Promise<SessionImportRunsOutput> =>
+    invoke<SessionImportRunsOutput>(CHANNELS.sessionsImportRuns, input ?? {}),
+  cancelImport: (input: SessionCancelImportInput): Promise<{ cancelled: boolean }> =>
+    invoke<{ cancelled: boolean }>(CHANNELS.sessionsCancelImport, input),
+  removeImported: (input: { sessionId: string }): Promise<{ removed: boolean; sessionId: string }> =>
+    invoke<{ removed: boolean; sessionId: string }>(CHANNELS.sessionsRemoveImported, input),
   onEvent: (listener: (envelope: SessionEventEnvelope) => void): (() => void) =>
     subscribe<SessionEventEnvelope>(CHANNELS.sessionEvent, listener)
 });
@@ -206,6 +247,37 @@ const drafts = Object.freeze({
 
 const llm = Object.freeze({
   getStatus: (): Promise<LlmStatus> => invoke<LlmStatus>(CHANNELS.llmGetStatus, undefined)
+});
+
+const sources = Object.freeze({
+  list: (): Promise<{ sources: SourceDto[] }> =>
+    invoke<{ sources: SourceDto[] }>(CHANNELS.sourcesList, undefined),
+  upsert: (input: SourceUpsertInput): Promise<{ source: SourceDto }> =>
+    invoke<{ source: SourceDto }>(CHANNELS.sourcesUpsert, input),
+  test: (input: { sourceId: string }): Promise<{ ok: boolean; message?: string }> =>
+    invoke<{ ok: boolean; message?: string }>(CHANNELS.sourcesTest, input),
+  sync: (input: { sourceId: string; mode?: SourceSyncMode }): Promise<SourceSyncOutput> =>
+    invoke<SourceSyncOutput>(CHANNELS.sourcesSync, input),
+  pause: (input: { sourceId: string }): Promise<{ source: SourceDto }> =>
+    invoke<{ source: SourceDto }>(CHANNELS.sourcesPause, input),
+  resume: (input: { sourceId: string }): Promise<{ source: SourceDto }> =>
+    invoke<{ source: SourceDto }>(CHANNELS.sourcesResume, input),
+  updateFieldMapping: (input: {
+    sourceId: string;
+    fieldMapping: InboxFieldMapping;
+  }): Promise<{ source: SourceDto; remappedItems: number }> =>
+    invoke<{ source: SourceDto; remappedItems: number }>(CHANNELS.sourcesUpdateFieldMapping, input)
+});
+
+const inbox = Object.freeze({
+  list: (input?: { sourceId?: string; includeIgnored?: boolean }): Promise<{ items: InboxItemDto[] }> =>
+    invoke<{ items: InboxItemDto[] }>(CHANNELS.inboxList, input),
+  convert: (input: InboxConvertInput): Promise<InboxConvertOutput> =>
+    invoke<InboxConvertOutput>(CHANNELS.inboxConvert, input),
+  ignore: (input: { itemId: string }): Promise<{ item: InboxItemDto }> =>
+    invoke<{ item: InboxItemDto }>(CHANNELS.inboxIgnore, input),
+  restore: (input: { itemId: string }): Promise<{ item: InboxItemDto }> =>
+    invoke<{ item: InboxItemDto }>(CHANNELS.inboxRestore, input)
 });
 
 const workspace = Object.freeze({
@@ -265,6 +337,8 @@ const api = Object.freeze({
   proactive,
   drafts,
   llm,
+  sources,
+  inbox,
   workspace
 });
 

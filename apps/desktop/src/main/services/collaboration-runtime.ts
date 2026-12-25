@@ -32,9 +32,14 @@ import { DbCollabStore, DbProactiveStore } from './collaboration/collab-store';
 import { McpRpcServer, SessionTokenRegistry } from './collaboration/mcp-rpc';
 import { ProactiveService } from './collaboration/proactive';
 import { SessionManager } from './collaboration/session-manager';
+import { SessionSyncService } from './collaboration/session-sync-service';
 import { DraftService } from './drafts/draft-service';
 import { readLlmConfigFromEnv } from './drafts/llm-client';
 import { sessionNoticeToNotification, type NotificationInput } from './notifications/notification-service';
+import { createPluginHostService } from './plugin-host-service';
+import { createDbSecretStore, type SecretCipher } from './inbox/secret-store';
+import { convertInboxItemToTask } from './inbox/convert';
+import { ensureDefaultSources, InboxSourceService } from './inbox/sources-service';
 
 export const MOCK_AGENT_ID = 'agent_mock';
 
@@ -46,6 +51,7 @@ export interface CollaborationRuntimeOptions {
   broadcastSessionEvent: (envelope: SessionEventEnvelope) => void;
   broadcastWorkspaceChanged: (scopes: WorkspaceChangeScope[]) => void;
   notify?: (input: NotificationInput) => void;
+  secretCipher?: SecretCipher;
   log?: (message: string) => void;
 }
 
@@ -130,19 +136,33 @@ export async function createCollaborationRuntime(
     onLog: (message) => log(`mcp rpc: ${message}`)
   });
   const rpcUrl = await rpc.start();
+  const workspaceRootForAgent = (agentId: string): string =>
+    join(options.dataDir, 'agents', agentId);
   const sessionManager = new SessionManager({
     store: collabStore,
     workspaceId,
     rpcUrl,
     bridgeCliPath,
     registry,
-    workspaceRootForAgent: (agentId) => join(options.dataDir, 'agents', agentId),
+    workspaceRootForAgent,
     onSessionEvent: (envelope) => options.broadcastSessionEvent(envelope),
     onWorkspaceChanged: (scopes) => options.broadcastWorkspaceChanged(scopes),
     onNotice: (notice) => notify(sessionNoticeToNotification(notice)),
     onLog: log
   });
   manager = sessionManager;
+  const sessionSyncService = new SessionSyncService({
+    appDb,
+    workspaceId,
+    projectId,
+    workspaceRootForAgent,
+    getSessionDto: (sessionId) => {
+      const session = collabStore.getSession(sessionId);
+      return session && session.workspaceId === workspaceId ? session : null;
+    },
+    onWorkspaceChanged: (scopes) => options.broadcastWorkspaceChanged(scopes),
+    onLog: log
+  });
 
   if (ready) {
     try {
@@ -155,6 +175,34 @@ export async function createCollaborationRuntime(
   const broadcast = (scopes: WorkspaceChangeScope[]): void => {
     options.broadcastWorkspaceChanged(scopes);
   };
+
+  const pluginHost = createPluginHostService({
+    workerPath: join(options.mainDir, 'workers', 'plugin-host.js'),
+    log: (message) => log(message)
+  });
+  const unavailableCipher: SecretCipher = {
+    isEncryptionAvailable: async () => false,
+    encryptString: async () => {
+      throw new AppError('INTERNAL', '系统安全存储不可用，无法保存凭据');
+    },
+    decryptString: async () => {
+      throw new Error('encryption unavailable');
+    }
+  };
+  const secretStore = createDbSecretStore(appDb, options.secretCipher ?? unavailableCipher);
+  const inboxService = new InboxSourceService({
+    appDb,
+    workspaceId,
+    pluginHost,
+    secretStore,
+    broadcast,
+    notify: (input) => notify(input),
+    log
+  });
+  if (ready) {
+    ensureDefaultSources(appDb, workspaceId, new Date());
+    inboxService.startScheduler();
+  }
 
   const requireTask = (taskId: string): TaskDto => {
     const task = getTaskRecord(appDb, taskId, workspaceId);
@@ -333,6 +381,12 @@ export async function createCollaborationRuntime(
     [IPC_CHANNELS.sessionsRespondPermission]: (input) => ({
       session: sessionManager.respondPermission(input.sessionId, input.requestId, input.decision)
     }),
+    [IPC_CHANNELS.sessionsDiscover]: async (input) => sessionSyncService.discoverSessions(input),
+    [IPC_CHANNELS.sessionsImport]: async (input) => sessionSyncService.importSelected(input),
+    [IPC_CHANNELS.sessionsImportRuns]: (input) => sessionSyncService.listImportRuns(input),
+    [IPC_CHANNELS.sessionsCancelImport]: (input) => sessionSyncService.cancelImport(input),
+    [IPC_CHANNELS.sessionsRemoveImported]: (input) =>
+      sessionSyncService.removeImportedSession(input.sessionId),
     [IPC_CHANNELS.proactiveList]: () => ({ records: proactive.listRecords(workspaceId) }),
     [IPC_CHANNELS.proactiveConfirm]: (input) => {
       const result: { record: McpAuditRecord; task: TaskDto | null } = proactive.confirm(input.auditId, workspaceId);
@@ -349,6 +403,28 @@ export async function createCollaborationRuntime(
       broadcast(['proactive', 'tasks']);
       return result;
     },
+    [IPC_CHANNELS.sourcesList]: () => inboxService.listSources(),
+    [IPC_CHANNELS.sourcesUpsert]: async (input) => inboxService.upsertSource(input),
+    [IPC_CHANNELS.sourcesTest]: async (input) => inboxService.testSource(input.sourceId),
+    [IPC_CHANNELS.sourcesSync]: async (input) => inboxService.syncSource(input.sourceId, input.mode),
+    [IPC_CHANNELS.sourcesPause]: (input) => inboxService.pauseSource(input.sourceId),
+    [IPC_CHANNELS.sourcesResume]: (input) => inboxService.resumeSource(input.sourceId),
+    [IPC_CHANNELS.sourcesUpdateFieldMapping]: (input) =>
+      inboxService.updateFieldMapping(input.sourceId, input.fieldMapping),
+    [IPC_CHANNELS.inboxList]: (input) => inboxService.listItems(input),
+    [IPC_CHANNELS.inboxConvert]: (input) => {
+      const result = convertInboxItemToTask(
+        { appDb, workspaceId, defaultProjectId: projectId, now: () => new Date() },
+        input
+      );
+      const item = inboxService.getItemDto(input.itemId);
+      if (result.created) {
+        broadcast(['tasks', 'inbox']);
+      }
+      return { task: result.task, item, created: result.created };
+    },
+    [IPC_CHANNELS.inboxIgnore]: (input) => inboxService.ignoreItem(input.itemId),
+    [IPC_CHANNELS.inboxRestore]: (input) => inboxService.restoreItem(input.itemId),
     [IPC_CHANNELS.draftParse]: async (input) => draftService.parse(input),
     [IPC_CHANNELS.draftCreateTask]: (input) => {
       const result = draftService.createTask(input);
@@ -368,6 +444,9 @@ export async function createCollaborationRuntime(
     async dispose(): Promise<void> {
       if (disposed) return;
       disposed = true;
+      sessionSyncService.dispose();
+      inboxService.dispose();
+      pluginHost.dispose();
       await sessionManager.shutdown();
       await rpc.close();
     }

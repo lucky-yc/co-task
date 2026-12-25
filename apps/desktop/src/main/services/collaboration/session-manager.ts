@@ -149,7 +149,7 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function persistableCapabilities(snapshot: AcpAgentCapabilitySnapshot): Record<string, unknown> {
+export function persistableCapabilities(snapshot: AcpAgentCapabilitySnapshot): Record<string, unknown> {
   return {
     protocolVersion: snapshot.protocolVersion,
     agentInfo: snapshot.agentInfo,

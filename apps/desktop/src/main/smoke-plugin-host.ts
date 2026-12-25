@@ -68,7 +68,7 @@ class WorkerClient {
   constructor(moduleName: string, options: { allowLoopbackForTests?: boolean } = {}) {
     this.allowLoopbackForTests = options.allowLoopbackForTests === true;
     this.child = utilityProcess.fork(join(__dirname, 'workers', moduleName), [], {
-      env: cleanEnv(),
+      env: this.allowLoopbackForTests ? { ...cleanEnv(), COTAST_PLUGIN_HOST_TEST_MODE: '1' } : cleanEnv(),
       stdio: 'pipe'
     });
     this.child.on('message', (message: unknown) => {

@@ -226,7 +226,8 @@ export const sessionImportRuns = sqliteTable(
     replayedEvents: integer('replayed_events'),
     storedItems: integer('stored_items'),
     truncated: integer('truncated', { mode: 'boolean' }).notNull(),
-    errorJson: jsonText<Record<string, unknown> | null>('error_json')
+    errorJson: jsonText<Record<string, unknown> | null>('error_json'),
+    detailsJson: jsonText<Record<string, unknown> | null>('details_json')
   },
   (table) => [index('session_import_runs_session_idx').on(table.sessionId)]
 );
@@ -310,6 +311,11 @@ export const inboxSources = sqliteTable(
     status: text('status').notNull(),
     lastErrorJson: jsonText<Record<string, unknown> | null>('last_error_json'),
     lastSyncedAt: text('last_synced_at'),
+    fieldMappingJson: jsonText<Record<string, string> | null>('field_mapping_json'),
+    allowLoopback: integer('allow_loopback', { mode: 'boolean' }).notNull().default(false),
+    failureCount: integer('failure_count').notNull().default(0),
+    nextRetryAt: text('next_retry_at'),
+    pausedFromError: integer('paused_from_error', { mode: 'boolean' }).notNull().default(false),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull()
   },
@@ -334,6 +340,7 @@ export const inboxItems = sqliteTable(
     assigneesJson: jsonText<unknown[]>('assignees_json').notNull(),
     labelsJson: jsonText<unknown[]>('labels_json').notNull(),
     rawJson: jsonText<Record<string, unknown> | null>('raw_json'),
+    dueAt: text('due_at'),
     convertedTaskId: text('converted_task_id').references(() => tasks.id, { onDelete: 'set null' }),
     ignoredAt: text('ignored_at'),
     createdAt: text('created_at').notNull(),

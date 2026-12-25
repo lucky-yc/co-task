@@ -28,7 +28,7 @@ export const manifest: DataSourceManifest = {
   version: '0.1.0',
   apiVersion: 1,
   entry: 'dist/index.js',
-  description: '禅道「我的任务」只读数据源（M0：mock 契约适配层）',
+  description: '禅道「我的任务」只读数据源（M4：契约适配层，真实禅道联调见里程碑缺口）',
   readOnly: true,
   poll: { minIntervalSec: 300, defaultIntervalSec: 900 },
   permissions: { network: ['$config.baseUrl'], secrets: ['token'] },
@@ -72,6 +72,8 @@ const zentaoTaskSchema = z.object({
   status: zentaoStatusSchema,
   assignedTo: zentaoAssigneeSchema.nullable().optional(),
   url: z.string().optional(),
+  desc: z.union([z.string(), z.null()]).optional(),
+  description: z.union([z.string(), z.null()]).optional(),
   lastEditedDate: z.string().optional()
 });
 type ZentaoTask = z.infer<typeof zentaoTaskSchema>;
@@ -236,6 +238,8 @@ function normalizeTask(task: ZentaoTask, index: number): InboxItem {
   };
   if (assignee !== undefined) item.assignee = assignee;
   if (task.url !== undefined && task.url !== '') item.url = task.url;
+  const description = task.desc ?? task.description;
+  if (typeof description === 'string' && description.trim() !== '') item.description = description;
   return item;
 }
 
@@ -253,7 +257,7 @@ function computeHasMore(page: number, limit: number, pager: ZentaoPager, returne
 export async function pull(ctx: PluginContext, options: PullOptions): Promise<PullResult> {
   const config = parseConfig(ctx.config);
   const baseUrl = normalizeBaseUrl(config.baseUrl);
-  const limit = Math.max(1, Math.trunc(options.pageSize ?? config.pageSize ?? DEFAULT_PAGE_SIZE));
+  const limit = Math.max(1, Math.min(100, Math.trunc(options.pageSize ?? config.pageSize ?? DEFAULT_PAGE_SIZE)));
   const page = parsePageCursor(options.cursor);
   const sinceMs = options.mode === 'incremental' ? parseSinceMs(options.since) : undefined;
 

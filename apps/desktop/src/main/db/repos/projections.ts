@@ -1,7 +1,6 @@
 import { asc, eq } from 'drizzle-orm';
 import {
   AppError,
-  reduceSessionEvents,
   type PermissionOption,
   type PermissionRequestProjection,
   type SessionUsageProjection,
@@ -10,6 +9,7 @@ import {
 } from '@cotast/core';
 import { requireDb, type AppDatabase } from '../database';
 import { permissionRequests, sessionUsage, sessions, transcriptItems } from '../schema';
+import { buildImportedSessionProjection, readReplayEventPrefix } from '../session-import-projection';
 import { listSessionEvents } from './session-events';
 
 export interface SessionProjectionSnapshot {
@@ -47,12 +47,16 @@ export function rebuildSessionProjections(
 ): SessionProjectionRebuildResult {
   appDb.assertWritable();
   const db = requireDb(appDb);
-  const session = db.select({ id: sessions.id }).from(sessions).where(eq(sessions.id, sessionId)).get();
+  const session = db
+    .select({ id: sessions.id, importStateJson: sessions.importStateJson })
+    .from(sessions)
+    .where(eq(sessions.id, sessionId))
+    .get();
   if (!session) {
     throw new AppError('NOT_FOUND', '会话不存在');
   }
   const events = listSessionEvents(appDb, sessionId);
-  const state = reduceSessionEvents(sessionId, events);
+  const state = buildImportedSessionProjection(sessionId, events, readReplayEventPrefix(session.importStateJson));
   const now = options.now ?? ((): Date => new Date());
 
   db.transaction((txDb) => {

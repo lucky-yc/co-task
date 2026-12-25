@@ -1,6 +1,7 @@
 import { sessionEventPayloadSchemas } from '@cotast/core';
 import type {
   AgentDto,
+  InboxItemDto,
   McpAuditRecord,
   McpAuditStatus,
   McpToolName,
@@ -10,6 +11,7 @@ import type {
   SessionEventPayloads,
   SessionEventType,
   SessionStatus as CoreSessionStatus,
+  SourceDto,
   TaskDto
 } from '@cotast/core';
 import type { AvatarTone } from '@cotast/ui';
@@ -18,6 +20,9 @@ import type {
   AuditRecord,
   CapabilityKey,
   HealthStatus,
+  InboxItem,
+  InboxSource,
+  InboxSourceId,
   PermissionRisk,
   PermissionStatus,
   Priority,
@@ -40,6 +45,101 @@ const TONE_ALIASES: Record<string, AvatarTone> = {
   crimson: 'rose',
   violet: 'plum'
 };
+
+const SOURCE_IDS: readonly InboxSourceId[] = ['zentao', 'feishu', 'github'];
+
+function mapInboxSourceId(sourceId: string, pluginId: string): InboxSourceId {
+  if ((SOURCE_IDS as readonly string[]).includes(sourceId)) return sourceId as InboxSourceId;
+  if ((SOURCE_IDS as readonly string[]).includes(pluginId)) return pluginId as InboxSourceId;
+  if (pluginId === 'feishu-bitable') return 'feishu';
+  if (pluginId === 'github-issues') return 'github';
+  return 'zentao';
+}
+
+export function describeSourceError(code: string, message?: string): string {
+  const label =
+    code === 'auth_expired'
+      ? '认证已失效，请重新填写令牌后重试'
+      : code === 'rate_limited'
+        ? '触发限流，稍后会自动重试'
+        : code === 'network'
+          ? '网络不可达或出网被拦截'
+          : code === 'schema_mismatch'
+            ? '外部返回格式不符合预期'
+            : '同步失败，请检查数据源配置';
+  const detail = message && message.trim() ? `（${message.trim().slice(0, 120)}）` : '';
+  return `${label}${detail} [${code}]`;
+}
+
+export function mapSourceDto(dto: SourceDto, now = Date.now()): InboxSource {
+  const mapping: Record<string, string> = {};
+  for (const [key, value] of Object.entries(dto.fieldMapping)) {
+    if (typeof value === 'string' && value.trim()) mapping[key] = value.trim();
+  }
+  return {
+    id: mapInboxSourceId(dto.id, dto.pluginId),
+    name: dto.name,
+    pluginId: dto.pluginId,
+    status:
+      dto.status === 'error'
+        ? 'error'
+        : dto.status === 'paused'
+          ? 'paused'
+          : dto.status === 'idle'
+            ? 'idle'
+            : 'synced',
+    lastSyncLabel:
+      dto.status === 'syncing'
+        ? '同步中…'
+        : dto.lastSyncAt
+          ? formatRelativeLabel(dto.lastSyncAt, now)
+          : '尚未同步',
+    ...(dto.lastError
+      ? {
+          errorMessage: describeSourceError(dto.lastError.code, dto.lastError.message),
+          lastErrorCode: dto.lastError.code
+        }
+      : {}),
+    pausedFromError: dto.pausedFromError,
+    config: dto.config,
+    secretKeys: dto.secretKeys,
+    secretConfigured: dto.secretConfigured,
+    allowLoopback: dto.allowLoopback,
+    fieldMapping: mapping,
+    pollIntervalSec: dto.pollIntervalSec
+  };
+}
+
+const INBOX_ITEM_TYPES = new Set(['bug', 'story', 'row', 'issue', 'pr', 'task']);
+
+export function mapInboxItemDto(dto: InboxItemDto, now = Date.now()): InboxItem {
+  let urlLabel = '无外部链接';
+  if (dto.url) {
+    try {
+      urlLabel = new URL(dto.url).hostname || dto.url;
+    } catch {
+      urlLabel = dto.url;
+    }
+  }
+  const priority: Priority =
+    dto.priority === 'high' || dto.priority === 'low' || dto.priority === 'medium' ? dto.priority : 'medium';
+  return {
+    id: dto.id,
+    sourceId: mapInboxSourceId(dto.sourceId, dto.pluginId),
+    externalId: dto.externalId,
+    type: (INBOX_ITEM_TYPES.has(dto.type) ? dto.type : 'issue') as InboxItem['type'],
+    title: dto.title,
+    body: dto.body ?? '',
+    urlLabel,
+    externalStatus: dto.externalStatus ?? '未知',
+    priority,
+    assignees: dto.assignees,
+    labels: dto.labels,
+    receivedLabel: formatRelativeLabel(dto.receivedAt, now) || '刚刚',
+    status: dto.ignoredAt ? 'ignored' : dto.convertedTaskId ? 'converted' : 'unread',
+    ...(dto.convertedTaskId ? { convertedTaskId: dto.convertedTaskId } : {})
+  };
+}
 
 export function mapProjectDto(dto: ProjectDto): Project {
   const raw = dto.color ?? '';

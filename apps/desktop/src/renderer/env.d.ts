@@ -8,12 +8,27 @@ import type {
   DraftCreateTaskOutput,
   DraftParseInput,
   DraftParseOutput,
+  InboxConvertInput,
+  InboxConvertOutput,
+  InboxFieldMapping,
+  InboxItemDto,
   LlmStatus,
   McpAuditRecord,
   PermissionDecision,
   ProjectDto,
+  SessionCancelImportInput,
+  SessionDiscoverInput,
+  SessionDiscoverOutput,
   SessionDto,
   SessionEventEnvelope,
+  SessionImportInput,
+  SessionImportOutput,
+  SessionImportRunsInput,
+  SessionImportRunsOutput,
+  SourceDto,
+  SourceSyncMode,
+  SourceSyncOutput,
+  SourceUpsertInput,
   SystemStatus,
   TaskDto,
   TaskEventDto,
@@ -96,6 +111,11 @@ declare global {
       requestId: string;
       decision: PermissionDecision;
     }): Promise<{ session: SessionDto }>;
+    discover(input: SessionDiscoverInput): Promise<SessionDiscoverOutput>;
+    importSelected(input: SessionImportInput): Promise<SessionImportOutput>;
+    importRuns(input?: SessionImportRunsInput): Promise<SessionImportRunsOutput>;
+    cancelImport(input: SessionCancelImportInput): Promise<{ cancelled: boolean }>;
+    removeImported(input: { sessionId: string }): Promise<{ removed: boolean; sessionId: string }>;
     onEvent(listener: (envelope: SessionEventEnvelope) => void): () => void;
   }
 
@@ -113,6 +133,26 @@ declare global {
 
   interface CotastLlmBridge {
     getStatus(): Promise<LlmStatus>;
+  }
+
+  interface CotastSourcesBridge {
+    list(): Promise<{ sources: SourceDto[] }>;
+    upsert(input: SourceUpsertInput): Promise<{ source: SourceDto }>;
+    test(input: { sourceId: string }): Promise<{ ok: boolean; message?: string }>;
+    sync(input: { sourceId: string; mode?: SourceSyncMode }): Promise<SourceSyncOutput>;
+    pause(input: { sourceId: string }): Promise<{ source: SourceDto }>;
+    resume(input: { sourceId: string }): Promise<{ source: SourceDto }>;
+    updateFieldMapping(input: {
+      sourceId: string;
+      fieldMapping: InboxFieldMapping;
+    }): Promise<{ source: SourceDto; remappedItems: number }>;
+  }
+
+  interface CotastInboxBridge {
+    list(input?: { sourceId?: string; includeIgnored?: boolean }): Promise<{ items: InboxItemDto[] }>;
+    convert(input: InboxConvertInput): Promise<InboxConvertOutput>;
+    ignore(input: { itemId: string }): Promise<{ item: InboxItemDto }>;
+    restore(input: { itemId: string }): Promise<{ item: InboxItemDto }>;
   }
 
   interface CotastWorkspaceBridge {
@@ -135,6 +175,8 @@ declare global {
     proactive: CotastProactiveBridge;
     drafts: CotastDraftsBridge;
     llm: CotastLlmBridge;
+    sources: CotastSourcesBridge;
+    inbox: CotastInboxBridge;
     workspace: CotastWorkspaceBridge;
   }
 

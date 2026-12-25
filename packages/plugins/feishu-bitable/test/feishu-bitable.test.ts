@@ -418,6 +418,22 @@ describe('feishu-bitable plugin contract', () => {
     expect(result.duplicates).toBe(1);
   });
 
+  it('never includes appSecret in thrown error messages', async () => {
+    const secret = 'super-secret-feishu-value';
+    let caught: unknown;
+    try {
+      await runPluginSync(plugin, {
+        config: makeConfig({ appSecret: secret, tableId: 'tbl_badtime' }),
+        mode: 'full',
+        hostOptions
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(PluginError);
+    expect((caught as Error).message).not.toContain(secret);
+  });
+
   it('maps bad app credentials (401) to auth_expired', async () => {
     await expect(
       runPluginSync(plugin, { config: makeConfig({ appSecret: 'bad-secret' }), mode: 'full', hostOptions })

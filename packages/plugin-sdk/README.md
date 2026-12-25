@@ -1,6 +1,6 @@
 # @cotast/plugin-sdk
 
-Plugin SDK contract (frozen v1) and minimal plugin-host runtime for CoTast data sources (M3).
+Publishable CoTast data-source plugin SDK: frozen v1 contract, egress guard, sync orchestration and backoff helpers (M4). Published as `@cotast/plugin-sdk@1.0.0`, `apiVersion: 1`, license Apache-2.0 (provisional — pending demand-side confirmation of SDK license and repository ownership; see ADR-0003).
 
 - ESM + NodeNext TypeScript, Node 24 builtins only (plus `zod`).
 - Contains: contracts (manifest / `InboxItem` / runtime plugin interfaces / errors), egress guard, sync orchestration, backoff helpers.
@@ -211,3 +211,13 @@ corepack pnpm test:security
 ```
 
 Tests cover manifest schema validation (including secret/permission constraints), plugin shape validation, `dedupeKey`/`fingerprintOf`, `PluginError` mapping, the egress guard against local `node:http` servers (loopback/metadata/private blocks, allowlist patterns, redirects, DNS pinning/rebinding, size limit, timeout), `runPluginSync` pagination/dedupe/AbortSignal timeout/`rateLimit` hints, and backoff/auto-pause.
+
+
+## Publishing and versioning (M4)
+
+- Package: `@cotast/plugin-sdk@1.0.0`, ESM only, Node >= 24, dependency `zod@4.6.7`. Published files: `dist/`, `example/`, `README.md`, `LICENSE` (`publishConfig.access = public`).
+- `apiVersion` is frozen at `1` (`PLUGIN_API_VERSION`). Manifests with any other `apiVersion` are rejected by `validateDataSourceManifest` / `assertDataSourcePlugin`; bumping the contract requires a new major SDK release.
+- License: `Apache-2.0` is the provisional default pending user confirmation of the SDK license and repository ownership (ADR-0003). If the decision differs, only `LICENSE` and `package.json#license` need updating.
+- Example plugin: `example/demo-source-plugin.ts` shows a complete read-only `DataSourcePlugin` (manifest, guarded `testConnection`, paginated `pull`, stable fingerprints, host error mapping). It imports the published package name so consumers can copy it into their own plugin repository.
+- Contract tests: `tests/contract/test/plugin-contract.test.ts` validates the three built-in plugins plus the example plugin against the v1 manifest/plugin contract; `packages/plugin-sdk/test/*.test.ts` cover manifest rules, egress/SSRF/redirect/DNS rebinding, sync pagination/dedupe/timeouts and backoff.
+- Third-party installation, `.appplugin` packaging, publisher signatures and disabling unsigned local plugins in production remain P1 (ADR-0003).

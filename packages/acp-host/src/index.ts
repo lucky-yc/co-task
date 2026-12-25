@@ -6,6 +6,7 @@ export type { PathGuardOptions } from './path-guard.js';
 export { AcpTerminalManager } from './terminal-manager.js';
 export type { AcpTerminalManagerOptions } from './terminal-manager.js';
 export { AcpHostSession, spawnAcpAgent } from './session.js';
+export { normalizeSessionUpdate } from './updates.js';
 export {
   AcpSessionSync,
   SESSION_SYNC_MAX_LIST_PAGES,

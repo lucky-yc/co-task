@@ -42,6 +42,68 @@ describe('AcpEventMapper', () => {
     expect(completed[2]!.payload).toEqual({ stopReason: 'end_turn', durationMs: 1200 });
     expect(mapper.completeTurn('end_turn', null).map((e) => e.type)).toEqual(['turn.completed']);
   });
+
+  it('maps session_info_update and preserves unknown updates with their raw payload', () => {
+    const mapper = new AcpEventMapper('acp_replay');
+    expect(
+      mapper.mapUpdate({
+        sessionId: 'acp1',
+        kind: 'unknown',
+        sessionUpdate: 'session_info_update',
+        raw: {
+          sessionUpdate: 'session_info_update',
+          title: '新标题',
+          updatedAt: '2026-12-20T08:00:00.000Z'
+        },
+        draft: false
+      })
+    ).toEqual([
+      {
+        origin: 'acp_replay',
+        type: 'session.info_updated',
+        payload: { title: '新标题', updatedAt: '2026-12-20T08:00:00.000Z' }
+      }
+    ]);
+    expect(
+      mapper.mapUpdate({
+        sessionId: 'acp1',
+        kind: 'unknown',
+        sessionUpdate: 'future_x',
+        raw: { sessionUpdate: 'future_x', nested: { k: 1 } },
+        draft: false
+      })
+    ).toEqual([
+      {
+        origin: 'acp_replay',
+        type: 'session.unknown_update',
+        payload: { sessionUpdate: 'future_x', raw: { sessionUpdate: 'future_x', nested: { k: 1 } } }
+      }
+    ]);
+    expect(
+      mapper.mapUpdate({
+        sessionId: 'acp1',
+        kind: 'unknown',
+        sessionUpdate: 'session_info_update',
+        raw: { sessionUpdate: 'session_info_update' },
+        draft: false
+      })
+    ).toEqual([]);
+    expect(
+      mapper.mapUpdate({
+        sessionId: 'acp1',
+        kind: 'unknown',
+        sessionUpdate: null,
+        raw: 'not-json-object',
+        draft: false
+      })
+    ).toEqual([
+      {
+        origin: 'acp_replay',
+        type: 'session.unknown_update',
+        payload: { sessionUpdate: null, raw: 'not-json-object' }
+      }
+    ]);
+  });
 });
 
 describe('PermissionBroker', () => {
