@@ -32,7 +32,7 @@ export const manifest: DataSourceManifest = {
   version: '0.1.0',
   apiVersion: 1,
   entry: 'dist/index.js',
-  description: '飞书多维表格记录只读数据源（M0：mock 契约适配层）',
+  description: '飞书多维表格记录只读数据源（M4：契约适配层，真实飞书联调见里程碑缺口）',
   readOnly: true,
   poll: { minIntervalSec: 300, defaultIntervalSec: 900 },
   permissions: { network: ['$config.baseUrl'], secrets: ['appSecret'] },

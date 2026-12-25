@@ -1,6 +1,6 @@
 # @cotast/plugin-feishu-bitable
 
-Read-only Feishu (飞书) Bitable data source plugin. M0: minimal adapter pinned to the mock contract (`tests/mock-services`); real tenant token / search behavior is verified later (ADR-0006).
+Read-only Feishu (飞书) Bitable data source plugin. M4: adapter pinned to the mock contract (`tests/mock-services`) and hosted by the plugin-host utility process; real Feishu tenant token / search behavior is verified later (ADR-0006 honesty boundary).
 
 Exports: `PLUGIN_ID` (`"feishu-bitable"`), `manifest` (`DataSourceManifest`), `plugin` (`DataSourcePlugin`, implementing `testConnection` + `pull`). Manifest declares `permissions.network: ['$config.baseUrl']` and `permissions.secrets: ['appSecret']`.
 
@@ -18,13 +18,13 @@ Exports: `PLUGIN_ID` (`"feishu-bitable"`), `manifest` (`DataSourceManifest`), `p
 ## Requests
 
 1. **Tenant token**: `POST {baseUrl}/auth/v3/tenant_access_token/internal` JSON `{ app_id, app_secret }` → `{ code, msg?, tenant_access_token?, expire? }`.
-   - Cached **per guarded `ctx.fetch`** (i.e. per sync run) with expiry `now + expire - min(60s, 10% of expire)`; default TTL 7200 s if `expire` is missing. Each new sync run (new guard/fetch) fetches a fresh token.
+   - Cached **in the plugin-host worker process** (module-level, max 16 entries) keyed by a SHA-256 fingerprint of `[baseUrl, appId, appSecret]`, with expiry `now + expire - min(60s, 10% of expire)`; default TTL 7200 s if `expire` is missing. Credentials are never stored in the cache key in clear text.
    - `code !== 0` or non-2xx: HTTP 401 / code `99991663` → `auth_expired`; HTTP 429 / code `1254290` or `99991400` → `rate_limited` (Retry-After); other non-zero code → `unknown`; missing `tenant_access_token` → `schema_mismatch`.
 2. **Records search**: `POST {baseUrl}/bitable/v1/apps/{appToken}/tables/{tableId}/records/search?page_size={size}[&page_token={token}]`, header `Authorization: Bearer {tenant_access_token}`, JSON body `{ page_size: size }`.
    - Response `{ code, msg?, data?: { items, has_more?, page_token?, total? } }`.
    - HTTP 401 / code `99991663` → `auth_expired`; HTTP 429 / code `1254290` / `99991400` → `rate_limited`; other non-zero `code`, missing `data.items`, invalid JSON or bad record shape → `schema_mismatch`; `has_more=true` without `page_token` → `schema_mismatch`.
 
-Cursor is `page_token`; `hasMore = data.has_more === true`; `nextCursor = data.page_token`. The host (`runPluginSync`) bounds pagination to 50 pages.
+Cursor is `page_token`; `hasMore = data.has_more === true`; `nextCursor = data.page_token`. The host (`runPluginSync`) bounds pagination to 50 pages and applies a token-bucket outbound budget (default 20 req/s via the egress guard), which covers Feishu's 20 req/s limit in mock-first mode.
 
 ## Normalization
 
