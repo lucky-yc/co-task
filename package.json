@@ -17,7 +17,6 @@
     "test:e2e": "corepack pnpm --filter @cotast/e2e test",
     "test:security": "corepack pnpm --filter @cotast/security-tests test",
     "test:visual": "corepack pnpm --filter @cotast/e2e test:visual",
-    "perf": "corepack pnpm --filter @cotast/perf-tests test",
     "package:win": "corepack pnpm --filter @cotast/desktop package:win",
     "m0:smoke": "node tests/smoke/m0-smoke.mjs",
     "verify": "corepack pnpm typecheck && corepack pnpm lint && corepack pnpm test && corepack pnpm test:contract && corepack pnpm build"
