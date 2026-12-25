@@ -4,6 +4,7 @@ import { ThemeProvider } from '@cotast/ui';
 import { AGENTS, TODOS } from './fixtures/data';
 import type { TodoItem } from './fixtures/types';
 import { TodoWidget } from './widget/TodoWidget';
+import { createAppearancePersistence } from './appearance-persistence';
 import './widget-transparent.css';
 
 /**
@@ -148,7 +149,7 @@ if (!container) {
 
 createRoot(container).render(
   <StrictMode>
-    <ThemeProvider>
+    <ThemeProvider persistence={createAppearancePersistence()}>
       <Widget />
     </ThemeProvider>
   </StrictMode>

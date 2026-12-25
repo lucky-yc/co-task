@@ -1,4 +1,5 @@
 import { BrowserWindow } from 'electron';
+import { SECURE_WEB_PREFERENCES } from '../security-core';
 
 export interface MainWindowOptions {
   isDev: boolean;
@@ -17,11 +18,7 @@ export function createMainWindow(options: MainWindowOptions): BrowserWindow {
     title: 'CoTast',
     webPreferences: {
       preload: options.preloadPath,
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      webSecurity: true,
-      webviewTag: false
+      ...SECURE_WEB_PREFERENCES
     }
   });
 

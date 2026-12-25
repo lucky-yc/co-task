@@ -1,18 +1,10 @@
-import path from 'node:path';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import {
-  _electron as electron,
   expect,
   test,
   type ElectronApplication,
   type Page
 } from '@playwright/test';
-
-const projectRoot = fileURLToPath(new URL('../../../', import.meta.url));
-const desktopRequire = createRequire(path.resolve(projectRoot, 'apps/desktop/package.json'));
-const electronExecutablePath = desktopRequire('electron') as string;
-const mainEntry = path.resolve(projectRoot, 'apps/desktop/out/main/index.js');
+import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
 
 const NAV_ITEMS: ReadonlyArray<{ label: string; heading: string }> = [
   { label: '总览', heading: '总览' },
@@ -25,6 +17,7 @@ const NAV_ITEMS: ReadonlyArray<{ label: string; heading: string }> = [
 
 let app: ElectronApplication;
 let page: Page;
+let dataDir: string;
 const consoleErrors: string[] = [];
 
 function attachErrorListeners(target: Page): void {
@@ -50,19 +43,10 @@ async function resizeContent(width: number, height: number): Promise<void> {
 
 test.describe('CoTast M0 原型端到端走查', () => {
   test.beforeAll(async () => {
-    const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries(process.env)) {
-      if (value !== undefined && key !== 'ELECTRON_RENDERER_URL') {
-        env[key] = value;
-      }
-    }
-    app = await electron.launch({
-      executablePath: electronExecutablePath,
-      args: [mainEntry],
-      env
-    });
-    page = await app.firstWindow();
-    await page.waitForLoadState('domcontentloaded');
+    dataDir = createIsolatedDataDir('cotast-e2e-prototype');
+    const launched = await launchElectron(dataDir);
+    app = launched.app;
+    page = launched.page;
     await resizeContent(1440, 900);
     attachErrorListeners(page);
     // 重新加载一次，确保初始渲染期间的控制台错误也能被完整捕获。
@@ -77,6 +61,7 @@ test.describe('CoTast M0 原型端到端走查', () => {
 
   test.afterAll(async () => {
     await app?.close();
+    if (dataDir) cleanupDataDir(dataDir);
   });
 
   test('打开应用并切换六个主导航页面', async () => {
