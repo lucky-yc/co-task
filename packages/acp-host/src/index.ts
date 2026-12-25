@@ -2,6 +2,9 @@ export { ACP_PROTOCOL_VERSION } from './constants.js';
 export { AcpHostError } from './errors.js';
 export type { AcpHostErrorCode, AcpHostErrorOptions } from './errors.js';
 export { isPathInside, PathGuard, sliceLines } from './path-guard.js';
+export type { PathGuardOptions } from './path-guard.js';
+export { AcpTerminalManager } from './terminal-manager.js';
+export type { AcpTerminalManagerOptions } from './terminal-manager.js';
 export { AcpHostSession, spawnAcpAgent } from './session.js';
 export type {
   AcpAgentCapabilitySnapshot,
