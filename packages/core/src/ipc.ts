@@ -1,12 +1,57 @@
 import { z } from 'zod';
+import { agentDtoSchema, agentProbeInputSchema, agentUpdateInputSchema } from './agents.js';
 import { appearancePatchSchema, appearanceStateSchema } from './appearance.js';
 import type { IpcErrorPayload } from './errors.js';
+import {
+  proactiveDecisionInputSchema,
+  mcpAuditRecordSchema
+} from './mcp-tools.js';
+import {
+  permissionRespondInputSchema,
+  sessionDtoSchema,
+  sessionGetInputSchema,
+  sessionIdInputSchema,
+  sessionSendInputSchema,
+  sessionStartInputSchema
+} from './sessions.js';
+import {
+  createTaskInputSchema,
+  getTaskInputSchema,
+  listTasksInputSchema,
+  projectDtoSchema,
+  taskDtoSchema,
+  taskEventDtoSchema,
+  taskTransitionInputSchema,
+  workspaceChangedEventSchema
+} from './tasks.js';
+import { sessionEventEnvelopeSchema } from './session-events.js';
 
 export const IPC_CHANNELS = {
   appearanceGet: 'appearance:get',
   appearanceSet: 'appearance:set',
   appearanceChanged: 'appearance:changed',
-  systemGetStatus: 'system:get-status'
+  systemGetStatus: 'system:get-status',
+  tasksList: 'tasks:list',
+  tasksGet: 'tasks:get',
+  tasksCreate: 'tasks:create',
+  tasksTransition: 'tasks:transition',
+  projectsList: 'projects:list',
+  agentsList: 'agents:list',
+  agentsUpdate: 'agents:update',
+  agentsProbe: 'agents:probe',
+  sessionsList: 'sessions:list',
+  sessionsGet: 'sessions:get',
+  sessionsStart: 'sessions:start',
+  sessionsSend: 'sessions:send',
+  sessionsCancel: 'sessions:cancel',
+  sessionsRecover: 'sessions:recover',
+  sessionsRespondPermission: 'sessions:respond-permission',
+  proactiveList: 'proactive:list',
+  proactiveConfirm: 'proactive:confirm',
+  proactiveReject: 'proactive:reject',
+  proactiveUndo: 'proactive:undo',
+  sessionEvent: 'session:event',
+  workspaceChanged: 'workspace:changed'
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -27,7 +72,90 @@ export type SystemStatus = z.infer<typeof systemStatusSchema>;
 export const IPC_CONTRACTS = {
   [IPC_CHANNELS.appearanceGet]: { input: z.undefined(), output: appearanceStateSchema },
   [IPC_CHANNELS.appearanceSet]: { input: appearancePatchSchema, output: appearanceStateSchema },
-  [IPC_CHANNELS.systemGetStatus]: { input: z.undefined(), output: systemStatusSchema }
+  [IPC_CHANNELS.systemGetStatus]: { input: z.undefined(), output: systemStatusSchema },
+  [IPC_CHANNELS.tasksList]: {
+    input: listTasksInputSchema,
+    output: z.object({ tasks: z.array(taskDtoSchema) }).strict()
+  },
+  [IPC_CHANNELS.tasksGet]: {
+    input: getTaskInputSchema,
+    output: z.object({ task: taskDtoSchema, events: z.array(taskEventDtoSchema) }).strict()
+  },
+  [IPC_CHANNELS.tasksCreate]: {
+    input: createTaskInputSchema,
+    output: z.object({ task: taskDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.tasksTransition]: {
+    input: taskTransitionInputSchema,
+    output: z.object({ task: taskDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.projectsList]: {
+    input: z.undefined(),
+    output: z.object({ projects: z.array(projectDtoSchema) }).strict()
+  },
+  [IPC_CHANNELS.agentsList]: {
+    input: z.undefined(),
+    output: z.object({ agents: z.array(agentDtoSchema) }).strict()
+  },
+  [IPC_CHANNELS.agentsUpdate]: {
+    input: agentUpdateInputSchema,
+    output: z.object({ agent: agentDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.agentsProbe]: {
+    input: agentProbeInputSchema,
+    output: z.object({ agent: agentDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.sessionsList]: {
+    input: z.undefined(),
+    output: z.object({ sessions: z.array(sessionDtoSchema) }).strict()
+  },
+  [IPC_CHANNELS.sessionsGet]: {
+    input: sessionGetInputSchema,
+    output: z
+      .object({ session: sessionDtoSchema, events: z.array(sessionEventEnvelopeSchema) })
+      .strict()
+  },
+  [IPC_CHANNELS.sessionsStart]: {
+    input: sessionStartInputSchema,
+    output: z.object({ session: sessionDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.sessionsSend]: {
+    input: sessionSendInputSchema,
+    output: z.object({ session: sessionDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.sessionsCancel]: {
+    input: sessionIdInputSchema,
+    output: z.object({ session: sessionDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.sessionsRecover]: {
+    input: sessionIdInputSchema,
+    output: z.object({ session: sessionDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.sessionsRespondPermission]: {
+    input: permissionRespondInputSchema,
+    output: z.object({ session: sessionDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.proactiveList]: {
+    input: z.undefined(),
+    output: z.object({ records: z.array(mcpAuditRecordSchema) }).strict()
+  },
+  [IPC_CHANNELS.proactiveConfirm]: {
+    input: proactiveDecisionInputSchema,
+    output: z.object({ record: mcpAuditRecordSchema, task: taskDtoSchema.nullable() }).strict()
+  },
+  [IPC_CHANNELS.proactiveReject]: {
+    input: proactiveDecisionInputSchema,
+    output: z.object({ record: mcpAuditRecordSchema }).strict()
+  },
+  [IPC_CHANNELS.proactiveUndo]: {
+    input: proactiveDecisionInputSchema,
+    output: z.object({ record: mcpAuditRecordSchema }).strict()
+  }
+} as const;
+
+export const IPC_BROADCAST_SCHEMAS = {
+  [IPC_CHANNELS.sessionEvent]: sessionEventEnvelopeSchema,
+  [IPC_CHANNELS.workspaceChanged]: workspaceChangedEventSchema
 } as const;
 
 export type IpcInvokeChannel = keyof typeof IPC_CONTRACTS;

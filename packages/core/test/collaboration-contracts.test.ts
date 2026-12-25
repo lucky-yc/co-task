@@ -1,0 +1,297 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AGENT_PERMISSION_MODES,
+  AppError,
+  DEFAULT_AGENT_PERMISSION_MODE,
+  DEFAULT_PROACTIVE_DAILY_LIMIT,
+  IPC_BROADCAST_SCHEMAS,
+  IPC_CHANNELS,
+  IPC_CONTRACTS,
+  applyTaskTransition,
+  canApplyTaskAction,
+  createTaskInputSchema,
+  isIpcInvokeChannel,
+  parseSessionEventInput,
+  reduceSessionEvents,
+  taskCreateInputSchema,
+  taskTransitionInputSchema,
+  taskUpdateInputSchema,
+  type SessionEventEnvelope,
+  type TaskTransitionState
+} from '../src/index.js';
+
+function state(overrides: Partial<TaskTransitionState> = {}): TaskTransitionState {
+  return { status: 'todo', blockReason: null, acceptanceMethod: null, ...overrides };
+}
+
+function expectConflict(fn: () => unknown): void {
+  try {
+    fn();
+    throw new Error('expected AppError');
+  } catch (error) {
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).code).toBe('CONFLICT');
+  }
+}
+
+describe('core: task state machine', () => {
+  it('supports the full happy path with acceptance method recorded', () => {
+    let current = state();
+    const started = applyTaskTransition(current, 'start');
+    expect(started.status).toBe('in_progress');
+    expect(canApplyTaskAction('in_progress', 'submit_acceptance')).toBe(true);
+
+    current = state({ status: started.status, blockReason: started.blockReason, acceptanceMethod: started.acceptanceMethod });
+    const blocked = applyTaskTransition(current, 'block', { blockReason: 'permission' });
+    expect(blocked.status).toBe('waiting_user');
+    expect(blocked.blockReason).toBe('permission');
+
+    current = state({ status: blocked.status, blockReason: blocked.blockReason, acceptanceMethod: blocked.acceptanceMethod });
+    const unblocked = applyTaskTransition(current, 'unblock');
+    expect(unblocked.status).toBe('in_progress');
+    expect(unblocked.blockReason).toBeNull();
+
+    current = state({ status: unblocked.status, blockReason: unblocked.blockReason, acceptanceMethod: unblocked.acceptanceMethod });
+    const submitted = applyTaskTransition(current, 'submit_acceptance');
+    expect(submitted.status).toBe('waiting_acceptance');
+
+    current = state({ status: submitted.status, blockReason: submitted.blockReason, acceptanceMethod: submitted.acceptanceMethod });
+    const rejected = applyTaskTransition(current, 'reject_acceptance', { reason: '缺少证据' });
+    expect(rejected.status).toBe('in_progress');
+    expect(rejected.acceptanceMethod).toBeNull();
+    expect(rejected.eventData['reason']).toBe('缺少证据');
+
+    current = state({ status: rejected.status, blockReason: rejected.blockReason, acceptanceMethod: rejected.acceptanceMethod });
+    const resubmitted = applyTaskTransition(current, 'submit_acceptance');
+    expect(resubmitted.status).toBe('waiting_acceptance');
+    current = state({ status: resubmitted.status, blockReason: resubmitted.blockReason, acceptanceMethod: resubmitted.acceptanceMethod });
+    const accepted = applyTaskTransition(current, 'accept');
+    expect(accepted.status).toBe('done');
+    expect(accepted.acceptanceMethod).toBe('acceptance');
+    expect(accepted.eventData['acceptanceMethod']).toBe('acceptance');
+    expect(accepted.eventData['from']).toBe('waiting_acceptance');
+    expect(accepted.eventData['to']).toBe('done');
+  });
+
+  it('allows manual completion only from todo and records manual method', () => {
+    const done = applyTaskTransition(state(), 'complete_manually');
+    expect(done.status).toBe('done');
+    expect(done.acceptanceMethod).toBe('manual');
+    expectConflict(() => applyTaskTransition(state({ status: 'in_progress' }), 'complete_manually'));
+    expectConflict(() => applyTaskTransition(state({ status: 'waiting_acceptance' }), 'complete_manually'));
+  });
+
+  it('allows cancel from todo, in_progress, waiting_user and waiting_acceptance', () => {
+    for (const status of ['todo', 'in_progress', 'waiting_user', 'waiting_acceptance'] as const) {
+      const canceled = applyTaskTransition(
+        state({ status, blockReason: status === 'waiting_user' ? 'question' : null }),
+        'cancel',
+        { reason: '用户取消' }
+      );
+      expect(canceled.status).toBe('canceled');
+      expect(canceled.blockReason).toBeNull();
+      expect(canceled.acceptanceMethod).toBeNull();
+    }
+    expectConflict(() => applyTaskTransition(state({ status: 'done' }), 'cancel'));
+    expectConflict(() => applyTaskTransition(state({ status: 'canceled' }), 'cancel'));
+  });
+
+  it('rejects illegal transitions and terminal state changes', () => {
+    expectConflict(() => applyTaskTransition(state(), 'accept'));
+    expectConflict(() => applyTaskTransition(state(), 'submit_acceptance'));
+    expectConflict(() => applyTaskTransition(state({ status: 'waiting_user' }), 'submit_acceptance'));
+    expectConflict(() => applyTaskTransition(state({ status: 'done' }), 'start'));
+    expectConflict(() => applyTaskTransition(state({ status: 'canceled' }), 'reject_acceptance'));
+    expectConflict(() => applyTaskTransition(state({ status: 'waiting_acceptance' }), 'block', { blockReason: 'question' }));
+
+    try {
+      applyTaskTransition(state({ status: 'in_progress' }), 'block');
+      throw new Error('expected validation error');
+    } catch (error) {
+      expect((error as AppError).code).toBe('VALIDATION_FAILED');
+    }
+    expect(taskTransitionInputSchema.safeParse({ taskId: 't1', action: 'block' }).success).toBe(false);
+    expect(taskTransitionInputSchema.safeParse({ taskId: 't1', action: 'block', blockReason: 'question' }).success).toBe(true);
+    expect(taskTransitionInputSchema.safeParse({ taskId: 't1', action: 'start', extra: true }).success).toBe(false);
+  });
+
+  it('validates task creation input strictly', () => {
+    expect(createTaskInputSchema.safeParse({ title: '  ' }).success).toBe(false);
+    expect(createTaskInputSchema.safeParse({ title: 'ok', extra: 1 }).success).toBe(false);
+    expect(createTaskInputSchema.safeParse({ title: 'ok', dueAt: 'not-a-date' }).success).toBe(false);
+    expect(
+      createTaskInputSchema.parse({
+        title: ' 做周报 ',
+        priority: 'high',
+        acceptanceCriteria: ['包含风险项'],
+        dueAt: '2026-12-26T10:00:00.000Z'
+      })
+    ).toEqual({
+      title: '做周报',
+      priority: 'high',
+      acceptanceCriteria: ['包含风险项'],
+      dueAt: '2026-12-26T10:00:00.000Z'
+    });
+  });
+});
+
+describe('core: agents and sessions contracts', () => {
+  it('freezes permission modes and safe defaults', () => {
+    expect(AGENT_PERMISSION_MODES).toEqual(['read_only', 'ask', 'auto_edit', 'full_access']);
+    expect(DEFAULT_AGENT_PERMISSION_MODE).toBe('ask');
+    expect(DEFAULT_PROACTIVE_DAILY_LIMIT).toBe(50);
+  });
+
+  it('exposes collaboration IPC channels and broadcast schemas', () => {
+    for (const channel of [
+      'tasks:list',
+      'tasks:get',
+      'tasks:create',
+      'tasks:transition',
+      'projects:list',
+      'agents:list',
+      'agents:update',
+      'agents:probe',
+      'sessions:list',
+      'sessions:get',
+      'sessions:start',
+      'sessions:send',
+      'sessions:cancel',
+      'sessions:recover',
+      'sessions:respond-permission',
+      'proactive:list',
+      'proactive:confirm',
+      'proactive:reject',
+      'proactive:undo'
+    ]) {
+      expect(isIpcInvokeChannel(channel), channel).toBe(true);
+    }
+    expect(isIpcInvokeChannel(IPC_CHANNELS.sessionEvent)).toBe(false);
+    expect(isIpcInvokeChannel(IPC_CHANNELS.workspaceChanged)).toBe(false);
+    expect(IPC_BROADCAST_SCHEMAS['workspace:changed'].parse({ scopes: ['tasks'] })).toEqual({
+      scopes: ['tasks']
+    });
+    expect(IPC_BROADCAST_SCHEMAS['workspace:changed'].safeParse({ scopes: [] }).success).toBe(false);
+    expect(IPC_CONTRACTS['tasks:list'].input.safeParse(undefined).success).toBe(true);
+    expect(IPC_CONTRACTS['tasks:list'].input.safeParse({ workspaceId: 'other' }).success).toBe(false);
+    expect(IPC_CONTRACTS['sessions:respond-permission'].input.safeParse({
+      sessionId: 's1',
+      requestId: 'r1',
+      decision: 'allow_session'
+    }).success).toBe(true);
+    expect(IPC_CONTRACTS['sessions:respond-permission'].input.safeParse({
+      sessionId: 's1',
+      requestId: 'r1',
+      decision: 'always'
+    }).success).toBe(false);
+  });
+});
+
+describe('core: MCP tool schemas', () => {
+  it('extends task_create and task_update but keeps strictness', () => {
+    expect(
+      taskCreateInputSchema.safeParse({
+        title: 'x',
+        idempotency_key: 'k1',
+        acceptance_criteria: ['a'],
+        due_at: '2026-12-26T10:00:00.000Z',
+        project_id: 'p1',
+        subtasks: ['s1']
+      }).success
+    ).toBe(true);
+    expect(taskCreateInputSchema.safeParse({ title: 'x', session_token: 't' }).success).toBe(false);
+    expect(taskCreateInputSchema.safeParse({ title: 'x', workspace_id: 'w' }).success).toBe(false);
+    expect(taskUpdateInputSchema.safeParse({ taskId: 't1', due_at: '2026-12-26T10:00:00.000Z' }).success).toBe(true);
+    expect(taskUpdateInputSchema.safeParse({ taskId: 't1' }).success).toBe(false);
+    expect(taskUpdateInputSchema.safeParse({ taskId: 't1', delete: true }).success).toBe(false);
+  });
+});
+
+describe('core: extended session events reducer', () => {
+  const base = {
+    sessionId: 's1',
+    origin: 'acp_live' as const,
+    schemaVersion: 1
+  };
+  function envelope(seq: number, type: string, payload: unknown): SessionEventEnvelope {
+    return {
+      ...base,
+      seq,
+      eventId: `evt-${seq}`,
+      type,
+      payload,
+      createdAt: `2026-12-25T00:00:0${seq}.000Z`
+    };
+  }
+
+  it('parses new event payloads and rejects malformed ones', () => {
+    expect(parseSessionEventInput({ origin: 'acp_live', type: 'fs.read', payload: { requestId: 'r1', path: 'a.txt', status: 'allowed' } }).type).toBe('fs.read');
+    expect(parseSessionEventInput({ origin: 'acp_live', type: 'fs.write', payload: { requestId: 'r1', path: 'a.txt', bytes: 3, status: 'denied', reason: 'rejected' } }).type).toBe('fs.write');
+    expect(parseSessionEventInput({ origin: 'acp_live', type: 'terminal.created', payload: { terminalId: 't1', command: 'node', args: ['-v'], cwd: '/w', status: 'allowed' } }).type).toBe('terminal.created');
+    expect(parseSessionEventInput({ origin: 'acp_live', type: 'terminal.output', payload: { terminalId: 't1', output: 'ok', truncated: false } }).type).toBe('terminal.output');
+    expect(parseSessionEventInput({ origin: 'acp_live', type: 'terminal.exited', payload: { terminalId: 't1', exitCode: 0, signal: null } }).type).toBe('terminal.exited');
+    expect(parseSessionEventInput({ origin: 'acp_live', type: 'proactive.task', payload: { auditId: 'a1', tool: 'task_create', status: 'pending_confirmation', title: 'T' } }).type).toBe('proactive.task');
+    expect(() => parseSessionEventInput({ origin: 'acp_live', type: 'fs.write', payload: { requestId: 'r1', path: 'a.txt', bytes: -1, status: 'allowed' } })).toThrowError(AppError);
+    expect(() => parseSessionEventInput({ origin: 'acp_live', type: 'proactive.task', payload: { auditId: 'a1', tool: 'task_create', status: 'unknown', title: 'T' } })).toThrowError(AppError);
+    expect(() => parseSessionEventInput({ origin: 'acp_live', type: 'fs.read', payload: { requestId: 'r1', path: 'a.txt', status: 'allowed', extra: 1 } })).toThrowError(AppError);
+  });
+
+  it('reduces fs, terminal and proactive events into transcript projections', () => {
+    const events: SessionEventEnvelope[] = [
+      envelope(1, 'fs.read', { requestId: 'r1', path: 'a.txt', status: 'allowed', bytes: 12 }),
+      envelope(2, 'fs.write', { requestId: 'r2', path: 'b.txt', bytes: 4, status: 'denied', reason: 'rejected' }),
+      envelope(3, 'terminal.created', { terminalId: 't1', command: 'node', args: ['-v'], cwd: '/w', status: 'allowed' }),
+      envelope(4, 'terminal.output', { terminalId: 't1', output: 'v24\n', truncated: false }),
+      envelope(5, 'terminal.exited', { terminalId: 't1', exitCode: 0, signal: null }),
+      envelope(6, 'proactive.task', { auditId: 'a1', tool: 'task_create', status: 'pending_confirmation', title: '跟进客户', autoAllowed: false }),
+      envelope(7, 'proactive.task', { auditId: 'a1', tool: 'task_create', status: 'confirmed', title: '跟进客户', taskId: 'task-1', autoAllowed: false }),
+      envelope(8, 'message.delta', { role: 'agent', messageId: 'm1', delta: 'hi' }),
+      envelope(9, 'unknown.future', { anything: true })
+    ];
+    const projection = reduceSessionEvents('s1', events);
+    expect(projection.skippedEvents).toBe(1);
+
+    const fsRead = projection.transcriptItems.find((item) => item.refId === 'fs-read:r1');
+    expect(fsRead?.kind).toBe('tool_call');
+    expect(fsRead?.text).toBe('读取 a.txt');
+    expect(fsRead?.data['category']).toBe('fs_read');
+    expect(fsRead?.data['status']).toBe('allowed');
+
+    const fsWrite = projection.transcriptItems.find((item) => item.refId === 'fs-write:r2');
+    expect(fsWrite?.data['reason']).toBe('rejected');
+
+    const terminal = projection.transcriptItems.find((item) => item.refId === 'terminal:t1');
+    expect(terminal?.data['category']).toBe('terminal');
+    expect(terminal?.data['output']).toBe('v24\n');
+    expect(terminal?.data['exitCode']).toBe(0);
+
+    const proactive = projection.transcriptItems.find((item) => item.kind === 'proactive_task');
+    expect(proactive?.refId).toBe('a1');
+    expect(proactive?.text).toBe('跟进客户');
+    expect(proactive?.data['status']).toBe('confirmed');
+    expect(proactive?.data['taskId']).toBe('task-1');
+    expect(projection.transcriptItems.some((item) => item.kind === 'agent_message' && item.text === 'hi')).toBe(true);
+  });
+
+  it('keeps extended permission.requested metadata in the projection', () => {
+    const events: SessionEventEnvelope[] = [
+      envelope(1, 'permission.requested', {
+        requestId: 'p1',
+        title: '写入 b.txt',
+        toolCallId: 'tc1',
+        risk: 'write',
+        description: '智能体请求写入文件',
+        target: 'b.txt',
+        scopeNote: '仅本次会话',
+        options: [{ optionId: 'allow-once', name: '允许一次', kind: 'allow_once' }]
+      }),
+      envelope(2, 'permission.resolved', { requestId: 'p1', decision: 'allow_once', resolvedAt: '2026-12-25T00:00:03.000Z' })
+    ];
+    const projection = reduceSessionEvents('s1', events);
+    expect(projection.permissionRequests).toHaveLength(1);
+    const [request] = projection.permissionRequests;
+    expect(request?.title).toBe('写入 b.txt');
+    expect(request?.status).toBe('allow_once');
+    expect(request?.rawInput).toBeNull();
+  });
+});

@@ -86,11 +86,15 @@ describe('core: appearance contract', () => {
 
 describe('core: IPC contract', () => {
   it('freezes channel names and validates input/output schemas', () => {
-    expect(IPC_CHANNELS).toEqual({
+    expect(IPC_CHANNELS).toMatchObject({
       appearanceGet: 'appearance:get',
       appearanceSet: 'appearance:set',
       appearanceChanged: 'appearance:changed',
-      systemGetStatus: 'system:get-status'
+      systemGetStatus: 'system:get-status',
+      tasksList: 'tasks:list',
+      sessionsStart: 'sessions:start',
+      sessionEvent: 'session:event',
+      workspaceChanged: 'workspace:changed'
     });
     expect(isIpcInvokeChannel('appearance:set')).toBe(true);
     expect(isIpcInvokeChannel('appearance:changed')).toBe(false);

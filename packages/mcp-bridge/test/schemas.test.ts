@@ -144,6 +144,23 @@ describe('tool input schemas', () => {
     });
   });
 
+  it('accepts extended task_create fields and due_at on task_update', () => {
+    const parsed = taskCreateInputSchema.parse({
+      title: 'Extended',
+      idempotency_key: 'turn-1-task_create',
+      acceptance_criteria: ['结果可复查'],
+      due_at: '2026-12-26T10:00:00.000Z',
+      project_id: 'proj_default',
+      subtasks: ['步骤一']
+    });
+    expect(parsed.idempotency_key).toBe('turn-1-task_create');
+    expect(parsed.acceptance_criteria).toEqual(['结果可复查']);
+    expect(taskCreateInputSchema.safeParse({ title: 'x', idempotency_key: 'bad\nkey' }).success).toBe(false);
+    expect(taskCreateInputSchema.safeParse({ title: 'x', due_at: 'not-a-date' }).success).toBe(false);
+    expect(taskUpdateInputSchema.safeParse({ taskId: 't1', due_at: '2026-12-26T10:00:00.000Z' }).success).toBe(true);
+    expect(taskUpdateInputSchema.safeParse({ taskId: 't1', due_at: 'nope' }).success).toBe(false);
+  });
+
   it('requires task_update to change at least one field', () => {
     expect(taskUpdateInputSchema.safeParse({ taskId: 't1' }).success).toBe(false);
     expect(taskUpdateInputSchema.safeParse({ taskId: 't1', title: 'New' }).success).toBe(true);

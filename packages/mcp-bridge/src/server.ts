@@ -1,95 +1,36 @@
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
-import { TASK_STATUSES } from '@cotast/core';
-import { z } from 'zod';
+import {
+  FORBIDDEN_MCP_ARGUMENT_KEYS,
+  MCP_DEFAULT_LIST_LIMIT,
+  MCP_MAX_LIST_LIMIT,
+  MCP_TOOL_NAMES,
+  inboxLinkTaskInputSchema,
+  inboxListInputSchema,
+  taskCreateInputSchema,
+  taskListInputSchema,
+  taskUpdateInputSchema,
+  todoAddInputSchema,
+  type McpToolName
+} from '@cotast/core';
+
+export {
+  inboxLinkTaskInputSchema,
+  inboxListInputSchema,
+  MCP_TOOL_NAMES,
+  taskCreateInputSchema,
+  taskListInputSchema,
+  taskUpdateInputSchema,
+  todoAddInputSchema
+};
+export type { McpToolName };
 
 export const MCP_SERVER_NAME = 'cotast' as const;
 export const MCP_SERVER_VERSION = '0.0.0' as const;
 export const DEFAULT_RPC_TIMEOUT_MS = 10_000;
-export const DEFAULT_LIST_LIMIT = 20;
-export const MAX_LIST_LIMIT = 100;
+export const DEFAULT_LIST_LIMIT = MCP_DEFAULT_LIST_LIMIT;
+export const MAX_LIST_LIMIT = MCP_MAX_LIST_LIMIT;
 export const RPC_PATH = '/rpc';
 export const SESSION_TOKEN_HEADER = 'x-cotast-session-token';
-
-export const MCP_TOOL_NAMES = [
-  'task_create',
-  'task_update',
-  'task_list',
-  'todo_add',
-  'inbox_list',
-  'inbox_link_task'
-] as const;
-
-export type McpToolName = (typeof MCP_TOOL_NAMES)[number];
-
-/** Token-like argument keys that must never be accepted from tool callers. The token comes only from the bridge environment. */
-const FORBIDDEN_ARGUMENT_KEYS = [
-  'session_token',
-  'sessionToken',
-  'session-token',
-  'x-cotast-session-token'
-] as const;
-
-const taskStatusSchema = z.enum(TASK_STATUSES);
-const taskSourceSchema = z.enum(['manual', 'agent', 'inbox']);
-const taskPrioritySchema = z.enum(['low', 'medium', 'high']);
-const inboxSourceSchema = z.enum(['zentao', 'feishu-bitable', 'github-issues']);
-
-const nonEmptyString = z.string().min(1);
-const taskTitleSchema = z.string().min(1).max(200);
-const limitSchema = z.number().int().min(1).max(MAX_LIST_LIMIT).default(DEFAULT_LIST_LIMIT);
-
-export const taskCreateInputSchema = z
-  .object({
-    title: taskTitleSchema,
-    description: z.string().optional(),
-    source: taskSourceSchema.optional(),
-    sourceRef: nonEmptyString.optional(),
-    dedupeKey: nonEmptyString.optional(),
-    priority: taskPrioritySchema.optional()
-  })
-  .strict();
-
-export const taskUpdateInputSchema = z
-  .object({
-    taskId: nonEmptyString,
-    title: taskTitleSchema.optional(),
-    description: z.string().optional(),
-    status: taskStatusSchema.optional()
-  })
-  .strict()
-  .refine(
-    (value) =>
-      value.title !== undefined || value.description !== undefined || value.status !== undefined,
-    { message: 'task_update requires at least one of title, description, or status' }
-  );
-
-export const taskListInputSchema = z
-  .object({
-    status: taskStatusSchema.optional(),
-    limit: limitSchema
-  })
-  .strict();
-
-export const todoAddInputSchema = z
-  .object({
-    text: nonEmptyString,
-    taskId: nonEmptyString.optional()
-  })
-  .strict();
-
-export const inboxListInputSchema = z
-  .object({
-    source: inboxSourceSchema.optional(),
-    limit: limitSchema
-  })
-  .strict();
-
-export const inboxLinkTaskInputSchema = z
-  .object({
-    inboxItemId: nonEmptyString,
-    taskId: nonEmptyString
-  })
-  .strict();
 
 export interface BridgeConfig {
   rpcUrl: string;
@@ -383,7 +324,7 @@ function toErrorResult(error: RpcErrorPayload): CallToolResult {
 
 function findForbiddenArgumentKey(args: Record<string, unknown>): string | undefined {
   return Object.keys(args).find((key) =>
-    (FORBIDDEN_ARGUMENT_KEYS as readonly string[]).includes(key)
+    (FORBIDDEN_MCP_ARGUMENT_KEYS as readonly string[]).includes(key)
   );
 }
 
@@ -444,7 +385,7 @@ export function createCotastMcpServer(options: CreateCotastMcpServerOptions): Mc
     {
       title: 'Update task',
       description:
-        'Update the title, description, or status of a task in the current CoTast workspace. Provide at least one change.',
+        'Update the title, description, status, or due date of a task in the current CoTast workspace. Provide at least one change.',
       inputSchema: taskUpdateInputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true }
     },
