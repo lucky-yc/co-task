@@ -1,5 +1,13 @@
 import { join, normalize, sep } from 'node:path';
 
+export const SECURE_WEB_PREFERENCES = {
+  sandbox: true,
+  contextIsolation: true,
+  nodeIntegration: false,
+  webSecurity: true,
+  webviewTag: false
+} as const;
+
 export interface SecurityPolicyOptions {
   isDev: boolean;
   rendererUrl?: string;

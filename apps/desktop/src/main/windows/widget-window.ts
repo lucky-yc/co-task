@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path';
 import { BrowserWindow, globalShortcut, ipcMain, screen, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
+import { SECURE_WEB_PREFERENCES } from '../security-core';
 
 export const WIDGET_WIDTH = 340;
 export const WIDGET_HEIGHT = 460;
@@ -162,11 +163,7 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
     title: 'CoTast 待办',
     webPreferences: {
       preload: options.preloadPath,
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      webSecurity: true,
-      webviewTag: false
+      ...SECURE_WEB_PREFERENCES
     }
   });
 
