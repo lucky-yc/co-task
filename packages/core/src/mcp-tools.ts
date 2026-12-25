@@ -73,11 +73,19 @@ const dueAtSchema = z
   .string()
   .min(1)
   .refine((value) => !Number.isNaN(Date.parse(value)), { message: 'due_at must be an ISO date-time' });
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 const idempotencyKeySchema = z
   .string()
   .min(1)
   .max(128)
-  .refine((value) => !/[\u0000-\u001f\u007f]/.test(value), {
+  .refine((value) => !hasControlCharacter(value), {
     message: 'idempotency_key must not contain control characters'
   });
 
