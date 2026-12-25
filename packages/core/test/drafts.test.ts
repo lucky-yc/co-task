@@ -44,6 +44,11 @@ describe('core: local draft parser and fallback', () => {
     expect(localParts(parseLocalDueAt('下周一 14:00 评审', NOW))).toBe('2026-12-28 14:00');
     expect(localParts(parseLocalDueAt('2027-01-05 08:00 里程碑', NOW))).toBe('2027-01-05 08:00');
     expect(localParts(parseLocalDueAt('1月3日 11:00 回归', NOW))).toBe('2027-01-03 11:00');
+    expect(localParts(parseLocalDueAt('明天 10 点 提交周报', NOW))).toBe('2026-12-26 10:00');
+    expect(localParts(parseLocalDueAt('明天下午 3 点 评审', NOW))).toBe('2026-12-26 15:00');
+    expect(localParts(parseLocalDueAt('今晚 8 点半 复盘', NOW))).toBe('2026-12-25 20:30');
+    expect(localParts(parseLocalDueAt('上午 9 点 15 分 站会', NOW))).toBe('2026-12-25 09:15');
+    expect(localParts(parseLocalDueAt('1月3日 10点 回归', NOW))).toBe('2027-01-03 10:00');
     expect(parseLocalDueAt('没有日期的任务', NOW)).toBeNull();
   });
 
@@ -64,6 +69,13 @@ describe('core: local draft parser and fallback', () => {
     const low = buildLocalDraftFields('整理归档 !低', context);
     expect(low.title).toBe('整理归档');
     expect(low.priority).toBe('low');
+
+    const quickAdd = buildLocalDraftFields('明天 10 点 提交周报', context);
+    expect(quickAdd.title).toBe('提交周报');
+    expect(localParts(quickAdd.dueAt)).toBe('2026-12-26 10:00');
+    const afternoon = buildLocalDraftFields('明天下午 3 点 和客户对齐', context);
+    expect(afternoon.title).toBe('和客户对齐');
+    expect(localParts(afternoon.dueAt)).toBe('2026-12-26 15:00');
   });
 
   it('builds frozen fallback drafts for skipped and failed LLM', () => {

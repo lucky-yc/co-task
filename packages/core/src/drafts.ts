@@ -161,10 +161,23 @@ function clampDate(year: number, month: number, day: number, hours: number, minu
 }
 
 function parseExplicitTime(text: string): { hours: number; minutes: number } | null {
-  const match = /(\d{1,2})\s*[:：]\s*(\d{2})/.exec(text);
-  if (!match) return null;
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
+  const colon = /(\d{1,2})\s*[:：]\s*(\d{2})/.exec(text);
+  if (colon) {
+    const hours = Number(colon[1]);
+    const minutes = Number(colon[2]);
+    if (hours > 23 || minutes > 59) return null;
+    return { hours, minutes };
+  }
+  const dian = /(上午|早上|早晨|中午|下午|晚上|今晚|傍晚)?\s*(\d{1,2})\s*点(?:\s*(半|[0-5]?\d)\s*分?)?/.exec(text);
+  if (!dian) return null;
+  let hours = Number(dian[2]);
+  const minutes = dian[3] === '半' ? 30 : dian[3] !== undefined ? Number(dian[3]) : 0;
+  const modifier = dian[1] ?? '';
+  if ((modifier === '下午' || modifier === '晚上' || modifier === '今晚' || modifier === '傍晚') && hours < 12) {
+    hours += 12;
+  } else if ((modifier === '上午' || modifier === '早上' || modifier === '早晨') && hours === 12) {
+    hours = 0;
+  }
   if (hours > 23 || minutes > 59) return null;
   return { hours, minutes };
 }
@@ -174,47 +187,41 @@ function parseExplicitTime(text: string): { hours: number; minutes: number } | n
  * fallback whenever the configured LLM is unavailable, slow or returns junk.
  * Dates are interpreted in the host's local timezone.
  */
+const TIME_TEXT_PATTERN = '\\d{1,2}(?:\\s*[:：]\\s*\\d{2}|\\s*点(?:\\s*(?:半|[0-5]?\\d)\\s*分?)?)';
+
 export function parseLocalDueAt(raw: string, now: Date = new Date()): string | null {
   const year = now.getFullYear();
   const month = now.getMonth() + 1;
   const day = now.getDate();
 
-  const absolute = /(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T]?(\d{1,2})[:：](\d{2}))?/.exec(raw);
+  const absolute = new RegExp(`(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})(?:[ T]?${TIME_TEXT_PATTERN})?`).exec(raw);
   if (absolute) {
+    const explicit = parseExplicitTime(absolute[0]);
     const parsed = clampDate(
       Number(absolute[1]),
       Number(absolute[2]),
       Number(absolute[3]),
-      absolute[4] !== undefined ? Number(absolute[4]) : 18,
-      absolute[5] !== undefined ? Number(absolute[5]) : 0
+      explicit ? explicit.hours : 18,
+      explicit ? explicit.minutes : 0
     );
     return parsed ? parsed.toISOString() : null;
   }
 
-  const monthDay = /(\d{1,2})月(\d{1,2})[日号](?:\s*(\d{1,2})[:：](\d{2}))?/.exec(raw);
+  const monthDay = new RegExp(`(\\d{1,2})月(\\d{1,2})[日号](?:\\s*${TIME_TEXT_PATTERN})?`).exec(raw);
   if (monthDay) {
+    const explicit = parseExplicitTime(monthDay[0]);
+    const hours = explicit ? explicit.hours : 18;
+    const minutes = explicit ? explicit.minutes : 0;
     let targetYear = year;
-    let parsed = clampDate(
-      targetYear,
-      Number(monthDay[1]),
-      Number(monthDay[2]),
-      monthDay[3] !== undefined ? Number(monthDay[3]) : 18,
-      monthDay[4] !== undefined ? Number(monthDay[4]) : 0
-    );
+    let parsed = clampDate(targetYear, Number(monthDay[1]), Number(monthDay[2]), hours, minutes);
     if (parsed && parsed.getTime() < new Date(year, now.getMonth(), now.getDate()).getTime()) {
       targetYear += 1;
-      parsed = clampDate(
-        targetYear,
-        Number(monthDay[1]),
-        Number(monthDay[2]),
-        monthDay[3] !== undefined ? Number(monthDay[3]) : 18,
-        monthDay[4] !== undefined ? Number(monthDay[4]) : 0
-      );
+      parsed = clampDate(targetYear, Number(monthDay[1]), Number(monthDay[2]), hours, minutes);
     }
     return parsed ? parsed.toISOString() : null;
   }
 
-  const dayWord = /(今天|今日|明天|明日|后天|今晚|下午)/.exec(raw);
+  const dayWord = /(今天|今日|明天|明日|后天|今晚|上午|早上|中午|下午|晚上|傍晚)/.exec(raw);
   if (dayWord) {
     const token = dayWord[1] ?? '';
     const offset = token === '明天' || token === '明日' ? 1 : token === '后天' ? 2 : 0;
@@ -303,10 +310,10 @@ export function buildLocalDraftFields(raw: string, context: DraftContext): Local
   const projectMatch = matchProject(title, context.projects);
   title = projectMatch.cleaned;
   title = title
-    .replace(/\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T]?\d{1,2}[:：]\d{2})?/g, ' ')
-    .replace(/\d{1,2}月\d{1,2}[日号](?:\s*\d{1,2}[:：]\d{2})?/g, ' ')
-    .replace(/(今天|今日|明天|明日|后天|今晚|下午)(?:\s*\d{1,2}[:：]\d{2})?/g, ' ')
-    .replace(/(下周|本周|这周)?(?:周|星期)[一二三四五六日天](?:\s*\d{1,2}[:：]\d{2})?/g, ' ')
+    .replace(new RegExp(`\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}(?:[ T]?${TIME_TEXT_PATTERN})?`, 'g'), ' ')
+    .replace(new RegExp(`\\d{1,2}月\\d{1,2}[日号](?:\\s*${TIME_TEXT_PATTERN})?`, 'g'), ' ')
+    .replace(new RegExp(`(?:今天|今日|明天|明日|后天|今晚|上午|早上|中午|下午|晚上|傍晚)(?:\\s*${TIME_TEXT_PATTERN})?`, 'g'), ' ')
+    .replace(new RegExp(`(?:下周|本周|这周)?(?:周|星期)[一二三四五六日天](?:\\s*${TIME_TEXT_PATTERN})?`, 'g'), ' ')
     .replace(/\s+/g, ' ')
     .trim();
   for (const token of projectMatch.unmatchedTokens) {
@@ -314,7 +321,7 @@ export function buildLocalDraftFields(raw: string, context: DraftContext): Local
   }
 
   const dueAt = parseLocalDueAt(raw, now);
-  if (!dueAt && /今天|明天|后天|本周|下周|周[一二三四五六日天]|星期/.test(raw)) {
+  if (!dueAt && /今天|明天|后天|本周|下周|周[一二三四五六日天]|星期|上午|下午|晚上/.test(raw)) {
     hints.push('日期表达无法解析，未设置截止时间');
   }
 
