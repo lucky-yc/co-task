@@ -35,7 +35,7 @@ const DEFAULT_OPTIONS: PermissionOption[] = [
 ];
 
 export interface PermissionBrokerOptions {
-  emit: (input: SessionEventInput) => void;
+  emit: (input: SessionEventInput, sessionId: string) => void;
   timeoutMs?: number;
   now?: () => Date;
 }
@@ -47,7 +47,7 @@ export interface PermissionBrokerOptions {
 export class PermissionBroker {
   private readonly pending = new Map<string, PendingPrompt>();
   private readonly grants = new Map<string, Set<string>>();
-  private readonly emit: (input: SessionEventInput) => void;
+  private readonly emit: (input: SessionEventInput, sessionId: string) => void;
   private readonly timeoutMs: number;
   private readonly now: () => Date;
 
@@ -83,21 +83,24 @@ export class PermissionBroker {
   request(input: PermissionPromptRequest): Promise<PermissionPromptResult> {
     const requestId = `perm_${randomUUID()}`;
     const options = input.options ?? DEFAULT_OPTIONS;
-    this.emit({
-      origin: 'acp_live',
-      type: 'permission.requested',
-      payload: {
-        requestId,
-        title: input.title,
-        toolCallId: input.toolCallId ?? null,
-        options,
-        tool: input.tool,
-        risk: input.risk,
-        description: input.description,
-        target: input.target,
-        scopeNote: input.scopeNote
-      }
-    });
+    this.emit(
+      {
+        origin: 'acp_live',
+        type: 'permission.requested',
+        payload: {
+          requestId,
+          title: input.title,
+          toolCallId: input.toolCallId ?? null,
+          options,
+          tool: input.tool,
+          risk: input.risk,
+          description: input.description,
+          target: input.target,
+          scopeNote: input.scopeNote
+        }
+      },
+      input.sessionId
+    );
     return new Promise<PermissionPromptResult>((resolve) => {
       const entry: PendingPrompt = {
         sessionId: input.sessionId,
@@ -150,11 +153,14 @@ export class PermissionBroker {
       entry.timer = null;
     }
     this.pending.delete(entry.requestId);
-    this.emit({
-      origin: 'acp_live',
-      type: 'permission.resolved',
-      payload: { requestId: entry.requestId, decision, resolvedAt: this.now().toISOString() }
-    });
+    this.emit(
+      {
+        origin: 'acp_live',
+        type: 'permission.resolved',
+        payload: { requestId: entry.requestId, decision, resolvedAt: this.now().toISOString() }
+      },
+      entry.sessionId
+    );
     entry.resolve({ decision, autoAllowed: false });
   }
 }
