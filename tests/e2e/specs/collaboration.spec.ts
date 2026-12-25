@@ -167,20 +167,20 @@ test.describe('CoTast M2 协作闭环（mock ACP Agent）', () => {
       const choices = ['allowed_once', 'allowed_session', 'allowed_once'] as const;
       const labels = ['允许一次', '本会话始终允许', '允许一次'] as const;
       const cardIds: string[] = [];
-      for (let index = 0; index < choices.length; index += 1) {
+      for (const [index, choice] of choices.entries()) {
         const card = pending.first();
         await expect(card).toBeVisible({ timeout: 20_000 });
         const testId = await card.getAttribute('data-testid');
         expect(testId).toBeTruthy();
         cardIds.push(testId as string);
-        await card.getByRole('button', { name: labels[index], exact: true }).click();
-        await expect(page.getByTestId(cardIds[index] as string)).toHaveAttribute('data-status', choices[index]);
+        await card.getByRole('button', { name: labels[index] ?? '', exact: true }).click();
+        await expect(page.getByTestId(cardIds[index] ?? '')).toHaveAttribute('data-status', choice);
       }
       await expect(page.locator(PENDING_PERMISSION)).toHaveCount(0);
       await expect(turnFooter(page, 'end_turn')).toBeVisible({ timeout: 20_000 });
-      await expect(page.getByTestId(cardIds[0] as string)).toHaveAttribute('data-status', 'allowed_once');
-      await expect(page.getByTestId(cardIds[1] as string)).toHaveAttribute('data-status', 'allowed_session');
-      await expect(page.getByTestId(cardIds[2] as string)).toHaveAttribute('data-status', 'allowed_once');
+      await expect(page.getByTestId(cardIds[0] ?? '')).toHaveAttribute('data-status', 'allowed_once');
+      await expect(page.getByTestId(cardIds[1] ?? '')).toHaveAttribute('data-status', 'allowed_session');
+      await expect(page.getByTestId(cardIds[2] ?? '')).toHaveAttribute('data-status', 'allowed_once');
       await expect(page.locator('.session-head')).toContainText('空闲');
 
       // 拒绝路径：拒绝首个权限请求后智能体拒绝执行，任务停在「等你回复」
