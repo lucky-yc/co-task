@@ -1,4 +1,21 @@
-import type { AppearancePatch, AppearanceState, SystemStatus } from '@cotast/core';
+import type {
+  AgentDto,
+  AgentUpdateInput,
+  AppearancePatch,
+  AppearanceState,
+  CreateTaskInput,
+  McpAuditRecord,
+  PermissionDecision,
+  ProjectDto,
+  SessionDto,
+  SessionEventEnvelope,
+  SystemStatus,
+  TaskDto,
+  TaskEventDto,
+  TaskListFilter,
+  TaskTransitionInput,
+  WorkspaceChangedEvent
+} from '@cotast/core';
 
 export {};
 
@@ -31,6 +48,49 @@ declare global {
     getStatus(): Promise<SystemStatus>;
   }
 
+  interface CotastTasksBridge {
+    list(input?: TaskListFilter): Promise<{ tasks: TaskDto[] }>;
+    get(input: { taskId: string }): Promise<{ task: TaskDto; events: TaskEventDto[] }>;
+    create(input: CreateTaskInput): Promise<{ task: TaskDto }>;
+    transition(input: TaskTransitionInput): Promise<{ task: TaskDto }>;
+  }
+
+  interface CotastProjectsBridge {
+    list(): Promise<{ projects: ProjectDto[] }>;
+  }
+
+  interface CotastAgentsBridge {
+    list(): Promise<{ agents: AgentDto[] }>;
+    update(input: AgentUpdateInput): Promise<{ agent: AgentDto }>;
+    probe(input: { agentId: string }): Promise<{ agent: AgentDto }>;
+  }
+
+  interface CotastSessionsBridge {
+    list(): Promise<{ sessions: SessionDto[] }>;
+    get(input: { sessionId: string }): Promise<{ session: SessionDto; events: SessionEventEnvelope[] }>;
+    start(input: { taskId: string; agentId?: string; prompt?: string }): Promise<{ session: SessionDto }>;
+    send(input: { sessionId: string; text: string }): Promise<{ session: SessionDto }>;
+    cancel(input: { sessionId: string }): Promise<{ session: SessionDto }>;
+    recover(input: { sessionId: string }): Promise<{ session: SessionDto }>;
+    respondPermission(input: {
+      sessionId: string;
+      requestId: string;
+      decision: PermissionDecision;
+    }): Promise<{ session: SessionDto }>;
+    onEvent(listener: (envelope: SessionEventEnvelope) => void): () => void;
+  }
+
+  interface CotastProactiveBridge {
+    list(): Promise<{ records: McpAuditRecord[] }>;
+    confirm(input: { auditId: string }): Promise<{ record: McpAuditRecord; task: TaskDto | null }>;
+    reject(input: { auditId: string }): Promise<{ record: McpAuditRecord }>;
+    undo(input: { auditId: string }): Promise<{ record: McpAuditRecord }>;
+  }
+
+  interface CotastWorkspaceBridge {
+    onChanged(listener: (event: WorkspaceChangedEvent) => void): () => void;
+  }
+
   interface CotastApi {
     platform: string;
     versions: {
@@ -40,6 +100,12 @@ declare global {
     widget: CotastWidgetBridge;
     appearance: CotastAppearanceBridge;
     system: CotastSystemBridge;
+    tasks: CotastTasksBridge;
+    projects: CotastProjectsBridge;
+    agents: CotastAgentsBridge;
+    sessions: CotastSessionsBridge;
+    proactive: CotastProactiveBridge;
+    workspace: CotastWorkspaceBridge;
   }
 
   interface Window {

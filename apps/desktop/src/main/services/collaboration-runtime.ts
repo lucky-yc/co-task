@@ -1,0 +1,275 @@
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import {
+  AppError,
+  IPC_CHANNELS,
+  applyTaskTransition,
+  type AgentDto,
+  type McpAuditRecord,
+  type ProjectDto,
+  type SessionDto,
+  type SessionEventEnvelope,
+  type TaskDto,
+  type TaskListFilter,
+  type TaskSourceType,
+  type WorkspaceChangeScope
+} from '@cotast/core';
+import { getAgentDto, listAgentDtos, listProjectDtos, updateAgentPermissionRecord } from '../db/repos/agents';
+import { listSessionEvents } from '../db/repos/session-events';
+import {
+  createTaskRecord,
+  getTaskRecord,
+  listTaskEventRecords,
+  listTaskRecords,
+  updateTaskRecord
+} from '../db/repos/tasks';
+import { ensureCollaborationSeed } from '../db/seed';
+import type { AppDatabase } from '../db/database';
+import type { IpcHandlers } from '../ipc/router';
+import { DbCollabStore, DbProactiveStore } from './collaboration/collab-store';
+import { McpRpcServer, SessionTokenRegistry } from './collaboration/mcp-rpc';
+import { ProactiveService } from './collaboration/proactive';
+import { SessionManager } from './collaboration/session-manager';
+
+export const MOCK_AGENT_ID = 'agent_mock';
+
+export interface CollaborationRuntimeOptions {
+  appDb: AppDatabase;
+  dataDir: string;
+  isPackaged: boolean;
+  mainDir: string;
+  broadcastSessionEvent: (envelope: SessionEventEnvelope) => void;
+  broadcastWorkspaceChanged: (scopes: WorkspaceChangeScope[]) => void;
+  log?: (message: string) => void;
+}
+
+export interface CollaborationRuntime {
+  workspaceId: string;
+  handlers: IpcHandlers;
+  dispose(): Promise<void>;
+}
+
+function resolveUnpackagedPath(mainDir: string, relative: string): string {
+  return resolve(mainDir, relative);
+}
+
+export async function createCollaborationRuntime(
+  options: CollaborationRuntimeOptions
+): Promise<CollaborationRuntime> {
+  const { appDb } = options;
+  const log = options.log ?? ((message: string): void => console.warn(`[cotast] ${message}`));
+  const ready = appDb.status === 'ready';
+
+  const mockAgentPath = options.isPackaged
+    ? null
+    : resolveUnpackagedPath(options.mainDir, '../../../../tests/mock-acp-agent/src/index.js');
+  let workspaceId = '';
+  let projectId: string | null = null;
+  if (ready) {
+    const seed = ensureCollaborationSeed(appDb, {
+      mockAgent:
+        mockAgentPath && existsSync(mockAgentPath)
+          ? {
+              id: MOCK_AGENT_ID,
+              name: '本地 Mock ACP 智能体',
+              command: process.execPath,
+              args: [mockAgentPath]
+            }
+          : null
+    });
+    workspaceId = seed.workspaceId;
+    projectId = seed.projectId.length > 0 ? seed.projectId : null;
+  }
+
+  const bridgeCliPath = options.isPackaged
+    ? join(process.resourcesPath, 'mcp-bridge', 'cli.js')
+    : resolveUnpackagedPath(options.mainDir, '../../../../packages/mcp-bridge/dist/cli.js');
+  if (!existsSync(bridgeCliPath)) {
+    log(`MCP bridge CLI not found at ${bridgeCliPath}; proactive tool calls will fail`);
+  }
+
+  const registry = new SessionTokenRegistry();
+  const collabStore = new DbCollabStore(appDb);
+  const proactiveStore = new DbProactiveStore(appDb);
+  let manager: SessionManager | null = null;
+  const proactive = new ProactiveService({
+    store: proactiveStore,
+    emitEvent: (sessionId, input) => manager?.appendExternalEvent(sessionId, input)
+  });
+  const rpc = new McpRpcServer({
+    registry,
+    handler: (scope, call) => proactive.call(scope, call.tool, call.arguments),
+    onLog: (message) => log(`mcp rpc: ${message}`)
+  });
+  const rpcUrl = await rpc.start();
+  const sessionManager = new SessionManager({
+    store: collabStore,
+    workspaceId,
+    rpcUrl,
+    bridgeCliPath,
+    registry,
+    workspaceRootForAgent: (agentId) => join(options.dataDir, 'agents', agentId),
+    onSessionEvent: (envelope) => options.broadcastSessionEvent(envelope),
+    onWorkspaceChanged: (scopes) => options.broadcastWorkspaceChanged(scopes),
+    onLog: log
+  });
+  manager = sessionManager;
+
+  if (ready) {
+    try {
+      sessionManager.reconcileStaleSessions();
+    } catch (error) {
+      log(`reconcile stale sessions failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  const broadcast = (scopes: WorkspaceChangeScope[]): void => {
+    options.broadcastWorkspaceChanged(scopes);
+  };
+
+  const requireTask = (taskId: string): TaskDto => {
+    const task = getTaskRecord(appDb, taskId, workspaceId);
+    if (!task) {
+      throw new AppError('NOT_FOUND', '任务不存在');
+    }
+    return task;
+  };
+
+  const requireSession = (sessionId: string): SessionDto => {
+    const session = collabStore.getSession(sessionId);
+    if (!session || session.workspaceId !== workspaceId) {
+      throw new AppError('NOT_FOUND', '会话不存在');
+    }
+    return session;
+  };
+
+  const listProjects = (): ProjectDto[] => listProjectDtos(appDb, workspaceId);
+
+  const handlers: IpcHandlers = {
+    [IPC_CHANNELS.tasksList]: (input) => {
+      const filter: TaskListFilter = {};
+      const source = input ?? {};
+      if (source.status !== undefined) filter.status = source.status;
+      if (source.projectId !== undefined) filter.projectId = source.projectId;
+      if (source.assigneeAgentId !== undefined) filter.assigneeAgentId = source.assigneeAgentId;
+      return { tasks: listTaskRecords(appDb, workspaceId, filter) };
+    },
+    [IPC_CHANNELS.tasksGet]: (input) => {
+      const task = requireTask(input.taskId);
+      return { task, events: listTaskEventRecords(appDb, task.id) };
+    },
+    [IPC_CHANNELS.tasksCreate]: (input) => {
+      const task = createTaskRecord(
+        appDb,
+        {
+          workspaceId,
+          title: input.title,
+          ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.priority !== undefined ? { priority: input.priority } : {}),
+          ...(input.projectId !== undefined
+            ? { projectId: input.projectId }
+            : projectId !== null
+              ? { projectId }
+              : {}),
+          ...(input.assigneeAgentId !== undefined ? { assigneeAgentId: input.assigneeAgentId } : {}),
+          ...(input.dueAt !== undefined ? { dueAt: input.dueAt } : {}),
+          ...(input.acceptanceCriteria !== undefined
+            ? { acceptanceCriteria: input.acceptanceCriteria }
+            : {}),
+          sourceType: (input.sourceType ?? 'manual') as TaskSourceType,
+          ...(input.sourceRef !== undefined ? { sourceRef: input.sourceRef } : {}),
+          ...(input.createdBy !== undefined ? { createdBy: input.createdBy } : {})
+        },
+        { type: 'user' }
+      );
+      broadcast(['tasks']);
+      return { task };
+    },
+    [IPC_CHANNELS.tasksTransition]: (input) => {
+      const task = requireTask(input.taskId);
+      const result = applyTaskTransition(
+        { status: task.status, blockReason: task.blockReason, acceptanceMethod: task.acceptanceMethod },
+        input.action,
+        {
+          ...(input.blockReason !== undefined ? { blockReason: input.blockReason } : {}),
+          ...(input.reason !== undefined ? { reason: input.reason } : {})
+        }
+      );
+      const updated = updateTaskRecord(
+        appDb,
+        task.id,
+        workspaceId,
+        {
+          status: result.status,
+          blockReason: result.blockReason,
+          acceptanceMethod: result.acceptanceMethod
+        },
+        {
+          actor: { type: input.actor ?? 'user' },
+          type: 'transitioned',
+          data: result.eventData
+        }
+      );
+      broadcast(['tasks']);
+      return { task: updated };
+    },
+    [IPC_CHANNELS.projectsList]: () => ({ projects: listProjects() }),
+    [IPC_CHANNELS.agentsList]: () => ({ agents: listAgentDtos(appDb, workspaceId) }),
+    [IPC_CHANNELS.agentsUpdate]: (input) => {
+      const existing = getAgentDto(appDb, input.agentId);
+      if (!existing || existing.workspaceId !== workspaceId) {
+        throw new AppError('NOT_FOUND', '智能体不存在');
+      }
+      const agent: AgentDto = updateAgentPermissionRecord(appDb, input);
+      broadcast(['agents']);
+      return { agent };
+    },
+    [IPC_CHANNELS.agentsProbe]: async (input) => ({ agent: await sessionManager.probeAgent(input.agentId) }),
+    [IPC_CHANNELS.sessionsList]: () => ({ sessions: collabStore.listSessions(workspaceId) }),
+    [IPC_CHANNELS.sessionsGet]: (input) => {
+      const session = requireSession(input.sessionId);
+      return { session, events: listSessionEvents(appDb, session.id) };
+    },
+    [IPC_CHANNELS.sessionsStart]: async (input) => ({ session: await sessionManager.startSession(input) }),
+    [IPC_CHANNELS.sessionsSend]: async (input) => ({
+      session: await sessionManager.sendMessage(input.sessionId, input.text)
+    }),
+    [IPC_CHANNELS.sessionsCancel]: async (input) => ({
+      session: await sessionManager.cancelSession(input.sessionId)
+    }),
+    [IPC_CHANNELS.sessionsRecover]: async (input) => ({
+      session: await sessionManager.recoverSession(input.sessionId)
+    }),
+    [IPC_CHANNELS.sessionsRespondPermission]: (input) => ({
+      session: sessionManager.respondPermission(input.sessionId, input.requestId, input.decision)
+    }),
+    [IPC_CHANNELS.proactiveList]: () => ({ records: proactive.listRecords(workspaceId) }),
+    [IPC_CHANNELS.proactiveConfirm]: (input) => {
+      const result: { record: McpAuditRecord; task: TaskDto | null } = proactive.confirm(input.auditId, workspaceId);
+      broadcast(['proactive', 'tasks']);
+      return result;
+    },
+    [IPC_CHANNELS.proactiveReject]: (input) => {
+      const result = proactive.reject(input.auditId, workspaceId);
+      broadcast(['proactive']);
+      return result;
+    },
+    [IPC_CHANNELS.proactiveUndo]: (input) => {
+      const result = proactive.undo(input.auditId, workspaceId);
+      broadcast(['proactive', 'tasks']);
+      return result;
+    }
+  };
+
+  let disposed = false;
+  return {
+    workspaceId,
+    handlers,
+    async dispose(): Promise<void> {
+      if (disposed) return;
+      disposed = true;
+      await sessionManager.shutdown();
+      await rpc.close();
+    }
+  };
+}
