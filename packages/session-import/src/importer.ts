@@ -8,12 +8,14 @@ import { ensureImportSchema } from './schema.js';
 import {
   DEFAULT_LOCK_TTL_MS,
   IMPORT_LIMITS,
+  REPLAY_HASH_PREFIX,
   type ImportLimits,
   type ImportReplayInput,
   type ImportReplayResult,
   type ImportRunRow,
   type ImportSessionInput,
   type ReplayEvent,
+  type ReplayStageSummary,
   type SessionEventRow,
   type SessionReplayImporterOptions,
   type SessionRow
@@ -21,17 +23,6 @@ import {
 
 const BUSY_TIMEOUT_MS = 5000;
 const MAX_ERROR_TEXT_LENGTH = 2000;
-const REPLAY_HASH_PREFIX = 'cotast:replay:v1\n';
-
-interface StagedSummary {
-  storedCount: number;
-  byteCount: number;
-  duplicateCount: number;
-  unknownCount: number;
-  droppedCount: number;
-  truncated: boolean;
-  replayHash: string;
-}
 
 interface ValidatedInput {
   session: ImportSessionInput;
@@ -46,7 +37,7 @@ interface ReplaceParams {
   cwd: string | null;
   title: string | null;
   metaJson: string | null;
-  staged: StagedSummary;
+  staged: ReplayStageSummary;
   status: 'imported' | 'truncated_imported';
   owner: string;
 }
@@ -169,7 +160,7 @@ export class SessionReplayImporter {
       this.insertRun(runId, sessionId, this.nowIso());
       runStarted = true;
 
-      let staged: StagedSummary;
+      let staged: ReplayStageSummary;
       try {
         staged = await this.stage(importId, sessionId, events, this.limits);
         this.markRunStaged(runId, staged);
@@ -457,7 +448,7 @@ export class SessionReplayImporter {
     sessionId: string,
     events: AsyncIterable<ReplayEvent> | Iterable<ReplayEvent>,
     limits: ImportLimits
-  ): Promise<StagedSummary> {
+  ): Promise<ReplayStageSummary> {
     const insertStage = this.db.prepare(
       `INSERT INTO session_events_stage
          (import_id, session_id, seq, event_id, kind, session_update, raw_json, bytes)
@@ -562,7 +553,7 @@ export class SessionReplayImporter {
     }
   }
 
-  private markRunStaged(runId: string, staged: StagedSummary): void {
+  private markRunStaged(runId: string, staged: ReplayStageSummary): void {
     try {
       this.db
         .prepare(

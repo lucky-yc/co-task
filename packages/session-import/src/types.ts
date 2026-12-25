@@ -21,6 +21,15 @@ export interface ImportLimits {
 export const DEFAULT_LOCK_TTL_MS = 120_000;
 
 /**
+ * Frozen contract version for replay input, staging rows and replay hashing.
+ * Bump only on a breaking import/staging contract change.
+ */
+export const IMPORT_CONTRACT_VERSION = 1 as const;
+
+/** Prefix for the deterministic replay hash (frozen v1). */
+export const REPLAY_HASH_PREFIX = 'cotast:replay:v1\n';
+
+/**
  * ACP `session/update` variants that M0 knows about. `token_usage` is still a
  * Draft RFD and is deliberately kept as a known type; any other
  * `sessionUpdate` is stored with `kind = 'unknown'` and its raw payload intact.
@@ -42,7 +51,9 @@ export const KNOWN_SESSION_UPDATES = [
 
 export type KnownSessionUpdate = (typeof KNOWN_SESSION_UPDATES)[number];
 
-export type ReplayEventKind = 'known' | 'unknown';
+export const REPLAY_EVENT_KINDS = ['known', 'unknown'] as const;
+
+export type ReplayEventKind = (typeof REPLAY_EVENT_KINDS)[number];
 
 export interface ReplayUpdate {
   sessionUpdate: string;
@@ -64,13 +75,39 @@ export interface ReplayEvent {
   [key: string]: unknown;
 }
 
-/** Normalized event ready to be staged. Not exported from the package root. */
+/**
+ * Validated/normalized replay event produced by `normalizeReplayEvent`, before
+ * a 1-based `seq` is assigned during staging. Frozen import-event contract v1.
+ */
 export interface NormalizedReplayEvent {
   eventId: string | null;
   kind: ReplayEventKind;
   sessionUpdate: string;
   rawJson: string;
   bytes: number;
+}
+
+/**
+ * One normalized event staged for an import run. Mirrors the columns written to
+ * `session_events_stage` / `session_events` (minus run/session identifiers).
+ */
+export interface StagedReplayEvent extends NormalizedReplayEvent {
+  /** 1-based arrival order among stored (non-duplicate) events. */
+  seq: number;
+}
+
+/**
+ * Aggregate produced after all events for one import run are staged.
+ * Frozen staging summary contract v1.
+ */
+export interface ReplayStageSummary {
+  storedCount: number;
+  byteCount: number;
+  duplicateCount: number;
+  unknownCount: number;
+  droppedCount: number;
+  truncated: boolean;
+  replayHash: string;
 }
 
 export interface ImportSessionInput {
@@ -92,16 +129,9 @@ export interface ImportReplayInput {
 
 export type ImportReplayStatus = 'imported' | 'idempotent' | 'truncated_imported';
 
-export interface ImportReplayResult {
+export interface ImportReplayResult extends ReplayStageSummary {
   sessionId: string;
   status: ImportReplayStatus;
-  storedCount: number;
-  duplicateCount: number;
-  unknownCount: number;
-  droppedCount: number;
-  truncated: boolean;
-  byteCount: number;
-  replayHash: string;
   replacedPrevious: boolean;
   /** Audit row id in `import_runs` for this attempt. */
   runId: string;

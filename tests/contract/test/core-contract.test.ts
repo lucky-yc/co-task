@@ -8,7 +8,13 @@ import {
   SESSION_EVENT_TYPES,
   TASK_STATUSES
 } from '@cotast/core';
-import { IMPORT_LIMITS } from '@cotast/session-import';
+import {
+  IMPORT_CONTRACT_VERSION,
+  IMPORT_LIMITS,
+  REPLAY_EVENT_KINDS,
+  REPLAY_HASH_PREFIX,
+  normalizeReplayEvent
+} from '@cotast/session-import';
 import { INBOX_ERROR_CODES } from '@cotast/plugin-sdk';
 
 describe('@cotast/core contract baseline', () => {
@@ -28,6 +34,15 @@ describe('@cotast/core contract baseline', () => {
     expect(IMPORT_LIMITS.maxEvents).toBe(20_000);
     expect(IMPORT_LIMITS.maxBytes).toBe(20 * 1024 * 1024);
     expect(INBOX_ERROR_CODES).toContain('auth_expired');
+  });
+
+  it('freezes the replay staging contract v1', () => {
+    expect(IMPORT_CONTRACT_VERSION).toBe(1);
+    expect(REPLAY_HASH_PREFIX).toBe('cotast:replay:v1\n');
+    expect(REPLAY_EVENT_KINDS).toEqual(['known', 'unknown']);
+    const normalized = normalizeReplayEvent({ update: { sessionUpdate: 'agent_message_chunk' } });
+    expect(Object.keys(normalized).sort()).toEqual(['bytes', 'eventId', 'kind', 'rawJson', 'sessionUpdate']);
+    expect(normalized).toMatchObject({ eventId: null, kind: 'known', sessionUpdate: 'agent_message_chunk' });
   });
 
   it('freezes the M1 IPC, error, appearance and session-event contracts', () => {

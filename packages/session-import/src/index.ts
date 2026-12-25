@@ -1,7 +1,10 @@
 export {
   DEFAULT_LOCK_TTL_MS,
+  IMPORT_CONTRACT_VERSION,
   IMPORT_LIMITS,
   KNOWN_SESSION_UPDATES,
+  REPLAY_EVENT_KINDS,
+  REPLAY_HASH_PREFIX,
   type ImportLimits,
   type ImportReplayInput,
   type ImportReplayResult,
@@ -13,10 +16,12 @@ export {
   type NormalizedReplayEvent,
   type ReplayEvent,
   type ReplayEventKind,
+  type ReplayStageSummary,
   type ReplayUpdate,
   type SessionEventRow,
   type SessionReplayImporterOptions,
-  type SessionRow
+  type SessionRow,
+  type StagedReplayEvent
 } from './types.js';
 
 export {
