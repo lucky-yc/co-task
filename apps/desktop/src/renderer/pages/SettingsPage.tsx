@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Check, Info, Monitor, Moon, Palette, Sun } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, Check, Info, Monitor, Moon, Palette, Sun } from 'lucide-react';
 import {
   ACCENTS,
   ACCENT_META,
@@ -7,13 +7,13 @@ import {
   Switch,
   THEME_MODES,
   THEME_MODE_META,
-  THEME_STORAGE_KEY,
   cn,
   useTheme,
   type Accent,
   type ResolvedTheme,
   type ThemeMode
 } from '@cotast/ui';
+import type { SystemStatus } from '@cotast/core';
 import { PageHeader } from '../components/common';
 
 const MODE_ICON: Record<ThemeMode, typeof Sun> = {
@@ -107,17 +107,39 @@ function PreviewPane({
 }
 
 export function SettingsPage() {
-  const { mode, accent, resolvedTheme, setMode, setAccent } = useTheme();
+  const { mode, accent, resolvedTheme, setMode, setAccent, syncError } = useTheme();
   const [compareDefault, setCompareDefault] = useState(false);
+  const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const accentMeta = ACCENT_META[accent];
   const modeMeta = THEME_MODE_META[mode];
+
+  useEffect(() => {
+    let active = true;
+    const bridge = typeof window !== 'undefined' ? window.api?.system : undefined;
+    if (!bridge) {
+      return undefined;
+    }
+    void bridge
+      .getStatus()
+      .then((status) => {
+        if (active) setSystemStatus(status);
+      })
+      .catch(() => {
+        if (active) {
+          setSystemStatus({ status: 'unavailable', readonly: true, message: '无法获取本地数据库状态' });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <div className="page">
       <PageHeader
         eyebrow="偏好"
         title="设置"
-        description="V1 设置页只做外观：主题模式、配色与实时预览；选择即应用并保存到本机。"
+        description="V1 设置页只做外观：主题模式、配色与实时预览；选择即应用，并由主进程保存到本机数据库。"
       />
 
       <div className="settings-layout">
@@ -136,8 +158,8 @@ export function SettingsPage() {
             更多分类（快捷键、通知、数据与隐私等）将在后续迭代按需求加入；本页不放置模型、智能体或数据源配置。
           </p>
           <div className="settings-nav__storage">
-            <span className="hint">原型本地存储键</span>
-            <code className="ui-mono">{THEME_STORAGE_KEY}</code>
+            <span className="hint">外观持久化</span>
+            <code className="ui-mono">主进程 SQLite</code>
           </div>
         </aside>
 
@@ -147,7 +169,7 @@ export function SettingsPage() {
               <div className="panel__titles">
                 <h2 className="panel__title">主题模式</h2>
                 <p className="panel__sub">
-                  实时应用到主窗口与待办窗（原型内通过本地存储同步）；选择「跟随系统」时与系统外观保持一致。
+                  实时应用到主窗口与待办窗（由主进程广播同步）；选择「跟随系统」时与系统外观保持一致。
                 </p>
               </div>
               <span className="hint">当前：{resolvedTheme === 'dark' ? '深色' : '浅色'}界面</span>
@@ -255,14 +277,37 @@ export function SettingsPage() {
             </div>
           </section>
 
+          {systemStatus && systemStatus.status !== 'ready' ? (
+            <div className="settings-note settings-note--warning" role="status" data-testid="system-db-status">
+              <AlertTriangle size={15} aria-hidden="true" />
+              <div>
+                <div className="settings-note__title">
+                  {systemStatus.status === 'readonly' ? '数据库只读' : '数据库不可用'}
+                </div>
+                <p>
+                  {systemStatus.message ?? '本机数据库暂时不可用'}；外观仍可临时切换，但修改不会保存。
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          {syncError ? (
+            <div className="settings-note settings-note--error" role="alert" data-testid="appearance-sync-error">
+              <AlertTriangle size={15} aria-hidden="true" />
+              <div>
+                <div className="settings-note__title">外观保存失败</div>
+                <p>{syncError}</p>
+              </div>
+            </div>
+          ) : null}
+
           <div className="settings-note">
             <Info size={15} aria-hidden="true" />
             <div>
               <div className="settings-note__title">保存与同步</div>
               <p>
-                外观选择立即写入 localStorage（键：<code className="ui-mono">{THEME_STORAGE_KEY}</code>），原型阶段用于演示；
-                主窗口与独立待办窗加载时读取同一份设置。当前已应用：{modeMeta.name} · {resolvedTheme === 'dark' ? '深色' : '浅色'} ·
-                {accentMeta.name}。M1 将由主进程统一管理主题、待办窗不透明度与窗口偏好。
+                外观选择立即应用并由主进程写入本机数据库；重新启动后保留，主窗口与待办窗通过主进程广播保持同步。
+                当前已应用：{modeMeta.name} · {resolvedTheme === 'dark' ? '深色' : '浅色'} · {accentMeta.name}。
               </p>
             </div>
           </div>

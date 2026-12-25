@@ -4118,6 +4118,28 @@ ol {
   color: var(--text-secondary);
 }
 
+.settings-note--warning {
+  border-color: var(--status-amber);
+  background: var(--status-amber-soft);
+  color: var(--status-amber-ink);
+}
+
+.settings-note--warning > svg,
+.settings-note--warning .settings-note__title {
+  color: var(--status-amber-ink);
+}
+
+.settings-note--error {
+  border-color: var(--status-red);
+  background: var(--status-red-soft);
+  color: var(--status-red-ink);
+}
+
+.settings-note--error > svg,
+.settings-note--error .settings-note__title {
+  color: var(--status-red-ink);
+}
+
 @media (max-width: 1240px) {
   .kpi-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
