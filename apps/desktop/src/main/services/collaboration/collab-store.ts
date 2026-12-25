@@ -1,5 +1,4 @@
 import {
-  reduceSessionEvents,
   type AgentDto,
   type AgentHealthStatus,
   type AgentPermissionMode,
@@ -21,6 +20,10 @@ import {
   type SessionRecord
 } from '../../db/repos/sessions';
 import { appendSessionEvents, listSessionEvents } from '../../db/repos/session-events';
+import {
+  buildImportedSessionProjection,
+  readReplayEventPrefix
+} from '../../db/session-import-projection';
 import {
   createTaskRecord,
   getTaskRecord,
@@ -59,7 +62,7 @@ import type {
 
 function toSessionDto(appDb: AppDatabase, row: SessionRecord): SessionDto {
   const events = listSessionEvents(appDb, row.id);
-  const projection = reduceSessionEvents(row.id, events);
+  const projection = buildImportedSessionProjection(row.id, events, readReplayEventPrefix(row.importStateJson));
   const usage = projection.sessionUsage;
   return {
     id: row.id,

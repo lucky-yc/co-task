@@ -16,8 +16,15 @@ import type {
   McpAuditRecord,
   PermissionDecision,
   ProjectDto,
+  SessionCancelImportInput,
+  SessionDiscoverInput,
+  SessionDiscoverOutput,
   SessionDto,
   SessionEventEnvelope,
+  SessionImportInput,
+  SessionImportOutput,
+  SessionImportRunsInput,
+  SessionImportRunsOutput,
   SourceDto,
   SourceSyncMode,
   SourceSyncOutput,
@@ -104,6 +111,11 @@ declare global {
       requestId: string;
       decision: PermissionDecision;
     }): Promise<{ session: SessionDto }>;
+    discover(input: SessionDiscoverInput): Promise<SessionDiscoverOutput>;
+    importSelected(input: SessionImportInput): Promise<SessionImportOutput>;
+    importRuns(input?: SessionImportRunsInput): Promise<SessionImportRunsOutput>;
+    cancelImport(input: SessionCancelImportInput): Promise<{ cancelled: boolean }>;
+    removeImported(input: { sessionId: string }): Promise<{ removed: boolean; sessionId: string }>;
     onEvent(listener: (envelope: SessionEventEnvelope) => void): () => void;
   }
 

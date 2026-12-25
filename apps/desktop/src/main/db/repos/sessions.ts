@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { AppError, uuidv7 } from '@cotast/core';
 import { requireDb, type AppDatabase } from '../database';
 import { sessions } from '../schema';
@@ -70,6 +70,12 @@ export interface SessionPatch {
   taskId?: string | null;
   cwd?: string | null;
   summary?: string | null;
+  origin?: 'local' | 'acp_imported';
+  resumeMode?: string | null;
+  importStateJson?: Record<string, unknown> | null;
+  sourceUpdatedAt?: string | null;
+  lastImportedAt?: string | null;
+  lastReplayAt?: string | null;
 }
 
 export function updateSessionRecord(
@@ -94,6 +100,12 @@ export function updateSessionRecord(
     ...(patch.taskId !== undefined ? { taskId: patch.taskId } : {}),
     ...(patch.cwd !== undefined ? { cwd: patch.cwd } : {}),
     ...(patch.summary !== undefined ? { summary: patch.summary } : {}),
+    ...(patch.origin !== undefined ? { origin: patch.origin } : {}),
+    ...(patch.resumeMode !== undefined ? { resumeMode: patch.resumeMode } : {}),
+    ...(patch.importStateJson !== undefined ? { importStateJson: patch.importStateJson } : {}),
+    ...(patch.sourceUpdatedAt !== undefined ? { sourceUpdatedAt: patch.sourceUpdatedAt } : {}),
+    ...(patch.lastImportedAt !== undefined ? { lastImportedAt: patch.lastImportedAt } : {}),
+    ...(patch.lastReplayAt !== undefined ? { lastReplayAt: patch.lastReplayAt } : {}),
     updatedAt: now.toISOString()
   };
   db.update(sessions)
@@ -106,6 +118,12 @@ export function updateSessionRecord(
       taskId: next.taskId,
       cwd: next.cwd,
       summary: next.summary,
+      origin: next.origin,
+      resumeMode: next.resumeMode,
+      importStateJson: next.importStateJson,
+      sourceUpdatedAt: next.sourceUpdatedAt,
+      lastImportedAt: next.lastImportedAt,
+      lastReplayAt: next.lastReplayAt,
       updatedAt: next.updatedAt
     })
     .where(eq(sessions.id, id))
@@ -119,5 +137,46 @@ export function listSessionsByWorkspace(appDb: AppDatabase, workspaceId: string)
     .from(sessions)
     .where(eq(sessions.workspaceId, workspaceId))
     .orderBy(asc(sessions.createdAt), asc(sessions.id))
+    .all();
+}
+
+export function findImportedSessionByAcpId(
+  appDb: AppDatabase,
+  workspaceId: string,
+  agentId: string,
+  acpSessionId: string
+): SessionRecord | null {
+  const row = requireDb(appDb)
+    .select()
+    .from(sessions)
+    .where(
+      and(
+        eq(sessions.workspaceId, workspaceId),
+        eq(sessions.agentId, agentId),
+        eq(sessions.acpSessionId, acpSessionId),
+        eq(sessions.origin, 'acp_imported')
+      )
+    )
+    .orderBy(desc(sessions.createdAt), desc(sessions.id))
+    .get();
+  return row ?? null;
+}
+
+export function listImportedSessionsForAgent(
+  appDb: AppDatabase,
+  workspaceId: string,
+  agentId: string
+): SessionRecord[] {
+  return requireDb(appDb)
+    .select()
+    .from(sessions)
+    .where(
+      and(
+        eq(sessions.workspaceId, workspaceId),
+        eq(sessions.agentId, agentId),
+        eq(sessions.origin, 'acp_imported')
+      )
+    )
+    .orderBy(desc(sessions.createdAt), desc(sessions.id))
     .all();
 }

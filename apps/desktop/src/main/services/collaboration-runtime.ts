@@ -32,6 +32,7 @@ import { DbCollabStore, DbProactiveStore } from './collaboration/collab-store';
 import { McpRpcServer, SessionTokenRegistry } from './collaboration/mcp-rpc';
 import { ProactiveService } from './collaboration/proactive';
 import { SessionManager } from './collaboration/session-manager';
+import { SessionSyncService } from './collaboration/session-sync-service';
 import { DraftService } from './drafts/draft-service';
 import { readLlmConfigFromEnv } from './drafts/llm-client';
 import { sessionNoticeToNotification, type NotificationInput } from './notifications/notification-service';
@@ -135,19 +136,33 @@ export async function createCollaborationRuntime(
     onLog: (message) => log(`mcp rpc: ${message}`)
   });
   const rpcUrl = await rpc.start();
+  const workspaceRootForAgent = (agentId: string): string =>
+    join(options.dataDir, 'agents', agentId);
   const sessionManager = new SessionManager({
     store: collabStore,
     workspaceId,
     rpcUrl,
     bridgeCliPath,
     registry,
-    workspaceRootForAgent: (agentId) => join(options.dataDir, 'agents', agentId),
+    workspaceRootForAgent,
     onSessionEvent: (envelope) => options.broadcastSessionEvent(envelope),
     onWorkspaceChanged: (scopes) => options.broadcastWorkspaceChanged(scopes),
     onNotice: (notice) => notify(sessionNoticeToNotification(notice)),
     onLog: log
   });
   manager = sessionManager;
+  const sessionSyncService = new SessionSyncService({
+    appDb,
+    workspaceId,
+    projectId,
+    workspaceRootForAgent,
+    getSessionDto: (sessionId) => {
+      const session = collabStore.getSession(sessionId);
+      return session && session.workspaceId === workspaceId ? session : null;
+    },
+    onWorkspaceChanged: (scopes) => options.broadcastWorkspaceChanged(scopes),
+    onLog: log
+  });
 
   if (ready) {
     try {
@@ -366,6 +381,12 @@ export async function createCollaborationRuntime(
     [IPC_CHANNELS.sessionsRespondPermission]: (input) => ({
       session: sessionManager.respondPermission(input.sessionId, input.requestId, input.decision)
     }),
+    [IPC_CHANNELS.sessionsDiscover]: async (input) => sessionSyncService.discoverSessions(input),
+    [IPC_CHANNELS.sessionsImport]: async (input) => sessionSyncService.importSelected(input),
+    [IPC_CHANNELS.sessionsImportRuns]: (input) => sessionSyncService.listImportRuns(input),
+    [IPC_CHANNELS.sessionsCancelImport]: (input) => sessionSyncService.cancelImport(input),
+    [IPC_CHANNELS.sessionsRemoveImported]: (input) =>
+      sessionSyncService.removeImportedSession(input.sessionId),
     [IPC_CHANNELS.proactiveList]: () => ({ records: proactive.listRecords(workspaceId) }),
     [IPC_CHANNELS.proactiveConfirm]: (input) => {
       const result: { record: McpAuditRecord; task: TaskDto | null } = proactive.confirm(input.auditId, workspaceId);
@@ -423,6 +444,7 @@ export async function createCollaborationRuntime(
     async dispose(): Promise<void> {
       if (disposed) return;
       disposed = true;
+      sessionSyncService.dispose();
       inboxService.dispose();
       pluginHost.dispose();
       await sessionManager.shutdown();

@@ -16,8 +16,15 @@ import type {
   McpAuditRecord,
   PermissionDecision,
   ProjectDto,
+  SessionCancelImportInput,
+  SessionDiscoverInput,
+  SessionDiscoverOutput,
   SessionDto,
   SessionEventEnvelope,
+  SessionImportInput,
+  SessionImportOutput,
+  SessionImportRunsInput,
+  SessionImportRunsOutput,
   SessionSendInput,
   SessionStartInput,
   SourceDto,
@@ -99,6 +106,11 @@ const CHANNELS = {
   sessionsCancel: 'sessions:cancel',
   sessionsRecover: 'sessions:recover',
   sessionsRespondPermission: 'sessions:respond-permission',
+  sessionsDiscover: 'sessions:discover',
+  sessionsImport: 'sessions:import',
+  sessionsImportRuns: 'sessions:import-runs',
+  sessionsCancelImport: 'sessions:cancel-import',
+  sessionsRemoveImported: 'sessions:remove-imported',
   proactiveList: 'proactive:list',
   proactiveConfirm: 'proactive:confirm',
   proactiveReject: 'proactive:reject',
@@ -201,6 +213,16 @@ const sessions = Object.freeze({
     decision: PermissionDecision;
   }): Promise<{ session: SessionDto }> =>
     invoke<{ session: SessionDto }>(CHANNELS.sessionsRespondPermission, input),
+  discover: (input: SessionDiscoverInput): Promise<SessionDiscoverOutput> =>
+    invoke<SessionDiscoverOutput>(CHANNELS.sessionsDiscover, input),
+  importSelected: (input: SessionImportInput): Promise<SessionImportOutput> =>
+    invoke<SessionImportOutput>(CHANNELS.sessionsImport, input),
+  importRuns: (input?: SessionImportRunsInput): Promise<SessionImportRunsOutput> =>
+    invoke<SessionImportRunsOutput>(CHANNELS.sessionsImportRuns, input ?? {}),
+  cancelImport: (input: SessionCancelImportInput): Promise<{ cancelled: boolean }> =>
+    invoke<{ cancelled: boolean }>(CHANNELS.sessionsCancelImport, input),
+  removeImported: (input: { sessionId: string }): Promise<{ removed: boolean; sessionId: string }> =>
+    invoke<{ removed: boolean; sessionId: string }>(CHANNELS.sessionsRemoveImported, input),
   onEvent: (listener: (envelope: SessionEventEnvelope) => void): (() => void) =>
     subscribe<SessionEventEnvelope>(CHANNELS.sessionEvent, listener)
 });
