@@ -166,7 +166,7 @@ describe('security: redirects are revalidated under loopback opt-in', () => {
     expect(target.baseUrl).not.toBe(hops.baseUrl);
   });
 
-  it('blocks loopback redirects when loopback opt-in is absent', async () => {
+  it('blocks a loopback endpoint when loopback opt-in is absent', async () => {
     const hops = await listen((_request, response) => {
       response.writeHead(302, { location: 'http://127.0.0.1:1/items' });
       response.end();
@@ -178,6 +178,61 @@ describe('security: redirects are revalidated under loopback opt-in', () => {
     await expect(guard.fetch(`${hops.baseUrl}/start`)).rejects.toMatchObject({
       name: 'PluginError',
       code: 'network'
+    });
+  });
+});
+
+describe('security: cross-origin redirects never forward credentials', () => {
+  it('keeps authorization on same-origin hops and strips sensitive headers across origins', async () => {
+    const destination = await listen((request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          authorization: request.headers.authorization ?? null,
+          cookie: request.headers.cookie ?? null,
+          proxyAuthorization: request.headers['proxy-authorization'] ?? null
+        })
+      );
+    });
+    const origin = await listen((request, response) => {
+      if (request.url === '/same') {
+        response.writeHead(302, { location: '/ok' });
+        response.end();
+        return;
+      }
+      if (request.url === '/ok') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ authorization: request.headers.authorization ?? null }));
+        return;
+      }
+      if (request.url === '/cross') {
+        response.writeHead(302, { location: `${destination.baseUrl}/echo` });
+        response.end();
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    const guard = createEgressGuard({
+      manifest: manifest(['$config.baseUrl', '$config.otherUrl']),
+      config: { baseUrl: origin.baseUrl, otherUrl: destination.baseUrl },
+      allowLoopback: true
+    });
+    const credentials = {
+      authorization: 'Bearer secret-token',
+      cookie: 'sid=secret-cookie',
+      'proxy-authorization': 'Basic secret-proxy'
+    };
+    const same = await guard.fetch(`${origin.baseUrl}/same`, { headers: credentials });
+    expect(same.status).toBe(200);
+    expect(await same.json()).toEqual({ authorization: 'Bearer secret-token' });
+
+    const cross = await guard.fetch(`${origin.baseUrl}/cross`, { headers: credentials });
+    expect(cross.status).toBe(200);
+    expect(await cross.json()).toEqual({
+      authorization: null,
+      cookie: null,
+      proxyAuthorization: null
     });
   });
 });

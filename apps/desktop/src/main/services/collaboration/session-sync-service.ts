@@ -1,4 +1,4 @@
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import {
@@ -477,6 +477,8 @@ export class SessionSyncService {
     let host: AcpHostSession | null = null;
     let collectorRef: ReplayCollector | null = null;
     let summary: ReplayCollectorSummary | null = null;
+    let outsideWorkspaceRoot = false;
+    let warnings: string[] = [];
     let initialized = false;
     let spawnAttempted = false;
 
@@ -484,7 +486,7 @@ export class SessionSyncService {
       const workspaceRoot = path.resolve(this.workspaceRootForAgent(agent.id));
       mkdirSync(workspaceRoot, { recursive: true });
       const cwd = this.resolveImportCwd(selection.cwd ?? existing?.cwd ?? null);
-      const outsideWorkspaceRoot = this.isOutsideConfiguredRoots(agent, workspaceRoot, cwd);
+      outsideWorkspaceRoot = this.isOutsideConfiguredRoots(agent, workspaceRoot, cwd);
 
       spawnAttempted = true;
       host = await this.spawnHost(agent, workspaceRoot);
@@ -588,23 +590,7 @@ export class SessionSyncService {
       });
 
       const conflicts: ReplayConflict[] = collector.getConflicts();
-      const warnings: string[] = [];
-      if (collectedSummary.truncated) {
-        warnings.push(
-          `内容超过导入上限，已截断（丢弃 ${collectedSummary.droppedCount} 条更新）`
-        );
-      }
-      if (conflicts.length > 0) {
-        warnings.push(`发现 ${conflicts.length} 处同标识冲突内容，已保留全部记录`);
-      }
-      if (outsideWorkspaceRoot) {
-        warnings.push('会话工作目录位于已配置工作区根之外，当前为只读展示；继续对话需显式授权');
-      }
-      if (collectedSummary.unknownCount > 0) {
-        warnings.push(
-          `包含 ${collectedSummary.unknownCount} 条不支持的更新类型，已保留原始负载`
-        );
-      }
+      warnings = this.buildReplayWarnings(collectedSummary, conflicts, outsideWorkspaceRoot);
 
       const titleFromSelection = typeof selection.title === 'string' ? selection.title.trim() : '';
       const title =
@@ -676,6 +662,9 @@ export class SessionSyncService {
       }
       const latestSummary = summary ?? collectorRef?.summary() ?? null;
       const summaryCount = latestSummary?.receivedCount ?? 0;
+      const failureWarnings = latestSummary
+        ? this.buildReplayWarnings(latestSummary, collectorRef?.getConflicts() ?? [], outsideWorkspaceRoot)
+        : warnings;
       this.finishRunSafely(run.id, {
         status: failure.status,
         finishedAt: this.now().toISOString(),
@@ -685,7 +674,13 @@ export class SessionSyncService {
         errorJson: toErrorJson(failure.error),
         detailsJson: { stage: 'replay' }
       });
-      return this.buildFailureResult(selection.sessionId, existing?.id ?? null, failure, summaryCount);
+      return this.buildFailureResult(
+        selection.sessionId,
+        existing?.id ?? null,
+        failure,
+        summaryCount,
+        { truncated: latestSummary?.truncated ?? false, warnings: failureWarnings }
+      );
     } finally {
       if (host) await host.dispose().catch(() => undefined);
       this.locks.release(lockKey, lease.owner);
@@ -781,11 +776,33 @@ export class SessionSyncService {
     };
   }
 
+  private buildReplayWarnings(
+    summary: ReplayCollectorSummary,
+    conflicts: readonly ReplayConflict[],
+    outsideWorkspaceRoot: boolean
+  ): string[] {
+    const warnings: string[] = [];
+    if (summary.truncated) {
+      warnings.push(`内容超过导入上限，已截断（丢弃 ${summary.droppedCount} 条更新）`);
+    }
+    if (conflicts.length > 0) {
+      warnings.push(`发现 ${conflicts.length} 处同标识冲突内容，已保留全部记录`);
+    }
+    if (outsideWorkspaceRoot) {
+      warnings.push('会话工作目录位于已配置工作区根之外，当前为只读展示；继续对话需显式授权');
+    }
+    if (summary.unknownCount > 0) {
+      warnings.push(`包含 ${summary.unknownCount} 条不支持的更新类型，已保留原始负载`);
+    }
+    return warnings;
+  }
+
   private buildFailureResult(
     acpSessionId: string,
     localSessionId: string | null,
     failure: ImportFailure,
-    replayedEvents: number
+    replayedEvents: number,
+    meta: { truncated?: boolean; warnings?: string[] } = {}
   ): SessionImportResultDto {
     const session =
       localSessionId !== null && this.getSessionDto ? (this.getSessionDto(localSessionId) ?? null) : null;
@@ -797,8 +814,8 @@ export class SessionSyncService {
       replayedEvents,
       storedItems: 0,
       transcriptItems: 0,
-      truncated: false,
-      warnings: [],
+      truncated: meta.truncated === true,
+      warnings: meta.warnings ?? [],
       error: failure.error
     };
   }
@@ -865,12 +882,21 @@ export class SessionSyncService {
     }
   }
 
+  private canonicalPath(raw: string): string {
+    try {
+      return realpathSync.native(raw);
+    } catch {
+      return path.resolve(raw);
+    }
+  }
+
   private isOutsideConfiguredRoots(agent: AgentDto, workspaceRoot: string, cwd: string): boolean {
     const roots = [
       workspaceRoot,
       ...agent.permission.allowedRoots.map((root) => path.resolve(root))
     ];
-    return !roots.some((root) => isPathInside(root, cwd));
+    const canonicalCwd = this.canonicalPath(cwd);
+    return !roots.some((root) => isPathInside(this.canonicalPath(root), canonicalCwd));
   }
 
   private async spawnHost(agent: AgentDto, workspaceRoot: string): Promise<AcpHostSession> {

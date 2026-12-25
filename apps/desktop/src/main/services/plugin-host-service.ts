@@ -26,12 +26,16 @@ export const PLUGIN_HOST_ENV_WHITELIST = [
   'TZ'
 ] as const;
 
-export function buildPluginWorkerEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function buildPluginWorkerEnv(
+  source: NodeJS.ProcessEnv = process.env,
+  options: { allowLoopbackForTests?: boolean } = {}
+): Record<string, string> {
   const env: Record<string, string> = {};
   for (const key of PLUGIN_HOST_ENV_WHITELIST) {
     const value = source[key];
     if (typeof value === 'string') env[key] = value;
   }
+  if (options.allowLoopbackForTests === true) env['COTAST_PLUGIN_HOST_TEST_MODE'] = '1';
   return env;
 }
 
@@ -69,6 +73,8 @@ export interface PluginHostServiceOptions {
   syncTimeoutMs?: number;
   /** Overall budget for a connectivity probe. */
   testTimeoutMs?: number;
+  /** TEST-ONLY: allow `allowLoopbackForTests` to reach the worker. Never enable in production. */
+  allowLoopbackForTests?: boolean;
 }
 
 export class PluginHostError extends Error {
@@ -176,12 +182,14 @@ function validateSyncResult(raw: unknown): RunPluginSyncResult {
   return result;
 }
 
-function validateTestResult(raw: unknown): TestConnectionResult {
+function validateTestResult(raw: unknown, secretValues: string[]): TestConnectionResult {
   const record = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : undefined;
   if (!record || typeof record.ok !== 'boolean' || (record.message !== undefined && typeof record.message !== 'string')) {
     throw new PluginHostError('schema_mismatch', 'Plugin host returned an invalid test result');
   }
-  return record.message !== undefined ? { ok: record.ok, message: record.message } : { ok: record.ok };
+  return record.message !== undefined
+    ? { ok: record.ok, message: sanitizePluginMessage(record.message, secretValues) }
+    : { ok: record.ok };
 }
 
 /**
@@ -196,6 +204,7 @@ export class PluginHostService {
   private readonly log: (message: string) => void;
   private readonly syncTimeoutMs: number;
   private readonly testTimeoutMs: number;
+  private readonly allowLoopbackForTests: boolean;
   private readonly pending = new Map<number, PendingRequest>();
   private transport: PluginHostTransport | null = null;
   private spawning: Promise<PluginHostTransport> | null = null;
@@ -212,6 +221,14 @@ export class PluginHostService {
     this.log = options.log ?? ((message) => console.warn(`[cotast] ${message}`));
     this.syncTimeoutMs = options.syncTimeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS;
     this.testTimeoutMs = options.testTimeoutMs ?? DEFAULT_TEST_TIMEOUT_MS;
+    this.allowLoopbackForTests = options.allowLoopbackForTests === true;
+  }
+
+  private sanitizeHostOptions(hostOptions?: PluginHostFrameOptions): PluginHostFrameOptions | undefined {
+    if (!hostOptions) return undefined;
+    const sanitized: PluginHostFrameOptions = { ...hostOptions };
+    if (!this.allowLoopbackForTests) delete sanitized.allowLoopbackForTests;
+    return Object.keys(sanitized).length > 0 ? sanitized : undefined;
   }
 
   get running(): boolean {
@@ -223,7 +240,10 @@ export class PluginHostService {
     if (this.transport) return this.transport;
     if (this.spawning) return this.spawning;
     this.spawning = (async () => {
-      const transport = await this.forkWorker(this.workerPath, buildPluginWorkerEnv(this.env));
+      const transport = await this.forkWorker(
+        this.workerPath,
+        buildPluginWorkerEnv(this.env, { allowLoopbackForTests: this.allowLoopbackForTests })
+      );
       let exited = false;
       transport.onMessage((raw) => this.handleMessage(raw));
       transport.onExit((code) => {
@@ -345,14 +365,20 @@ export class PluginHostService {
     hostOptions?: PluginHostFrameOptions
   ): Promise<TestConnectionResult> {
     const secretValues = collectSecretValues(config);
+    const safeHostOptions = this.sanitizeHostOptions(hostOptions);
     const result = await this.request(
-      { type: 'test-connection', pluginId, config, ...(hostOptions ? { hostOptions } : {}) },
+      {
+        type: 'test-connection',
+        pluginId,
+        config,
+        ...(safeHostOptions ? { hostOptions: safeHostOptions } : {})
+      },
       'test-result',
       this.testTimeoutMs,
       secretValues,
       `Plugin "${pluginId}" test connection`
     );
-    return validateTestResult(result);
+    return validateTestResult(result, secretValues);
   }
 
   async sync(pluginId: string, input: PluginHostSyncInput): Promise<RunPluginSyncResult> {
@@ -367,7 +393,8 @@ export class PluginHostService {
     if (input.cursor !== undefined) payload.cursor = input.cursor;
     if (input.pageSize !== undefined) payload.pageSize = input.pageSize;
     if (input.etag !== undefined) payload.etag = input.etag;
-    if (input.hostOptions) payload.hostOptions = input.hostOptions;
+    const safeHostOptions = this.sanitizeHostOptions(input.hostOptions);
+    if (safeHostOptions) payload.hostOptions = safeHostOptions;
     const result = await this.request(
       payload,
       'sync-result',

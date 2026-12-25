@@ -633,6 +633,12 @@ async function guardedFetch(input: string | URL | Request, init: RequestInit | u
         // Every redirect hop is re-validated against the allowlist and IP rules, then re-pinned.
         const validated = validateUrlStatic(nextUrl.href, runtime.rules, runtime.allowLoopback);
         pin = await resolveAndValidateHost(validated, runtime.allowLoopback, runtime.resolveHost);
+        if (validated.origin !== currentUrl.origin) {
+          // Never forward credentials across origins (scheme/host/port changes).
+          headers.delete('authorization');
+          headers.delete('cookie');
+          headers.delete('proxy-authorization');
+        }
         if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) {
           method = 'GET';
           body = undefined;

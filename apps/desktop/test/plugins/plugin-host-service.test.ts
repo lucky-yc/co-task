@@ -206,6 +206,49 @@ describe('PluginHostService', () => {
     service.dispose();
   });
 
+  it('sanitizes test-connection messages and gates the test-only loopback flag', async () => {
+    const transport = new FakeTransport({
+      reply: (message) => ({
+        id: message.id,
+        type: 'test-result',
+        ok: true,
+        result: { ok: true, message: 'probe failed token=zt-super-secret Authorization: Bearer zt-super-secret' }
+      })
+    });
+    const service = new PluginHostService({ forkWorker: () => transport });
+    const result = await service.testConnection(
+      'zentao',
+      { baseUrl: 'https://example.test', token: 'zt-super-secret' },
+      { allowLoopbackForTests: true }
+    );
+    expect(result.ok).toBe(true);
+    expect(result.message).not.toContain('zt-super-secret');
+    expect(result.message).toContain('[REDACTED]');
+    expect(transport.messages[0]).not.toHaveProperty('hostOptions');
+    service.dispose();
+
+    const envs: Array<Record<string, string>> = [];
+    const testTransport = new FakeTransport({ reply: successSync });
+    const testService = new PluginHostService({
+      allowLoopbackForTests: true,
+      env: { PATH: 'x' },
+      forkWorker: (_path, env) => {
+        envs.push(env);
+        return testTransport;
+      }
+    });
+    await testService.sync('zentao', {
+      config: {},
+      mode: 'full',
+      hostOptions: { allowLoopbackForTests: true }
+    });
+    expect(envs[0]?.['COTAST_PLUGIN_HOST_TEST_MODE']).toBe('1');
+    expect(testTransport.messages[0]).toMatchObject({
+      hostOptions: { allowLoopbackForTests: true }
+    });
+    testService.dispose();
+  });
+
   it('ignores stale replies and enforces per-request result types', async () => {
     const transport = new FakeTransport({ reply: successSync });
     const service = new PluginHostService({ forkWorker: () => transport });

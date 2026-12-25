@@ -181,11 +181,11 @@ export async function createCollaborationRuntime(
     log: (message) => log(message)
   });
   const unavailableCipher: SecretCipher = {
-    isEncryptionAvailable: () => false,
-    encryptString: () => {
+    isEncryptionAvailable: async () => false,
+    encryptString: async () => {
       throw new AppError('INTERNAL', '系统安全存储不可用，无法保存凭据');
     },
-    decryptString: () => {
+    decryptString: async () => {
       throw new Error('encryption unavailable');
     }
   };

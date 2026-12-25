@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -792,6 +792,28 @@ describe('SessionSyncService', () => {
     expect(items.every((item) => item.dataJson['untrusted'] === true)).toBe(true);
   });
 
+  it('treats a symlinked or junctioned cwd escaping configured roots as outside', async () => {
+    const service = h.makeService();
+    const outside = path.join(h.tempRoot, 'outside-target');
+    mkdirSync(outside, { recursive: true });
+    const link = path.join(h.projectDir, 'escape-link');
+    symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir');
+    const output = await service.importSelected({
+      agentId: h.mockAgentId,
+      selections: [{ sessionId: 'mock-session-2', cwd: link }]
+    });
+    const result = first(output.results);
+    expect(result.status).toBe('imported');
+    expect(result.warnings.some((warning) => warning.includes('只读展示'))).toBe(true);
+    expect(result.warnings.some((warning) => warning.includes('显式授权'))).toBe(true);
+    const session = getSession(h.appDb, result.localSessionId as string);
+    expect(session?.importStateJson).toMatchObject({
+      outsideWorkspaceRoot: true,
+      readOnly: true,
+      requiresResumeAuthorization: true
+    });
+  });
+
   it('returns unsupported and invalid-cwd failures without creating sessions', async () => {
     const service = h.makeService();
     const listOnly = h.addMockAgent('agent_list_only', 'list-only');
@@ -920,6 +942,35 @@ describe('SessionSyncService', () => {
     );
     expect(discoverFailure.status).toBe('failed');
     expect(discoverFailure.errorJson).toMatchObject({ code: 'discover_failed' });
+  });
+
+  it('preserves truncation and warning metadata when a replay times out before commit', async () => {
+    const scripted = h.addScriptedAgent('agent_timeout_truncated', {
+      loadUpdates: [
+        USER_TEXT_UPDATE,
+        agentTextUpdate('m-agent-1', 'v1'),
+        agentTextUpdate('m-agent-2', 'v2')
+      ],
+      loadDelayMs: 4000
+    });
+    const service = h.makeService({ replayTimeoutMs: 250, limits: { maxEvents: 1 } });
+    const output = await service.importSelected({
+      agentId: scripted.agentId,
+      selections: [{ sessionId: 's-timeout-truncated', cwd: h.projectDir }]
+    });
+    const result = first(output.results);
+    expect(result.status).toBe('timeout');
+    expect(result.localSessionId).toBeNull();
+    expect(result.replayedEvents).toBe(3);
+    expect(result.truncated).toBe(true);
+    expect(result.warnings.some((warning) => warning.includes('已截断'))).toBe(true);
+    expect(result.warnings.some((warning) => warning.includes('丢弃 2'))).toBe(true);
+    const run = first(
+      listSessionImportRunRecords(h.appDb).filter(
+        (item) => item.mode === 'import' && item.agentId === scripted.agentId
+      )
+    );
+    expect(run).toMatchObject({ status: 'timeout', truncated: true, replayedEvents: 3, storedItems: 0 });
   });
 
   it('times out a hanging replay and keeps the existing local copy', async () => {

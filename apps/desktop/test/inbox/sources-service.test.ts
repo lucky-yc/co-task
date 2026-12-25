@@ -10,6 +10,7 @@ import { openAppDatabase, requireDb, type AppDatabase } from '../../src/main/db/
 import { secrets } from '../../src/main/db/schema';
 import { ensureCollaborationSeed } from '../../src/main/db/seed';
 import { createDbSecretStore, sourceSecretRef, type SecretCipher } from '../../src/main/services/inbox/secret-store';
+import { getSourceRecord, updateSourceRecord } from '../../src/main/db/repos/inbox';
 import {
   AUTO_PAUSE_THRESHOLD,
   ensureDefaultSources,
@@ -20,13 +21,13 @@ const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url)
 
 class FakeCipher implements SecretCipher {
   available = true;
-  isEncryptionAvailable(): boolean {
+  async isEncryptionAvailable(): Promise<boolean> {
     return this.available;
   }
-  encryptString(plain: string): Buffer {
+  async encryptString(plain: string): Promise<Buffer> {
     return Buffer.from(`enc:${plain}`, 'utf8');
   }
-  decryptString(encrypted: Buffer): string {
+  async decryptString(encrypted: Buffer): Promise<string> {
     const text = encrypted.toString('utf8');
     if (!text.startsWith('enc:')) throw new Error('bad ciphertext');
     return text.slice(4);
@@ -119,8 +120,8 @@ describe('inbox sources service', () => {
     });
   }
 
-  it('seeds the three built-in sources and exposes manifest metadata', () => {
-    const { sources } = service.listSources();
+  it('seeds the three built-in sources and exposes manifest metadata', async () => {
+    const { sources } = await service.listSources();
     expect(sources.map((source) => source.id)).toEqual(['zentao', 'feishu', 'github']);
     expect(sources.map((source) => source.pluginId)).toEqual(['zentao', 'feishu-bitable', 'github-issues']);
     expect(sources.find((source) => source.id === 'zentao')).toMatchObject({
@@ -173,7 +174,7 @@ describe('inbox sources service', () => {
     cipher.available = false;
     await expect(configureZentao()).rejects.toThrow('系统安全存储不可用');
     const store = createDbSecretStore(appDb, cipher);
-    await expect(async () => store.setSecret('source:x:token', 'source', 'plain')).rejects.toThrow('系统安全存储不可用');
+    await expect(store.setSecret('source:x:token', 'source', 'plain')).rejects.toThrow('系统安全存储不可用');
   });
 
   it('syncs items, dedupes by triple, maps fields and persists cursors', async () => {
@@ -211,7 +212,7 @@ describe('inbox sources service', () => {
       dueAt: null,
       assignees: ['张三']
     });
-    expect(service.listSources().sources.find((source) => source.id === 'zentao')?.lastSyncAt).toBe(
+    expect((await service.listSources()).sources.find((source) => source.id === 'zentao')?.lastSyncAt).toBe(
       '2026-12-25T08:00:00.000Z'
     );
 
@@ -233,7 +234,7 @@ describe('inbox sources service', () => {
     expect(updatedItem).toMatchObject({ title: '任务 2（已更新）', fingerprint: 'fp-2b' });
     expect(service.listItems().items).toHaveLength(2);
 
-    const mapped = service.updateFieldMapping('zentao', {
+    const mapped = await service.updateFieldMapping('zentao', {
       title: 'fields.Title',
       priority: 'fields.Priority',
       due: 'fields.DueDate',
@@ -258,7 +259,7 @@ describe('inbox sources service', () => {
     host.sync.mockRejectedValue(new PluginHostError('auth_expired', 'Auth failed for token zt-secret-token', { status: 401 }));
     for (let attempt = 1; attempt <= AUTO_PAUSE_THRESHOLD; attempt += 1) {
       await expect(service.syncSource('zentao')).rejects.toMatchObject({ code: 'INTERNAL' });
-      const record = service.listSources().sources.find((source) => source.id === 'zentao');
+      const record = (await service.listSources()).sources.find((source) => source.id === 'zentao');
       expect(record?.consecutiveFailures).toBe(attempt);
       if (attempt < AUTO_PAUSE_THRESHOLD) {
         expect(record).toMatchObject({ status: 'error', pausedFromError: false });
@@ -273,7 +274,7 @@ describe('inbox sources service', () => {
     expect(notifications[0]).toMatchObject({ title: '数据源已自动暂停' });
 
     await service.upsertSource({ sourceId: 'zentao', secrets: { token: 'fresh-token' } });
-    expect(service.listSources().sources.find((source) => source.id === 'zentao')).toMatchObject({
+    expect((await service.listSources()).sources.find((source) => source.id === 'zentao')).toMatchObject({
       status: 'idle',
       consecutiveFailures: 0,
       pausedFromError: false
@@ -282,9 +283,141 @@ describe('inbox sources service', () => {
     await expect(service.syncSource('zentao')).resolves.toMatchObject({ stored: 1 });
     expect(host.sync.mock.calls.at(-1)?.[1].config).toMatchObject({ token: 'fresh-token' });
 
-    expect(service.pauseSource('zentao').source).toMatchObject({ status: 'paused', enabled: false });
+    expect((await service.pauseSource('zentao')).source).toMatchObject({ status: 'paused', enabled: false });
     await expect(service.syncSource('zentao')).rejects.toMatchObject({ code: 'CONFLICT' });
-    expect(service.resumeSource('zentao').source).toMatchObject({ status: 'idle', enabled: true });
+    expect((await service.resumeSource('zentao')).source).toMatchObject({ status: 'idle', enabled: true });
+  });
+
+  it('persists explicit allowLoopback when creating a source', async () => {
+    const { createWorkspace } = await import('../../src/main/db/repos/workspaces');
+    const otherWorkspaceId = createWorkspace(appDb, { name: 'Fresh workspace' }).id;
+    const fresh = new InboxSourceService({
+      appDb,
+      workspaceId: otherWorkspaceId,
+      pluginHost: host as unknown as PluginHostService,
+      secretStore: createDbSecretStore(appDb, cipher),
+      broadcast: () => undefined,
+      now: () => new Date('2026-12-25T08:00:00.000Z')
+    });
+    try {
+      const { source } = await fresh.upsertSource({
+        pluginId: 'zentao',
+        config: { baseUrl: 'https://zentao.example.com' },
+        secrets: { token: 'fresh-token' },
+        allowLoopback: true
+      });
+      expect(source.allowLoopback).toBe(true);
+      expect(getSourceRecord(appDb, source.id)?.allowLoopback).toBe(true);
+    } finally {
+      fresh.dispose();
+    }
+  });
+
+  it('retries a failed initial sync once its backoff elapses', async () => {
+    const clock = { now: new Date('2026-12-25T08:00:00.000Z') };
+    const schedulerService = new InboxSourceService({
+      appDb,
+      workspaceId,
+      pluginHost: host as unknown as PluginHostService,
+      secretStore: createDbSecretStore(appDb, cipher),
+      broadcast: () => undefined,
+      now: () => clock.now
+    });
+    try {
+      await schedulerService.upsertSource({
+        sourceId: 'zentao',
+        config: { baseUrl: 'https://zentao.example.com' },
+        secrets: { token: 'zt-secret-token' }
+      });
+      host.sync.mockRejectedValueOnce(new PluginHostError('network', 'offline'));
+      await expect(schedulerService.syncSource('zentao')).rejects.toMatchObject({ code: 'INTERNAL' });
+      const failed = (await schedulerService.listSources()).sources.find((source) => source.id === 'zentao');
+      expect(failed).toMatchObject({ status: 'error', consecutiveFailures: 1 });
+      expect(failed?.nextRetryAt).toBeTruthy();
+
+      await schedulerService.runScheduledSyncs();
+      expect(host.sync).toHaveBeenCalledTimes(1);
+
+      clock.now = new Date(Date.parse(failed?.nextRetryAt ?? '') + 1000);
+      host.sync.mockResolvedValueOnce(syncResult([item('1', '2026-12-25T08:10:00.000Z')]));
+      await schedulerService.runScheduledSyncs();
+      expect(host.sync).toHaveBeenCalledTimes(2);
+      expect((await schedulerService.listSources()).sources.find((source) => source.id === 'zentao')).toMatchObject({
+        status: 'synced',
+        consecutiveFailures: 0
+      });
+    } finally {
+      schedulerService.dispose();
+    }
+  });
+
+  it('reclaims stale syncing sources left behind by a crash', async () => {
+    const schedulerService = new InboxSourceService({
+      appDb,
+      workspaceId,
+      pluginHost: host as unknown as PluginHostService,
+      secretStore: createDbSecretStore(appDb, cipher),
+      broadcast: () => undefined,
+      now: () => new Date('2026-12-25T08:00:00.000Z')
+    });
+    try {
+      await schedulerService.upsertSource({
+        sourceId: 'zentao',
+        config: { baseUrl: 'https://zentao.example.com' },
+        secrets: { token: 'zt-secret-token' }
+      });
+      updateSourceRecord(
+        appDb,
+        'zentao',
+        { status: 'syncing', enabled: true },
+        new Date('2026-12-25T08:00:00.000Z')
+      );
+      host.sync.mockResolvedValueOnce(syncResult([item('1', '2026-12-25T08:00:00.000Z')]));
+      await schedulerService.runScheduledSyncs();
+      expect(host.sync).toHaveBeenCalledTimes(1);
+      expect((await schedulerService.listSources()).sources.find((source) => source.id === 'zentao')).toMatchObject({
+        status: 'synced'
+      });
+    } finally {
+      schedulerService.dispose();
+    }
+  });
+
+  it('keeps the committed since watermark and resumes from nextCursor at the page cap', async () => {
+    await configureZentao();
+    host.sync.mockResolvedValueOnce(
+      syncResult([item('1', '2026-12-20T10:00:00.000Z')], {
+        hasMore: true,
+        nextCursor: '51',
+        pages: 50
+      })
+    );
+    const partial = await service.syncSource('zentao');
+    expect(partial).toMatchObject({ truncated: true, pages: 50, stored: 1 });
+    expect(partial.warning).toContain('截断');
+    let record = getSourceRecord(appDb, 'zentao');
+    expect(record?.cursorJson).toMatchObject({
+      pendingCursor: '51',
+      pendingSince: '2026-12-20T10:00:00.000Z'
+    });
+    expect(record?.cursorJson).not.toHaveProperty('since');
+
+    host.sync.mockResolvedValueOnce(syncResult([item('2', '2026-12-21T10:00:00.000Z')], { pages: 2 }));
+    const completed = await service.syncSource('zentao');
+    expect(completed.truncated).toBeUndefined();
+    expect(host.sync.mock.calls[1]?.[1]).toMatchObject({ cursor: '51', mode: 'full' });
+    expect(host.sync.mock.calls[1]?.[1]).not.toHaveProperty('since');
+    record = getSourceRecord(appDb, 'zentao');
+    expect(record?.cursorJson).toMatchObject({ since: '2026-12-21T10:00:00.000Z' });
+    expect(record?.cursorJson).not.toHaveProperty('pendingCursor');
+    expect(record?.cursorJson).not.toHaveProperty('pendingSince');
+
+    host.sync.mockResolvedValueOnce(syncResult([item('3', '2026-12-22T10:00:00.000Z')]));
+    await service.syncSource('zentao');
+    expect(host.sync.mock.calls[2]?.[1]).toMatchObject({
+      mode: 'incremental',
+      since: '2026-12-21T10:00:00.000Z'
+    });
   });
 
   it('single-flights concurrent syncs for the same source', async () => {

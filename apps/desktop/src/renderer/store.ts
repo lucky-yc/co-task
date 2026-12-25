@@ -946,9 +946,10 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         try {
           const result = await api.sources.sync({ sourceId });
           await refreshScopes(api, ['inbox']);
+          const suffix = result.warning ? `（${result.warning}）` : '';
           pushToast(
-            `「${source?.name ?? sourceId}」同步完成：获取 ${result.fetched} 条，新增 ${result.stored} 条，去重 ${result.duplicates} 条`,
-            'success'
+            `「${source?.name ?? sourceId}」同步完成：获取 ${result.fetched} 条，新增 ${result.stored} 条，去重 ${result.duplicates} 条${suffix}`,
+            result.truncated ? 'info' : 'success'
           );
         } catch (error) {
           await refreshScopes(api, ['inbox']);

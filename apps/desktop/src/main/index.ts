@@ -261,9 +261,9 @@ async function startDesktopServices(): Promise<void> {
         notificationService?.notify(input);
       },
       secretCipher: {
-        isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
-        encryptString: (plain) => safeStorage.encryptString(plain),
-        decryptString: (encrypted) => safeStorage.decryptString(encrypted)
+        isEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
+        encryptString: (plain) => safeStorage.encryptStringAsync(plain),
+        decryptString: async (encrypted) => (await safeStorage.decryptStringAsync(encrypted)).result
       },
       log: (message) => console.warn(`[cotast] ${message}`)
     });

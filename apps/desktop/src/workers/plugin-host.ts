@@ -51,10 +51,12 @@ interface TestConnectionRequest extends BaseRequest {
   type: 'test-connection';
 }
 
+const TEST_MODE_ENABLED = process.env['COTAST_PLUGIN_HOST_TEST_MODE'] === '1';
+
 function workerHostOptions(request: BaseRequest) {
   const extra = request.hostOptions ?? {};
   const allowLoopbackForTests =
-    extra.allowLoopbackForTests === true || request.allowLoopbackForTests === true;
+    TEST_MODE_ENABLED && (extra.allowLoopbackForTests === true || request.allowLoopbackForTests === true);
   const allowLoopback = extra.allowLoopback === true || request.allowLoopback === true;
   const maxRequestsPerSecond = extra.maxRequestsPerSecond ?? request.maxRequestsPerSecond;
   const timeoutMs = extra.timeoutMs ?? request.timeoutMs;

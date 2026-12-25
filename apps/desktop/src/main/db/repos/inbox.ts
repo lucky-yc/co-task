@@ -15,6 +15,7 @@ export interface CreateSourceRecordInput {
   secretRefs?: Record<string, string>;
   pollInterval: number;
   fieldMapping?: Record<string, string> | null;
+  allowLoopback?: boolean;
 }
 
 
@@ -36,7 +37,7 @@ export function createSourceRecord(appDb: AppDatabase, input: CreateSourceRecord
     lastErrorJson: null,
     lastSyncedAt: null,
     fieldMappingJson: input.fieldMapping ?? null,
-    allowLoopback: false,
+    allowLoopback: input.allowLoopback ?? false,
     failureCount: 0,
     nextRetryAt: null,
     pausedFromError: false,

@@ -18,13 +18,13 @@ import { ensureDefaultSources, InboxSourceService } from '../../src/main/service
 const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
 
 class FakeCipher implements SecretCipher {
-  isEncryptionAvailable(): boolean {
+  async isEncryptionAvailable(): Promise<boolean> {
     return true;
   }
-  encryptString(plain: string): Buffer {
+  async encryptString(plain: string): Promise<Buffer> {
     return Buffer.from(`enc:${plain}`, 'utf8');
   }
-  decryptString(encrypted: Buffer): string {
+  async decryptString(encrypted: Buffer): Promise<string> {
     return encrypted.toString('utf8').slice(4);
   }
 }

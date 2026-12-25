@@ -209,6 +209,8 @@ function itemFieldsFromSdk(item: SdkInboxItem, pluginId: string, mapping: InboxF
 interface CursorState {
   since?: string;
   etag?: string;
+  pendingCursor?: string;
+  pendingSince?: string;
 }
 
 function readCursor(record: SourceRecord): CursorState {
@@ -217,6 +219,8 @@ function readCursor(record: SourceRecord): CursorState {
   if (isRecord(raw)) {
     if (typeof raw.since === 'string' && raw.since !== '') out.since = raw.since;
     if (typeof raw.etag === 'string' && raw.etag !== '') out.etag = raw.etag;
+    if (typeof raw.pendingCursor === 'string' && raw.pendingCursor !== '') out.pendingCursor = raw.pendingCursor;
+    if (typeof raw.pendingSince === 'string' && raw.pendingSince !== '') out.pendingSince = raw.pendingSince;
   }
   return out;
 }
@@ -233,13 +237,16 @@ export interface InboxSourceServiceOptions {
 }
 
 export interface InboxServiceLike {
-  listSources(): { sources: SourceDto[] };
+  listSources(): Promise<{ sources: SourceDto[] }>;
   upsertSource(input: SourceUpsertInput): Promise<{ source: SourceDto }>;
   testSource(sourceId: string): Promise<{ ok: boolean; message?: string }>;
   syncSource(sourceId: string, mode?: SourceSyncMode): Promise<SourceSyncOutput>;
-  pauseSource(sourceId: string): { source: SourceDto };
-  resumeSource(sourceId: string): { source: SourceDto };
-  updateFieldMapping(sourceId: string, fieldMapping: InboxFieldMapping): { source: SourceDto; remappedItems: number };
+  pauseSource(sourceId: string): Promise<{ source: SourceDto }>;
+  resumeSource(sourceId: string): Promise<{ source: SourceDto }>;
+  updateFieldMapping(
+    sourceId: string,
+    fieldMapping: InboxFieldMapping
+  ): Promise<{ source: SourceDto; remappedItems: number }>;
   listItems(input?: { sourceId?: string; includeIgnored?: boolean }): { items: InboxItemDto[] };
   ignoreItem(itemId: string): { item: InboxItemDto };
   restoreItem(itemId: string): { item: InboxItemDto };
@@ -319,18 +326,21 @@ export class InboxSourceService implements InboxServiceLike {
     return manifest;
   }
 
-  private configuredSecretKeys(record: SourceRecord): string[] {
+  private async configuredSecretKeys(record: SourceRecord): Promise<string[]> {
     const refs = isRecord(record.secretRefsJson) ? record.secretRefsJson : {};
-    return Object.keys(refs).filter((key) => {
+    const keys = Object.keys(refs);
+    const configured: string[] = [];
+    for (const key of keys) {
       const ref = refs[key];
-      return typeof ref === 'string' && this.secretStore.hasSecret(ref);
-    });
+      if (typeof ref === 'string' && (await this.secretStore.hasSecret(ref))) configured.push(key);
+    }
+    return configured;
   }
 
-  private toSourceDto(record: SourceRecord): SourceDto {
+  private async toSourceDto(record: SourceRecord): Promise<SourceDto> {
     const manifest = getBuiltinManifest(record.pluginId);
     const secretKeys = manifest ? [...manifest.permissions.secrets] : [];
-    const configured = new Set(this.configuredSecretKeys(record));
+    const configured = new Set(await this.configuredSecretKeys(record));
     let lastError: SourceDto['lastError'] = null;
     if (record.lastErrorJson) {
       const parsed = sourceErrorSchema.safeParse(record.lastErrorJson);
@@ -368,7 +378,7 @@ export class InboxSourceService implements InboxServiceLike {
     });
   }
 
-  private resolvePluginConfig(record: SourceRecord, manifest: DataSourceManifest): Record<string, unknown> {
+  private async resolvePluginConfig(record: SourceRecord, manifest: DataSourceManifest): Promise<Record<string, unknown>> {
     const config: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(record.configJson ?? {})) {
       if (manifest.configSchema.properties[key]?.secret === true) continue;
@@ -380,7 +390,7 @@ export class InboxSourceService implements InboxServiceLike {
       if (typeof ref !== 'string') {
         throw new AppError('VALIDATION_FAILED', `数据源凭据未配置：${secretKey}`);
       }
-      const value = this.secretStore.getSecret(ref);
+      const value = await this.secretStore.getSecret(ref);
       if (value === null) {
         throw new AppError('VALIDATION_FAILED', `数据源凭据无法解密：${secretKey}`);
       }
@@ -389,8 +399,12 @@ export class InboxSourceService implements InboxServiceLike {
     return config;
   }
 
-  listSources(): { sources: SourceDto[] } {
-    return { sources: listSourceRecords(this.appDb, this.workspaceId).map((row) => this.toSourceDto(row)) };
+  async listSources(): Promise<{ sources: SourceDto[] }> {
+    const sources: SourceDto[] = [];
+    for (const row of listSourceRecords(this.appDb, this.workspaceId)) {
+      sources.push(await this.toSourceDto(row));
+    }
+    return { sources };
   }
 
   async upsertSource(input: SourceUpsertInput): Promise<{ source: SourceDto }> {
@@ -444,7 +458,7 @@ export class InboxSourceService implements InboxServiceLike {
         }
         if (value === null) {
           const existingRef = secretRefs[key];
-          if (typeof existingRef === 'string') this.secretStore.deleteSecret(existingRef);
+          if (typeof existingRef === 'string') await this.secretStore.deleteSecret(existingRef);
           delete secretRefs[key];
         } else if (value.trim() !== '') {
           pendingSecrets[key] = value;
@@ -459,7 +473,7 @@ export class InboxSourceService implements InboxServiceLike {
         const existing = secretRefs[key];
         const configured =
           pendingSecrets[key] !== undefined ||
-          (typeof existing === 'string' && this.secretStore.hasSecret(existing));
+          (typeof existing === 'string' && (await this.secretStore.hasSecret(existing)));
         if (!configured) missing.push(key);
       } else {
         const value = persistedConfig[key];
@@ -473,7 +487,7 @@ export class InboxSourceService implements InboxServiceLike {
     const targetId = current?.id ?? input.sourceId ?? uuidFallbackSourceId(pluginId);
     for (const [key, value] of Object.entries(pendingSecrets)) {
       const ref = sourceSecretRef(targetId, key);
-      this.secretStore.setSecret(ref, 'source', value, now);
+      await this.secretStore.setSecret(ref, 'source', value, now);
       secretRefs[key] = ref;
     }
 
@@ -493,11 +507,12 @@ export class InboxSourceService implements InboxServiceLike {
           config: persistedConfig,
           secretRefs,
           pollInterval: Math.max(minInterval, pollInterval),
-          fieldMapping
+          fieldMapping,
+          allowLoopback: input.allowLoopback ?? false
         },
         now
       );
-      const dto = this.toSourceDto(created);
+      const dto = await this.toSourceDto(created);
       this.broadcastScopes(['inbox']);
       return { source: dto };
     }
@@ -526,7 +541,7 @@ export class InboxSourceService implements InboxServiceLike {
     }
     const updated = updateSourceRecord(this.appDb, current.id, patch, now);
     this.broadcastScopes(['inbox']);
-    return { source: this.toSourceDto(updated) };
+    return { source: await this.toSourceDto(updated) };
   }
 
   async testSource(sourceId: string): Promise<{ ok: boolean; message?: string }> {
@@ -534,7 +549,7 @@ export class InboxSourceService implements InboxServiceLike {
     const manifest = this.manifestFor(record.pluginId);
     let config: Record<string, unknown>;
     try {
-      config = this.resolvePluginConfig(record, manifest);
+      config = await this.resolvePluginConfig(record, manifest);
     } catch (error) {
       return { ok: false, message: error instanceof AppError ? error.message : '配置不完整' };
     }
@@ -549,8 +564,8 @@ export class InboxSourceService implements InboxServiceLike {
     }
   }
 
-  pauseSource(sourceId: string): { source: SourceDto } {
-    const record = this.getSourceRecordForWorkspace(sourceId);
+  async pauseSource(sourceId: string): Promise<{ source: SourceDto }> {
+    this.getSourceRecordForWorkspace(sourceId);
     const updated = updateSourceRecord(
       this.appDb,
       sourceId,
@@ -563,11 +578,10 @@ export class InboxSourceService implements InboxServiceLike {
       this.now()
     );
     this.broadcastScopes(['inbox']);
-    void record;
-    return { source: this.toSourceDto(updated) };
+    return { source: await this.toSourceDto(updated) };
   }
 
-  resumeSource(sourceId: string): { source: SourceDto } {
+  async resumeSource(sourceId: string): Promise<{ source: SourceDto }> {
     this.getSourceRecordForWorkspace(sourceId);
     const updated = updateSourceRecord(
       this.appDb,
@@ -583,13 +597,13 @@ export class InboxSourceService implements InboxServiceLike {
       this.now()
     );
     this.broadcastScopes(['inbox']);
-    return { source: this.toSourceDto(updated) };
+    return { source: await this.toSourceDto(updated) };
   }
 
-  updateFieldMapping(
+  async updateFieldMapping(
     sourceId: string,
     fieldMapping: InboxFieldMapping
-  ): { source: SourceDto; remappedItems: number } {
+  ): Promise<{ source: SourceDto; remappedItems: number }> {
     this.getSourceRecordForWorkspace(sourceId);
     const clean = cleanFieldMapping(fieldMapping);
     const now = this.now();
@@ -620,7 +634,7 @@ export class InboxSourceService implements InboxServiceLike {
       );
     }
     this.broadcastScopes(['inbox']);
-    return { source: this.toSourceDto(updated), remappedItems };
+    return { source: await this.toSourceDto(updated), remappedItems };
   }
 
   async syncSource(sourceId: string, modeInput?: SourceSyncMode): Promise<SourceSyncOutput> {
@@ -643,7 +657,7 @@ export class InboxSourceService implements InboxServiceLike {
     const manifest = this.manifestFor(record.pluginId);
     let config: Record<string, unknown>;
     try {
-      config = this.resolvePluginConfig(record, manifest);
+      config = await this.resolvePluginConfig(record, manifest);
     } catch (error) {
       const message = error instanceof AppError ? error.message : '数据源配置不完整';
       this.recordFailure(record, { code: 'unknown', message });
@@ -658,7 +672,8 @@ export class InboxSourceService implements InboxServiceLike {
         config,
         mode,
         ...(mode === 'incremental' && cursor.since !== undefined ? { since: cursor.since } : {}),
-        ...(cursor.etag !== undefined ? { etag: cursor.etag } : {}),
+        ...(cursor.pendingCursor !== undefined ? { cursor: cursor.pendingCursor } : {}),
+        ...(cursor.pendingCursor === undefined && cursor.etag !== undefined ? { etag: cursor.etag } : {}),
         hostOptions: { allowLoopback: record.allowLoopback }
       });
       const finishedAt = this.now();
@@ -666,8 +681,9 @@ export class InboxSourceService implements InboxServiceLike {
       let stored = 0;
       let updated = 0;
       let duplicates = 0;
-      let maxSince = cursor.since;
-      let maxSinceMs = cursor.since !== undefined ? Date.parse(cursor.since) : Number.NEGATIVE_INFINITY;
+      const baseSince = cursor.pendingSince ?? cursor.since;
+      let maxSince = baseSince;
+      let maxSinceMs = baseSince !== undefined ? Date.parse(baseSince) : Number.NEGATIVE_INFINITY;
       const db = requireDb(this.appDb);
       db.transaction(() => {
         for (const item of result.items) {
@@ -718,9 +734,20 @@ export class InboxSourceService implements InboxServiceLike {
         }
         if (result.duplicates > 0) duplicates += result.duplicates;
         const nextCursor: Record<string, unknown> = {};
-        if (maxSince !== undefined) nextCursor.since = maxSince;
-        const nextEtag = result.etag ?? cursor.etag;
-        if (nextEtag !== undefined) nextCursor.etag = nextEtag;
+        if (result.hasMore) {
+          // Keep the committed watermark untouched and persist a resumable page cursor so
+          // an incremental sync never skips items beyond the per-run page cap.
+          if (cursor.since !== undefined) nextCursor.since = cursor.since;
+          if (cursor.etag !== undefined) nextCursor.etag = cursor.etag;
+          if (maxSince !== undefined) nextCursor.pendingSince = maxSince;
+          if (result.nextCursor !== undefined && result.nextCursor !== '') {
+            nextCursor.pendingCursor = result.nextCursor;
+          }
+        } else {
+          if (maxSince !== undefined) nextCursor.since = maxSince;
+          const nextEtag = result.etag ?? cursor.etag;
+          if (nextEtag !== undefined) nextCursor.etag = nextEtag;
+        }
         updateSourceRecord(
           this.appDb,
           record.id,
@@ -739,15 +766,23 @@ export class InboxSourceService implements InboxServiceLike {
       });
       this.broadcastScopes(['inbox']);
       const refreshed = this.getSourceRecordForWorkspace(record.id);
+      const truncated = result.hasMore === true;
+      const warning = truncated
+        ? result.nextCursor !== undefined && result.nextCursor !== ''
+          ? '同步达到单次分页上限，结果已截断；已保留续拉游标，下次同步将从断点继续'
+          : '数据源声明还有更多数据但未提供续拉游标，本次结果可能不完整；已保留同步水位以便重试'
+        : undefined;
       return {
-        source: this.toSourceDto(refreshed),
+        source: await this.toSourceDto(refreshed),
         mode,
         fetched: result.items.length,
         stored,
         updated,
         duplicates,
         pages: result.pages,
-        syncedAt: finishedAt.toISOString()
+        syncedAt: finishedAt.toISOString(),
+        ...(truncated ? { truncated: true } : {}),
+        ...(warning !== undefined ? { warning } : {})
       };
     } catch (error) {
       if (error instanceof PluginHostError) {
@@ -904,14 +939,41 @@ export class InboxSourceService implements InboxServiceLike {
 
   startScheduler(): void {
     if (this.scheduler || this.disposed) return;
+    this.recoverStaleSyncing();
     this.scheduler = setInterval(() => {
       void this.runScheduledSyncs();
     }, SCHEDULER_INTERVAL_MS);
     this.scheduler.unref?.();
   }
 
+  /** A crash mid-sync can leave rows stuck in `syncing`; reclaim them once the process is back. */
+  recoverStaleSyncing(): void {
+    if (this.appDb.status !== 'ready') return;
+    let records: SourceRecord[];
+    try {
+      records = listSourceRecords(this.appDb, this.workspaceId);
+    } catch {
+      return;
+    }
+    const now = this.now();
+    for (const record of records) {
+      if (record.status !== 'syncing' || this.inFlight.has(record.id)) continue;
+      try {
+        updateSourceRecord(
+          this.appDb,
+          record.id,
+          { status: record.lastSyncedAt !== null ? 'synced' : 'idle' },
+          now
+        );
+      } catch {
+        // Read-only or locked database: leave the record for the next attempt.
+      }
+    }
+  }
+
   async runScheduledSyncs(): Promise<void> {
     if (this.disposed) return;
+    this.recoverStaleSyncing();
     const nowMs = this.now().getTime();
     let records: SourceRecord[];
     try {
@@ -928,10 +990,9 @@ export class InboxSourceService implements InboxServiceLike {
       const jitter = record.id.length % 7 * 1000;
       if (!Number.isNaN(last) && nowMs < last + intervalMs + jitter) continue;
       if (this.inFlight.has(record.id)) continue;
-      if (record.lastSyncedAt === null && record.failureCount > 0) continue;
       const manifest = getBuiltinManifest(record.pluginId);
       if (!manifest) continue;
-      if (!this.isConfigComplete(record, manifest)) continue;
+      if (!(await this.isConfigComplete(record, manifest))) continue;
       try {
         await this.syncSource(record.id);
       } catch (error) {
@@ -940,8 +1001,8 @@ export class InboxSourceService implements InboxServiceLike {
     }
   }
 
-  private isConfigComplete(record: SourceRecord, manifest: DataSourceManifest): boolean {
-    const configured = new Set(this.configuredSecretKeys(record));
+  private async isConfigComplete(record: SourceRecord, manifest: DataSourceManifest): Promise<boolean> {
+    const configured = new Set(await this.configuredSecretKeys(record));
     const config = record.configJson ?? {};
     for (const key of manifest.configSchema.required) {
       const property = manifest.configSchema.properties[key];

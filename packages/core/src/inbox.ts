@@ -133,7 +133,9 @@ export const sourceSyncOutputSchema = z
     updated: z.number().int().nonnegative(),
     duplicates: z.number().int().nonnegative(),
     pages: z.number().int().nonnegative(),
-    syncedAt: z.string().min(1)
+    syncedAt: z.string().min(1),
+    truncated: z.boolean().optional(),
+    warning: z.string().optional()
   })
   .strict();
 export type SourceSyncOutput = z.infer<typeof sourceSyncOutputSchema>;
