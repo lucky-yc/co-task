@@ -285,7 +285,7 @@ export function SettingsPage() {
                   {systemStatus.status === 'readonly' ? '数据库只读' : '数据库不可用'}
                 </div>
                 <p>
-                  {systemStatus.message ?? '本机数据库暂时不可用'}；外观仍可临时切换，但修改不会保存。
+                  {systemStatus.message ?? '本机数据库暂时不可用'}；外观修改不会保存，并会回退为已保存的设置。
                 </p>
               </div>
             </div>

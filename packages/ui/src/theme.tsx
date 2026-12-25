@@ -132,6 +132,8 @@ export function ThemeProvider({ children, persistence }: ThemeProviderProps) {
   const [systemDark, setSystemDark] = useState<boolean>(() => readSystemDark());
   const [syncError, setSyncError] = useState<string | null>(null);
   const appearanceRef = useRef(appearance);
+  const confirmedRef = useRef<AppearanceState>(appearance);
+  const deferredBroadcastRef = useRef<AppearanceState | null>(null);
   const revisionRef = useRef(0);
   const pendingSavesRef = useRef(0);
 
@@ -142,6 +144,14 @@ export function ThemeProvider({ children, persistence }: ThemeProviderProps) {
     setAppearance(next);
     writeStoredAppearance(next);
   }, []);
+
+  const commitConfirmed = useCallback(
+    (next: AppearanceState): void => {
+      confirmedRef.current = next;
+      commitAppearance(next);
+    },
+    [commitAppearance]
+  );
 
   // Follow OS appearance changes while mode === 'system'.
   useEffect(() => {
@@ -170,12 +180,16 @@ export function ThemeProvider({ children, persistence }: ThemeProviderProps) {
     }
     let cancelled = false;
     const unsubscribe = persistence.subscribe?.((incoming) => {
-      if (cancelled || pendingSavesRef.current > 0) {
+      if (cancelled) {
+        return;
+      }
+      if (pendingSavesRef.current > 0) {
+        deferredBroadcastRef.current = incoming;
         return;
       }
       const next = sanitizeAppearance(incoming, appearanceRef.current);
       revisionRef.current += 1;
-      commitAppearance(next);
+      commitConfirmed(next);
       setSyncError(null);
     });
     const revisionAtStart = revisionRef.current;
@@ -185,7 +199,7 @@ export function ThemeProvider({ children, persistence }: ThemeProviderProps) {
         if (cancelled || revisionRef.current !== revisionAtStart) {
           return;
         }
-        commitAppearance(sanitizeAppearance(loaded, appearanceRef.current));
+        commitConfirmed(sanitizeAppearance(loaded, appearanceRef.current));
       })
       .catch(() => {
         // Keep the cached appearance when the main process is unreachable.
@@ -194,7 +208,7 @@ export function ThemeProvider({ children, persistence }: ThemeProviderProps) {
       cancelled = true;
       unsubscribe?.();
     };
-  }, [persistence, commitAppearance]);
+  }, [persistence, commitConfirmed]);
 
   // Fallback without a preload bridge: follow localStorage updates from other windows.
   useEffect(() => {
@@ -242,21 +256,30 @@ export function ThemeProvider({ children, persistence }: ThemeProviderProps) {
           if (revisionRef.current !== revision) {
             return;
           }
-          commitAppearance(sanitizeAppearance(savedRaw, next));
+          const saved = sanitizeAppearance(savedRaw, next);
+          revisionRef.current += 1;
+          commitConfirmed(saved);
           setSyncError(null);
         })
         .catch((error: unknown) => {
           if (revisionRef.current !== revision) {
             return;
           }
-          commitAppearance(previous);
+          revisionRef.current += 1;
+          commitAppearance(confirmedRef.current);
           setSyncError(error instanceof Error && error.message ? error.message : '外观设置保存失败，请稍后重试');
         })
         .finally(() => {
           pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1);
+          const deferred = deferredBroadcastRef.current;
+          if (pendingSavesRef.current === 0 && deferred !== null) {
+            deferredBroadcastRef.current = null;
+            revisionRef.current += 1;
+            commitConfirmed(sanitizeAppearance(deferred, confirmedRef.current));
+          }
         });
     },
-    [persistence, commitAppearance]
+    [persistence, commitAppearance, commitConfirmed]
   );
 
   const setMode = useCallback(

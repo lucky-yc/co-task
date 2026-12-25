@@ -32,11 +32,11 @@ M1 需要落地可复用的应用底座：契约化 IPC 与错误模型、SQLite
 
 5. **外观设置权威与主题同步**
    - 主进程为外观唯一权威：`createAppearanceService` 以 `settings` 表 `appearance` 键读写，初始化时读取（非法/缺失回退默认 `{mode:'system', accent:'jade'}`）并同步 `nativeTheme.themeSource`；`set(patch)` 先校验 `appearancePatchSchema`，再持久化（失败则状态、`nativeTheme`、广播均不变），随后更新内存状态与 `nativeTheme`，并向全部存活 `BrowserWindow` 广播 `appearance:changed`。
-   - `ThemeProvider` 在无 `persistence` 时保持 localStorage/存储事件回退；提供 `persistence` 时通过 `window.api.appearance` 加载主进程状态并订阅广播，采用乐观更新 + revision 计数 + 待保存计数避免并发竞态：保存失败回滚到旧值并设置 `syncError`，广播与保存结果只在仍为最新 revision 时覆盖本地状态。
+   - `ThemeProvider` 在无 `persistence` 时保持 localStorage/存储事件回退；提供 `persistence` 时通过 `window.api.appearance` 加载主进程状态并订阅广播，采用乐观更新 + revision 计数 + 待保存计数避免并发竞态：仅以最后一次主进程确认的状态作为回滚基线，保存失败回滚到该确认状态并设置 `syncError`；待保存期间收到的广播延后到保存全部落定后应用，广播与保存结果只在仍为最新 revision 时覆盖本地状态。
    - 设置页仍仅含外观分类；新增 `system:get-status` 展示只读/不可用提示与保存失败提示，不引入模型、智能体或数据源配置。
 
 6. **E2E 与视觉基线隔离**
-   - 所有 Playwright Electron 启动通过 `tests/e2e/specs/support/launch.ts` 注入每次运行独立的临时 `COTAST_DATA_DIR`，关闭后清理；避免污染真实用户数据目录并让持久化测试可重复。
+   - 所有 Playwright Electron 启动通过 `tests/e2e/specs/support/launch.ts` 注入每次运行独立的临时 `COTAST_DATA_DIR`，关闭后清理；未打包主进程在申请单实例锁前将 `app.setPath('userData')` 指向同一目录，使 SQLite、Chromium profile/缓存与单实例锁都按次隔离；打包构建仍忽略该变量。避免污染真实用户数据目录并让持久化测试可重复。
    - 视觉基线 `bootAt` 通过 `window.api.appearance.set` 写入主进程后再刷新（仅在无桥接环境中回退 localStorage），等待 `data-theme`/`data-accent` 生效。因设置页文案更新，重新生成并人工检查了 `settings-light` 与 `settings-amber` 两张 Windows 11 基线（其余 7 张逐字节一致）。
    - 新增 `tests/e2e/specs/appearance.spec.ts` 覆盖：渲染进程无 `require`/`process` 且 `window.api` 冻结窄接口、即时切换主题/配色不刷新页面并同步 `nativeTheme`、广播到独立待办窗窗口、非法请求错误文案、设置页写入后重启保留与「跟随系统」。
 
@@ -49,10 +49,14 @@ M1 需要落地可复用的应用底座：契约化 IPC 与错误模型、SQLite
 - 外观主题在窗口创建前由主进程初始化 `nativeTheme.themeSource`；新增窗口必须使用同一 preload/窄桥并参与外观广播。
 - 未验证缺口保持不变：真实 2 个 ACP Agent（§8.4 #3）、真实三源账号、Windows 签名/Apple 公证/macOS 13+（§8.4 #11）、崩溃率 ≥99.5%；打包应用仍保留 `COTAST_SMOKE_*` 冒烟钩子风险；视觉基线仅 Windows 11。
 
+## 审查关闭记录
+
+- 代码审查结论：无阻断/严重问题；4 项次要问题与 1 项细节已处理——并发保存失败回滚基线、E2E `userData` 隔离、设置页只读文案、预加载通道字面量安全断言；§4.2.2 的 `fs.*`/`terminal.*` 事件类型登记为 M2 会话事件契约扩展项（ADR-0009）。
+
 ## 备选
 
 - 让 `ThemeProvider` 继续以 localStorage 为权威、主进程只做镜像：与「主进程统一管理主题与窗口偏好」目标冲突，且多窗口/待办窗一致性差，否决。
 - 预加载把所有 IPC 以返回值 `IpcResult` 暴露给渲染进程、由 UI 逐处判定：调用方样板多且易漏判错误，改用统一解包并抛出 `Error(message)`，否决前者。
-- 数据库迁移失败时直接退出应用：用户无法查看已有数据与临时切换主题，且不利于排障，改为只读降级并在设置页明确提示，否决退出方案。
+- 数据库迁移失败时直接退出应用：用户无法查看已有数据与调整外观，且不利于排障，改为只读降级并在设置页明确提示，否决退出方案。
 - 事件日志每次读取时临时归约、不落投影表：会话列表与统计读取成本高，且方案书要求投影可重建，改为事务重建并保留全量重建入口。
 - E2E 共用真实 `userData` 目录：测试相互污染且写入开发者真实配置，改为每次运行临时 `COTAST_DATA_DIR` 并在结束后清理。

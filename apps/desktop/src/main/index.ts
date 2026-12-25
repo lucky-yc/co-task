@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { app, BrowserWindow, nativeTheme, session } from 'electron';
 import { IPC_CHANNELS, type AppearancePatch, type SystemStatus } from '@cotast/core';
 import { createSettingsRepo, openAppDatabase, type AppDatabase } from './db';
@@ -19,6 +20,14 @@ const migrationsFolder = join(__dirname, '../../drizzle');
 let appDb: AppDatabase | null = null;
 
 app.setName('CoTast');
+if (!app.isPackaged) {
+  const isolatedDataDir = process.env['COTAST_DATA_DIR']?.trim();
+  if (isolatedDataDir) {
+    const resolved = resolve(isolatedDataDir);
+    mkdirSync(resolved, { recursive: true });
+    app.setPath('userData', resolved);
+  }
+}
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.cotast.app');
 }

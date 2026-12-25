@@ -1,7 +1,7 @@
 # CoTast 执行状态账本
 
 - 更新时间：2026-12-25
-- 当前阶段：M1 底座完成验证（E1；`pnpm verify`、安全/DB/E2E/视觉全绿；审查关闭后合并 main 并打 `milestone-m1`；下一步 M2 主干）
+- 当前阶段：M1 已关闭并合并 main（`milestone-m1`）；开始 M2 主干（任务/会话/权限/MCP 主动建任务，mock ACP Agent 驱动）
 - 计划文件：`C:\Users\JCraft\.qoder-cn\plans\tidal-stream-lark.md`
 
 ## 里程碑账本
@@ -9,7 +9,7 @@
 | 里程碑 | 工作包 | 状态 | tag | 验证摘要 | 缺口 / 待补 |
 |---|---|---|---|---|---|
 | M0 W1–2 | E0 预研与原型 | 完成（审查关闭、mock 级六项通过） | `milestone-m0` | `pnpm verify`、`pnpm test:security`、`pnpm test:db`、`pnpm test:e2e`、`pnpm test:visual`、`pnpm m0:smoke` 全绿（6/6 冒烟区域、161 项主检查 + 3 项 worker 辅助检查；单测 38 文件 315 项） | 真实 2 Agent、三源账号、签名证书、Apple 公证、macOS 13+、升级安装/卸载、真实 staging 待补；GitHub ETag 持久化延期 M4；perf 基准延期 M5/M6 |
-| M1 W3–4 | E1 底座 | 完成（验证全绿，审查关闭后合并） | `milestone-m1`（待打） | `pnpm verify`（typecheck/lint；vitest 41 文件 346 项；契约 3 项；递归构建）、`pnpm test:security` 6 文件 39 项、`pnpm test:db` 33 项（Electron 内 6 项 SQLite + 27 项 DB-smoke）、`pnpm test:e2e` 6/6、`pnpm test:visual` 9/9（设置页 2 张基线更新） | 真实 2 Agent、三源账号、签名/公证/macOS 13+、崩溃率未验证；设置页 V1 仅外观（无快捷键/通知/数据与隐私）；打包冒烟钩子残余风险；视觉基线仅 Windows 11 |
+| M1 W3–4 | E1 底座 | 完成（审查关闭、门禁全绿并合并 main） | `milestone-m1` | `pnpm verify`（typecheck/lint；vitest 41 文件 346 项；契约 3 项；递归构建）、`pnpm test:security` 6 文件 40 项、`pnpm test:db` 33 项（Electron 内 6 项 SQLite + 27 项 DB-smoke）、`pnpm test:e2e` 6/6、`pnpm test:visual` 9/9（设置页 2 张基线更新）；审查次要项修复后复验 `verify`/安全 40/E2E 6 通过 | 真实 2 Agent、三源账号、签名/公证/macOS 13+、崩溃率未验证；设置页 V1 仅外观（无快捷键/通知/数据与隐私）；打包冒烟钩子残余风险；视觉基线仅 Windows 11；`fs.*`/`terminal.*` 事件类型延期 M2 |
 | M2 W5–7 | E2 主干 + E3 | 待开始 | — | — | — |
 | M3 W8–9 | E2 完 + E4 + E3 尾 | 待开始 | — | — | — |
 | M4 W10–11 | E5 主干 + E6 后端 | 待开始 | — | — | — |
@@ -21,15 +21,19 @@
 
 | owner | 模块 | WBS | 分支 | 状态 |
 |---|---|---|---|---|
-| 项目经理 / 全栈 A | IPC 契约/错误模型、DB 迁移/备份/仓储、事件日志与投影重建、安全 IPC 网关/预加载/外观服务、ADR-0008/状态账本 | E1 | feat/e1-m1-foundation | 完成并提交（4410979/9426b2c/00bffd9，审查中） |
-| 全栈 B | ThemeProvider 主进程持久化、设置页外观状态提示、视觉基线更新 | E1 | feat/e1-m1-foundation | 完成并提交（ea9db68/d72387b/22ab9e3） |
-| 全栈 C | 会话事件契约与归约/投影字段评审 | E1 | — | 无代码变更（契约由 4410979 固化） |
-| 测试工程师 | ipc-foundation 安全测试、E2E 数据目录隔离与外观/重启/待办窗广播用例、视觉基线刷新 | E1 | feat/e1-m1-foundation | 完成并提交（b554922/22ab9e3；安全 39、E2E 6、视觉 9） |
-| 代码审查员 | M1 全量代码与安全基线审查 | E1 | — | 进行中 |
+| 项目经理 / 全栈 A | M2 契约/状态机/数据库迁移、会话编排、MCP RPC 与主动建任务策略、ADR-0009/状态账本 | E2/E3 | feat/e2-m2-collaboration（自 M1 分支切出） | 进行中 |
+| 全栈 B | M2 任务/会话/智能体界面接入真实 IPC（看板四列、时间线、权限卡、主动创建卡片） | E2/E3 | feat/e2-m2-collaboration | 进行中 |
+| 全栈 C | MCP bridge 工具 schema 与 core 契约对齐（task_create 扩展字段） | E2 | feat/e2-m2-collaboration | 待开始 |
+| 测试工程师 | 权限策略/MCP RPC 安全测试、mock ACP Agent 扩展（MCP 调用/崩溃/轻量 ping）、M2 E2E 与视觉基线 | E2/E3 | feat/e2-m2-collaboration | 待开始 |
+| 代码审查员 | M1 全量代码与安全基线审查 | E1 | — | 已完成（无阻断/严重；4 次要 + 1 细节已处理/登记） |
 
 ### M0 审查问题关闭记录（里程碑已归档）
 
 - M0 结论「修复后通过」（P1 #1、P2 #2–#7、P3 #8–#10 已修复复验；P3 #11 GitHub ETag 延期 M4；性能基准延期 M5/M6；打包冒烟钩子残余风险登记）。
+
+### M1 审查问题关闭记录（里程碑已归档）
+
+- 审查结论：无阻断/严重问题。次要项：① ThemeProvider 并发保存失败回滚到最后确认状态并延迟应用待保存期间广播（`theme.tsx`）；② E2E 启动在未打包构建将 `userData` 一并重定向到隔离数据目录，避免真实 Chromium profile/单实例锁污染（`main/index.ts`、ADR-0008）；③ 设置页只读文案改为“外观修改不会保存，并会回退为已保存的设置”；④ §4.2.2 `fs.*`/`terminal.*` 事件类型登记为 M2 契约扩展（ADR-0009）；细节：安全测试新增预加载通道字面量与 core 通道一致性断言（40 项）。
 
 ## 角色与共享文件 owner 表
 

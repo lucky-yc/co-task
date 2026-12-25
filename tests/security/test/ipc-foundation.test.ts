@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   AppError,
   DEFAULT_APPEARANCE,
   INTERNAL_ERROR_MESSAGE,
+  IPC_CHANNELS,
   type AppearanceState
 } from '../../../packages/core/src/index.js';
 import {
@@ -364,5 +367,13 @@ describe('security: desktop paths and web preferences', () => {
       webSecurity: true,
       webviewTag: false
     });
+  });
+
+  it('preload wires every core IPC channel literal', () => {
+    const preloadPath = fileURLToPath(new URL('../../../apps/desktop/src/preload/index.ts', import.meta.url));
+    const source = readFileSync(preloadPath, 'utf8');
+    for (const channel of Object.values(IPC_CHANNELS)) {
+      expect(source).toContain(`'${channel}'`);
+    }
   });
 });
