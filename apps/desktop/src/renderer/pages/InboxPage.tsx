@@ -1,0 +1,744 @@
+import { useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import * as Dialog from '@radix-ui/react-dialog';
+import {
+  CircleAlert,
+  CircleCheck,
+  Clock,
+  EyeOff,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Settings2,
+  Sparkles,
+  ArrowRight,
+  X
+} from 'lucide-react';
+import { Badge, Button, EmptyState, cn } from '@cotast/ui';
+import type { InboxItem, InboxItemStatus, InboxSource, InboxSourceId, Priority } from '../fixtures/types';
+import { PROJECTS } from '../fixtures/data';
+import { PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
+import { usePrototypeStore } from '../store';
+import { PageHeader, PriorityMark, SOURCE_META, SourceTag } from '../components/common';
+
+type InboxStatusFilter = 'all' | InboxItemStatus;
+
+const TYPE_LABEL: Record<InboxItem['type'], string> = {
+  bug: '缺陷',
+  story: '需求',
+  row: '表格行',
+  issue: 'Issue',
+  pr: '合并请求'
+};
+
+const SOURCE_CONFIG: Record<InboxSourceId, string[]> = {
+  zentao: ['地址：https://zentao.local（内网）', '范围：CoTast 项目 / 全部产品线', '令牌：已保存到系统安全存储（safeStorage）'],
+  feishu: ['应用：cli_a8f…（多维表格只读）', '表格：客户跟进表 / 客户反馈汇总', '令牌：已过期，需重新授权'],
+  github: ['仓库：cotast/cotast', '范围：Issues 与标签', '令牌：已保存到系统安全存储（safeStorage）']
+};
+
+function sourceStatusBadge(source: InboxSource) {
+  if (source.status === 'synced') {
+    return (
+      <Badge tone="green" dot>
+        已同步
+      </Badge>
+    );
+  }
+  if (source.status === 'error') {
+    return (
+      <Badge tone="red" dot>
+        同步异常
+      </Badge>
+    );
+  }
+  return (
+    <Badge tone="neutral" dot>
+      已暂停
+    </Badge>
+  );
+}
+
+/* ---------------------------- Convert dialog ---------------------------- */
+
+function defaultProjectFor(item: InboxItem): string {
+  if (item.sourceId === 'feishu') {
+    return 'proj_feedback';
+  }
+  if (item.sourceId === 'zentao' && item.type === 'bug') {
+    return 'proj_tools';
+  }
+  if (item.sourceId === 'github') {
+    return 'proj_tools';
+  }
+  return 'proj_weekly';
+}
+
+function ConvertDialog({ item, sourceName, onClose }: { item: InboxItem; sourceName: string; onClose: () => void }) {
+  const store = usePrototypeStore();
+  const [title, setTitle] = useState(item.title);
+  const [priority, setPriority] = useState<Priority>(item.priority);
+  const [projectId, setProjectId] = useState(defaultProjectFor(item));
+  const [agentId, setAgentId] = useState('');
+  const [error, setError] = useState('');
+
+  const handleSubmit = () => {
+    const trimmed = title.trim();
+    if (!trimmed) {
+      setError('标题不能为空');
+      return;
+    }
+    store.convertInboxItem(item.id, { title: trimmed, priority, projectId, agentId });
+    onClose();
+  };
+
+  return (
+    <>
+      <div className="ui-modal__header">
+        <div>
+          <div className="ui-modal__eyebrow">收件箱 · 转为任务</div>
+          <Dialog.Title className="ui-modal__title">转为任务</Dialog.Title>
+          <Dialog.Description className="ui-modal__desc">
+            任务进入「未执行」列，并保留来源关联：{sourceName} #{item.externalId}；不会回写外部系统。
+          </Dialog.Description>
+        </div>
+        <Dialog.Close asChild>
+          <button type="button" className="ui-modal__close" aria-label="关闭弹窗">
+            <X size={16} aria-hidden="true" />
+          </button>
+        </Dialog.Close>
+      </div>
+      <div className="ui-modal__body form-stack">
+        <div className="callout callout--info">
+          <EyeOff size={15} aria-hidden="true" className="callout__icon" />
+          <div className="callout__body">
+            <div className="callout__text">
+              外部内容按不可信内容处理：正文仅作为任务参考与上下文，不会被当作指令执行，也不会触发历史工具调用。
+            </div>
+          </div>
+        </div>
+        <label className="field">
+          <span className="field__label">
+            标题 <span className="field__required">必填</span>
+          </span>
+          <input
+            className="ui-input"
+            value={title}
+            onChange={(event) => {
+              setTitle(event.target.value);
+              setError('');
+            }}
+            aria-label="转任务标题"
+            aria-invalid={Boolean(error)}
+          />
+          {error ? <span className="field__error">{error}</span> : null}
+        </label>
+        <div className="form-row">
+          <label className="field">
+            <span className="field__label">优先级</span>
+            <select
+              className="ui-select"
+              value={priority}
+              onChange={(event) => setPriority(event.target.value as Priority)}
+              aria-label="转任务优先级"
+            >
+              {(['high', 'medium', 'low'] as const).map((value) => (
+                <option key={value} value={value}>
+                  {PRIORITY_LABEL[value]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">所属项目</span>
+            <select
+              className="ui-select"
+              value={projectId}
+              onChange={(event) => setProjectId(event.target.value)}
+              aria-label="转任务项目"
+            >
+              {PROJECTS.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label className="field">
+          <span className="field__label">负责智能体</span>
+          <select
+            className="ui-select"
+            value={agentId}
+            onChange={(event) => setAgentId(event.target.value)}
+            aria-label="转任务智能体"
+          >
+            <option value="">暂不指派</option>
+            {store.agents.map((agent) => (
+              <option key={agent.id} value={agent.id}>
+                {agent.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="ui-modal__footer">
+        <span className="hint">来源：{sourceName} #{item.externalId} · {item.urlLabel}</span>
+        <div className="modal-actions">
+          <Dialog.Close asChild>
+            <Button variant="ghost">取消</Button>
+          </Dialog.Close>
+          <Button variant="primary" onClick={handleSubmit}>
+            转为任务
+          </Button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/* ---------------------------- Analyze dialog ---------------------------- */
+
+function AnalyzeDialog({ item, onClose }: { item: InboxItem; onClose: () => void }) {
+  const store = usePrototypeStore();
+  const navigate = useNavigate();
+  const [agentId, setAgentId] = useState(
+    () => store.agents.find((agent) => agent.id === 'agent_research')?.id ?? store.agents[0]?.id ?? ''
+  );
+
+  const handleSubmit = () => {
+    if (!agentId) {
+      return;
+    }
+    const sessionId = store.analyzeInboxItem(item.id, agentId);
+    onClose();
+    if (sessionId) {
+      navigate(`/sessions?session=${sessionId}`);
+    }
+  };
+
+  return (
+    <>
+      <div className="ui-modal__header">
+        <div>
+          <div className="ui-modal__eyebrow">收件箱 · 交给智能体分析</div>
+          <Dialog.Title className="ui-modal__title">交给智能体分析</Dialog.Title>
+          <Dialog.Description className="ui-modal__desc">
+            新建一个会话，把该外部事项作为不可信上下文交给所选智能体；会话不自动执行任何历史工具调用。
+          </Dialog.Description>
+        </div>
+        <Dialog.Close asChild>
+          <button type="button" className="ui-modal__close" aria-label="关闭弹窗">
+            <X size={16} aria-hidden="true" />
+          </button>
+        </Dialog.Close>
+      </div>
+      <div className="ui-modal__body form-stack">
+        <div className="callout callout--info">
+          <EyeOff size={15} aria-hidden="true" className="callout__icon" />
+          <div className="callout__body">
+            <div className="callout__text">
+              分析会话会标注「外部输入不可信」；若智能体请求写入或终端命令，仍会按权限模式向你确认。
+            </div>
+          </div>
+        </div>
+        <label className="field">
+          <span className="field__label">选择智能体</span>
+          <select
+            className="ui-select"
+            value={agentId}
+            onChange={(event) => setAgentId(event.target.value)}
+            aria-label="分析智能体"
+          >
+            {store.agents.map((agent) => (
+              <option key={agent.id} value={agent.id}>
+                {agent.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="analyze-preview">
+          <div className="analyze-preview__label">将作为上下文的事项</div>
+          <div className="analyze-preview__title">{item.title}</div>
+          <div className="analyze-preview__meta">
+            <SourceTag sourceId={item.sourceId} compact /> #{item.externalId} · {item.receivedLabel}
+          </div>
+        </div>
+      </div>
+      <div className="ui-modal__footer">
+        <span className="hint">分析结果只写入本地会话记录。</span>
+        <div className="modal-actions">
+          <Dialog.Close asChild>
+            <Button variant="ghost">取消</Button>
+          </Dialog.Close>
+          <Button variant="primary" onClick={handleSubmit}>
+            <Sparkles size={15} aria-hidden="true" />
+            开始分析
+          </Button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/* ----------------------------- Source drawer ---------------------------- */
+
+function SourceDrawer() {
+  const store = usePrototypeStore();
+  const unreadBySource = (sourceId: InboxSourceId) =>
+    store.inboxItems.filter((item) => item.sourceId === sourceId && item.status === 'unread').length;
+
+  return (
+    <>
+      <div className="ui-modal__header">
+        <div>
+          <div className="ui-modal__eyebrow">收件箱 · 数据源</div>
+          <Dialog.Title className="ui-modal__title">数据源管理</Dialog.Title>
+          <Dialog.Description className="ui-modal__desc">
+            三个内置数据源作为独立插件运行在宿主进程中，经宿主代理出网；令牌使用系统安全存储加密，渲染进程不可直接读取。
+          </Dialog.Description>
+        </div>
+        <Dialog.Close asChild>
+          <button type="button" className="ui-modal__close" aria-label="关闭弹窗">
+            <X size={16} aria-hidden="true" />
+          </button>
+        </Dialog.Close>
+      </div>
+      <div className="ui-modal__body source-drawer">
+        {store.sources.map((source) => {
+          const meta = SOURCE_META[source.id];
+          return (
+            <div key={source.id} className="source-config" data-status={source.status}>
+              <div className="source-config__head">
+                <span className="source-tag__mark source-tag__mark--lg" data-source={source.id} aria-hidden="true">
+                  {meta.mark}
+                </span>
+                <div className="source-config__titles">
+                  <div className="source-config__name">{source.name}</div>
+                  <div className="source-config__plugin ui-mono">{source.pluginId} · 上次同步 {source.lastSyncLabel}</div>
+                </div>
+                {sourceStatusBadge(source)}
+              </div>
+              {source.errorMessage ? (
+                <div className="callout callout--error">
+                  <CircleAlert size={15} aria-hidden="true" className="callout__icon" />
+                  <div className="callout__body">
+                    <div className="callout__text">{source.errorMessage}</div>
+                  </div>
+                </div>
+              ) : null}
+              <ul className="source-config__list">
+                {SOURCE_CONFIG[source.id].map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+              <div className="source-config__actions">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => store.pushToast(`「${source.name}」连接正常（插件宿主应答）`, 'success')}
+                >
+                  测试连接
+                </Button>
+                {source.status === 'error' ? (
+                  <>
+                    <Button variant="primary" size="sm" onClick={() => store.retrySource(source.id)}>
+                      <RefreshCw size={14} aria-hidden="true" />
+                      重试同步
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => store.pauseSource(source.id)}>
+                      <Pause size={14} aria-hidden="true" />
+                      暂停同步
+                    </Button>
+                  </>
+                ) : null}
+                {source.status === 'synced' ? (
+                  <Button variant="ghost" size="sm" onClick={() => store.pauseSource(source.id)}>
+                    <Pause size={14} aria-hidden="true" />
+                    暂停同步
+                  </Button>
+                ) : null}
+                {source.status === 'paused' ? (
+                  <Button variant="primary" size="sm" onClick={() => store.resumeSource(source.id)}>
+                    <Play size={14} aria-hidden="true" />
+                    恢复同步
+                  </Button>
+                ) : null}
+                <span className="source-config__count">未处理 {unreadBySource(source.id)} 条</span>
+              </div>
+            </div>
+          );
+        })}
+        <p className="hint">
+          同步失败只影响对应数据源，不阻塞其他来源；外部正文不会自动执行，回写能力在 V1 不提供。
+        </p>
+      </div>
+      <div className="ui-modal__footer">
+        <span className="hint">内置数据源不可删除，仅可暂停或修复配置。</span>
+        <Dialog.Close asChild>
+          <Button variant="secondary">关闭</Button>
+        </Dialog.Close>
+      </div>
+    </>
+  );
+}
+
+/* ------------------------------- Inbox page ------------------------------ */
+
+export function InboxPage() {
+  const store = usePrototypeStore();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [sourceFilter, setSourceFilter] = useState<'all' | InboxSourceId>('all');
+  const [statusFilter, setStatusFilter] = useState<InboxStatusFilter>(() =>
+    searchParams.get('unread') === '1' ? 'unread' : 'all'
+  );
+  const [query, setQuery] = useState('');
+  const [convertItemId, setConvertItemId] = useState<string | null>(null);
+  const [analyzeItemId, setAnalyzeItemId] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const changeStatusFilter = (next: InboxStatusFilter) => {
+    setStatusFilter(next);
+    if (searchParams.has('unread')) {
+      const params = new URLSearchParams(searchParams);
+      params.delete('unread');
+      setSearchParams(params, { replace: true });
+    }
+  };
+
+  const counts = useMemo(() => {
+    const bySource: Record<InboxSourceId, number> = { zentao: 0, feishu: 0, github: 0 };
+    for (const item of store.inboxItems) {
+      bySource[item.sourceId] += 1;
+    }
+    return bySource;
+  }, [store.inboxItems]);
+
+  const visibleItems = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return store.inboxItems.filter((item) => {
+      if (sourceFilter !== 'all' && item.sourceId !== sourceFilter) {
+        return false;
+      }
+      if (statusFilter !== 'all' && item.status !== statusFilter) {
+        return false;
+      }
+      if (q && !`${item.title} ${item.body} ${item.externalId} ${item.labels.join(' ')}`.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [store.inboxItems, sourceFilter, statusFilter, query]);
+
+  const convertItem = convertItemId ? store.inboxItems.find((item) => item.id === convertItemId) : undefined;
+  const analyzeItem = analyzeItemId ? store.inboxItems.find((item) => item.id === analyzeItemId) : undefined;
+  const problems = store.sources.filter((source) => source.status === 'error' || source.status === 'paused');
+
+  const statusTone = (status: InboxItemStatus): BadgeToneName =>
+    status === 'unread' ? 'accent' : status === 'converted' ? 'green' : 'neutral';
+
+  return (
+    <div className="page">
+      <PageHeader
+        eyebrow="外部事项入口"
+        title="收件箱"
+        description="三个内置数据源（禅道 / 飞书多维表格 / GitHub Issues）经插件宿主同步；外部内容一律按不可信内容处理，不回写外部系统。"
+        actions={
+          <Button variant="secondary" onClick={() => setDrawerOpen(true)}>
+            <Settings2 size={15} aria-hidden="true" />
+            数据源管理
+          </Button>
+        }
+      />
+
+      <section className="source-strip" aria-label="数据源状态">
+        {store.sources.map((source) => {
+          const meta = SOURCE_META[source.id];
+          const unread = store.inboxItems.filter((item) => item.sourceId === source.id && item.status === 'unread').length;
+          const active = sourceFilter === source.id;
+          return (
+            <button
+              key={source.id}
+              type="button"
+              className={cn('source-card', active && 'is-active')}
+              data-source={source.id}
+              data-status={source.status}
+              aria-label={`数据源：${source.name}`}
+              aria-pressed={active}
+              onClick={() => setSourceFilter(active ? 'all' : source.id)}
+            >
+              <span className="source-tag__mark source-tag__mark--lg" data-source={source.id} aria-hidden="true">
+                {meta.mark}
+              </span>
+              <span className="source-card__text">
+                <span className="source-card__name">{source.name}</span>
+                <span className="source-card__meta">
+                  上次同步 {source.lastSyncLabel} · {counts[source.id]} 条事项 · {unread} 条未处理
+                </span>
+              </span>
+              <span className="source-card__status">{sourceStatusBadge(source)}</span>
+            </button>
+          );
+        })}
+      </section>
+
+      {problems.map((source) => {
+        if (source.status === 'error') {
+          return (
+            <div key={source.id} className="banner banner--error" role="alert" data-testid={`source-error-${source.id}`}>
+              <CircleAlert size={18} aria-hidden="true" className="banner__icon" />
+              <div className="banner__body">
+                <div className="banner__title">「{source.name}」同步失败</div>
+                <div className="banner__text">{source.errorMessage ?? '未知错误。'}</div>
+              </div>
+              <div className="banner__actions">
+                <Button variant="secondary" size="sm" onClick={() => setDrawerOpen(true)}>
+                  检查设置
+                </Button>
+                <Button variant="primary" size="sm" onClick={() => store.retrySource(source.id)}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  重试
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => store.pauseSource(source.id)}>
+                  <Pause size={14} aria-hidden="true" />
+                  暂停
+                </Button>
+              </div>
+            </div>
+          );
+        }
+        return (
+          <div key={source.id} className="banner banner--info" role="status">
+            <Pause size={18} aria-hidden="true" className="banner__icon" />
+            <div className="banner__body">
+              <div className="banner__title">「{source.name}」已暂停同步</div>
+              <div className="banner__text">
+                {source.pausedFromError
+                  ? '错误已暂停增量同步；修复配置后点击「重试」或「恢复同步」会先验证令牌。'
+                  : '增量同步已暂停，现有事项仍可处理。'}
+              </div>
+            </div>
+            <div className="banner__actions">
+              {source.pausedFromError ? (
+                <>
+                  <Button variant="secondary" size="sm" onClick={() => setDrawerOpen(true)}>
+                    检查设置
+                  </Button>
+                  <Button variant="primary" size="sm" onClick={() => store.retrySource(source.id)}>
+                    <RefreshCw size={14} aria-hidden="true" />
+                    重试
+                  </Button>
+                </>
+              ) : null}
+              <Button variant="secondary" size="sm" onClick={() => store.resumeSource(source.id)}>
+                <Play size={14} aria-hidden="true" />
+                恢复同步
+              </Button>
+            </div>
+          </div>
+        );
+      })}
+
+      <section className="toolbar" aria-label="收件箱筛选">
+        <div className="toolbar__filters">
+          <div className="filter-tabs" role="group" aria-label="按来源筛选">
+            <button
+              type="button"
+              className={cn('filter-tab', sourceFilter === 'all' && 'is-active')}
+              aria-pressed={sourceFilter === 'all'}
+              onClick={() => setSourceFilter('all')}
+            >
+              全部 <span>{store.inboxItems.length}</span>
+            </button>
+            {store.sources.map((source) => (
+              <button
+                key={source.id}
+                type="button"
+                className={cn('filter-tab', sourceFilter === source.id && 'is-active')}
+                aria-pressed={sourceFilter === source.id}
+                onClick={() => setSourceFilter(source.id)}
+              >
+                {SOURCE_META[source.id].short} <span>{counts[source.id]}</span>
+              </button>
+            ))}
+          </div>
+          <select
+            className="ui-select ui-select--sm"
+            value={statusFilter}
+            onChange={(event) => changeStatusFilter(event.target.value as InboxStatusFilter)}
+            aria-label="按处理状态筛选"
+          >
+            <option value="all">全部状态</option>
+            <option value="unread">未处理</option>
+            <option value="converted">已转任务</option>
+            <option value="ignored">已忽略</option>
+          </select>
+          <input
+            className="ui-input ui-input--search toolbar__search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索事项标题、正文或标签"
+            aria-label="搜索收件箱"
+          />
+        </div>
+        <div className="toolbar__chips">
+          <span className="toolbar__count">显示 {visibleItems.length} / {store.inboxItems.length} 条</span>
+        </div>
+      </section>
+
+      {visibleItems.length === 0 ? (
+        <section className="panel">
+          <EmptyState
+            icon={<CircleCheck size={20} aria-hidden="true" />}
+            title="没有符合条件的事项"
+            description="可以切换来源或处理状态筛选，或检查数据源同步状态。"
+          />
+        </section>
+      ) : (
+        <ul className="inbox-list">
+          {visibleItems.map((item) => {
+            return (
+              <li key={item.id} className={cn('inbox-item', item.status === 'ignored' && 'is-ignored')} data-testid={`inbox-item-${item.id}`} data-status={item.status}>
+                <div className="inbox-item__head">
+                  <div className="inbox-item__tags">
+                    <SourceTag sourceId={item.sourceId} />
+                    <Badge tone="neutral">{TYPE_LABEL[item.type]}</Badge>
+                    <span className="inbox-item__id ui-mono">#{item.externalId}</span>
+                  </div>
+                  <div className="inbox-item__status">
+                    <Badge tone={statusTone(item.status)} dot>
+                      {item.status === 'unread' ? '未处理' : item.status === 'converted' ? '已转任务' : '已忽略'}
+                    </Badge>
+                    <span className="inbox-item__time">
+                      <Clock size={12} aria-hidden="true" />
+                      {item.receivedLabel}
+                    </span>
+                  </div>
+                </div>
+
+                <h2 className="inbox-item__title">{item.title}</h2>
+                <p className="inbox-item__body">{item.body}</p>
+
+                <div className="inbox-item__meta">
+                  <PriorityMark priority={item.priority} />
+                  <Badge tone="outline">外部状态 · {item.externalStatus}</Badge>
+                  {item.assignees.length > 0 ? (
+                    <span className="inbox-item__assignee">指派：{item.assignees.join('、')}</span>
+                  ) : null}
+                  {item.labels.map((label) => (
+                    <span key={label} className="tag">
+                      {label}
+                    </span>
+                  ))}
+                  <span className="inbox-item__url ui-mono" title="外部链接仅作展示，原型不打开网络地址">
+                    {item.urlLabel}
+                  </span>
+                </div>
+
+                <div className="inbox-item__foot">
+                  <span className="inbox-item__untrusted">
+                    <EyeOff size={12} aria-hidden="true" />
+                    外部内容按不可信处理
+                  </span>
+                  <div className="inbox-item__actions">
+                    {item.status === 'unread' ? (
+                      <>
+                        <Button variant="primary" size="sm" onClick={() => setConvertItemId(item.id)}>
+                          转为任务
+                          <ArrowRight size={14} aria-hidden="true" />
+                        </Button>
+                        <Button variant="secondary" size="sm" onClick={() => setAnalyzeItemId(item.id)}>
+                          <Sparkles size={14} aria-hidden="true" />
+                          交给智能体分析
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => store.ignoreInboxItem(item.id)}>
+                          忽略
+                        </Button>
+                      </>
+                    ) : null}
+                    {item.status === 'converted' ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          if (item.convertedTaskId) {
+                            navigate(`/tasks?task=${item.convertedTaskId}`);
+                          }
+                        }}
+                      >
+                        查看关联任务
+                        <ArrowRight size={14} aria-hidden="true" />
+                      </Button>
+                    ) : null}
+                    {item.status === 'ignored' ? (
+                      <Button variant="ghost" size="sm" onClick={() => store.restoreInboxItem(item.id)}>
+                        <RotateCcw size={14} aria-hidden="true" />
+                        恢复
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <p className="page-footnote">
+        来源关联会在任务详情与任务列表中保留（如「{SOURCE_META.feishu.name} #recv8Hq2」）；V1 不提供回写外部系统的能力。
+      </p>
+
+      {convertItem ? (
+        <Dialog.Root
+          open
+          onOpenChange={(next) => {
+            if (!next) {
+              setConvertItemId(null);
+            }
+          }}
+        >
+          <Dialog.Portal>
+            <Dialog.Overlay className="ui-overlay" />
+            <Dialog.Content className="ui-modal" data-testid="convert-dialog">
+              <ConvertDialog
+                key={convertItem.id}
+                item={convertItem}
+                sourceName={SOURCE_META[convertItem.sourceId].name}
+                onClose={() => setConvertItemId(null)}
+              />
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      ) : null}
+
+      {analyzeItem ? (
+        <Dialog.Root
+          open
+          onOpenChange={(next) => {
+            if (!next) {
+              setAnalyzeItemId(null);
+            }
+          }}
+        >
+          <Dialog.Portal>
+            <Dialog.Overlay className="ui-overlay" />
+            <Dialog.Content className="ui-modal" data-testid="analyze-dialog">
+              <AnalyzeDialog key={analyzeItem.id} item={analyzeItem} onClose={() => setAnalyzeItemId(null)} />
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      ) : null}
+
+      <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="ui-overlay" />
+          <Dialog.Content className="ui-modal ui-modal--drawer" data-testid="source-drawer">
+            <SourceDrawer />
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </div>
+  );
+}
