@@ -92,7 +92,19 @@ test.describe('CoTast M1 外观持久化与安全基线', () => {
       expect(surface.moduleType).toBe('undefined');
       expect(surface.bufferType).toBe('undefined');
       expect(surface.apiFrozen).toBe(true);
-      expect(surface.apiKeys).toEqual(['appearance', 'platform', 'system', 'versions', 'widget']);
+      expect(surface.apiKeys).toEqual([
+        'agents',
+        'appearance',
+        'platform',
+        'proactive',
+        'projects',
+        'sessions',
+        'system',
+        'tasks',
+        'versions',
+        'widget',
+        'workspace'
+      ]);
       expect(surface.hasIpcRenderer).toBe(false);
       expect(surface.appearanceKeys).toEqual(['get', 'onChanged', 'set']);
       expect(surface.appearanceFrozen).toBe(true);
