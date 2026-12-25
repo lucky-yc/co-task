@@ -190,9 +190,11 @@ export function resolveInitialPlacement(
 
   if (state.x !== undefined && state.y !== undefined) {
     const savedDisplayId = state.displayId;
-    const remembered =
-      savedDisplayId !== undefined ? displays.find((display) => display.id === savedDisplayId) : undefined;
-    if (remembered) {
+    if (savedDisplayId !== undefined) {
+      const remembered = displays.find((display) => display.id === savedDisplayId);
+      if (!remembered) {
+        return defaultPrimaryPlacement({ x: 0, y: 0, width: size.width, height: size.height }, primary);
+      }
       const clamped = clampToWorkArea(state.x, state.y, size.width, size.height, remembered.workArea);
       return { ...clamped, width: size.width, height: size.height, displayId: remembered.id, fallback: false };
     }
@@ -202,8 +204,7 @@ export function resolveInitialPlacement(
       const clamped = clampToWorkArea(state.x, state.y, size.width, size.height, matching.workArea);
       return { ...clamped, width: size.width, height: size.height, displayId: matching.id, fallback: false };
     }
-    const fallback = defaultPrimaryPlacement({ x: 0, y: 0, width: size.width, height: size.height }, primary);
-    return { ...fallback, fallback: true };
+    return defaultPrimaryPlacement({ x: 0, y: 0, width: size.width, height: size.height }, primary);
   }
 
   const placement = defaultPrimaryPlacement({ x: 0, y: 0, width: size.width, height: size.height }, primary);
@@ -220,10 +221,11 @@ export function revalidateWidgetRect(
   if (!primary) {
     return { ...rect, displayId: displayId ?? null, fallback: true };
   }
-  const remembered = displayId !== null && displayId !== undefined
-    ? displays.find((display) => display.id === displayId)
-    : undefined;
-  if (remembered) {
+  if (displayId !== null && displayId !== undefined) {
+    const remembered = displays.find((display) => display.id === displayId);
+    if (!remembered) {
+      return defaultPrimaryPlacement(rect, primary);
+    }
     const clamped = clampToWorkArea(rect.x, rect.y, rect.width, rect.height, remembered.workArea);
     return { ...clamped, width: rect.width, height: rect.height, displayId: remembered.id, fallback: false };
   }
