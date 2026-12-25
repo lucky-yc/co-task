@@ -1,0 +1,220 @@
+{
+  "passed": true,
+  "timestamp": "2026-12-25T05:12:15.724Z",
+  "mockServicesUrl": "http://127.0.0.1:57108",
+  "workerRuntime": {
+    "electron": "45.8.2",
+    "node": "24.24.0"
+  },
+  "checks": [
+    {
+      "name": "worker-ping-plugin-host",
+      "passed": true
+    },
+    {
+      "name": "worker-ping-acp-host",
+      "passed": true,
+      "detail": {
+        "id": 1,
+        "type": "pong",
+        "service": "acp-host",
+        "protocolVersion": 1
+      }
+    },
+    {
+      "name": "mock-services-reset",
+      "passed": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "name": "zentao-full-paginated",
+      "passed": true,
+      "detail": {
+        "pages": 3,
+        "count": 7,
+        "ids": [
+          "zentao:101",
+          "zentao:102",
+          "zentao:103",
+          "zentao:104",
+          "zentao:105",
+          "zentao:106",
+          "zentao:107"
+        ]
+      }
+    },
+    {
+      "name": "feishu-full-cursor-paginated",
+      "passed": true,
+      "detail": {
+        "pages": 3,
+        "count": 5,
+        "ids": [
+          "feishu:rec001",
+          "feishu:rec002",
+          "feishu:rec003",
+          "feishu:rec004",
+          "feishu:rec005"
+        ]
+      }
+    },
+    {
+      "name": "github-full-link-paginated-pr-excluded",
+      "passed": true,
+      "detail": {
+        "pages": 3,
+        "count": 5,
+        "ids": [
+          "github:1001",
+          "github:1002",
+          "github:1003",
+          "github:1004",
+          "github:1006"
+        ]
+      }
+    },
+    {
+      "name": "mock-services-mutate",
+      "passed": true,
+      "detail": {
+        "ok": true,
+        "mutation": 1,
+        "timestamp": "2026-12-10T12:00:00.000Z",
+        "mutated": {
+          "zentao": {
+            "addedIds": [
+              108
+            ],
+            "updatedIds": [
+              102
+            ],
+            "timestamp": "2026-12-10 12:00:00"
+          },
+          "feishu": {
+            "addedIds": [
+              "rec006"
+            ],
+            "updatedIds": [
+              "rec001"
+            ],
+            "timestamp": "2026-12-10T12:00:00.000Z",
+            "lastModifiedTime": "1796904000000"
+          },
+          "github": {
+            "addedIds": [
+              1007
+            ],
+            "addedNumbers": [
+              7
+            ],
+            "updatedIds": [
+              1002
+            ],
+            "updatedNumbers": [
+              2
+            ],
+            "updatedAt": "2026-12-10T12:00:00Z",
+            "etag": "\"mock-etag-2\""
+          }
+        }
+      }
+    },
+    {
+      "name": "zentao-incremental",
+      "passed": true,
+      "detail": {
+        "ids": [
+          "zentao:102",
+          "zentao:108"
+        ],
+        "note": "ZenTao local wall-clock assumed +08:00"
+      }
+    },
+    {
+      "name": "feishu-incremental",
+      "passed": true,
+      "detail": {
+        "ids": [
+          "feishu:rec001",
+          "feishu:rec006"
+        ]
+      }
+    },
+    {
+      "name": "github-incremental",
+      "passed": true,
+      "detail": {
+        "ids": [
+          "github:1002",
+          "github:1007"
+        ]
+      }
+    },
+    {
+      "name": "zentao-401-auth_expired",
+      "passed": true,
+      "detail": {
+        "code": "auth_expired",
+        "message": "ZenTao rejected the API token (HTTP 401)",
+        "status": 401
+      }
+    },
+    {
+      "name": "zentao-429-rate_limited",
+      "passed": true,
+      "detail": {
+        "code": "rate_limited",
+        "message": "ZenTao my-tasks: HTTP 429 Too Many Requests",
+        "retryAfterMs": 1000,
+        "status": 429
+      }
+    },
+    {
+      "name": "zentao-schema_mismatch",
+      "passed": true,
+      "detail": {
+        "code": "schema_mismatch",
+        "message": "ZenTao my-tasks response shape mismatch: tasks: Invalid input: expected array, received string; pager: Invalid input: expected object, received null",
+        "status": 200
+      }
+    },
+    {
+      "name": "feishu-429-rate_limited",
+      "passed": true,
+      "detail": {
+        "code": "rate_limited",
+        "message": "Feishu tenant_access_token: Feishu rate limited (HTTP 429, code n/a)",
+        "retryAfterMs": 1000,
+        "status": 429
+      }
+    },
+    {
+      "name": "github-401-auth_expired",
+      "passed": true,
+      "detail": {
+        "code": "auth_expired",
+        "message": "GitHub issues: HTTP 401 Unauthorized",
+        "status": 401
+      }
+    },
+    {
+      "name": "github-schema_mismatch",
+      "passed": true,
+      "detail": {
+        "code": "schema_mismatch",
+        "message": "GitHub issues response is not an array",
+        "status": 200
+      }
+    },
+    {
+      "name": "loopback-blocked-without-test-flag",
+      "passed": true,
+      "detail": {
+        "code": "network",
+        "message": "Egress guard: blocked loopback address 127.0.0.1"
+      }
+    }
+  ]
+}

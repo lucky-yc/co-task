@@ -1,0 +1,181 @@
+{
+  "passed": true,
+  "startedAt": "2026-12-25T05:12:17.357Z",
+  "finishedAt": "2026-12-25T05:12:22.221Z",
+  "platform": "win32 (Windows 11)",
+  "signed": false,
+  "artifacts": {
+    "0.0.1": {
+      "reused": true,
+      "dir": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.1-r5"
+    },
+    "0.0.2": {
+      "reused": true,
+      "dir": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.2-r5"
+    }
+  },
+  "checks": [
+    {
+      "name": "package-win-0.0.1",
+      "passed": true,
+      "detail": {
+        "reused": true,
+        "dir": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.1-r5"
+      }
+    },
+    {
+      "name": "package-win-0.0.2",
+      "passed": true,
+      "detail": {
+        "reused": true,
+        "dir": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.2-r5"
+      }
+    },
+    {
+      "name": "artifacts-present-0.0.1",
+      "passed": true,
+      "detail": {
+        "exe": true,
+        "blockmap": true,
+        "latestYml": true,
+        "unpackedExe": true,
+        "asar": true,
+        "unpackedNative": true
+      }
+    },
+    {
+      "name": "latest-yml-matches-artifact-0.0.1",
+      "passed": true,
+      "detail": {
+        "latestVersion": "0.0.1",
+        "latestPath": "CoTast-Setup-0.0.1.exe",
+        "shaMatches": true,
+        "latestSize": 133775388,
+        "actualSize": 133775388
+      }
+    },
+    {
+      "name": "artifacts-present-0.0.2",
+      "passed": true,
+      "detail": {
+        "exe": true,
+        "blockmap": true,
+        "latestYml": true,
+        "unpackedExe": true,
+        "asar": true,
+        "unpackedNative": true
+      }
+    },
+    {
+      "name": "latest-yml-matches-artifact-0.0.2",
+      "passed": true,
+      "detail": {
+        "latestVersion": "0.0.2",
+        "latestPath": "CoTast-Setup-0.0.2.exe",
+        "shaMatches": true,
+        "latestSize": 133775331,
+        "actualSize": 133775331
+      }
+    },
+    {
+      "name": "packaged-better-sqlite3-loads",
+      "passed": true,
+      "detail": {
+        "ok": true,
+        "electron": "45.8.2",
+        "node": "24.24.0",
+        "modules": "150",
+        "packaged": true,
+        "executablePath": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.1-r5\\win-unpacked\\CoTast.exe",
+        "sqliteVersion": "3.54.1",
+        "fts5": true,
+        "journalMode": "wal",
+        "row": {
+          "id": 1,
+          "name": "packaged-better-sqlite3"
+        },
+        "ftsRow": "packaged better sqlite full text search"
+      }
+    },
+    {
+      "name": "update-feed-up-to-date",
+      "passed": true,
+      "detail": {
+        "appVersion": "0.0.1",
+        "feedUrl": "http://127.0.0.1:57114/",
+        "events": [
+          {
+            "type": "checking-for-update",
+            "at": "2026-12-25T05:12:19.325Z"
+          },
+          {
+            "type": "update-not-available",
+            "at": "2026-12-25T05:12:19.832Z",
+            "detail": {
+              "version": "0.0.1"
+            }
+          }
+        ],
+        "status": "up-to-date"
+      }
+    },
+    {
+      "name": "update-feed-up-to-date-requests",
+      "passed": true,
+      "detail": {
+        "requests": [
+          "GET /latest.yml"
+        ]
+      }
+    },
+    {
+      "name": "updater-cache-cleared-before-download",
+      "passed": true,
+      "detail": {
+        "updaterCacheDir": "C:\\Users\\JCraft\\AppData\\Local\\@cotastdesktop-updater"
+      }
+    },
+    {
+      "name": "update-feed-detects-and-downloads-0.0.2",
+      "passed": true,
+      "detail": {
+        "status": "downloaded",
+        "appVersion": "0.0.1",
+        "newVersion": "0.0.2",
+        "events": [
+          "checking-for-update",
+          "update-available",
+          "download-progress",
+          "update-downloaded"
+        ],
+        "downloadedFile": "C:\\Users\\JCraft\\AppData\\Local\\@cotastdesktop-updater\\pending\\CoTast-Setup-0.0.2.exe",
+        "downloadedShaMatches": true
+      }
+    },
+    {
+      "name": "update-feed-requests-latest-yml-and-exe",
+      "passed": true,
+      "detail": {
+        "requests": [
+          "GET /latest.yml",
+          "GET /CoTast-Setup-0.0.2.exe.blockmap",
+          "GET /CoTast-Setup-0.0.1.exe.blockmap",
+          "GET /CoTast-Setup-0.0.2.exe"
+        ]
+      }
+    }
+  ],
+  "verifiedScope": [
+    "unsigned NSIS installer artifacts for v0.0.1 and v0.0.2 with local generic update feed (127.0.0.1)",
+    "v0.0.1 unpacked app detects up-to-date against v0.0.1 feed",
+    "v0.0.1 unpacked app detects v0.0.2, downloads installer from feed, sha512 matches latest.yml",
+    "packaged app loads better-sqlite3 native prebuild from app.asar.unpacked"
+  ],
+  "unverifiedGaps": [
+    "Windows Authenticode signing: NOT verified (unsigned; requires user code-signing certificate)",
+    "Apple Developer ID signing + notarization + stapling: NOT verified (no macOS 13+ machine / Apple certificate)",
+    "Installer upgrade install/restart (quitAndInstall) from packaged update feed: NOT verified in this environment (prior manual attempt exited without installing)",
+    "Silent NSIS install (/S) succeeded manually once; uninstaller hung in this environment (Un_A.exe) and was cleaned up manually",
+    "Real update staging/CDN and NSIS delta (blockmap) update: NOT verified (local generic feed only)"
+  ]
+}

@@ -1,0 +1,317 @@
+{
+  "passed": true,
+  "startedAt": "2026-12-25T05:12:16.455Z",
+  "finishedAt": "2026-12-25T05:12:17.248Z",
+  "store": "packages/session-import (node:sqlite DatabaseSync, temp SQLite file, WAL)",
+  "replaySource": "tests/mock-acp-agent session/load replay via packages/acp-host normalized updates",
+  "notes": [
+    "M0 store uses node:sqlite; Electron/better-sqlite3 adapter + transcript projection + workspace isolation land in M1/M4",
+    "Multi-select UI import action is covered by renderer fixture prototype; this smoke verifies the importer itself"
+  ],
+  "checks": [
+    {
+      "name": "replay-events-collected-from-mock-agent",
+      "passed": true,
+      "detail": {
+        "updates": 11
+      }
+    },
+    {
+      "name": "replay-has-duplicate-event-id",
+      "passed": true,
+      "detail": {
+        "count": 2
+      }
+    },
+    {
+      "name": "default-import-limits",
+      "passed": true,
+      "detail": {
+        "maxEvents": 20000,
+        "maxBytes": 20971520
+      }
+    },
+    {
+      "name": "import-fresh-session",
+      "passed": true,
+      "detail": {
+        "status": "imported",
+        "storedCount": 10,
+        "duplicateCount": 1,
+        "unknownCount": 1,
+        "droppedCount": 0,
+        "truncated": false,
+        "replacedPrevious": false
+      }
+    },
+    {
+      "name": "stored-session-row",
+      "passed": true,
+      "detail": {
+        "eventCount": 10,
+        "title": "M0 评审待办梳理",
+        "replayHash": "60fdf973408e42e8f74e50402ac89475ac93be65a601bc1fe6f15da1079ad7c6"
+      }
+    },
+    {
+      "name": "stored-events-order-and-seq",
+      "passed": true,
+      "detail": {
+        "seqs": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ]
+      }
+    },
+    {
+      "name": "duplicate-event-id-stored-once-first-kept",
+      "passed": true,
+      "detail": {
+        "count": 1,
+        "eventId": "replay-evt-dup-1"
+      }
+    },
+    {
+      "name": "tool-history-preserved",
+      "passed": true,
+      "detail": {
+        "toolEvents": [
+          {
+            "seq": 4,
+            "kind": "tool_call",
+            "toolCallId": "replay-tool-1"
+          },
+          {
+            "seq": 5,
+            "kind": "tool_call_update",
+            "toolCallId": "replay-tool-1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown-update-preserved-raw",
+      "passed": true,
+      "detail": {
+        "kind": "unknown",
+        "sessionUpdate": "vendor_future_update"
+      }
+    },
+    {
+      "name": "draft-token-usage-stored-as-known",
+      "passed": true,
+      "detail": {
+        "kind": "known",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 50,
+          "totalTokens": 150
+        }
+      }
+    },
+    {
+      "name": "first-import-run-recorded",
+      "passed": true,
+      "detail": {
+        "status": "imported"
+      }
+    },
+    {
+      "name": "sqlite-wal-journal-mode",
+      "passed": true,
+      "detail": {
+        "journalMode": "wal"
+      }
+    },
+    {
+      "name": "staging-and-locks-clean-after-import",
+      "passed": true,
+      "detail": {
+        "stageRows": 0,
+        "locks": 0
+      }
+    },
+    {
+      "name": "idempotent-refresh-no-op",
+      "passed": true,
+      "detail": {
+        "status": "idempotent",
+        "importedAtUnchanged": true,
+        "title": "M0 评审待办梳理"
+      }
+    },
+    {
+      "name": "refresh-replaces-previous",
+      "passed": true,
+      "detail": {
+        "status": "imported",
+        "storedCount": 11,
+        "replacedPrevious": true,
+        "title": "M0 评审待办梳理 v2"
+      }
+    },
+    {
+      "name": "commit-failure-rolls-back-commit_failed",
+      "passed": true,
+      "detail": {
+        "code": "commit_failed",
+        "message": "Failed to atomically replace replay for session mock-session-1: simulated crash before commit"
+      }
+    },
+    {
+      "name": "failed-replace-keeps-previous-and-releases-lock",
+      "passed": true,
+      "detail": {
+        "title": "M0 评审待办梳理 v2",
+        "eventCount": 11,
+        "failedRunStatus": "failed",
+        "failedRunError": "commit_failed: Failed to atomically replace replay for session mock-session-1: simulated crash before commit",
+        "stageCount": 0,
+        "lockCount": 0
+      }
+    },
+    {
+      "name": "concurrent-import-lock_failed",
+      "passed": true,
+      "detail": {
+        "code": "lock_failed",
+        "message": "Import already in progress for session concurrent-session; lock held by af001657-7916-4bdf-91fb-2fc20db5818c until 2026-12-25T05:14:16.921Z"
+      }
+    },
+    {
+      "name": "concurrent-import-is-ImportInProgressError",
+      "passed": true,
+      "detail": {
+        "name": "ImportInProgressError",
+        "sessionId": "concurrent-session"
+      }
+    },
+    {
+      "name": "concurrent-first-import-completes",
+      "passed": true,
+      "detail": {
+        "status": "imported",
+        "storedCount": 10
+      }
+    },
+    {
+      "name": "lock-released-after-completion",
+      "passed": true,
+      "detail": {
+        "status": "idempotent"
+      }
+    },
+    {
+      "name": "truncation-max-events",
+      "passed": true,
+      "detail": {
+        "status": "truncated_imported",
+        "storedCount": 4,
+        "droppedCount": 7,
+        "truncated": true
+      }
+    },
+    {
+      "name": "truncation-max-bytes",
+      "passed": true,
+      "detail": {
+        "status": "truncated_imported",
+        "storedCount": 3,
+        "droppedCount": 8,
+        "byteCount": 470
+      }
+    },
+    {
+      "name": "invalid-event-import-rejected",
+      "passed": true,
+      "detail": {
+        "code": "invalid_event",
+        "message": "Replay event \"update.sessionUpdate\" must be a non-empty string"
+      }
+    },
+    {
+      "name": "invalid-event-not-committed",
+      "passed": true
+    },
+    {
+      "name": "invalid-event-run-marked-failed",
+      "passed": true,
+      "detail": {
+        "status": "failed",
+        "error": "invalid_event: Replay event \"update.sessionUpdate\" must be a non-empty string"
+      }
+    },
+    {
+      "name": "invalid-event-refresh-rejected",
+      "passed": true,
+      "detail": {
+        "code": "invalid_event",
+        "message": "Replay event \"update.sessionUpdate\" must be a non-empty string"
+      }
+    },
+    {
+      "name": "invalid-event-refresh-keeps-previous",
+      "passed": true,
+      "detail": {
+        "title": "M0 评审待办梳理 v2"
+      }
+    },
+    {
+      "name": "source-failure-rejected",
+      "passed": true,
+      "detail": {
+        "code": "source_failed",
+        "message": "Failed to read replay events for session source-failed-session: simulated upstream replay failure"
+      }
+    },
+    {
+      "name": "source-failure-not-committed-and-run-failed",
+      "passed": true,
+      "detail": {
+        "status": "failed",
+        "error": "source_failed: Failed to read replay events for session source-failed-session: simulated upstream replay failure"
+      }
+    },
+    {
+      "name": "failed-runs-clean-staging-and-locks",
+      "passed": true,
+      "detail": {
+        "stageCount": 0,
+        "lockCount": 0
+      }
+    },
+    {
+      "name": "importer-recovers-after-failures",
+      "passed": true,
+      "detail": {
+        "status": "imported",
+        "storedCount": 2
+      }
+    },
+    {
+      "name": "listSessions-returns-committed-sessions",
+      "passed": true,
+      "detail": {
+        "sessions": [
+          "recovered-session",
+          "truncated-bytes-session",
+          "truncated-events-session",
+          "concurrent-session",
+          "mock-session-1"
+        ]
+      }
+    },
+    {
+      "name": "importer-close-idempotent",
+      "passed": true
+    }
+  ]
+}

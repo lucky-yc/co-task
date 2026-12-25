@@ -1,0 +1,89 @@
+{
+  "name": "transparent-widget",
+  "platform": "win32",
+  "electron": "45.8.2",
+  "timestamp": "2026-12-25T05:12:09.037Z",
+  "passed": true,
+  "checks": [
+    {
+      "name": "window-size-and-flags",
+      "passed": true,
+      "detail": "{\"bounds\":{\"x\":2196,\"y\":884,\"width\":340,\"height\":460},\"alwaysOnTop\":true,\"visible\":true,\"opacity\":0.9}"
+    },
+    {
+      "name": "alpha-clamp-low",
+      "passed": true,
+      "detail": "{\"stateAlpha\":20,\"opacity\":0.2}"
+    },
+    {
+      "name": "alpha-clamp-high",
+      "passed": true,
+      "detail": "{\"stateAlpha\":100,\"opacity\":1}"
+    },
+    {
+      "name": "alpha-set-mid",
+      "passed": true,
+      "detail": "{\"stateAlpha\":60,\"opacity\":0.6}"
+    },
+    {
+      "name": "clamp-alpha-pure",
+      "passed": true,
+      "detail": "clampAlpha(0/19.4/100.6/NaN)"
+    },
+    {
+      "name": "privacy-toggle",
+      "passed": true,
+      "detail": "{\"privacyOn\":true}"
+    },
+    {
+      "name": "fold-resize",
+      "passed": true,
+      "detail": "{\"x\":2196,\"y\":884,\"width\":220,\"height\":44}"
+    },
+    {
+      "name": "unfold-resize",
+      "passed": true,
+      "detail": "{\"x\":2196,\"y\":884,\"width\":340,\"height\":460}"
+    },
+    {
+      "name": "widget-bridge-exposed",
+      "passed": true,
+      "detail": "window.api.widget exposes getState/setFolded/onState through sandboxed preload"
+    },
+    {
+      "name": "widget-ipc-roundtrip-and-state-sync",
+      "passed": true,
+      "detail": "{\"initialFolded\":false,\"foldedAfterBridge\":true,\"domFolded\":\"true\",\"restoredFolded\":false}"
+    },
+    {
+      "name": "csp-inline-script-blocked",
+      "passed": true,
+      "detail": "inline <script> must not execute under script-src self"
+    },
+    {
+      "name": "click-through-and-shortcut-restore",
+      "passed": true,
+      "detail": "{\"activeAccelerator\":\"CommandOrControl+Alt+Shift+P\",\"clickThroughState\":true,\"shortcutFlag\":true,\"shortcutWhileClickThrough\":true,\"afterRestoreClickThrough\":false,\"shortcutAfterRestore\":false}"
+    },
+    {
+      "name": "position-memory-persist-reload",
+      "passed": true,
+      "detail": "{\"savedBefore\":{\"x\":2196,\"y\":884,\"width\":340,\"height\":460},\"persisted\":{\"alpha\":90,\"folded\":false,\"privacy\":false,\"clickThrough\":false,\"x\":2196,\"y\":884},\"restoredBounds\":{\"x\":2196,\"y\":884,\"width\":340,\"height\":460}}"
+    },
+    {
+      "name": "position-clamp-offscreen",
+      "passed": true,
+      "detail": "{\"x\":0,\"y\":580}"
+    }
+  ],
+  "failed": [],
+  "screenshots": [
+    "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\docs\\evidence\\m0\\widget-expanded.png",
+    "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\docs\\evidence\\m0\\widget-folded.png"
+  ],
+  "unverified": [
+    "global hotkey physical keypress (registration and restore handler verified programmatically)",
+    "macOS 13+ widget behavior",
+    "GPU fallback on unusual display adapters"
+  ]
+}

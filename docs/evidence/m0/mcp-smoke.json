@@ -1,0 +1,271 @@
+{
+  "passed": true,
+  "startedAt": "2026-12-25T05:12:12.842Z",
+  "finishedAt": "2026-12-25T05:12:14.177Z",
+  "bridge": "packages/mcp-bridge/dist/cli.js (stdio)",
+  "mcpClient": "tests/mock-acp-agent/src/mcp-client.js (mock agent MCP stdio client)",
+  "rpcStub": "local HTTP stub: validates x-cotast-session-token against session->workspace registry, enforces per-session default-off policy and workspace-scoped task updates",
+  "notes": [
+    "session_token is supplied only via COTAST_SESSION_TOKEN env and sent only as x-cotast-session-token header",
+    "default-off policy and workspace scope are enforced server-side from the token identity; explicit stub overrides are used only for business-error/500 mapping checks",
+    "real main-process RPC and end-to-end agent-session linkage land in M1/M2; this verifies the mock-agent -> bridge -> RPC contract"
+  ],
+  "checks": [
+    {
+      "name": "missing-env-exit-1",
+      "passed": true,
+      "detail": {
+        "code": 1,
+        "stdout": "",
+        "stderr": "cotast-mcp-bridge: COTAST_RPC_URL is required (expected an http://127.0.0.1:<port> base URL)\n"
+      }
+    },
+    {
+      "name": "invalid-token-exit-1",
+      "passed": true,
+      "detail": {
+        "code": 1
+      }
+    },
+    {
+      "name": "mcp-initialize",
+      "passed": true,
+      "detail": {
+        "protocolVersion": "2025-11-25",
+        "serverInfo": {
+          "name": "cotast",
+          "version": "0.0.0"
+        }
+      }
+    },
+    {
+      "name": "tools-list-six-tools",
+      "passed": true,
+      "detail": {
+        "toolNames": [
+          "inbox_link_task",
+          "inbox_list",
+          "task_create",
+          "task_list",
+          "task_update",
+          "todo_add"
+        ]
+      }
+    },
+    {
+      "name": "task-create-input-schema-advertised",
+      "passed": true,
+      "detail": {
+        "inputSchema": {
+          "type": "object",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "agent",
+                "inbox"
+              ]
+            },
+            "sourceRef": {
+              "type": "string",
+              "minLength": 1
+            },
+            "dedupeKey": {
+              "type": "string",
+              "minLength": 1
+            },
+            "priority": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
+            }
+          },
+          "required": [
+            "title"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "name": "task_create-default-off-pending_confirmation",
+      "passed": true,
+      "detail": {
+        "parsed": {
+          "status": "pending_confirmation",
+          "draftId": "draft-session-a",
+          "title": "M0 冒烟创建任务",
+          "session": "session-a"
+        }
+      }
+    },
+    {
+      "name": "rpc-request-contract",
+      "passed": true,
+      "detail": {
+        "method": "POST",
+        "url": "/rpc",
+        "tokenHeaderPresent": true,
+        "body": {
+          "tool": "task_create",
+          "arguments": {
+            "title": "M0 冒烟创建任务",
+            "priority": "high"
+          }
+        }
+      }
+    },
+    {
+      "name": "task_create-enabled-created",
+      "passed": true,
+      "detail": {
+        "parsed": {
+          "status": "created",
+          "task": {
+            "id": "task-1",
+            "title": "已开启自动建任务"
+          },
+          "session": "session-b"
+        }
+      }
+    },
+    {
+      "name": "forged-session-token-rejected-without-rpc",
+      "passed": true,
+      "detail": {
+        "rpcCalls": 0
+      }
+    },
+    {
+      "name": "schema-invalid-rejected-without-rpc",
+      "passed": true,
+      "detail": {
+        "rpcCalls": 0
+      }
+    },
+    {
+      "name": "other-five-tools-roundtrip",
+      "passed": true,
+      "detail": {
+        "otherFailures": []
+      }
+    },
+    {
+      "name": "task_list-default-limit-forwarded",
+      "passed": true,
+      "detail": {
+        "arguments": {
+          "limit": 20
+        },
+        "items": [
+          {
+            "id": "task-1",
+            "workspaceId": "ws-b",
+            "title": "已开启自动建任务",
+            "status": "in_progress",
+            "createdBySession": "session-b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "cross-workspace-task-update-scope_denied",
+      "passed": true,
+      "detail": {
+        "parsed": {
+          "error": {
+            "code": "scope_denied",
+            "message": "Task \"task-1\" is outside session workspace ws-a"
+          }
+        }
+      }
+    },
+    {
+      "name": "cross-workspace-task-list-isolated",
+      "passed": true,
+      "detail": {
+        "wsAItems": [],
+        "wsBTask": {
+          "id": "task-1",
+          "workspaceId": "ws-b",
+          "title": "已开启自动建任务",
+          "status": "in_progress",
+          "createdBySession": "session-b"
+        }
+      }
+    },
+    {
+      "name": "rpc-401-unauthorized",
+      "passed": true,
+      "detail": {
+        "parsed": {
+          "error": {
+            "code": "unauthorized",
+            "message": "invalid session token"
+          }
+        }
+      }
+    },
+    {
+      "name": "rpc-business-error-mapped",
+      "passed": true,
+      "detail": {
+        "parsed": {
+          "error": {
+            "code": "daily_limit_exceeded",
+            "message": "每日上限 50 次"
+          }
+        }
+      }
+    },
+    {
+      "name": "rpc-500-http_error",
+      "passed": true,
+      "detail": {
+        "parsed": {
+          "error": {
+            "code": "http_error",
+            "message": "RPC endpoint returned HTTP 500 Internal Server Error"
+          }
+        }
+      }
+    },
+    {
+      "name": "unknown-tool-rejected-without-rpc",
+      "passed": true,
+      "detail": {
+        "error": {
+          "code": -32602,
+          "message": "Tool task_delete not found"
+        }
+      }
+    },
+    {
+      "name": "session-token-header-only-not-in-rpc-body",
+      "passed": true,
+      "detail": {
+        "requests": 13
+      }
+    },
+    {
+      "name": "session-token-not-logged",
+      "passed": true,
+      "detail": {
+        "stderrTail": "\n\n"
+      }
+    }
+  ]
+}

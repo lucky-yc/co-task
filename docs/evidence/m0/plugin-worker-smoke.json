@@ -1,0 +1,39 @@
+{
+  "passed": true,
+  "startedAt": "2026-12-25T05:12:14.286Z",
+  "finishedAt": "2026-12-25T05:12:16.256Z",
+  "runner": "electron main out/main/smoke-plugin-host.js + utilityProcess workers (plugin-host, acp-host)",
+  "pluginWorkerResult": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\docs\\evidence\\m0\\plugin-smoke.json",
+  "notes": [
+    "allowLoopbackForTests is passed as a per-request field from the unpackaged smoke harness (app.isPackaged is rejected); the worker does not read any loopback environment variable, and a second worker without the field proves loopback is blocked (error code network)",
+    "ZenTao lastEditedDate has no timezone in the API and is assumed +08:00 by the M0 adapter"
+  ],
+  "checks": [
+    {
+      "name": "mock-services-started",
+      "passed": true,
+      "detail": {
+        "port": 57108
+      }
+    },
+    {
+      "name": "electron-plugin-host-smoke-completed",
+      "passed": true,
+      "detail": {
+        "exit": {
+          "code": 0,
+          "signal": null
+        },
+        "total": 17,
+        "failed": []
+      }
+    },
+    {
+      "name": "plugin-smoke-required-scenarios-present",
+      "passed": true,
+      "detail": {
+        "missing": []
+      }
+    }
+  ]
+}

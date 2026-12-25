@@ -1,0 +1,108 @@
+{
+  "name": "m0-smoke",
+  "passed": true,
+  "startedAt": "2026-12-25T05:12:04.539Z",
+  "finishedAt": "2026-12-25T05:12:22.239Z",
+  "platform": "win32 (Windows 11)",
+  "node": "v24.16.0",
+  "scope": [
+    "widget",
+    "acp",
+    "mcp",
+    "plugins",
+    "session",
+    "release"
+  ],
+  "mockLevelOnly": true,
+  "realAgentsVerified": false,
+  "realDataSourcesVerified": false,
+  "signedInstallerVerified": false,
+  "macOSVerified": false,
+  "results": [
+    {
+      "id": "widget",
+      "name": "透明待办窗（Windows 11，真实 Electron 窗口 + IPC 桥）",
+      "evidence": "docs/evidence/m0/widget-smoke.json",
+      "passed": true,
+      "checks": {
+        "total": 14,
+        "failed": 0
+      },
+      "failedChecks": [],
+      "durationMs": 4793
+    },
+    {
+      "id": "acp",
+      "name": "ACP 宿主最小闭环（mock-acp-agent + 官方 SDK 客户端）",
+      "evidence": "docs/evidence/m0/acp-smoke.json",
+      "passed": true,
+      "checks": {
+        "total": 64,
+        "failed": 0
+      },
+      "failedChecks": [],
+      "durationMs": 3387
+    },
+    {
+      "id": "mcp",
+      "name": "MCP task_create 与本地 RPC 范围隔离（mcp-bridge stdio）",
+      "evidence": "docs/evidence/m0/mcp-smoke.json",
+      "passed": true,
+      "checks": {
+        "total": 20,
+        "failed": 0
+      },
+      "failedChecks": [],
+      "durationMs": 1466
+    },
+    {
+      "id": "plugins",
+      "name": "plugin-host utilityProcess + 三源适配器（mock-services）",
+      "evidence": "docs/evidence/m0/plugin-smoke.json",
+      "passed": true,
+      "checks": {
+        "total": 17,
+        "failed": 0
+      },
+      "failedChecks": [],
+      "durationMs": 2082,
+      "auxiliary": {
+        "evidence": "docs/evidence/m0/plugin-worker-smoke.json",
+        "checks": 3
+      }
+    },
+    {
+      "id": "session",
+      "name": "会话回放导入（SQLite 暂存 / 原子切换 / 幂等刷新）",
+      "evidence": "docs/evidence/m0/session-smoke.json",
+      "passed": true,
+      "checks": {
+        "total": 34,
+        "failed": 0
+      },
+      "failedChecks": [],
+      "durationMs": 992
+    },
+    {
+      "id": "release",
+      "name": "未签名 NSIS 构建 + 本地更新源（v0.0.1 → v0.0.2）",
+      "evidence": "docs/evidence/m0/release-smoke.json",
+      "passed": true,
+      "checks": {
+        "total": 12,
+        "failed": 0
+      },
+      "failedChecks": [],
+      "durationMs": 4975,
+      "reusedReleaseBuilds": true
+    }
+  ],
+  "gaps": [
+    "ACP compatibility verified against tests/mock-acp-agent only; no real external ACP agents were exercised in M0 (2 real agents pending user input)",
+    "Data sources verified against tests/mock-services (ZenTao / Feishu Bitable / GitHub Issues); real accounts and endpoints were not exercised in M0",
+    "Windows installer is unsigned (no Authenticode certificate); signing is NOT verified",
+    "macOS 13+ build, signing, notarization and transparent widget behavior are NOT verified",
+    "Updater verified against a local generic feed through download + sha512; install/quitAndInstall upgrade, NSIS delta updates and a real update CDN are NOT verified",
+    "Smoke results are mock-level evidence per ADR-0006 and must not be reported as real-vendor compatibility"
+  ]
+}
