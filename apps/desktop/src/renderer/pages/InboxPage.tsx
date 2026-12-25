@@ -16,6 +16,7 @@ import {
   X
 } from 'lucide-react';
 import { Badge, Button, EmptyState, cn } from '@cotast/ui';
+import { INBOX_FIELD_MAPPING_FIELDS, type InboxFieldMappingField } from '@cotast/core';
 import type { InboxItem, InboxItemStatus, InboxSource, InboxSourceId, Priority } from '../fixtures/types';
 import { PROJECTS } from '../fixtures/data';
 import { PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
@@ -29,7 +30,8 @@ const TYPE_LABEL: Record<InboxItem['type'], string> = {
   story: '需求',
   row: '表格行',
   issue: 'Issue',
-  pr: '合并请求'
+  pr: '合并请求',
+  task: '任务'
 };
 
 const SOURCE_CONFIG: Record<InboxSourceId, string[]> = {
@@ -37,6 +39,208 @@ const SOURCE_CONFIG: Record<InboxSourceId, string[]> = {
   feishu: ['应用：cli_a8f…（多维表格只读）', '表格：客户跟进表 / 客户反馈汇总', '令牌：已过期，需重新授权'],
   github: ['仓库：cotast/cotast', '范围：Issues 与标签', '令牌：已保存到系统安全存储（safeStorage）']
 };
+
+interface SourceFieldSpec {
+  key: string;
+  label: string;
+  secret?: boolean;
+  type?: 'text' | 'boolean';
+  placeholder?: string;
+}
+
+const SOURCE_FIELD_SCHEMAS: Record<InboxSourceId, SourceFieldSpec[]> = {
+  zentao: [
+    { key: 'baseUrl', label: '禅道地址', placeholder: 'https://zentao.example.com' },
+    { key: 'token', label: 'API Token', secret: true }
+  ],
+  feishu: [
+    { key: 'baseUrl', label: '飞书开放平台地址', placeholder: 'https://open.feishu.cn' },
+    { key: 'appId', label: 'App ID', placeholder: 'cli_xxxxxxxx' },
+    { key: 'appSecret', label: 'App Secret', secret: true },
+    { key: 'appToken', label: '多维表格 App Token', placeholder: 'bascnxxxxxxxx' },
+    { key: 'tableId', label: '数据表 Table ID', placeholder: 'tblxxxxxxxx' }
+  ],
+  github: [
+    { key: 'baseUrl', label: 'API 地址（可选）', placeholder: 'https://api.github.com' },
+    { key: 'token', label: 'Personal Access Token', secret: true },
+    { key: 'owner', label: '仓库 Owner', placeholder: 'octocat' },
+    { key: 'repo', label: '仓库名称', placeholder: 'hello-world' },
+    { key: 'includePullRequests', label: '包含 Pull Request', type: 'boolean' }
+  ]
+};
+
+const FIELD_MAPPING_LABELS: Record<InboxFieldMappingField, string> = {
+  title: '标题',
+  status: '状态',
+  assignee: '负责人',
+  due: '截止时间',
+  priority: '优先级',
+  labels: '标签',
+  body: '正文',
+  link: '链接'
+};
+
+const FIELD_MAPPING_PLACEHOLDERS: Record<InboxFieldMappingField, string> = {
+  title: 'fields.Title',
+  status: 'fields.Status',
+  assignee: 'fields.Owner',
+  due: 'fields.DueDate',
+  priority: 'fields.Priority',
+  labels: 'fields.Labels',
+  body: 'fields.Description',
+  link: 'fields.Link'
+};
+
+function liveConfigSummary(source: InboxSource): string[] {
+  const config = source.config ?? {};
+  const configured = new Set(source.secretConfigured ?? []);
+  const lines: string[] = [];
+  for (const spec of SOURCE_FIELD_SCHEMAS[source.id]) {
+    if (spec.secret) {
+      lines.push(`${spec.label}：${configured.has(spec.key) ? '已保存到系统安全存储（safeStorage）' : '未配置'}`);
+    } else {
+      const value = config[spec.key];
+      if (value !== undefined && value !== null && value !== '') {
+        lines.push(`${spec.label}：${String(value).slice(0, 80)}`);
+      }
+    }
+  }
+  lines.push(source.allowLoopback ? '出网策略：允许本机回环地址（仅本地联调）' : '出网策略：仅公网地址（禁止回环与内网）');
+  return lines.length > 0 ? lines : ['尚未配置连接信息'];
+}
+
+function SourceConfigFields({ source }: { source: InboxSource }) {
+  const store = usePrototypeStore();
+  const specs = SOURCE_FIELD_SCHEMAS[source.id];
+  const configured = new Set(source.secretConfigured ?? []);
+  const [values, setValues] = useState<Record<string, string | boolean>>(() => {
+    const initial: Record<string, string | boolean> = {};
+    for (const spec of specs) {
+      const raw = source.config?.[spec.key];
+      if (spec.type === 'boolean') initial[spec.key] = raw === true;
+      else initial[spec.key] = raw === undefined || raw === null ? '' : String(raw);
+    }
+    return initial;
+  });
+  const [secretValues, setSecretValues] = useState<Record<string, string>>({});
+  const [allowLoopback, setAllowLoopback] = useState(Boolean(source.allowLoopback ?? false));
+  const [mapping, setMapping] = useState<Record<string, string>>(() => ({ ...(source.fieldMapping ?? {}) }));
+  const [saving, setSaving] = useState(false);
+
+  const handleSaveConfig = async () => {
+    if (saving) return;
+    setSaving(true);
+    const config: Record<string, unknown> = {};
+    const secrets: Record<string, string> = {};
+    for (const spec of specs) {
+      if (spec.secret) {
+        const value = (secretValues[spec.key] ?? '').trim();
+        if (value) secrets[spec.key] = value;
+      } else if (spec.type === 'boolean') {
+        config[spec.key] = values[spec.key] === true;
+      } else {
+        const value = typeof values[spec.key] === 'string' ? (values[spec.key] as string).trim() : '';
+        config[spec.key] = value === '' ? null : value;
+      }
+    }
+    const saved = await store.saveSourceConfig(source.id, {
+      config,
+      ...(Object.keys(secrets).length > 0 ? { secrets } : {}),
+      allowLoopback
+    });
+    setSaving(false);
+    if (saved) setSecretValues({});
+  };
+
+  const handleSaveMapping = async () => {
+    const cleaned: Record<string, string> = {};
+    for (const field of INBOX_FIELD_MAPPING_FIELDS) {
+      const value = (mapping[field] ?? '').trim();
+      if (value) cleaned[field] = value;
+    }
+    await store.updateSourceFieldMapping(source.id, cleaned);
+  };
+
+  return (
+    <details className="source-config__details" data-testid={`source-config-details-${source.id}`}>
+      <summary>配置与字段映射</summary>
+      <div className="form-stack">
+        <div className="form-stack" data-testid={`source-config-fields-${source.id}`}>
+          {specs.map((spec) =>
+            spec.type === 'boolean' ? (
+              <label key={spec.key} className="field field--checkbox">
+                <input
+                  type="checkbox"
+                  checked={values[spec.key] === true}
+                  onChange={(event) => setValues((prev) => ({ ...prev, [spec.key]: event.target.checked }))}
+                  aria-label={`${source.name} ${spec.label}`}
+                />
+                <span>{spec.label}</span>
+              </label>
+            ) : (
+              <label key={spec.key} className="field">
+                <span className="field__label">
+                  {spec.label}
+                  {spec.secret && configured.has(spec.key) ? '（已保存，留空保持不变）' : ''}
+                </span>
+                <input
+                  className="ui-input"
+                  type={spec.secret ? 'password' : 'text'}
+                  value={spec.secret ? (secretValues[spec.key] ?? '') : String(values[spec.key] ?? '')}
+                  placeholder={spec.placeholder ?? (spec.secret ? '输入凭据以保存到系统安全存储' : '')}
+                  autoComplete="off"
+                  onChange={(event) =>
+                    spec.secret
+                      ? setSecretValues((prev) => ({ ...prev, [spec.key]: event.target.value }))
+                      : setValues((prev) => ({ ...prev, [spec.key]: event.target.value }))
+                  }
+                  aria-label={`${source.name} ${spec.label}`}
+                />
+              </label>
+            )
+          )}
+          <label className="field field--checkbox">
+            <input
+              type="checkbox"
+              checked={allowLoopback}
+              onChange={(event) => setAllowLoopback(event.target.checked)}
+              aria-label={`${source.name} 允许本机回环地址`}
+            />
+            <span>允许本机回环地址（仅本地联调/测试；内网与元数据地址仍禁止）</span>
+          </label>
+          <div className="source-config__actions">
+            <Button variant="primary" size="sm" disabled={saving} onClick={() => void handleSaveConfig()}>
+              保存配置
+            </Button>
+            <span className="hint">凭据只在主进程加密保存，保存后不会回显。</span>
+          </div>
+        </div>
+
+        <div className="form-stack" data-testid={`source-field-mapping-${source.id}`}>
+          <div className="source-config__name">字段映射</div>
+          {INBOX_FIELD_MAPPING_FIELDS.map((field) => (
+            <label key={field} className="field">
+              <span className="field__label">{FIELD_MAPPING_LABELS[field]}</span>
+              <input
+                className="ui-input"
+                value={mapping[field] ?? ''}
+                placeholder={FIELD_MAPPING_PLACEHOLDERS[field]}
+                onChange={(event) => setMapping((prev) => ({ ...prev, [field]: event.target.value }))}
+                aria-label={`字段映射 ${FIELD_MAPPING_LABELS[field]}`}
+              />
+            </label>
+          ))}
+          <div className="source-config__actions">
+            <Button variant="secondary" size="sm" onClick={() => void handleSaveMapping()}>
+              保存字段映射
+            </Button>
+            <span className="hint">留空使用插件默认字段；支持点号路径，如 fields.Priority；未映射字段保留在原始数据中。</span>
+          </div>
+        </div>
+      </div>
+    </details>
+  );
+}
 
 function sourceStatusBadge(source: InboxSource) {
   if (source.status === 'synced') {
@@ -77,9 +281,13 @@ function defaultProjectFor(item: InboxItem): string {
 
 function ConvertDialog({ item, sourceName, onClose }: { item: InboxItem; sourceName: string; onClose: () => void }) {
   const store = usePrototypeStore();
+  const projectOptions = store.projects.length > 0 ? store.projects : PROJECTS;
   const [title, setTitle] = useState(item.title);
   const [priority, setPriority] = useState<Priority>(item.priority);
-  const [projectId, setProjectId] = useState(defaultProjectFor(item));
+  const [projectId, setProjectId] = useState(() => {
+    const preferred = defaultProjectFor(item);
+    return projectOptions.some((project) => project.id === preferred) ? preferred : (projectOptions[0]?.id ?? '');
+  });
   const [agentId, setAgentId] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -167,7 +375,7 @@ function ConvertDialog({ item, sourceName, onClose }: { item: InboxItem; sourceN
               onChange={(event) => setProjectId(event.target.value)}
               aria-label="转任务项目"
             >
-              {PROJECTS.map((project) => (
+              {projectOptions.map((project) => (
                 <option key={project.id} value={project.id}>
                   {project.name}
                 </option>
@@ -293,10 +501,79 @@ function AnalyzeDialog({ item, onClose }: { item: InboxItem; onClose: () => void
 
 /* ----------------------------- Source drawer ---------------------------- */
 
+function SourceConfigCard({ source }: { source: InboxSource }) {
+  const store = usePrototypeStore();
+  const meta = SOURCE_META[source.id];
+  const summary = source.config !== undefined ? liveConfigSummary(source) : SOURCE_CONFIG[source.id];
+  const unread = store.inboxItems.filter((item) => item.sourceId === source.id && item.status === 'unread').length;
+  return (
+    <div className="source-config" data-status={source.status} data-testid={`source-config-${source.id}`}>
+      <div className="source-config__head">
+        <span className="source-tag__mark source-tag__mark--lg" data-source={source.id} aria-hidden="true">
+          {meta.mark}
+        </span>
+        <div className="source-config__titles">
+          <div className="source-config__name">{source.name}</div>
+          <div className="source-config__plugin ui-mono">{source.pluginId} · 上次同步 {source.lastSyncLabel}</div>
+        </div>
+        {sourceStatusBadge(source)}
+      </div>
+      {source.errorMessage ? (
+        <div className="callout callout--error">
+          <CircleAlert size={15} aria-hidden="true" className="callout__icon" />
+          <div className="callout__body">
+            <div className="callout__text">{source.errorMessage}</div>
+          </div>
+        </div>
+      ) : null}
+      <ul className="source-config__list">
+        {summary.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+      <div className="source-config__actions">
+        <Button variant="ghost" size="sm" onClick={() => void store.testSource(source.id)}>
+          测试连接
+        </Button>
+        {source.status === 'error' ? (
+          <>
+            <Button variant="primary" size="sm" onClick={() => void store.retrySource(source.id)}>
+              <RefreshCw size={14} aria-hidden="true" />
+              重试同步
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => void store.pauseSource(source.id)}>
+              <Pause size={14} aria-hidden="true" />
+              暂停同步
+            </Button>
+          </>
+        ) : null}
+        {source.status === 'synced' ? (
+          <>
+            <Button variant="ghost" size="sm" onClick={() => void store.retrySource(source.id)}>
+              <RefreshCw size={14} aria-hidden="true" />
+              立即同步
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => void store.pauseSource(source.id)}>
+              <Pause size={14} aria-hidden="true" />
+              暂停同步
+            </Button>
+          </>
+        ) : null}
+        {source.status === 'paused' ? (
+          <Button variant="primary" size="sm" onClick={() => void store.resumeSource(source.id)}>
+            <Play size={14} aria-hidden="true" />
+            恢复同步
+          </Button>
+        ) : null}
+        <span className="source-config__count">未处理 {unread} 条</span>
+      </div>
+      {source.config !== undefined ? <SourceConfigFields source={source} /> : null}
+    </div>
+  );
+}
+
 function SourceDrawer() {
   const store = usePrototypeStore();
-  const unreadBySource = (sourceId: InboxSourceId) =>
-    store.inboxItems.filter((item) => item.sourceId === sourceId && item.status === 'unread').length;
 
   return (
     <>
@@ -315,70 +592,9 @@ function SourceDrawer() {
         </Dialog.Close>
       </div>
       <div className="ui-modal__body source-drawer">
-        {store.sources.map((source) => {
-          const meta = SOURCE_META[source.id];
-          return (
-            <div key={source.id} className="source-config" data-status={source.status}>
-              <div className="source-config__head">
-                <span className="source-tag__mark source-tag__mark--lg" data-source={source.id} aria-hidden="true">
-                  {meta.mark}
-                </span>
-                <div className="source-config__titles">
-                  <div className="source-config__name">{source.name}</div>
-                  <div className="source-config__plugin ui-mono">{source.pluginId} · 上次同步 {source.lastSyncLabel}</div>
-                </div>
-                {sourceStatusBadge(source)}
-              </div>
-              {source.errorMessage ? (
-                <div className="callout callout--error">
-                  <CircleAlert size={15} aria-hidden="true" className="callout__icon" />
-                  <div className="callout__body">
-                    <div className="callout__text">{source.errorMessage}</div>
-                  </div>
-                </div>
-              ) : null}
-              <ul className="source-config__list">
-                {SOURCE_CONFIG[source.id].map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ul>
-              <div className="source-config__actions">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => store.pushToast(`「${source.name}」连接正常（插件宿主应答）`, 'success')}
-                >
-                  测试连接
-                </Button>
-                {source.status === 'error' ? (
-                  <>
-                    <Button variant="primary" size="sm" onClick={() => store.retrySource(source.id)}>
-                      <RefreshCw size={14} aria-hidden="true" />
-                      重试同步
-                    </Button>
-                    <Button variant="ghost" size="sm" onClick={() => store.pauseSource(source.id)}>
-                      <Pause size={14} aria-hidden="true" />
-                      暂停同步
-                    </Button>
-                  </>
-                ) : null}
-                {source.status === 'synced' ? (
-                  <Button variant="ghost" size="sm" onClick={() => store.pauseSource(source.id)}>
-                    <Pause size={14} aria-hidden="true" />
-                    暂停同步
-                  </Button>
-                ) : null}
-                {source.status === 'paused' ? (
-                  <Button variant="primary" size="sm" onClick={() => store.resumeSource(source.id)}>
-                    <Play size={14} aria-hidden="true" />
-                    恢复同步
-                  </Button>
-                ) : null}
-                <span className="source-config__count">未处理 {unreadBySource(source.id)} 条</span>
-              </div>
-            </div>
-          );
-        })}
+        {store.sources.map((source) => (
+          <SourceConfigCard key={source.id} source={source} />
+        ))}
         <p className="hint">
           同步失败只影响对应数据源，不阻塞其他来源；外部正文不会自动执行，回写能力在 V1 不提供。
         </p>
@@ -506,11 +722,11 @@ export function InboxPage() {
                 <Button variant="secondary" size="sm" onClick={() => setDrawerOpen(true)}>
                   检查设置
                 </Button>
-                <Button variant="primary" size="sm" onClick={() => store.retrySource(source.id)}>
+                <Button variant="primary" size="sm" onClick={() => void store.retrySource(source.id)}>
                   <RefreshCw size={14} aria-hidden="true" />
                   重试
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => store.pauseSource(source.id)}>
+                <Button variant="ghost" size="sm" onClick={() => void store.pauseSource(source.id)}>
                   <Pause size={14} aria-hidden="true" />
                   暂停
                 </Button>
@@ -535,13 +751,13 @@ export function InboxPage() {
                   <Button variant="secondary" size="sm" onClick={() => setDrawerOpen(true)}>
                     检查设置
                   </Button>
-                  <Button variant="primary" size="sm" onClick={() => store.retrySource(source.id)}>
+                  <Button variant="primary" size="sm" onClick={() => void store.retrySource(source.id)}>
                     <RefreshCw size={14} aria-hidden="true" />
                     重试
                   </Button>
                 </>
               ) : null}
-              <Button variant="secondary" size="sm" onClick={() => store.resumeSource(source.id)}>
+              <Button variant="secondary" size="sm" onClick={() => void store.resumeSource(source.id)}>
                 <Play size={14} aria-hidden="true" />
                 恢复同步
               </Button>

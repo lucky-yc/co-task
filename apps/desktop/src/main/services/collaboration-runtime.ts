@@ -35,6 +35,9 @@ import { SessionManager } from './collaboration/session-manager';
 import { DraftService } from './drafts/draft-service';
 import { readLlmConfigFromEnv } from './drafts/llm-client';
 import { sessionNoticeToNotification, type NotificationInput } from './notifications/notification-service';
+import { createPluginHostService } from './plugin-host-service';
+import { createDbSecretStore, type SecretCipher } from './inbox/secret-store';
+import { ensureDefaultSources, InboxSourceService } from './inbox/sources-service';
 
 export const MOCK_AGENT_ID = 'agent_mock';
 
@@ -46,6 +49,7 @@ export interface CollaborationRuntimeOptions {
   broadcastSessionEvent: (envelope: SessionEventEnvelope) => void;
   broadcastWorkspaceChanged: (scopes: WorkspaceChangeScope[]) => void;
   notify?: (input: NotificationInput) => void;
+  secretCipher?: SecretCipher;
   log?: (message: string) => void;
 }
 
@@ -155,6 +159,34 @@ export async function createCollaborationRuntime(
   const broadcast = (scopes: WorkspaceChangeScope[]): void => {
     options.broadcastWorkspaceChanged(scopes);
   };
+
+  const pluginHost = createPluginHostService({
+    workerPath: join(options.mainDir, 'workers', 'plugin-host.js'),
+    log: (message) => log(message)
+  });
+  const unavailableCipher: SecretCipher = {
+    isEncryptionAvailable: () => false,
+    encryptString: () => {
+      throw new AppError('INTERNAL', '系统安全存储不可用，无法保存凭据');
+    },
+    decryptString: () => {
+      throw new Error('encryption unavailable');
+    }
+  };
+  const secretStore = createDbSecretStore(appDb, options.secretCipher ?? unavailableCipher);
+  const inboxService = new InboxSourceService({
+    appDb,
+    workspaceId,
+    pluginHost,
+    secretStore,
+    broadcast,
+    notify: (input) => notify(input),
+    log
+  });
+  if (ready) {
+    ensureDefaultSources(appDb, workspaceId, new Date());
+    inboxService.startScheduler();
+  }
 
   const requireTask = (taskId: string): TaskDto => {
     const task = getTaskRecord(appDb, taskId, workspaceId);
@@ -349,6 +381,17 @@ export async function createCollaborationRuntime(
       broadcast(['proactive', 'tasks']);
       return result;
     },
+    [IPC_CHANNELS.sourcesList]: () => inboxService.listSources(),
+    [IPC_CHANNELS.sourcesUpsert]: async (input) => inboxService.upsertSource(input),
+    [IPC_CHANNELS.sourcesTest]: async (input) => inboxService.testSource(input.sourceId),
+    [IPC_CHANNELS.sourcesSync]: async (input) => inboxService.syncSource(input.sourceId, input.mode),
+    [IPC_CHANNELS.sourcesPause]: (input) => inboxService.pauseSource(input.sourceId),
+    [IPC_CHANNELS.sourcesResume]: (input) => inboxService.resumeSource(input.sourceId),
+    [IPC_CHANNELS.sourcesUpdateFieldMapping]: (input) =>
+      inboxService.updateFieldMapping(input.sourceId, input.fieldMapping),
+    [IPC_CHANNELS.inboxList]: (input) => inboxService.listItems(input),
+    [IPC_CHANNELS.inboxIgnore]: (input) => inboxService.ignoreItem(input.itemId),
+    [IPC_CHANNELS.inboxRestore]: (input) => inboxService.restoreItem(input.itemId),
     [IPC_CHANNELS.draftParse]: async (input) => draftService.parse(input),
     [IPC_CHANNELS.draftCreateTask]: (input) => {
       const result = draftService.createTask(input);
@@ -368,6 +411,8 @@ export async function createCollaborationRuntime(
     async dispose(): Promise<void> {
       if (disposed) return;
       disposed = true;
+      inboxService.dispose();
+      pluginHost.dispose();
       await sessionManager.shutdown();
       await rpc.close();
     }

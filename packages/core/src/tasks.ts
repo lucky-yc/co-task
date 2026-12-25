@@ -260,7 +260,7 @@ export const projectDtoSchema = z
   .strict();
 export type ProjectDto = z.infer<typeof projectDtoSchema>;
 
-export const WORKSPACE_CHANGE_SCOPES = ['tasks', 'sessions', 'agents', 'proactive', 'projects'] as const;
+export const WORKSPACE_CHANGE_SCOPES = ['tasks', 'sessions', 'agents', 'proactive', 'projects', 'inbox'] as const;
 export type WorkspaceChangeScope = (typeof WORKSPACE_CHANGE_SCOPES)[number];
 
 export const workspaceChangedEventSchema = z

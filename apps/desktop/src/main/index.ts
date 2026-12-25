@@ -7,6 +7,7 @@ import {
   globalShortcut,
   nativeTheme,
   Notification as ElectronNotification,
+  safeStorage,
   session
 } from 'electron';
 import { IPC_CHANNELS, type AppearancePatch, type SystemStatus } from '@cotast/core';
@@ -258,6 +259,11 @@ async function startDesktopServices(): Promise<void> {
       broadcastWorkspaceChanged,
       notify: (input) => {
         notificationService?.notify(input);
+      },
+      secretCipher: {
+        isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+        encryptString: (plain) => safeStorage.encryptString(plain),
+        decryptString: (encrypted) => safeStorage.decryptString(encrypted)
       },
       log: (message) => console.warn(`[cotast] ${message}`)
     });

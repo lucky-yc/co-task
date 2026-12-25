@@ -45,6 +45,43 @@ export {
 export { isUuidV7, isoNow, uuidv7, UUIDV7_PATTERN } from './ids.js';
 
 export {
+  INBOX_FIELD_MAPPING_FIELDS,
+  inboxConvertInputSchema,
+  inboxConvertOutputSchema,
+  inboxFieldMappingSchema,
+  inboxItemDtoSchema,
+  inboxItemIdInputSchema,
+  inboxItemOutputSchema,
+  inboxItemsListInputSchema,
+  SOURCE_STATUSES,
+  SOURCE_SYNC_MODES,
+  sourceDtoSchema,
+  sourceErrorSchema,
+  sourceIdInputSchema,
+  sourceSyncInputSchema,
+  sourceSyncOutputSchema,
+  sourceUpdateFieldMappingInputSchema,
+  sourceUpdateFieldMappingOutputSchema,
+  sourceUpsertInputSchema,
+  type InboxConvertInput,
+  type InboxConvertOutput,
+  type InboxFieldMapping,
+  type InboxFieldMappingField,
+  type InboxItemDto,
+  type InboxItemIdInput,
+  type InboxItemsListInput,
+  type SourceDto,
+  type SourceError,
+  type SourceIdInput,
+  type SourceStatus,
+  type SourceSyncInput,
+  type SourceSyncMode,
+  type SourceSyncOutput,
+  type SourceUpdateFieldMappingInput,
+  type SourceUpsertInput
+} from './inbox.js';
+
+export {
   applyTaskTransition,
   canApplyTaskAction,
   createTaskInputSchema,

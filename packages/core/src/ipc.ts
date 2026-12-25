@@ -32,6 +32,21 @@ import {
   draftParseOutputSchema,
   llmStatusSchema
 } from './drafts.js';
+import {
+  inboxConvertInputSchema,
+  inboxConvertOutputSchema,
+  inboxItemIdInputSchema,
+  inboxItemOutputSchema,
+  inboxItemsListInputSchema,
+  inboxItemDtoSchema,
+  sourceDtoSchema,
+  sourceIdInputSchema,
+  sourceSyncInputSchema,
+  sourceSyncOutputSchema,
+  sourceUpdateFieldMappingInputSchema,
+  sourceUpdateFieldMappingOutputSchema,
+  sourceUpsertInputSchema
+} from './inbox.js';
 
 export const IPC_CHANNELS = {
   appearanceGet: 'appearance:get',
@@ -60,6 +75,17 @@ export const IPC_CHANNELS = {
   draftParse: 'draft:parse',
   draftCreateTask: 'draft:create-task',
   llmGetStatus: 'llm:get-status',
+  sourcesList: 'sources:list',
+  sourcesUpsert: 'sources:upsert',
+  sourcesTest: 'sources:test',
+  sourcesSync: 'sources:sync',
+  sourcesPause: 'sources:pause',
+  sourcesResume: 'sources:resume',
+  sourcesUpdateFieldMapping: 'sources:update-field-mapping',
+  inboxList: 'inbox:list',
+  inboxConvert: 'inbox:convert',
+  inboxIgnore: 'inbox:ignore',
+  inboxRestore: 'inbox:restore',
   sessionEvent: 'session:event',
   workspaceChanged: 'workspace:changed'
 } as const;
@@ -172,6 +198,50 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.llmGetStatus]: {
     input: z.undefined(),
     output: llmStatusSchema
+  },
+  [IPC_CHANNELS.sourcesList]: {
+    input: z.undefined(),
+    output: z.object({ sources: z.array(sourceDtoSchema) }).strict()
+  },
+  [IPC_CHANNELS.sourcesUpsert]: {
+    input: sourceUpsertInputSchema,
+    output: z.object({ source: sourceDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.sourcesTest]: {
+    input: sourceIdInputSchema,
+    output: z.object({ ok: z.boolean(), message: z.string().optional() }).strict()
+  },
+  [IPC_CHANNELS.sourcesSync]: {
+    input: sourceSyncInputSchema,
+    output: sourceSyncOutputSchema
+  },
+  [IPC_CHANNELS.sourcesPause]: {
+    input: sourceIdInputSchema,
+    output: z.object({ source: sourceDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.sourcesResume]: {
+    input: sourceIdInputSchema,
+    output: z.object({ source: sourceDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.sourcesUpdateFieldMapping]: {
+    input: sourceUpdateFieldMappingInputSchema,
+    output: sourceUpdateFieldMappingOutputSchema
+  },
+  [IPC_CHANNELS.inboxList]: {
+    input: inboxItemsListInputSchema,
+    output: z.object({ items: z.array(inboxItemDtoSchema) }).strict()
+  },
+  [IPC_CHANNELS.inboxConvert]: {
+    input: inboxConvertInputSchema,
+    output: inboxConvertOutputSchema
+  },
+  [IPC_CHANNELS.inboxIgnore]: {
+    input: inboxItemIdInputSchema,
+    output: inboxItemOutputSchema
+  },
+  [IPC_CHANNELS.inboxRestore]: {
+    input: inboxItemIdInputSchema,
+    output: inboxItemOutputSchema
   }
 } as const;
 
