@@ -297,8 +297,16 @@ function AppearanceSection({
 }) {
   const { mode, accent, resolvedTheme, setMode, setAccent, syncError } = useTheme();
   const [compareDefault, setCompareDefault] = useState(false);
+  const compareAvailable = accent !== 'jade';
+  const showCompare = compareAvailable && compareDefault;
   const accentMeta = ACCENT_META[accent];
   const modeMeta = THEME_MODE_META[mode];
+
+  useEffect(() => {
+    if (!compareAvailable) {
+      setCompareDefault(false);
+    }
+  }, [compareAvailable]);
 
   return (
     <div className="settings-view" data-testid="settings-panel-appearance">
@@ -480,20 +488,22 @@ function AppearanceSection({
               </p>
             </div>
             <Button
-              variant={compareDefault ? 'soft' : 'secondary'}
+              variant={showCompare ? 'soft' : 'secondary'}
               size="sm"
-              aria-pressed={compareDefault}
+              disabled={!compareAvailable}
+              aria-pressed={showCompare}
               className="settings-preview__compare"
               data-testid="compare-default-toggle"
+              title={compareAvailable ? undefined : '当前已是默认松绿'}
               onClick={() => setCompareDefault((prev) => !prev)}
             >
               <ArrowLeftRight size={13} aria-hidden="true" />
               对比默认松绿
             </Button>
           </div>
-          <div className={cn('settings-preview__stack', compareDefault && 'is-compare')}>
+          <div className={cn('settings-preview__stack', showCompare && 'is-compare')}>
             <PreviewPane label={`当前 · ${accentMeta.name}`} theme={resolvedTheme} accent={accent} />
-            {compareDefault ? (
+            {showCompare ? (
               <PreviewPane label="默认 · 松绿" theme={resolvedTheme} accent="jade" tone="compare" />
             ) : null}
           </div>
@@ -852,11 +862,11 @@ function WorkspaceSection({
             </div>
             <div>
               <dt>存储引擎</dt>
-              <dd>SQLite · WAL + FTS5</dd>
+              <dd>SQLite · WAL</dd>
             </div>
             <div>
               <dt>自动备份</dt>
-              <dd>每日启动备份，最多保留 7 份</dd>
+              <dd>每日启动备份 · 备份目录最多保留 7 份</dd>
             </div>
             <div>
               <dt>数据位置</dt>

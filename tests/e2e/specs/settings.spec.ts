@@ -140,8 +140,12 @@ test.describe('CoTask 设置页独立工作区', () => {
       const swatch = indicator.locator('.settings-statusbar__swatch');
       const meta = page.locator('.settings-view__meta');
 
+      const compareToggle = page.getByTestId('compare-default-toggle');
       await expect(html).toHaveAttribute('data-accent', 'jade');
       await expect(page.getByTestId('preview-jade')).toBeVisible();
+      await expect(compareToggle).toBeDisabled();
+      await expect(compareToggle).toHaveAttribute('aria-pressed', 'false');
+      await expect(page.getByTestId('preview-jade')).toHaveCount(1);
       await expect(indicator).toContainText('松绿');
       await expect(meta).toContainText('松绿');
 
@@ -149,6 +153,7 @@ test.describe('CoTask 设置页独立工作区', () => {
       await expect(html).toHaveAttribute('data-accent', 'amber');
       await expect(page.getByTestId('preview-amber')).toBeVisible();
       await expect(page.getByTestId('preview-jade')).toHaveCount(0);
+      await expect(compareToggle).toBeEnabled();
       await expect(indicator).toContainText('琥珀');
       await expect(meta).toContainText('琥珀');
       await expect(swatch).toHaveAttribute('data-accent', 'amber');
@@ -160,7 +165,6 @@ test.describe('CoTask 设置页独立工作区', () => {
       await expect(indicator).toContainText('深色 · 琥珀');
       await expect(meta).toContainText('深色 · 琥珀');
 
-      const compareToggle = page.getByTestId('compare-default-toggle');
       await expect(compareToggle).toHaveAttribute('aria-pressed', 'false');
       await expect(page.getByTestId('preview-jade')).toHaveCount(0);
       await compareToggle.click();
@@ -306,8 +310,8 @@ test.describe('CoTask 设置页独立工作区', () => {
       await expect(page.getByTestId('settings-count-agents').locator('.settings-stat__value')).toHaveText('1');
       await expect(page.getByTestId('settings-count-sources').locator('.settings-stat__value')).toHaveText('3');
       await expect(page.getByTestId('settings-workspace-db-badge')).toHaveText('数据库正常');
-      await expect(workspacePanel).toContainText('SQLite · WAL + FTS5');
-      await expect(workspacePanel).toContainText('每日启动备份，最多保留 7 份');
+      await expect(workspacePanel).toContainText('SQLite · WAL');
+      await expect(workspacePanel).toContainText('每日启动备份 · 备份目录最多保留 7 份');
       await expect(workspacePanel).toContainText('未启用（仅本机）');
       await expect(workspacePanel).toContainText('M0 原型 · 本地演示数据');
 

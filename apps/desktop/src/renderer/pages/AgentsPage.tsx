@@ -635,7 +635,7 @@ function ModelsTab() {
           <div className="panel__head">
             <div className="panel__titles">
               <h2 className="panel__title">相关入口</h2>
-              <p className="panel__sub">设置页只做外观；以下能力位于各自归属页面。</p>
+              <p className="panel__sub">设置页展示只读概况与入口；以下能力位于各自归属页面。</p>
             </div>
           </div>
           <div className="link-cards">
