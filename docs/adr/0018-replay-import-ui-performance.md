@@ -1,6 +1,6 @@
 # ADR-0018：M7 性能补验——2,000 条回放导入端到端时长与导入期间 UI 可交互
 
-- 状态：已接受（2026-12-26，M7 后补验；初审 P2/P3 已修复并复跑，待复审；不改变带缺口里程碑结论）
+- 状态：已接受（2026-12-26，M7 后补验；初审 1 P2 + 4 P3 修复，复审关闭；已合并 main `d2aa2e3` 并完成主线复跑；不改变带缺口里程碑结论）
 - 相关：方案书 §7.2、批准计划 §5、ADR-0006（mock 口径）、ADR-0017（性能基准补测）、`tests/e2e/specs/perf-replay-import.spec.ts`、`tests/mock-acp-agent/README.md`、`docs/plan/m7-acceptance-matrix.md`、`docs/release/release-checklist.md`
 
 ## 背景
@@ -54,6 +54,13 @@
   - 新增用例在分支上单独/全量共运行 8 次（含初审前迭代与修复后复跑）：导入时长 1,027–1,315ms，帧 p95 16.8–21.5ms、最大 49.7–83.2ms、>100ms 长帧 0；每次 `replayedEvents` 2,010、`storedItems` 2,009、`transcriptItems` 2,006、`timelineRows` 2,002。阈值演进：开发中曾设最大帧间隔上限 100ms，一次全量 `perf` 出现 83.2ms（其余 49.7–50.2ms），先调至 150ms，初审后进一步移除最大帧硬断言（仅记录最大帧与 >100ms 长帧数），p95 ≤33.33ms 与交互耗时 ≤2000ms 硬断言保持；修复后复跑通过（上条为最终值）。
   - 日志（未入库）：`.tmp/perf-replay-import-run1.log`、`.tmp/perf-replay-import-run2.log`、`.tmp/perf-replay-import-run3.log`、`.tmp/perf-replay-import-tightened.log`、`.tmp/perf-replay-import-final-run1.log`、`.tmp/perf-replay-import-full-branch.log`、`.tmp/perf-replay-import-full-branch-final.log`、`.tmp/perf-replay-import-full-branch-fix.log`、`.tmp/verify-m7-replay-import-final.log`、`.tmp/mock-acp-replay-import-test.log`、`.tmp/mock-acp-replay-import-test-fix.log`。
 
+主线复跑（`main` 合并提交 `d2aa2e3`）：
+
+- `corepack pnpm verify`：通过（typecheck/lint；contrast 79 enforced pairs / 4 waived / 0 failure；vitest 81 文件 652 项；契约 2 文件 8 项；递归构建）。
+- 全量 `corepack pnpm perf`：**8 项通过**（后端 4 + 桌面 4）。新增回放导入 **997ms**（≤5,000ms），`replayedEvents` 2,010、`storedItems` 2,009、`transcriptItems` 2,006、`truncated: false`；`pendingAtStart` true，`pendingAfterNavigation`/`pendingAfterDialog` 观察值均 true（仅记录），交互 161ms（≤2,000ms）；58 帧，p95 **17.1ms**（≤33.33ms）、最大 **50ms**（仅记录）、>100ms 长帧 0；导入后打开会话 214ms，时间线 2,002 行。
+- 同次既有项：后端单批 1.63ms、回放 ingest 233.83ms/rebuild 62.63ms/commit 279.04ms、100k 聚合中位数 218.5ms（183.6–235.6ms）；桌面 ACP 中位数 9.5ms/最大 16ms（样本 16/10/9/8/14/10/9/8，帧预算 16.67ms）、10k 滚动 60fps（151 帧/2516.5ms，p95 16.9ms、最大 17.4ms、长帧 0、scrollCoverage 1.05%）、冷启动 1782ms/热启动 1034ms、待办窗首次显示 36ms（加载 548ms）、空闲创建中位数 522ms（522/506/529/560/513ms，仍 >500ms）、缓存切换 1.29ms、privateBytes 208.95MB、严格 workingSetSize 684.86/1552MB（仍 >350MB）、空闲 acp-host 0。
+- 日志（未入库）：`.tmp/verify-m7-replay-import-main.log`、`.tmp/perf-replay-import-main.log`。
+
 ## 后果
 
 - 验收矩阵 §2「2,000 条回放导入」的数据库指标与端到端 5s/界面可交互指标均在本机自动化范围通过；该行从**部分**更新为**通过（本机自动化范围，边界受限）**。
@@ -82,4 +89,5 @@
   - P2：`pendingAfterNavigation`/`pendingAfterDialog` 断言与导入完成存在时序竞争（慢机可能导入已结束而误报失败）。修复：仅硬断言 `pendingAtStart === true` 与 `interactionDurationMs ≤ 2000ms`，后两次 pending 仅记录（`4a7e99a`）。
   - P3：验收矩阵 §2 表头与既有行数值口径不一致、矩阵 §4 仍引用旧验证日志；`buildElectronEnv` 未剔除继承的 `MOCK_ACP_REPLAY_EXTRA_MESSAGES`；缺少非法环境变量负向用例；最大帧间隔硬阈值对单帧抖动敏感。修复：矩阵/检查表/状态文档同步为分支最终值并更名日志引用；`launch.ts`、`tests/mock-acp-agent/test/helpers.mjs`、`profiles.test.mjs` 剔除继承变量并新增 `-1`/`50001`/`abc` 负向用例；移除最大帧硬断言（仅记录）并保留 p95 ≤33.33ms 硬断言（`4a7e99a` 与文档提交）。
 - 修复后复跑：mock 49 项、`verify` 652 项、全量 `perf` 8 项均通过（见上节）。
-- 复审：待软件开发专家团 · 代码审查员复核 `e24d609..HEAD`。
+- 复审（软件开发专家团 · 代码审查员，审查 `e24d609..f8a3f27` 与日志核对）：**无 P0/P1/P2/P3，同意以 `--no-ff` 合并 main**；1 P2 与 4 P3 全部核实关闭，无生产代码改动，文档与日志数值一致，`milestone-m7` 未移动、未打 RC、第 15 项保持未关闭。
+- 合并与主线复跑：已以 `--no-ff` 合并 `main`（`d2aa2e3`）；`main` 上 `corepack pnpm verify` 与全量 `corepack pnpm perf` 8 项通过（回放导入 997ms、p95 17.1ms、161ms 交互、2,002 行）。`milestone-m7` 保持原位，不创建 `v1.0.0-rc.1`。
