@@ -100,6 +100,12 @@ function normalizedPath(pathname: string): string {
   return trimmed.length === 0 ? '/' : trimmed;
 }
 
+function devWidgetPathname(base: URL): string {
+  const mainPath = normalizedPath(base.pathname);
+  const basePath = mainPath === '/' ? '/' : `${mainPath}/`;
+  return normalizedPath(new URL('widget.html', `${base.origin}${basePath}`).pathname);
+}
+
 export function isMainWindowSenderUrl(rawUrl: string, options: TrustedSenderOptions = {}): boolean {
   if (!isTrustedSenderUrl(rawUrl, options)) {
     return false;
@@ -120,7 +126,7 @@ export function isMainWindowSenderUrl(rawUrl: string, options: TrustedSenderOpti
   try {
     const base = new URL(options.devRendererUrl);
     const mainPath = normalizedPath(base.pathname);
-    const widgetPath = normalizedPath(new URL('widget.html', `${base.origin}${mainPath}/`).pathname);
+    const widgetPath = devWidgetPathname(base);
     const actual = normalizedPath(url.pathname);
     return actual === mainPath && actual !== widgetPath;
   } catch {
@@ -157,8 +163,7 @@ export function isWidgetSenderUrl(rawUrl: string, options: TrustedSenderOptions 
   }
   try {
     const base = new URL(options.devRendererUrl);
-    const mainPath = normalizedPath(base.pathname);
-    const widgetPath = normalizedPath(new URL('widget.html', `${base.origin}${mainPath}/`).pathname);
+    const widgetPath = devWidgetPathname(base);
     return normalizedPath(url.pathname) === widgetPath;
   } catch {
     return false;

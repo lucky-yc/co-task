@@ -129,6 +129,34 @@ describe('security: IPC sender trust', () => {
     expect(
       isMainWindowSenderUrl('http://localhost:5173/widget.html', { devRendererUrl: devRoot })
     ).toBe(false);
+    expect(
+      isWidgetSenderUrl('http://localhost:5173/widget.html', { devRendererUrl: devRoot })
+    ).toBe(true);
+    expect(
+      isWidgetSenderUrl('http://localhost:5173/widget.html#folded', { devRendererUrl: devRoot })
+    ).toBe(true);
+    expect(
+      isWidgetSenderUrl('http://localhost:5173/index.html', { devRendererUrl: devRoot })
+    ).toBe(false);
+    expect(isWidgetSenderUrl(devRoot, { devRendererUrl: devRoot })).toBe(false);
+    const bareDevRoot = 'http://localhost:5173';
+    expect(
+      isMainWindowSenderUrl('http://localhost:5173/', { devRendererUrl: bareDevRoot })
+    ).toBe(true);
+    expect(
+      isWidgetSenderUrl('http://localhost:5173/widget.html', { devRendererUrl: bareDevRoot })
+    ).toBe(true);
+    const rootWidgetFrame = { url: 'http://localhost:5173/widget.html', parent: null };
+    expect(
+      isChannelAllowedForFrame(IPC_CHANNELS.tasksList, rootWidgetFrame, {
+        devRendererUrl: bareDevRoot
+      })
+    ).toBe(true);
+    expect(
+      isChannelAllowedForFrame(IPC_CHANNELS.sessionsList, rootWidgetFrame, {
+        devRendererUrl: bareDevRoot
+      })
+    ).toBe(false);
   });
 
   it('requires the top-level frame', () => {
