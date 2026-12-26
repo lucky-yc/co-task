@@ -34,7 +34,8 @@ export function buildElectronEnv(
       key !== 'COTAST_LLM_BASE_URL' &&
       key !== 'COTAST_LLM_API_KEY' &&
       key !== 'COTAST_LLM_MODEL' &&
-      key !== 'COTAST_LLM_TIMEOUT_MS'
+      key !== 'COTAST_LLM_TIMEOUT_MS' &&
+      key !== 'MOCK_ACP_REPLAY_EXTRA_MESSAGES'
     ) {
       env[key] = value;
     }

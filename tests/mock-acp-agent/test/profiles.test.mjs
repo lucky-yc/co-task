@@ -28,6 +28,7 @@ function spawnCli(args, env = {}) {
   delete childEnv.MOCK_ACP_PROFILE;
   delete childEnv.MOCK_ACP_DRAFT_TOKEN_USAGE;
   delete childEnv.MOCK_ACP_DEFAULT_CWD;
+  delete childEnv.MOCK_ACP_REPLAY_EXTRA_MESSAGES;
   Object.assign(childEnv, env);
   return spawn(process.execPath, [CLI_PATH, ...args], {
     env: childEnv,
@@ -156,6 +157,15 @@ describe('initialize: protocol negotiation and capability matrix', () => {
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('Invalid profile');
   });
+
+  for (const value of ['-1', '50001', 'abc']) {
+    it(`rejects invalid MOCK_ACP_REPLAY_EXTRA_MESSAGES=${value} with exit code 2 and no stdout`, async () => {
+      const result = await collectExit(spawnCli([], { MOCK_ACP_REPLAY_EXTRA_MESSAGES: value }));
+      expect(result.code).toBe(2);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('Invalid MOCK_ACP_REPLAY_EXTRA_MESSAGES');
+    });
+  }
 });
 
 describe('profile gating of session sync methods', () => {

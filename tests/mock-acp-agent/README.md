@@ -19,6 +19,7 @@ node tests/mock-acp-agent/src/index.js --profile load-only --emit-draft-token-us
 | `MOCK_ACP_PROFILE` | 未传 `--profile` 时的默认 profile；`--profile` 优先于环境变量 |
 | `--emit-draft-token-usage` / `MOCK_ACP_EMIT_DRAFT=1`（或别名 `MOCK_ACP_DRAFT_TOKEN_USAGE=1`） | 在回合与 `session/load` 回放中追加 Draft/实验性的 `token_usage` 更新；宿主按名称脱敏含 `TOKEN` 的环境变量，经宿主启动时请用 `MOCK_ACP_EMIT_DRAFT` |
 | `MOCK_ACP_DEFAULT_CWD` | `session/list` 在从未指定 `cwd` 时使用的工作目录（默认进程 cwd） |
+| `MOCK_ACP_REPLAY_EXTRA_MESSAGES` | 额外追加到 `session/load` 回放的 `agent_message_chunk` 条数（整数 `0`–`50000`，默认 `0`），用于大回放性能夹具；非法值以退出码 `2` 退出 |
 
 - **stdout**：只输出换行分隔的 JSON-RPC 2.0 帧（单行、无内嵌换行、无其它内容）。
 - **stderr**：所有日志（`[mock-acp-agent] ...`）。
@@ -146,8 +147,9 @@ prompt 响应 `{ stopReason: 'cancelled' }`；客户端之后补发的响应会�
 7. **重复投递**：与第 6 条完全一致（同 `messageId`、同 `_meta.mockEventId`、同内容），模拟真实后端的重复事件
 8. `plan`：3 条 entries（`读取评审记录` completed / `整理待办清单` completed / `同步给团队` pending）
 9. `usage_update` 快照：`{ used: 1200, size: 128000, cost: { amount: 0.0123, currency: 'USD' } }`
-10. （可选，Draft）`token_usage`：`{ usage: { totalTokens: 150, inputTokens: 100, outputTokens: 50 }, model: 'mock-model' }`
-11. `vendor_future_update`（同 prompt 的未知更新）
+10. （可选）`MOCK_ACP_REPLAY_EXTRA_MESSAGES=N` 时追加 N 条 `agent_message_chunk`：`messageId: replay-bulk-msg-1..N`，文本 `批量回放消息 1..N`
+11. （可选，Draft）`token_usage`：`{ usage: { totalTokens: 150, inputTokens: 100, outputTokens: 50 }, model: 'mock-model' }`
+12. `vendor_future_update`（同 prompt 的未知更新）
 
 回放后返回 `{}`；会话被置为 active。未知 `sessionId` → `-32002`。
 
