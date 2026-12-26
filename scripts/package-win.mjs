@@ -61,6 +61,14 @@ async function main() {
   const outputRel = `../../release/${outputAbs.split(/[\\/]/).pop()}`;
 
   await stageElectronDist();
+  const bridgeStage = spawnSync(
+    process.execPath,
+    [join(repoRoot, 'scripts', 'stage-mcp-bridge-runtime.mjs')],
+    { cwd: repoRoot, stdio: 'inherit', env: process.env }
+  );
+  if (bridgeStage.status !== 0) {
+    throw new Error(`MCP bridge runtime staging failed with exit code ${bridgeStage.status ?? 'null'}`);
+  }
 
   const previousEnv = process.env['COTAST_BUILD_VERSION'];
   if (versionOverride) {
