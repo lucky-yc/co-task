@@ -20,6 +20,7 @@ function sha512Base64(file) {
 }
 
 const FUSE_SENTINEL = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX');
+// Electron 45 emits a 9-byte fuse wire; @electron/fuses 1.8.0 configures bytes 0-7.
 const EXPECTED_FUSE_STATES = [48, 49, 48, 48, 49, 49, 48, 48];
 
 function readElectronFuses(exePath) {
@@ -383,12 +384,13 @@ const evidence = {
     'v0.0.1 unpacked app detects up-to-date against v0.0.1 feed',
     'v0.0.1 unpacked app detects v0.0.2, downloads installer from feed, sha512 matches latest.yml',
     'packaged app loads better-sqlite3 native prebuild from app.asar.unpacked',
-    'packaged Electron fuses: RunAsNode/NodeOptions/CLIInspect disabled; cookie encryption, ASAR integrity and load-from-ASAR enabled',
-    'packaged resources include bundled Node MCP bridge runtime (node.exe, cli.mjs, Node-LICENSE.txt) and complete MCP initialize/tools/list handshake'
+    'packaged Electron fuses bytes 0-7 match config: RunAsNode/NodeOptions/CLIInspect disabled; cookie encryption, ASAR integrity and load-from-ASAR enabled (Electron 45 wire has 9 bytes; byte 8 is unconfigured and unasserted)',
+    'packaged resources include bundled Node MCP bridge runtime (node.exe, cli.mjs, Node-LICENSE.txt) and standalone MCP initialize/tools/list handshake with a stub RPC URL'
   ],
   unverifiedGaps: [
     'Windows Authenticode signing: NOT verified (unsigned; requires user code-signing certificate)',
     'Apple Developer ID signing + notarization + stapling: NOT verified (no macOS 13+ machine / Apple certificate)',
+    'Packaged app end-to-end MCP bridge -> main-process RPC loopback: NOT verified (bundled bridge handshake runs standalone with a stub RPC URL; host RPC integration is covered by unit tests only)',
     'Installer upgrade install/restart (quitAndInstall) from packaged update feed: NOT verified in this environment (prior manual attempt exited without installing)',
     'Silent NSIS install (/S) succeeded manually once; uninstaller hung in this environment (Un_A.exe) and was cleaned up manually',
     'Real update staging/CDN and NSIS delta (blockmap) update: NOT verified (local generic feed only)'

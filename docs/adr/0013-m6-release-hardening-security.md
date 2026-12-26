@@ -23,8 +23,8 @@ M6 目标是在 mock 主线已闭环（M5）的基础上完成发布前加固：
 - 打包产物通过 `scripts/stage-mcp-bridge-runtime.mjs` 将 Node 可执行文件、esbuild 打包的 `cli.mjs` 与 Node 许可证放入 `resources/mcp-bridge`；`collaboration-runtime.ts` 在打包态优先使用该运行时，避免依赖系统 Node。
 - `electron-builder.yml` 开启 Electron Fuses（ADR-0004 第 9 项）：禁用 `RunAsNode`、`EnableNodeOptionsEnvironmentVariable`、`EnableNodeCliInspectArguments`、`LoadBrowserProcessSpecificV8Snapshot`、`GrantFileProtocolExtraPrivileges`，启用 `EnableCookieEncryption`、`EnableEmbeddedAsarIntegrityValidation` 与 `OnlyLoadAppFromAsar`；打包后由 `release-smoke.mjs` 校验 fuse sentinel 状态。
 - `scripts/package-win.mjs` 输出 NSIS 未签名产物；发布冒烟验证更新 feed、打包后 better-sqlite3 加载与运行时布局。
-- 2026-12-26 本机发布冒烟（`node tests/smoke/release-smoke.mjs`，v0.0.1-r7 / v0.0.2-r6）15/15 通过：两版本产物含 exe/blockmap/latest.yml/win-unpacked/asar/unpacked better-sqlite3/`mcp-bridge/{node.exe,cli.mjs,Node-LICENSE.txt}`；fuse wire 长度 9、状态字节 `[48,49,48,48,49,49,48,48,49]` 与配置一致；`latest.yml` 的 sha512/size 与安装包一致；打包后的 `mcp-bridge` 完成 stdio 握手并列出工具；打包后 `better-sqlite3` 从 `app.asar.unpacked` 加载且 WAL/FTS5 可用；对 v0.0.1 feed 判定 up-to-date；清空 updater 缓存后经本地回环 generic feed 下载 v0.0.2 且校验通过。证据见 `docs/evidence/m0/release-smoke.json` 等。
-- 仍未验证（见 `docs/release/signing-runbook.md`）：Windows Authenticode 签名、Apple Developer ID 签名/公证/stapling、`quitAndInstall` 升级安装/卸载、NSIS 差分（blockmap）更新、真实 staging/CDN、macOS 13+ 打包与待办窗行为。
+- 2026-12-26 本机发布冒烟（`node tests/smoke/release-smoke.mjs`，v0.0.1-r7 / v0.0.2-r6）15/15 通过：两版本产物含 exe/blockmap/latest.yml/win-unpacked/asar/unpacked better-sqlite3/`mcp-bridge/{node.exe,cli.mjs,Node-LICENSE.txt}`；fuse wire 长度 9、状态字节 `[48,49,48,48,49,49,48,48,49]`，前 8 字节（`@electron/fuses` 1.8.0 的 `FuseV1Options` 0–7）与配置一致，第 9 字节 49 超出该版本枚举范围、未配置也不断言；`latest.yml` 的 sha512/size 与安装包一致；打包后的 `mcp-bridge` 以独立 `node.exe cli.mjs` + stub RPC URL 完成 stdio 握手并列出工具；打包后 `better-sqlite3` 从 `app.asar.unpacked` 加载且 WAL/FTS5 可用；对 v0.0.1 feed 判定 up-to-date；清空 updater 缓存后经本地回环 generic feed 下载 v0.0.2 且校验通过。证据见 `docs/evidence/m0/release-smoke.json` 等。
+- 仍未验证（见 `docs/release/signing-runbook.md`）：Windows Authenticode 签名、Apple Developer ID 签名/公证/stapling、`quitAndInstall` 升级安装/卸载、NSIS 差分（blockmap）更新、真实 staging/CDN、macOS 13+ 打包与待办窗行为；以及**打包应用内 MCP bridge → 主进程 RPC 回环联动**未做端到端验证（冒烟只独立运行内置 bridge 握手并指向 stub RPC URL，主进程 RPC 仅由单测覆盖）。
 
 ### 3. 性能优化与基准（§7.2）
 
@@ -38,7 +38,7 @@ M6 目标是在 mock 主线已闭环（M5）的基础上完成发布前加固：
 | 待办窗缓存隐藏/切换 | ≤150ms | 7 次 `hide()` + `showInactive()` 中位数 1.46ms | 达标 |
 | ACP 更新到界面 | ≤100ms + 帧（批量 33ms） | 未建立基准 | 未验证/差距说明，不宣称达标 |
 | 10,000 事件滚动 | ≥55fps | 未建立基准 | 未验证/差距说明，不宣称达标 |
-| 空闲 RSS（主进程 + 主窗口 + 空闲 acp-host） | ≤350MB | 私有字节口径 176.57MB（Browser 125.18MB + 主窗口 Tab 51.39MB；空闲 acp-host 0 个）；全进程私有字节 340.55MB；简单累加 workingSetSize：2 进程 651.07MB、全进程 1511.13MB | 私有字节口径达标；严格 workingSetSize 累加口径超目标，已评审差距说明（见下） |
+| 空闲 RSS（主进程 + 主窗口 + 空闲 acp-host） | ≤350MB | 私有字节口径 176.57MB（Browser 125.18MB + 主窗口 Tab 51.39MB；空闲 acp-host 0 个）；全进程私有字节 340.55MB；简单累加 workingSetSize：2 进程 651.07MB、全进程 1511.13MB | 仅 privateBytes 口径低于 350MB；严格 RSS/workingSetSize 累加口径超目标，列为未关闭差距（见下），不宣称达标 |
 | 单批 10 事件写入 | ≤10ms | 25 次中位数 1.80ms（1.46–2.99ms） | 达标 |
 | 2,000 条回放导入 | ≤5s + UI 保持可交互 + 原子投影重建 ≤300ms | `appendSessionEvents` 250.16ms；`rebuildSessionProjections` 67.46ms；真实 `commitReplayImport` 单事务 275.48ms（stored/transcriptItems 均 2,000） | DB 耗时达标；「UI 保持可交互」未做 E2E 验证，已评审差距说明（见下） |
 | 100k `usage_records` 30 天聚合 | ≤300ms | 5 次采样中位数 217.1ms（182.4–256.6ms） | 达标（本机） |
@@ -46,15 +46,16 @@ M6 目标是在 mock 主线已闭环（M5）的基础上完成发布前加固：
 
 - **启动口径**：`coldStartMs`/`warmStartMs` 以主进程 `process.uptime()` 推算的进程启动时刻为起点，到渲染进程 `performance.timeOrigin + performance.now()` 时主窗口一级标题「总览」可见为止，排除 Playwright 启动 Electron 的约 0.5s 开销；含 Playwright 开销的 `harnessToShellMs` 同时记录在基准输出中。测试脚本自身构造的隐藏透明待办窗、复用同一个已结束的数据目录。
 - **待办窗差距说明**：待办窗在启动时由主流程创建（`main-window` 加载完成后启动 widget runtime），用户日常唤起走缓存切换路径（1.46ms）；未创建时的创建耗时受 Electron 渲染进程冷启动支配——本机最简空 `BrowserWindow`（`data:text/html`）`ready-to-show` 基线约 486ms，空闲状态新建真实待办窗中位数约 472–535ms（本轮 535ms），启动竞争时首次显示约 504–578ms（本轮 527ms），均超过 500ms 目标。已将 `@cotast/core` 的 `describeDraftDate` 拆为独立子路径（`@cotast/core/date-format`），widget 共享 chunk 从约 876KB 降至约 647KB（移除了 zod 依赖），创建耗时仍主要由渲染进程启动基线决定；测试以经评审的 800ms 差距上限断言（`WIDGET_CREATE_GAP_CAP_MS`）并记录 500ms 原始目标，不宣称该项达标。
-- **内存差距说明**：Electron/Chromium 多进程共享 DLL 与共享内存页会被 `workingSetSize` 按进程重复计算；因此主口径采用 `app.getAppMetrics()` 的 `privateBytes`，范围按 §7.2 目标限定为主进程 + 主窗口渲染进程（空闲 176.57MB），并同时记录全进程私有字节 340.55MB（≤350MB）、全进程 workingSetSize 1511.13MB 与两进程 workingSetSize 651.07MB。若评审严格要求按 workingSetSize 累加口径，则该项超目标并属于未关闭差距；当前不宣称在该口径下达标。空闲时无 ACP Agent 会话进程（`idleAcpHostProcesses=0`）。
+- **内存差距说明**：§7.2 目标是 RSS ≤350MB；Electron/Chromium 多进程共享 DLL 与共享内存页会被 `workingSetSize` 按进程重复计算。基准同时记录两种口径：`app.getAppMetrics()` 的 `privateBytes` 范围为主进程 + 主窗口渲染进程（空闲 176.57MB，全进程 340.55MB），严格 `workingSetSize` 累加为两进程 651.07MB、全进程 1511.13MB。`privateBytes` 不等于 RSS，且严格累加口径明显超过 350MB，因此该项列为**未关闭差距**，不宣称 §7.2 内存目标达标；需在 M7 评估是否以共享页去重口径评审接受，或降低空闲渲染/GPU 内存。空闲时无 ACP Agent 会话进程（`idleAcpHostProcesses=0`）。
 - **回放导入差距说明**：数据库基准覆盖真实 `commitReplayImport` 原子事务（含事件去重、投影重建与导入记录更新）和底层追加/重建分项，DB 时间均远低于目标；但 `commitReplayImport` 目前在主进程同步执行 SQLite 事务（本轮约 0.28s），期间主进程事件循环与 IPC 会被占用，渲染/合成线程虽可继续绘制已有帧，但主进程刷新请求会等待；未实现端到端「导入期间 UI 保持可交互」自动化断言。后续建议将回放提交移入 utility worker 并补 E2E 交互性计时，本里程碑不宣称完整达标。
 - **ACP 延迟与万级滚动差距说明**：未建立可重复基准，不宣称达标。当前 `handleSessionEvent` 对每个事件基于累计事件重跑 `mapSessionEvents`，会话刷新为 80ms 防抖批处理；`SessionsPage` 直接 `timeline.map` 渲染全部行（无虚拟化），万级事件下存在明显风险。列为后续优化与基准项。
-- **100k 聚合优化**：迁移 `0003_usage_summary_indexes.sql` 的部分覆盖索引、按需分桶与单价缓存将 M5 的 1634.7ms 降至本轮 217.1ms，`tests/perf/usage-aggregation.perf.ts` 为硬断言 `≤300ms`（多轮在 200–233ms 间波动）。
+- **100k 聚合优化**：迁移 `0003_usage_summary_indexes.sql` 的部分覆盖索引、按需分桶与单价缓存将 M5 的 1634.7ms 降至本轮 217.1ms，`tests/perf/usage-aggregation.perf.ts` 为硬断言 `≤300ms`（多轮在 200–233ms 间波动）。该查询使用 SQLite `json_type(raw_json, ...)` 读取回合标志，依赖 `usage_records.raw_json` 始终为合法 JSON 或 NULL 的不变量：写入统一经 drizzle `text(..., { mode: 'json' })` 序列化；外部直接写入空串或畸形 JSON 不受支持。曾尝试加 `json_valid` 前置判断，但重复解析使中位数升至约 282ms，放弃该保护并以写入不变量约束替代。
 - **崩溃自由会话率**：无真实 Beta 遥测样本，遥测默认关闭，保持未验证；不得以本地测试通过替代。
 
 ### 4. 可访问性与 CI
 
 - 对比度/焦点可见性/ARIA live region/错误与空态文案统一改进（`packages/ui` 与 renderer 页面），新增 `scripts/check-contrast.mjs` 并纳入 `pnpm verify`；视觉基线在人工检查后刷新。
+- 核心页面键盘可达性未做 DOM/自动化验证：`check:contrast` 只审计设计 token 对比度（含 WAIVE 规则）且不检查 DOM 或键盘遍历，视觉回归只覆盖 Windows 11 截图；该项继续列为未验证，不宣称完整无障碍验收通过。
 - CI 工作流（`.github/workflows/ci.yml`）提供 Windows 与 macOS 矩阵（Node 24.16.0 / pnpm 12.30.1、`frozen-lockfile`、原生模块重建、stage bridge、verify/security/db、Windows E2E 与发布冒烟并上传产物；macOS 仅构建与占位检查，打包/签名/公证未实现）。该工作流**尚未在本地或远端实际执行**（当前仓库远端为 Gitee，未配置 GitHub Actions 运行证据），不宣称 CI 通过。
 
 ## 后果
@@ -64,7 +65,7 @@ M6 目标是在 mock 主线已闭环（M5）的基础上完成发布前加固：
 - 插件跨源重定向默认只透传基础请求头，依赖自定义请求头的鉴权需改为同源或显式重新附加。
 - MCP RPC 仅 loopback 可用；代理/隧道场景需要显式重新评估 Host 校验。
 - Linux 无安全 keyring 时凭据存储拒绝工作（fail-closed），用户需安装 gnome-keyring/KWallet 才能保存数据源密钥。
-- 性能验收按 §7.2「全部达标或有经评审的差距说明」执行：冷/热启动、待办窗缓存切换、单批写入、2,000 条回放 DB 事务、100k 用量聚合、按私有字节口径的空闲内存达标；待办窗未创建创建耗时、workingSetSize 累加口径内存、回放导入 UI 交互性、ACP 更新延迟、万级滚动帧率与崩溃自由会话率作为已披露差距/未验证项，不构成「全部达标」。这些差距需在 M7/后续安排优化与基准，评审与发布结论必须保留此口径。
+- 性能验收按 §7.2「全部达标或有经评审的差距说明」执行：冷/热启动、待办窗缓存切换、单批写入、2,000 条回放 DB 事务、100k 用量聚合达标；空闲内存仅有 `privateBytes` 口径（176.57MB）低于 350MB，严格 RSS/workingSetSize 累加（651.07MB/1511.13MB）超目标，列为未关闭差距不宣称达标；待办窗未创建创建耗时、回放导入 UI 交互性、ACP 更新延迟、万级滚动帧率、核心页面键盘可达性与崩溃自由会话率作为已披露差距/未验证项，不构成「全部达标」。这些差距需在 M7/后续安排优化与基准，评审与发布结论必须保留此口径。
 
 ## 备选
 

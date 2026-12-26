@@ -4,7 +4,7 @@
 - 日期：2026-12-26
 - 相关：方案书 §8.4 #11、ADR-0003、ADR-0006、ADR-0007、ADR-0013、`tests/smoke/release-smoke.mjs`
 
-> 诚实口径：截至 M6，已验证 **Windows 未签名 NSIS 产物**、**Electron Fuses 状态**、**打包后 `better-sqlite3` 从 `app.asar.unpacked` 加载**、**打包内置 Node `mcp-bridge` 运行时握手**，以及**本地 generic 更新源**（`127.0.0.1`）下的版本检测（up-to-date）与下载（sha512/size 校验）。**未验证** Authenticode 签名、Apple Developer ID 签名 / 公证 / stapling、`quitAndInstall` 升级安装/卸载、NSIS 差分更新与真实 CDN/staging、macOS 13+ 构建与运行。在这些补验完成前不得称「可发布」，不得打 `v1.0.0-rc.1`。
+> 诚实口径：截至 M6，已验证 **Windows 未签名 NSIS 产物**、**Electron Fuses 状态**、**打包后 `better-sqlite3` 从 `app.asar.unpacked` 加载**、**打包内置 Node `mcp-bridge` 运行时握手**，以及**本地 generic 更新源**（`127.0.0.1`）下的版本检测（up-to-date）与下载（sha512/size 校验）。**未验证** Authenticode 签名、Apple Developer ID 签名 / 公证 / stapling、`quitAndInstall` 升级安装/卸载、NSIS 差分更新、真实 CDN/staging、macOS 13+ 构建与运行，以及**打包应用内 MCP bridge → 主进程 RPC 回环联动**（冒烟只独立运行内置 bridge 并连接 stub RPC URL，主进程 RPC 仅单测覆盖）。在这些补验完成前不得称「可发布」，不得打 `v1.0.0-rc.1`。
 
 ## 1. 产物与本地更新源布局
 
@@ -34,7 +34,7 @@ release/v0.0.1-r7/
 ### 1.1 本机构建注意事项
 
 - `apps/desktop/electron-builder.yml` 设 `npmRebuild: false`：本机没有 Visual Studio / MSVC，不能现场重建原生模块；`better-sqlite3@13.2.0` 已随包提供 Electron 45.8.2（Node modules ABI 150）的 win32-x64 预编译，并由 `asarUnpack` 解到 `app.asar.unpacked`。`packaged-sqlite.json` 冒烟验证了打包后能真实打开数据库、`sqlite_version()` 与 `ENABLE_FTS5` 可用且 `app.isPackaged === true`。
-- `electron-builder.yml` 已配置 `icon: resources/icon.png`（M6 加入）与 `electronFuses`（关闭 `runAsNode`、`enableNodeOptionsEnvironmentVariable`、`enableNodeCliInspectArguments`、`loadBrowserProcessSpecificV8Snapshot`、`grantFileProtocolExtraPrivileges`；开启 `enableCookieEncryption`、`enableEmbeddedAsarIntegrityValidation`、`onlyLoadAppFromAsar`）。`release-smoke.json` 的 `electron-fuses-*` 检查断言打包 exe 中 fuse wire 前 8 项状态字节与配置一致（当前观察到长度 9、`[48,49,48,48,49,49,48,48,49]`）。
+- `electron-builder.yml` 已配置 `icon: resources/icon.png`（M6 加入）与 `electronFuses`（关闭 `runAsNode`、`enableNodeOptionsEnvironmentVariable`、`enableNodeCliInspectArguments`、`loadBrowserProcessSpecificV8Snapshot`、`grantFileProtocolExtraPrivileges`；开启 `enableCookieEncryption`、`enableEmbeddedAsarIntegrityValidation`、`onlyLoadAppFromAsar`）。`release-smoke.json` 的 `electron-fuses-*` 检查断言打包 exe 中 fuse wire 前 8 项状态字节与配置一致（当前观察到长度 9、状态 `[48,49,48,48,49,49,48,48,49]`；第 9 字节 49 不在 `@electron/fuses` 1.8.0 的 `FuseV1Options` 枚举内，未配置也不作为断言项）。
 - `scripts/package-win.mjs` 先把 electron 发行目录复制到 `.tmp/electron-dist` 并移除 `default_app.asar`，再通过 `--config.electronDist` 指向它，以绕开本机 DLP 对新建 `.asar` 的瞬时锁定（`EBUSY`）。`.tmp/` 已 gitignore。
 - `win-unpacked` 是未签名可执行文件，测试前请关闭 Windows Defender/SmartScreen 对本地构建的误报提示；正式签名后不再有此问题。
 
@@ -44,9 +44,9 @@ release/v0.0.1-r7/
 
 - `package-win-0.0.1` / `package-win-0.0.2`（v0.0.1-r7 / v0.0.2-r6）；
 - `artifacts-present-*`（exe、blockmap、latest.yml、win-unpacked exe、asar、unpacked better-sqlite3、`mcp-bridge` node/cli/license）；
-- `electron-fuses-*`（fuse 状态）；
+- `electron-fuses-*`（fuse 前 8 字节与配置一致；第 9 字节未配置也不断言）；
 - `latest-yml-matches-artifact-*`（version/path/sha512/size 一致，0.0.1 包 158155993 字节、0.0.2 包 158156026 字节）；
-- `bundled-mcp-bridge-handshake-0.0.1`（打包内置 Node 运行 `cli.mjs`，stdio 握手与工具列表成功）；
+- `bundled-mcp-bridge-handshake-0.0.1`（独立运行打包内置 Node 的 `cli.mjs`，对 stub RPC URL 完成 stdio 握手与工具列表；打包应用内 bridge → 主进程 RPC 回环联动未验证）；
 - `packaged-better-sqlite3-loads`（打包应用内加载 `better-sqlite3`，WAL/FTS5）；
 - `update-feed-up-to-date` 与 `update-feed-up-to-date-requests`（v0.0.1 对 v0.0.1 feed 判定无需更新，确有请求）；
 - `updater-cache-cleared-before-download`、`update-feed-detects-and-downloads-0.0.2`、`update-feed-requests-latest-yml-and-exe`（清缓存后从本地回环 feed 下载 v0.0.2 并校验 sha512）。
@@ -85,6 +85,7 @@ release/v0.0.1-r7/
 - 已知未验证项（`release-smoke.json` 的 `unverifiedGaps`）：
   - Windows Authenticode 签名未验证（未签名，需用户证书）；
   - Apple Developer ID 签名 + 公证 + stapling 未验证（缺 macOS 13+ 机器/Apple 证书）；
+  - 打包应用内 MCP bridge → 主进程 RPC 回环联动未验证（内置 bridge 握手为独立运行并对 stub RPC URL；主进程 RPC 仅单测覆盖）；
   - `quitAndInstall(true, true)` 在本环境本地尝试时进程退出但未完成安装（原因未定位，可能与本机安装位置/权限/卸载器行为有关）；
   - 手动静默安装 `/S` 曾成功安装到 `%LOCALAPPDATA%\Programs\@cotastdesktop`，但卸载器 `Un_A.exe` 挂起，需手动清理；
   - NSIS 差分（blockmap）更新与真实 CDN/对象存储 staging 未验证；本地 feed 仅验证了版本检测与下载校验。
