@@ -1,5 +1,6 @@
 import type { Agent, CostEntry, ModelPrice, Project, TokenCounts, UsageRecord } from '../fixtures/types';
 import type { AvatarTone } from '@cotast/ui';
+import type { ModelPriceDto, UsageDimensionRowDto, UsageSummaryDto } from '@cotast/core';
 import { ADOPTED_DRAFT_COUNT } from '../fixtures/data';
 import { groupCosts, type CurrencySum } from './format';
 
@@ -21,8 +22,10 @@ export const ASSISTANT_AGENT_KEY = '__assistant__';
 
 export interface UsageFilter {
   range: StatsRange;
-  /** '' = all; an agent id; or ASSISTANT_AGENT_KEY for app-owned LLM calls. */
-  agentId: string;
+  /** Empty = all agents; otherwise match any selected agent id. */
+  agentIds: string[];
+  /** When true, only app-owned LLM calls (no agent records). */
+  assistantOnly: boolean;
   /** '' = all; or project id. */
   projectId: string;
   /** '' = all; or model id. */
@@ -128,11 +131,14 @@ export function filterUsageRecords(records: UsageRecord[], filter: UsageFilter):
     if (record.dayOffset >= days) {
       return false;
     }
-    if (filter.agentId === ASSISTANT_AGENT_KEY) {
+    if (filter.assistantOnly) {
       if (record.agentId !== undefined) {
         return false;
       }
-    } else if (filter.agentId !== '' && record.agentId !== filter.agentId) {
+    } else if (
+      filter.agentIds.length > 0 &&
+      (record.agentId === undefined || !filter.agentIds.includes(record.agentId))
+    ) {
       return false;
     }
     if (filter.projectId !== '' && record.projectId !== filter.projectId) {
@@ -521,5 +527,126 @@ export function summarizeAgentWeek(
     tokenCoverage: turns > 0 ? tokenDetailTurns / turns : 0,
     reportedCosts: groupCosts(costs),
     hasTokens
+  };
+}
+
+/* ------------------------- Live IPC mapping helpers ------------------------ */
+
+
+const LIVE_TONE_MAP: Record<UsageDimensionRowDto['tone'], AvatarTone> = {
+  jade: 'jade',
+  amber: 'ochre',
+  ink: 'slate',
+  crimson: 'rose',
+  violet: 'plum',
+  teal: 'teal',
+  slate: 'slate'
+};
+
+export function mapLiveDimensionRow(row: UsageDimensionRowDto): DimensionRow {
+  return {
+    key: row.key,
+    name: row.name,
+    glyph: row.glyph,
+    tone: LIVE_TONE_MAP[row.tone] ?? 'slate',
+    turns: row.turns,
+    ok: row.ok,
+    failed: row.failed,
+    cancelled: row.cancelled,
+    successRate: row.successRate,
+    tokensTotal: row.tokensTotal,
+    tokenDetailTurns: row.tokenDetailTurns,
+    contextSnapshots: row.contextSnapshots,
+    tokenCoverage: row.tokenCoverage,
+    reportedCosts: row.reportedCosts,
+    estimatedCosts: row.estimatedCosts,
+    unpricedTokenTurns: row.unpricedTokenTurns,
+    avgDurationMs: row.avgDurationMs,
+    ...(row.note ? { note: row.note } : {})
+  };
+}
+
+export function mapLiveUsageSummary(summary: UsageSummaryDto): UsageSummary {
+  return {
+    turns: summary.turns,
+    ok: summary.ok,
+    cancelled: summary.cancelled,
+    failed: summary.failed,
+    successRate: summary.successRate,
+    activeAgents: summary.activeAgents,
+    activeSessions: summary.activeSessions,
+    tokens: summary.tokens,
+    reportedCosts: summary.reportedCosts,
+    estimatedCosts: summary.estimatedCosts,
+    hasPricedTokenTurns: summary.hasPricedTokenTurns,
+    unpricedTokenTurns: summary.unpricedTokenTurns,
+    contextCoverage: summary.contextCoverage,
+    tokenCoverage: summary.tokenCoverage,
+    avgDurationMs: summary.avgDurationMs,
+    p95DurationMs: summary.p95DurationMs,
+    ttftMs: summary.ttftMs,
+    byDay: summary.byDay.map((point) => ({
+      dayOffset: point.dayOffset,
+      label: point.label,
+      input: point.input,
+      output: point.output,
+      cache: point.cache,
+      thought: point.thought,
+      total: point.total
+    })),
+    trendStartLabel: summary.trendStartLabel,
+    trendEndLabel: summary.trendEndLabel,
+    byAgent: summary.byAgent.map(mapLiveDimensionRow),
+    byModel: summary.byModel.map(mapLiveDimensionRow),
+    byProject: summary.byProject.map(mapLiveDimensionRow),
+    assistant: summary.assistant
+  };
+}
+
+export function mapLiveModelPrice(dto: ModelPriceDto): ModelPrice {
+  return {
+    id: dto.id,
+    provider: dto.provider,
+    model: dto.model,
+    currency: dto.currency,
+    inputPerMtok: dto.inputPerMtok,
+    outputPerMtok: dto.outputPerMtok,
+    cacheReadPerMtok: dto.cacheReadPerMtok,
+    cacheWritePerMtok: dto.cacheWritePerMtok,
+    effectiveFromLabel: dto.effectiveFrom
+  };
+}
+
+export function emptyUsageSummary(range: StatsRange): UsageSummary {
+  const days = RANGE_DAYS[range];
+  const byDay: TrendPoint[] = Array.from({ length: days }, (_, index) => {
+    const dayOffset = days - 1 - index;
+    return { dayOffset, label: labelForDayOffset(dayOffset), input: 0, output: 0, cache: 0, thought: 0, total: 0 };
+  });
+  return {
+    turns: 0,
+    ok: 0,
+    cancelled: 0,
+    failed: 0,
+    successRate: 0,
+    activeAgents: 0,
+    activeSessions: 0,
+    tokens: null,
+    reportedCosts: [],
+    estimatedCosts: [],
+    hasPricedTokenTurns: false,
+    unpricedTokenTurns: 0,
+    contextCoverage: 0,
+    tokenCoverage: 0,
+    avgDurationMs: 0,
+    p95DurationMs: 0,
+    ttftMs: null,
+    byDay,
+    trendStartLabel: '',
+    trendEndLabel: '',
+    byAgent: [],
+    byModel: [],
+    byProject: [],
+    assistant: null
   };
 }

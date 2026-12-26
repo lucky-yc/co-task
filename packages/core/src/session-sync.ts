@@ -198,3 +198,85 @@ export const sessionRemoveImportedOutputSchema = z
     sessionId: nonEmptyString
   })
   .strict();
+
+export const sessionManualImportInputSchema = z
+  .object({
+    agentId: nonEmptyString,
+    sessionId: nonEmptyString.max(500),
+    cwd: z.string().min(1).optional(),
+    title: z.string().max(500).optional()
+  })
+  .strict();
+export type SessionManualImportInput = z.infer<typeof sessionManualImportInputSchema>;
+
+export const sessionManualImportOutputSchema = z
+  .object({ result: sessionImportResultSchema })
+  .strict();
+
+export const sessionContinueInputSchema = z
+  .object({
+    sessionId: nonEmptyString,
+    authorizeCwd: z.boolean().optional()
+  })
+  .strict();
+export type SessionContinueInput = z.infer<typeof sessionContinueInputSchema>;
+
+export const sessionContinueMethodSchema = z.enum(['resume', 'load']).nullable();
+
+export const sessionContinueOutputSchema = z
+  .object({
+    session: sessionDtoSchema,
+    ready: z.boolean(),
+    requiresAuthorization: z.boolean(),
+    cwd: z.string().nullable(),
+    method: sessionContinueMethodSchema,
+    historyReplayed: z.boolean()
+  })
+  .strict();
+export type SessionContinueOutput = z.infer<typeof sessionContinueOutputSchema>;
+
+export const sessionContextPackInputSchema = z
+  .object({
+    sourceSessionId: nonEmptyString.optional(),
+    taskId: nonEmptyString.optional(),
+    targetAgentId: nonEmptyString.optional(),
+    maxTurns: z.number().int().min(1).max(20).optional(),
+    maxChars: z.number().int().min(1000).max(30000).optional()
+  })
+  .strict();
+export type SessionContextPackInput = z.infer<typeof sessionContextPackInputSchema>;
+
+export const sessionContextPackSchema = z
+  .object({
+    text: z.string().min(1).max(30000),
+    sourceSessionId: z.string().nullable(),
+    taskId: z.string().nullable(),
+    targetAgentId: z.string().nullable(),
+    messageCount: z.number().int().nonnegative(),
+    taskCount: z.number().int().nonnegative(),
+    truncated: z.boolean(),
+    warnings: z.array(z.string()),
+    generatedAt: nonEmptyString
+  })
+  .strict();
+export type SessionContextPackDto = z.infer<typeof sessionContextPackSchema>;
+
+export const sessionContextPackOutputSchema = z
+  .object({ pack: sessionContextPackSchema })
+  .strict();
+export type SessionContextPackOutput = z.infer<typeof sessionContextPackOutputSchema>;
+
+export const sessionStartWithContextPackInputSchema = z
+  .object({
+    agentId: nonEmptyString,
+    title: z.string().trim().min(1).max(120).optional(),
+    text: z.string().trim().min(1).max(30000)
+  })
+  .strict();
+export type SessionStartWithContextPackInput = z.infer<
+  typeof sessionStartWithContextPackInputSchema
+>;
+
+export const sessionStartWithContextPackOutputSchema = z
+  .object({ session: sessionDtoSchema })
+  .strict();

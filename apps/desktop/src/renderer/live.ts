@@ -15,6 +15,7 @@ import type {
   TaskDto
 } from '@cotast/core';
 import type { AvatarTone } from '@cotast/ui';
+import { formatNumber } from './lib/format';
 import type {
   Agent,
   AuditRecord,
@@ -290,22 +291,53 @@ export function mapSessionDto(dto: SessionDto, now = Date.now()): Session {
     usageIn.costAmount !== null && usageIn.costAmount !== undefined
       ? [{ amount: usageIn.costAmount, currency: usageIn.costCurrency ?? 'USD', source: 'agent_reported' as const }]
       : undefined;
+  const tokens = usageIn.tokens
+    ? {
+        input: usageIn.tokens.input,
+        output: usageIn.tokens.output,
+        cacheRead: usageIn.tokens.cacheRead,
+        cacheWrite: usageIn.tokens.cacheWrite,
+        thought: usageIn.tokens.thought,
+        total: usageIn.tokens.total
+      }
+    : undefined;
+  const importedAtLabel = dto.lastImportedAt
+    ? `${formatRelativeLabel(dto.lastImportedAt, now)} 导入`
+    : undefined;
+  const lastReplayAtLabel = dto.lastReplayAt
+    ? formatRelativeLabel(dto.lastReplayAt, now)
+    : undefined;
+  const sourceUpdatedAtLabel = dto.sourceUpdatedAt
+    ? formatRelativeLabel(dto.sourceUpdatedAt, now)
+    : undefined;
   return {
     id: dto.id,
     title: dto.title.trim() || '未命名会话',
     agentId: dto.agentId ?? '',
     taskId: dto.taskId ?? undefined,
     origin: dto.origin,
+    ...(dto.resumeMode ? { resumeMode: dto.resumeMode } : {}),
     status,
     permissionMode: dto.permissionMode ?? 'ask',
     cwd: dto.cwd ?? '',
+    ...(dto.acpSessionId ? { acpSessionId: dto.acpSessionId } : {}),
     model,
     summary,
     updatedLabel: formatRelativeLabel(dto.updatedAt, now),
+    ...(importedAtLabel ? { importedAtLabel } : {}),
+    ...(lastReplayAtLabel ? { lastReplayAtLabel } : {}),
+    ...(sourceUpdatedAtLabel ? { sourceUpdatedAtLabel } : {}),
+    truncated: dto.importState.truncated,
+    importState: dto.importState,
     usage: {
       contextUsed: usageIn.contextUsed ?? undefined,
       contextSize: usageIn.contextSize ?? undefined,
       costs,
+      ...(tokens ? { tokens } : {}),
+      ...(usageIn.tokensModel ? { tokensModel: usageIn.tokensModel } : {}),
+      ...(usageIn.tokensReportedAt
+        ? { tokensReportedAtLabel: formatRelativeLabel(usageIn.tokensReportedAt, now) }
+        : {}),
       snapshotAtLabel: usageIn.updatedAt ? formatRelativeLabel(usageIn.updatedAt, now) : undefined
     },
     pendingQuestion:
@@ -987,12 +1019,15 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         const p = payloadOf(event, 'turn.completed');
         if (!p) break;
         const id = `turn:${p.turnId ?? event.eventId}`;
+        const tokenSummary = p.tokenSummary ?? null;
         map.set(id, {
           kind: 'turn_footer',
           id,
           stopReason: p.stopReason ?? 'end_turn',
           durationLabel: formatShortDuration(p.durationMs),
-          tokensLabel: '未上报'
+          tokensLabel: tokenSummary
+            ? `合计 ${formatNumber(tokenSummary.total)}（输入 ${formatNumber(tokenSummary.input)} · 输出 ${formatNumber(tokenSummary.output)}）`
+            : '未上报'
         });
         break;
       }

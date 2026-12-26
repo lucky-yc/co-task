@@ -1345,6 +1345,62 @@ describe('SessionSyncService', () => {
     });
   });
 
+  it('rejects removing an imported copy while the session is recovering', () => {
+    const h = createHarness();
+    const importing = createSession(
+      h.appDb,
+      {
+        workspaceId: h.workspaceId,
+        projectId: h.projectId,
+        title: '恢复中的导入副本',
+        agentId: h.mockAgentId,
+        acpSessionId: 'mock-session-1',
+        cwd: h.projectDir,
+        origin: 'acp_imported'
+      },
+      h.clock.now()
+    );
+    const service = h.makeService({ isSessionRecovering: (id) => id === importing.id });
+    expect(() => service.removeImportedSession(importing.id)).toThrowError(
+      expect.objectContaining({ code: 'CONFLICT' })
+    );
+    expect(getSession(h.appDb, importing.id)).not.toBeNull();
+  });
+
+  it('releases a live local host before removing its imported copy', () => {
+    const h = createHarness();
+    const liveSession = createSession(
+      h.appDb,
+      {
+        workspaceId: h.workspaceId,
+        projectId: h.projectId,
+        title: '运行中的导入副本',
+        agentId: h.mockAgentId,
+        acpSessionId: 'mock-session-1',
+        cwd: h.projectDir,
+        origin: 'acp_imported'
+      },
+      h.clock.now()
+    );
+    const blocking = h.makeService({ isSessionLive: (id) => id === liveSession.id });
+    expect(() => blocking.removeImportedSession(liveSession.id)).toThrowError(
+      expect.objectContaining({ code: 'CONFLICT' })
+    );
+    const released: string[] = [];
+    const releasing = h.makeService({
+      isSessionLive: (id) => id === liveSession.id,
+      releaseLiveSession: (id) => {
+        released.push(id);
+      }
+    });
+    expect(releasing.removeImportedSession(liveSession.id)).toEqual({
+      removed: true,
+      sessionId: liveSession.id
+    });
+    expect(released).toEqual([liveSession.id]);
+    expect(getSession(h.appDb, liveSession.id)).toBeNull();
+  });
+
   it('never invokes vendor delete or set_title and closes only when supported', async () => {
     const withClose = h.addScriptedAgent('agent_close', {
       loadUpdates: [USER_TEXT_UPDATE, agentTextUpdate('m-agent-1', 'close')],
@@ -1529,5 +1585,200 @@ describe('SessionSyncService', () => {
     expect(
       scripted.readLog().filter((entry) => entry.type === 'request').map((entry) => entry.method)
     ).toEqual(['initialize', 'session/load', 'session/close']);
+  });
+
+  it('imports manually supplied session ids across load, resume-only and unsupported agents', async () => {
+    const outDir = path.join(h.tempRoot, 'outside');
+    mkdirSync(outDir, { recursive: true });
+    h.allowProjectRoot(h.mockAgentId);
+    const service = h.makeService();
+
+    const firstLoad = await service.manualImportSession({
+      agentId: h.mockAgentId,
+      sessionId: 'mock-session-2',
+      cwd: h.projectDir,
+      title: '手工导入'
+    });
+    expect(firstLoad.result.status).toBe('imported');
+    expect(firstLoad.result.localSessionId).not.toBeNull();
+    expect(firstLoad.result.transcriptItems).toBeGreaterThan(0);
+    const loadedId = firstLoad.result.localSessionId as string;
+    expect(getSession(h.appDb, loadedId)?.acpSessionId).toBe('mock-session-2');
+    expect(transcriptRows(h, loadedId).length).toBe(firstLoad.result.transcriptItems);
+
+    const repeatLoad = await service.manualImportSession({
+      agentId: h.mockAgentId,
+      sessionId: 'mock-session-2',
+      cwd: h.projectDir
+    });
+    expect(repeatLoad.result.status).toBe('idempotent');
+    expect(repeatLoad.result.localSessionId).toBe(loadedId);
+    expect(transcriptRows(h, loadedId).length).toBe(firstLoad.result.transcriptItems);
+
+    const resumeOnly = h.addMockAgent('agent_manual_resume', 'resume-only');
+    const resumeImport = await service.manualImportSession({
+      agentId: resumeOnly,
+      sessionId: 'vendor-resume-1',
+      cwd: outDir,
+      title: '仅续聊导入'
+    });
+    expect(resumeImport.result.status).toBe('imported');
+    expect(resumeImport.result.replayedEvents).toBe(0);
+    expect(resumeImport.result.transcriptItems).toBe(0);
+    expect(resumeImport.result.warnings.join('\n')).toContain('仅支持 session/resume');
+    expect(resumeImport.result.warnings.join('\n')).toContain('工作目录位于已配置工作区根之外');
+    const resumeLocalId = resumeImport.result.localSessionId as string;
+    const resumeSession = getSession(h.appDb, resumeLocalId);
+    expect(resumeSession).toMatchObject({
+      origin: 'acp_imported',
+      resumeMode: 'resume',
+      acpSessionId: 'vendor-resume-1',
+      cwd: path.resolve(outDir)
+    });
+    expect(resumeSession?.importStateJson).toMatchObject({
+      historyNotReplayed: true,
+      outsideWorkspaceRoot: true,
+      requiresResumeAuthorization: true
+    });
+    expect(transcriptRows(h, resumeLocalId)).toHaveLength(0);
+
+    const repeatResume = await service.manualImportSession({
+      agentId: resumeOnly,
+      sessionId: 'vendor-resume-1',
+      cwd: outDir
+    });
+    expect(repeatResume.result.status).toBe('idempotent');
+    expect(repeatResume.result.localSessionId).toBe(resumeLocalId);
+    expect(requireDb(h.appDb).select().from(sessionImportRuns).all()).toHaveLength(3);
+
+    const unsupported = h.addMockAgent('agent_manual_unsupported', 'unsupported');
+    const unsupportedOut = await service.manualImportSession({
+      agentId: unsupported,
+      sessionId: 'vendor-none'
+    });
+    expect(unsupportedOut.result.status).toBe('unsupported');
+    expect(unsupportedOut.result.localSessionId).toBeNull();
+    expect(unsupportedOut.result.error?.code).toBe('unsupported_capability');
+    expect(unsupportedOut.result.error?.hint).toContain('上下文包');
+    expect(service.listImportRuns({ agentId: unsupported }).runs[0]?.status).toBe('unsupported');
+
+    await expect(
+      service.manualImportSession({ agentId: h.mockAgentId, sessionId: '   ' })
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    await expect(
+      service.manualImportSession({
+        agentId: h.mockAgentId,
+        sessionId: 'relative-cwd',
+        cwd: 'relative/path'
+      })
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
+
+  it('serializes concurrent manual resume-only imports idempotently', async () => {
+    const h = createHarness();
+    const service = h.makeService();
+    const resumeOnly = h.addMockAgent('agent_manual_resume_race', 'resume-only');
+    const [a, b] = await Promise.all([
+      service.manualImportSession({ agentId: resumeOnly, sessionId: 'vendor-race-1' }),
+      service.manualImportSession({ agentId: resumeOnly, sessionId: 'vendor-race-1' })
+    ]);
+    const statuses = [a.result.status, b.result.status].sort();
+    expect(statuses).toEqual(['idempotent', 'imported']);
+    expect(a.result.localSessionId).toBe(b.result.localSessionId);
+    expect(
+      requireDb(h.appDb)
+        .select()
+        .from(sessionImportRuns)
+        .where(eq(sessionImportRuns.agentId, resumeOnly))
+        .all()
+        .filter((run) => run.acpSessionId === 'vendor-race-1')
+    ).toHaveLength(1);
+  });
+
+  it('commits continue replay idempotently without duplicate messages', async () => {
+    const existingRecord = createSession(
+      h.appDb,
+      {
+        workspaceId: h.workspaceId,
+        projectId: h.projectId,
+        title: '已有副本',
+        agentId: h.mockAgentId,
+        cwd: path.resolve(h.projectDir),
+        acpSessionId: 'mock-session-1',
+        origin: 'acp_imported',
+        resumeMode: 'resume',
+        status: 'closed'
+      },
+      h.clock.now()
+    );
+    const existing = getSession(h.appDb, existingRecord.id);
+    expect(existing).not.toBeNull();
+    const service = h.makeService();
+    const collected = [
+      { sessionId: 'mock-session-1', update: USER_TEXT_UPDATE, timestamp: '2026-12-10T00:00:00.000Z' },
+      { sessionId: 'mock-session-1', update: agentTextUpdate('m-agent-1', '续聊回放回答'), timestamp: '2026-12-10T00:00:01.000Z' }
+    ];
+    const capture = {
+      existing: existing as NonNullable<typeof existing>,
+      agentId: h.mockAgentId,
+      acpSessionId: 'mock-session-1',
+      cwd: path.resolve(h.projectDir),
+      supportResume: false,
+      outsideWorkspaceRoot: false,
+      collected,
+      summary: {
+        receivedCount: 2,
+        storedCount: 2,
+        byteCount: 200,
+        duplicateCount: 0,
+        unknownCount: 0,
+        droppedCount: 0,
+        truncated: false,
+        conflictCount: 0
+      },
+      conflicts: [],
+      now: h.clock.now()
+    };
+    service.commitContinueReplay(capture);
+    const firstSession = getSession(h.appDb, existingRecord.id);
+    expect(firstSession).toMatchObject({ origin: 'acp_imported', resumeMode: 'load' });
+    expect(firstSession?.lastReplayAt).toBe(h.clock.now().toISOString());
+    expect(transcriptRows(h, existingRecord.id).map((item) => item.text)).toEqual([
+      '你好',
+      '续聊回放回答'
+    ]);
+    expect(eventRows(h, existingRecord.id)).toHaveLength(2);
+    const runCountAfterFirst = requireDb(h.appDb).select().from(sessionImportRuns).all().length;
+
+    h.clock.advance(1000);
+    service.commitContinueReplay(capture);
+    expect(transcriptRows(h, existingRecord.id).map((item) => item.text)).toEqual([
+      '你好',
+      '续聊回放回答'
+    ]);
+    expect(eventRows(h, existingRecord.id)).toHaveLength(2);
+    expect(requireDb(h.appDb).select().from(sessionImportRuns).all().length).toBe(runCountAfterFirst + 1);
+
+    h.clock.advance(1000);
+    service.commitContinueReplay({
+      ...capture,
+      supportResume: true,
+      outsideWorkspaceRoot: true,
+      collected: [
+        ...collected,
+        {
+          sessionId: 'mock-session-1',
+          update: agentTextUpdate('m-agent-2', '授权后继续'),
+          timestamp: '2026-12-10T00:00:02.000Z'
+        }
+      ],
+      summary: { ...capture.summary, receivedCount: 3, storedCount: 3 },
+      now: h.clock.now()
+    });
+    const finalSession = getSession(h.appDb, existingRecord.id);
+    expect(finalSession?.resumeMode).toBe('resume');
+    expect(finalSession?.summary).toContain('工作区外已授权继续');
+    expect(transcriptRows(h, existingRecord.id).map((item) => item.text)).toContain('授权后继续');
+    expect(requireDb(h.appDb).select().from(sessionImportRuns).all().length).toBe(runCountAfterFirst + 2);
   });
 });

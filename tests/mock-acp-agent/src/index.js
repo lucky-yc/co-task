@@ -10,12 +10,14 @@ const USAGE = [
   '  --profile <name>            full | list-only | load-only | resume-only | unsupported',
   '                              (default: MOCK_ACP_PROFILE env, then "full")',
   '  --emit-draft-token-usage    Also emit the experimental Draft sessionUpdate "token_usage"',
-  '                              during session/load replay (or set MOCK_ACP_DRAFT_TOKEN_USAGE=1)',
+  '                              during runs (or set MOCK_ACP_EMIT_DRAFT=1)',
+  '  --fail-resume               Make session/resume fail with an internal error (tests load fallback)',
   '  --help                      Show this help on stderr',
   '',
   'Environment:',
   '  MOCK_ACP_PROFILE            Default profile when --profile is not given',
-  '  MOCK_ACP_DRAFT_TOKEN_USAGE  "1" enables Draft token_usage replay',
+  '  MOCK_ACP_EMIT_DRAFT         "1" enables Draft token_usage updates; safe under host env sanitization',
+  '  MOCK_ACP_DRAFT_TOKEN_USAGE  "1" is an equivalent alias for direct runs (stripped by host sanitizers)',
   '  MOCK_ACP_DEFAULT_CWD        cwd reported by session/list when no cwd was supplied yet',
   '',
   'stdout carries newline-delimited JSON-RPC 2.0 only; logs go to stderr.',
@@ -27,7 +29,7 @@ function log(message) {
 }
 
 function parseArgs(argv) {
-  const args = { profile: undefined, emitDraftTokenUsage: undefined, help: false };
+  const args = { profile: undefined, emitDraftTokenUsage: undefined, failResume: false, help: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--profile') {
@@ -41,6 +43,8 @@ function parseArgs(argv) {
       args.profile = arg.slice('--profile='.length);
     } else if (arg === '--emit-draft-token-usage') {
       args.emitDraftTokenUsage = true;
+    } else if (arg === '--fail-resume') {
+      args.failResume = true;
     } else if (arg === '--help' || arg === '-h') {
       args.help = true;
     } else {
@@ -76,13 +80,16 @@ function main() {
   }
 
   const emitDraftTokenUsage =
-    args.emitDraftTokenUsage ?? envFlag(process.env.MOCK_ACP_DRAFT_TOKEN_USAGE);
+    args.emitDraftTokenUsage ??
+    (envFlag(process.env.MOCK_ACP_EMIT_DRAFT) ||
+      envFlag(process.env.MOCK_ACP_DRAFT_TOKEN_USAGE));
   const defaultCwd = process.env.MOCK_ACP_DEFAULT_CWD || process.cwd();
 
   let shuttingDown = false;
   const agent = new MockAcpAgent({
     profile,
     emitDraftTokenUsage,
+    failResume: args.failResume,
     input: process.stdin,
     output: process.stdout,
     defaultCwd,

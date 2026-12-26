@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   Activity,
   ChartColumn,
+  ChevronDown,
   CircleAlert,
   Coins,
   Download,
@@ -13,15 +14,28 @@ import {
   Plus,
   RefreshCw,
   ScanEye,
+  Settings2,
   Trash,
+  Upload,
   X
 } from 'lucide-react';
 import { Avatar, Badge, Button, EmptyState, Meter, Segmented } from '@cotast/ui';
+import type {
+  ModelPriceDto,
+  ModelPriceInput,
+  UsageQueryInput,
+  UsageSettingsDto,
+  UsageSummaryOutput
+} from '@cotast/core';
 import { PROJECTS } from '../fixtures/data';
+import type { ModelPrice } from '../fixtures/types';
 import {
   ASSISTANT_AGENT_KEY,
   STATS_RANGE_OPTIONS,
+  emptyUsageSummary,
   filterUsageRecords,
+  mapLiveModelPrice,
+  mapLiveUsageSummary,
   summarizeUsage,
   type DimensionRow,
   type StatsRange
@@ -46,37 +60,224 @@ const TREND_SEGMENTS = [
 
 const TREND_PLOT_HEIGHT = 132;
 
+interface PriceFormState {
+  provider: string;
+  model: string;
+  currency: string;
+  inputPerMtok: string;
+  outputPerMtok: string;
+  cacheReadPerMtok: string;
+  cacheWritePerMtok: string;
+  effectiveFrom: string;
+}
+
+function todayIsoDate(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+function emptyPriceForm(): PriceFormState {
+  return {
+    provider: '',
+    model: '',
+    currency: 'USD',
+    inputPerMtok: '0',
+    outputPerMtok: '0',
+    cacheReadPerMtok: '0',
+    cacheWritePerMtok: '0',
+    effectiveFrom: todayIsoDate()
+  };
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : '操作失败，请稍后重试';
+}
+
+function downloadTextFile(filename: string, content: string, mime: string): void {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function StatsView() {
   const store = usePrototypeStore();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
   const [range, setRange] = useState<StatsRange>('week');
-  const [agentId, setAgentId] = useState(() => searchParams.get('agent') ?? '');
+  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>(() => {
+    const initial = searchParams.get('agent') ?? '';
+    return initial && initial !== ASSISTANT_AGENT_KEY ? [initial] : [];
+  });
+  const [assistantOnly, setAssistantOnly] = useState(
+    () => searchParams.get('agent') === ASSISTANT_AGENT_KEY
+  );
+  const [agentMenuOpen, setAgentMenuOpen] = useState(false);
+  const agentMenuRef = useRef<HTMLDivElement | null>(null);
   const [projectId, setProjectId] = useState('');
   const [model, setModel] = useState('');
   const [dimension, setDimension] = useState<Dimension>('agent');
   const [priceOpen, setPriceOpen] = useState(false);
+  const [priceSearch, setPriceSearch] = useState('');
   const [clearOpen, setClearOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const pushToast = usePrototypeStore((state) => state.pushToast);
+
+  const usageApi = store.liveMode ? window.api?.usage : undefined;
+  const live = Boolean(usageApi);
+  const [liveOutput, setLiveOutput] = useState<UsageSummaryOutput | null>(null);
+  const [livePrices, setLivePrices] = useState<ModelPriceDto[]>([]);
+  const [liveSettings, setLiveSettings] = useState<UsageSettingsDto | null>(null);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [excludeSystem, setExcludeSystem] = useState(false);
+  const [priceForm, setPriceForm] = useState<PriceFormState>(() => emptyPriceForm());
+  const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
+  const [priceImportText, setPriceImportText] = useState('');
+  const [settingsDraft, setSettingsDraft] = useState({ retentionDays: '180', tokenUsageDraftEnabled: false });
+
+  const liveQuery = useMemo<UsageQueryInput>(
+    () => ({
+      range,
+      ...(assistantOnly
+        ? { assistantOnly: true }
+        : selectedAgentIds.length > 0
+          ? { agentIds: selectedAgentIds }
+          : {}),
+      ...(projectId ? { projectId } : {}),
+      ...(model ? { model } : {}),
+      ...(excludeSystem ? { excludeSystem: true } : {})
+    }),
+    [range, assistantOnly, selectedAgentIds, projectId, model, excludeSystem]
+  );
+
+  useEffect(() => {
+    if (!agentMenuOpen) return;
+    const onPointerDown = (event: MouseEvent): void => {
+      if (!agentMenuRef.current?.contains(event.target as Node)) {
+        setAgentMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setAgentMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [agentMenuOpen]);
+
+  const loadLiveSummary = useCallback(async (): Promise<void> => {
+    if (!usageApi) return;
+    setLiveLoading(true);
+    try {
+      const output = await usageApi.getSummary(liveQuery);
+      setLiveOutput(output);
+      setLiveError(null);
+    } catch (error) {
+      setLiveError(errorText(error));
+    } finally {
+      setLiveLoading(false);
+    }
+  }, [usageApi, liveQuery]);
+
+  const refreshLivePrices = useCallback(async (): Promise<void> => {
+    if (!usageApi) return;
+    try {
+      const result = await usageApi.pricesList();
+      setLivePrices(result.prices);
+    } catch (error) {
+      pushToast(errorText(error), 'error');
+    }
+  }, [usageApi, pushToast]);
+
+  useEffect(() => {
+    if (!live || !usageApi) return;
+    void loadLiveSummary();
+  }, [live, usageApi, loadLiveSummary]);
+
+  useEffect(() => {
+    if (!live || !usageApi) return;
+    void refreshLivePrices();
+    void usageApi
+      .getSettings()
+      .then((result) => setLiveSettings(result.settings))
+      .catch((error) => setLiveError(errorText(error)));
+  }, [live, usageApi, refreshLivePrices]);
+
+  useEffect(() => {
+    if (liveSettings) {
+      setSettingsDraft({
+        retentionDays: String(liveSettings.retentionDays),
+        tokenUsageDraftEnabled: liveSettings.tokenUsageDraftEnabled
+      });
+    }
+  }, [liveSettings]);
 
   const modelOptions = useMemo(
     () =>
-      [...new Set(store.usageRecords.map((record) => record.model).filter((value): value is string => Boolean(value)))].sort(),
-    [store.usageRecords]
+      live
+        ? [...new Set([...(liveOutput?.filterOptions.models ?? []), ...(model ? [model] : [])])].sort()
+        : [...new Set(store.usageRecords.map((record) => record.model).filter((value): value is string => Boolean(value)))].sort(),
+    [live, liveOutput, model, store.usageRecords]
   );
 
   const filtered = useMemo(
-    () => filterUsageRecords(store.usageRecords, { range, agentId, projectId, model }),
-    [store.usageRecords, range, agentId, projectId, model]
+    () =>
+      filterUsageRecords(store.usageRecords, {
+        range,
+        agentIds: selectedAgentIds,
+        assistantOnly,
+        projectId,
+        model
+      }),
+    [store.usageRecords, range, selectedAgentIds, assistantOnly, projectId, model]
   );
 
-  const summary = useMemo(
+  const fixtureSummary = useMemo(
     () => summarizeUsage(filtered, { prices: store.modelPrices, agents: store.agents, projects: PROJECTS, range }),
     [filtered, store.modelPrices, store.agents, range]
   );
+  const summary = live
+    ? liveOutput
+      ? mapLiveUsageSummary(liveOutput.summary)
+      : emptyUsageSummary(range)
+    : fixtureSummary;
 
-  const isCleared = store.usageRecords.length === 0;
-  const isEmpty = filtered.length === 0;
+  const priceList = live ? livePrices.map(mapLiveModelPrice) : store.modelPrices;
+  const filteredPriceList = useMemo(() => {
+    const query = priceSearch.trim().toLowerCase();
+    if (!query) return priceList;
+    return priceList.filter((price) => price.model.toLowerCase().includes(query));
+  }, [priceList, priceSearch]);
+  const agentFilterLabel = assistantOnly
+    ? '任务助手（应用自有）'
+    : selectedAgentIds.length === 0
+      ? '全部智能体'
+      : selectedAgentIds.length === 1
+        ? store.agents.find((agent) => agent.id === selectedAgentIds[0])?.name ?? selectedAgentIds[0]
+        : `已选 ${selectedAgentIds.length} 个智能体`;
+  const projectOptions = live && store.projects.length > 0 ? store.projects : PROJECTS;
+  const isCleared = live ? (liveOutput?.workspaceUsageCount ?? 0) === 0 : store.usageRecords.length === 0;
+  const isEmpty = live
+    ? summary.turns === 0 &&
+      (summary.assistant?.calls ?? 0) === 0 &&
+      summary.byAgent.length === 0 &&
+      summary.byModel.length === 0 &&
+      summary.byProject.length === 0
+    : filtered.length === 0;
   const maxDayTotal = Math.max(1, ...summary.byDay.map((point) => point.total));
   const maxDayReported = summary.byDay.reduce((max, point) => Math.max(max, point.total), 0);
   const maxAgentTurns = Math.max(1, ...summary.byAgent.map((row) => row.turns));
@@ -86,6 +287,190 @@ export function StatsView() {
   const contextTone = summary.contextCoverage < 0.5 ? 'amber' : 'accent';
   const tokenCoverageTone = summary.tokenCoverage < 0.5 ? 'amber' : 'accent';
 
+  const handleRefresh = async (): Promise<void> => {
+    if (live) {
+      await loadLiveSummary();
+      await refreshLivePrices();
+      pushToast('已刷新用量统计', 'info');
+      return;
+    }
+    store.pushToast('已按当前筛选重新汇总（原型数据）', 'info');
+  };
+
+  const handleExportCsv = async (): Promise<void> => {
+    if (live && usageApi) {
+      try {
+        const result = await usageApi.exportCsv(liveQuery);
+        downloadTextFile(result.filename, result.csv, 'text/csv;charset=utf-8');
+        pushToast(`已导出 ${result.filename}：${result.notice}`, 'success');
+      } catch (error) {
+        pushToast(errorText(error), 'error');
+      }
+      return;
+    }
+    store.pushToast('已导出 usage-summary.csv（原型演示，不含会话正文）', 'success');
+  };
+
+  const handleAddSamples = async (): Promise<void> => {
+    if (live && usageApi) {
+      try {
+        const result = await usageApi.pricesAddSamples();
+        setLivePrices(result.prices);
+        await loadLiveSummary();
+        pushToast(
+          result.added > 0 ? `已添加 ${result.added} 条示例单价；估算费用已按新单价重算` : '示例单价已存在',
+          result.added > 0 ? 'success' : 'info'
+        );
+      } catch (error) {
+        pushToast(errorText(error), 'error');
+      }
+      return;
+    }
+    store.addSamplePrices();
+  };
+
+  const handleRemovePrice = async (priceId: string): Promise<void> => {
+    if (live && usageApi) {
+      try {
+        const result = await usageApi.pricesRemove({ id: priceId });
+        setLivePrices(result.prices);
+        if (editingPriceId === priceId) {
+          setEditingPriceId(null);
+          setPriceForm(emptyPriceForm());
+        }
+        await loadLiveSummary();
+        pushToast(result.removed ? '已移除单价；估算费用已重算' : '单价不存在或已移除', 'info');
+      } catch (error) {
+        pushToast(errorText(error), 'error');
+      }
+      return;
+    }
+    store.removePrice(priceId);
+  };
+
+  const startEditPrice = (price: ModelPrice): void => {
+    setEditingPriceId(price.id);
+    setPriceForm({
+      provider: price.provider,
+      model: price.model,
+      currency: price.currency,
+      inputPerMtok: String(price.inputPerMtok),
+      outputPerMtok: String(price.outputPerMtok),
+      cacheReadPerMtok: String(price.cacheReadPerMtok),
+      cacheWritePerMtok: String(price.cacheWritePerMtok),
+      effectiveFrom: price.effectiveFromLabel
+    });
+  };
+
+  const handleSavePrice = async (): Promise<void> => {
+    if (!live || !usageApi) return;
+    const numeric = {
+      inputPerMtok: Number(priceForm.inputPerMtok),
+      outputPerMtok: Number(priceForm.outputPerMtok),
+      cacheReadPerMtok: Number(priceForm.cacheReadPerMtok),
+      cacheWritePerMtok: Number(priceForm.cacheWritePerMtok)
+    };
+    if (
+      !priceForm.provider.trim() ||
+      !priceForm.model.trim() ||
+      !priceForm.currency.trim() ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(priceForm.effectiveFrom) ||
+      Object.values(numeric).some((value) => !Number.isFinite(value) || value < 0)
+    ) {
+      pushToast('请完整填写单价信息，金额需为非负数，生效日期格式为 YYYY-MM-DD', 'error');
+      return;
+    }
+    const input: ModelPriceInput = {
+      ...(editingPriceId ? { id: editingPriceId } : {}),
+      provider: priceForm.provider.trim(),
+      model: priceForm.model.trim(),
+      currency: priceForm.currency.trim(),
+      ...numeric,
+      effectiveFrom: priceForm.effectiveFrom
+    };
+    try {
+      const result = await usageApi.pricesUpsert(input);
+      setLivePrices(result.prices);
+      setEditingPriceId(null);
+      setPriceForm(emptyPriceForm());
+      await loadLiveSummary();
+      pushToast('已保存单价；估算费用已重算', 'success');
+    } catch (error) {
+      pushToast(errorText(error), 'error');
+    }
+  };
+
+  const handleExportPrices = async (): Promise<void> => {
+    if (!live || !usageApi) return;
+    try {
+      const result = await usageApi.pricesExport();
+      downloadTextFile(result.filename, result.json, 'application/json;charset=utf-8');
+      pushToast(`已导出 ${result.filename}：${result.notice}`, 'success');
+    } catch (error) {
+      pushToast(errorText(error), 'error');
+    }
+  };
+
+  const handleImportPrices = async (): Promise<void> => {
+    if (!live || !usageApi) return;
+    if (!priceImportText.trim()) {
+      pushToast('请先粘贴单价 JSON', 'error');
+      return;
+    }
+    try {
+      const result = await usageApi.pricesImport({ json: priceImportText });
+      setLivePrices(result.prices);
+      setPriceImportText('');
+      await loadLiveSummary();
+      pushToast(
+        `已导入 ${result.imported} 条单价${result.skipped > 0 ? `，跳过 ${result.skipped} 条无效记录` : ''}`,
+        'success'
+      );
+    } catch (error) {
+      pushToast(errorText(error), 'error');
+    }
+  };
+
+  const handleSaveSettings = async (): Promise<void> => {
+    if (!live || !usageApi) return;
+    const days = Number(settingsDraft.retentionDays);
+    if (!Number.isInteger(days) || days < 7 || days > 3650) {
+      pushToast('保留天数需为 7–3650 的整数', 'error');
+      return;
+    }
+    try {
+      const result = await usageApi.updateSettings({
+        retentionDays: days,
+        tokenUsageDraftEnabled: settingsDraft.tokenUsageDraftEnabled
+      });
+      setLiveSettings(result.settings);
+      await loadLiveSummary();
+      pushToast(
+        result.pruned > 0 ? `统计设置已保存，已清理 ${result.pruned} 条过期记录` : '统计设置已保存',
+        'success'
+      );
+      setSettingsOpen(false);
+    } catch (error) {
+      pushToast(errorText(error), 'error');
+    }
+  };
+
+  const handleConfirmClear = async (): Promise<void> => {
+    if (live && usageApi) {
+      try {
+        const result = await usageApi.clear({ confirm: true });
+        setClearOpen(false);
+        await loadLiveSummary();
+        pushToast(`已清空 ${result.deleted} 条用量记录（不影响会话、任务与导入副本）`, 'success');
+      } catch (error) {
+        pushToast(errorText(error), 'error');
+      }
+      return;
+    }
+    store.clearUsage();
+    setClearOpen(false);
+  };
+
   const openSessionDrill = (row: DimensionRow) => {
     if (dimension === 'agent' && row.key !== ASSISTANT_AGENT_KEY) {
       navigate(`/sessions?agent=${encodeURIComponent(row.key)}`);
@@ -93,6 +478,27 @@ export function StatsView() {
     }
     navigate('/sessions');
   };
+
+  if (live && !liveOutput) {
+    return (
+      <div className="stats-view">
+        <section className="panel">
+          <EmptyState
+            icon={<RefreshCw size={20} aria-hidden="true" className={liveLoading ? 'spin' : undefined} />}
+            title={liveError ? '用量统计加载失败' : '正在加载用量统计…'}
+            description={liveError ?? '正在从本机 SQLite 读取用量记录与单价表。'}
+            action={
+              liveError ? (
+                <Button variant="secondary" onClick={() => void loadLiveSummary()}>
+                  重试
+                </Button>
+              ) : undefined
+            }
+          />
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="stats-view">
@@ -104,20 +510,68 @@ export function StatsView() {
             onChange={setRange}
             options={STATS_RANGE_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
           />
-          <select
-            className="ui-select ui-select--sm"
-            value={agentId}
-            onChange={(event) => setAgentId(event.target.value)}
-            aria-label="筛选智能体"
-          >
-            <option value="">全部智能体</option>
-            {store.agents.map((agent) => (
-              <option key={agent.id} value={agent.id}>
-                {agent.name}
-              </option>
-            ))}
-            <option value={ASSISTANT_AGENT_KEY}>任务助手（应用自有）</option>
-          </select>
+          <div className="stats-agent-filter" ref={agentMenuRef}>
+            <button
+              type="button"
+              className="ui-select ui-select--sm stats-agent-filter__trigger"
+              aria-label="筛选智能体"
+              aria-haspopup="true"
+              aria-expanded={agentMenuOpen}
+              onClick={() => setAgentMenuOpen((open) => !open)}
+            >
+              <span>{agentFilterLabel}</span>
+              <ChevronDown size={14} aria-hidden="true" />
+            </button>
+            {agentMenuOpen ? (
+              <div className="stats-agent-filter__menu" role="group" aria-label="智能体多选">
+                <label className="stats-agent-filter__option">
+                  <input
+                    type="checkbox"
+                    checked={assistantOnly}
+                    data-testid="agent-filter-assistant"
+                    onChange={() => {
+                      setAssistantOnly((checked) => {
+                        const next = !checked;
+                        if (next) setSelectedAgentIds([]);
+                        return next;
+                      });
+                    }}
+                  />
+                  <span>任务助手（应用自有）</span>
+                </label>
+                {store.agents.map((agent) => (
+                  <label className="stats-agent-filter__option" key={agent.id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedAgentIds.includes(agent.id)}
+                      data-testid={`agent-filter-${agent.id}`}
+                      onChange={() => {
+                        setAssistantOnly(false);
+                        setSelectedAgentIds((prev) =>
+                          prev.includes(agent.id)
+                            ? prev.filter((id) => id !== agent.id)
+                            : [...prev, agent.id]
+                        );
+                      }}
+                    />
+                    <span>{agent.name}</span>
+                  </label>
+                ))}
+                {selectedAgentIds.length > 0 || assistantOnly ? (
+                  <button
+                    type="button"
+                    className="stats-agent-filter__clear"
+                    onClick={() => {
+                      setSelectedAgentIds([]);
+                      setAssistantOnly(false);
+                    }}
+                  >
+                    清除筛选
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
           <select
             className="ui-select ui-select--sm"
             value={projectId}
@@ -125,7 +579,7 @@ export function StatsView() {
             aria-label="筛选项目"
           >
             <option value="">全部项目</option>
-            {PROJECTS.map((project) => (
+            {projectOptions.map((project) => (
               <option key={project.id} value={project.id}>
                 {project.name}
               </option>
@@ -149,8 +603,8 @@ export function StatsView() {
           <Button
             variant="ghost"
             size="sm"
-            title="重新汇总当前筛选（原型数据）"
-            onClick={() => store.pushToast('已按当前筛选重新汇总（原型数据）', 'info')}
+            title={live ? '重新汇总当前筛选' : '重新汇总当前筛选（原型数据）'}
+            onClick={() => void handleRefresh()}
           >
             <RefreshCw size={14} aria-hidden="true" />
             刷新
@@ -159,11 +613,23 @@ export function StatsView() {
             variant="ghost"
             size="sm"
             title="导出汇总表，不含会话正文"
-            onClick={() => store.pushToast('已导出 usage-summary.csv（原型演示，不含会话正文）', 'success')}
+            onClick={() => void handleExportCsv()}
           >
             <Download size={14} aria-hidden="true" />
             导出 CSV
           </Button>
+          {live ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="open-usage-settings"
+              title="统计保留天数与实验开关"
+              onClick={() => setSettingsOpen(true)}
+            >
+              <Settings2 size={14} aria-hidden="true" />
+              统计设置
+            </Button>
+          ) : null}
           <Button variant="secondary" size="sm" onClick={() => setPriceOpen(true)}>
             <Coins size={14} aria-hidden="true" />
             模型单价表
@@ -178,31 +644,42 @@ export function StatsView() {
       </section>
 
       {isEmpty ? (
-        <section className="panel">
-          <EmptyState
-            icon={isCleared ? <Trash size={20} aria-hidden="true" /> : <CircleAlert size={20} aria-hidden="true" />}
-            title={isCleared ? '暂无用量记录' : '所选筛选条件下暂无用量记录'}
-            description={
-              isCleared
-                ? '清空统计只删除用量记录，不会删除会话、任务、导入副本与单价表；新的回合产生后会重新出现。'
-                : '可以切换时间范围或清除智能体 / 项目 / 模型筛选后再查看。'
-            }
-            action={
-              isCleared ? undefined : (
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setAgentId('');
-                    setProjectId('');
-                    setModel('');
-                  }}
-                >
-                  清除筛选
-                </Button>
-              )
-            }
-          />
-        </section>
+        <>
+          <section className="panel">
+            <EmptyState
+              icon={isCleared ? <Trash size={20} aria-hidden="true" /> : <CircleAlert size={20} aria-hidden="true" />}
+              title={isCleared ? '暂无用量记录' : '所选筛选条件下暂无用量记录'}
+              description={
+                isCleared
+                  ? '清空统计只删除用量记录，不会删除会话、任务、导入副本与单价表；新的回合产生后会重新出现。'
+                  : '可以切换时间范围或清除智能体 / 项目 / 模型筛选后再查看。'
+              }
+              action={
+                isCleared ? undefined : (
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setSelectedAgentIds([]);
+                      setAssistantOnly(false);
+                      setProjectId('');
+                      setModel('');
+                    }}
+                  >
+                    清除筛选
+                  </Button>
+                )
+              }
+            />
+          </section>
+          <section className="panel" aria-label="Token 趋势">
+            <div className="panel__head">
+              <div className="panel__titles">
+                <h2 className="panel__title">按日 Token 趋势</h2>
+                <p className="panel__sub">所选范围内暂无用量记录；产生会话回合或任务助手调用后再查看趋势。</p>
+              </div>
+            </div>
+          </section>
+        </>
       ) : (
         <>
           <section className="kpi-grid" aria-label="用量概览">
@@ -303,7 +780,7 @@ export function StatsView() {
                 <>
                   <div className="kpi-card__sub">已有 Token 明细，但尚未配置模型单价；不会填入内置价格。</div>
                   <div className="kpi-card__foot">
-                    <Button variant="soft" size="sm" onClick={() => store.addSamplePrices()}>
+                    <Button variant="soft" size="sm" onClick={() => void handleAddSamples()}>
                       <Plus size={14} aria-hidden="true" />
                       添加示例单价
                     </Button>
@@ -624,13 +1101,13 @@ export function StatsView() {
               </Dialog.Close>
             </div>
             <div className="ui-modal__body">
-              {store.modelPrices.length === 0 ? (
+              {priceList.length === 0 ? (
                 <EmptyState
                   icon={<Coins size={20} aria-hidden="true" />}
                   title="尚未配置单价"
                   description="没有单价时，「估算费用」显示为「未配置单价」，不会用内置价格代替。"
                   action={
-                    <Button variant="primary" onClick={() => store.addSamplePrices()}>
+                    <Button variant="primary" onClick={() => void handleAddSamples()}>
                       <Plus size={15} aria-hidden="true" />
                       添加示例单价
                     </Button>
@@ -638,58 +1115,216 @@ export function StatsView() {
                 />
               ) : (
                 <>
-                  <div className="price-list">
-                    {store.modelPrices.map((price) => (
-                      <div className="price-row" key={price.id}>
-                        <div className="price-row__head">
-                          <div>
-                            <div className="price-row__model">{price.model}</div>
-                            <div className="price-row__meta">
-                              {price.provider} · {price.currency} / 百万 Token · 生效 {price.effectiveFromLabel}
+                    <div className="price-search">
+                      <input
+                        className="ui-input ui-input--sm"
+                        type="search"
+                        aria-label="按模型搜索单价"
+                        placeholder="按模型搜索单价"
+                        value={priceSearch}
+                        onChange={(event) => setPriceSearch(event.target.value)}
+                      />
+                    </div>
+                    {filteredPriceList.length === 0 ? (
+                      <div className="price-search__empty">没有匹配「{priceSearch.trim()}」的模型单价</div>
+                    ) : (
+                      <div className="price-list">
+                        {filteredPriceList.map((price) => (
+                        <div className="price-row" key={price.id}>
+                          <div className="price-row__head">
+                            <div>
+                              <div className="price-row__model">{price.model}</div>
+                              <div className="price-row__meta">
+                                {price.provider} · {price.currency} / 百万 Token · 生效 {price.effectiveFromLabel}
+                              </div>
+                            </div>
+                            <div className="modal-actions">
+                              {live ? (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label={`编辑 ${price.model} 单价`}
+                                  title="编辑单价"
+                                  onClick={() => startEditPrice(price)}
+                                >
+                                  编辑
+                                </Button>
+                              ) : null}
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`移除 ${price.model} 单价`}
+                                title="移除单价"
+                                onClick={() => void handleRemovePrice(price.id)}
+                              >
+                                <Trash size={15} aria-hidden="true" />
+                              </Button>
                             </div>
                           </div>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label={`移除 ${price.model} 单价`}
-                            title="移除单价"
-                            onClick={() => store.removePrice(price.id)}
-                          >
-                            <Trash size={15} aria-hidden="true" />
-                          </Button>
+                          <div className="price-row__grid">
+                            <span className="price-cell">
+                              <em>输入</em>
+                              {price.inputPerMtok}
+                            </span>
+                            <span className="price-cell">
+                              <em>输出</em>
+                              {price.outputPerMtok}
+                            </span>
+                            <span className="price-cell">
+                              <em>缓存读</em>
+                              {price.cacheReadPerMtok}
+                            </span>
+                            <span className="price-cell">
+                              <em>缓存写</em>
+                              {price.cacheWritePerMtok}
+                            </span>
+                          </div>
                         </div>
-                        <div className="price-row__grid">
-                          <span className="price-cell">
-                            <em>输入</em>
-                            {price.inputPerMtok}
-                          </span>
-                          <span className="price-cell">
-                            <em>输出</em>
-                            {price.outputPerMtok}
-                          </span>
-                          <span className="price-cell">
-                            <em>缓存读</em>
-                            {price.cacheReadPerMtok}
-                          </span>
-                          <span className="price-cell">
-                            <em>缓存写</em>
-                            {price.cacheWritePerMtok}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                   <p className="hint">
                     示例单价仅用于演示估算；不会自动同步厂商调价，跨币种不做汇率换算。估算只使用已上报的 Token 明细。
                   </p>
                 </>
               )}
+
+              {live ? (
+                <div className="form-stack" data-testid="price-editor">
+                  <div className="panel__head">
+                    <div className="panel__titles">
+                      <h3 className="panel__title">{editingPriceId ? '编辑单价' : '新增单价'}</h3>
+                      <p className="panel__sub">按百万 Token 计价，币种按原样分列（如 CNY、USD 或 credits:xxx）。</p>
+                    </div>
+                  </div>
+                  <div className="price-form-grid">
+                    <label className="field">
+                      <span className="field__label">供应商</span>
+                      <input
+                        className="ui-input"
+                        value={priceForm.provider}
+                        onChange={(event) => setPriceForm((prev) => ({ ...prev, provider: event.target.value }))}
+                        placeholder="如 OpenAI"
+                        aria-label="供应商"
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field__label">模型</span>
+                      <input
+                        className="ui-input"
+                        value={priceForm.model}
+                        onChange={(event) => setPriceForm((prev) => ({ ...prev, model: event.target.value }))}
+                        placeholder="如 gpt-4.1"
+                        aria-label="模型"
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field__label">币种</span>
+                      <input
+                        className="ui-input"
+                        value={priceForm.currency}
+                        onChange={(event) => setPriceForm((prev) => ({ ...prev, currency: event.target.value }))}
+                        placeholder="USD"
+                        aria-label="币种"
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field__label">生效日期</span>
+                      <input
+                        className="ui-input"
+                        type="date"
+                        value={priceForm.effectiveFrom}
+                        onChange={(event) => setPriceForm((prev) => ({ ...prev, effectiveFrom: event.target.value }))}
+                        aria-label="生效日期"
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field__label">输入 / 百万</span>
+                      <input
+                        className="ui-input"
+                        inputMode="decimal"
+                        value={priceForm.inputPerMtok}
+                        onChange={(event) => setPriceForm((prev) => ({ ...prev, inputPerMtok: event.target.value }))}
+                        aria-label="输入单价"
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field__label">输出 / 百万</span>
+                      <input
+                        className="ui-input"
+                        inputMode="decimal"
+                        value={priceForm.outputPerMtok}
+                        onChange={(event) => setPriceForm((prev) => ({ ...prev, outputPerMtok: event.target.value }))}
+                        aria-label="输出单价"
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field__label">缓存读 / 百万</span>
+                      <input
+                        className="ui-input"
+                        inputMode="decimal"
+                        value={priceForm.cacheReadPerMtok}
+                        onChange={(event) => setPriceForm((prev) => ({ ...prev, cacheReadPerMtok: event.target.value }))}
+                        aria-label="缓存读单价"
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field__label">缓存写 / 百万</span>
+                      <input
+                        className="ui-input"
+                        inputMode="decimal"
+                        value={priceForm.cacheWritePerMtok}
+                        onChange={(event) => setPriceForm((prev) => ({ ...prev, cacheWritePerMtok: event.target.value }))}
+                        aria-label="缓存写单价"
+                      />
+                    </label>
+                  </div>
+                  <div className="modal-actions">
+                    {editingPriceId ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setEditingPriceId(null);
+                          setPriceForm(emptyPriceForm());
+                        }}
+                      >
+                        取消编辑
+                      </Button>
+                    ) : null}
+                    <Button variant="primary" size="sm" onClick={() => void handleSavePrice()}>
+                      {editingPriceId ? '保存修改' : '添加单价'}
+                    </Button>
+                  </div>
+                  <div className="field">
+                    <span className="field__label">导入单价 JSON</span>
+                    <textarea
+                      className="ui-textarea"
+                      rows={3}
+                      value={priceImportText}
+                      onChange={(event) => setPriceImportText(event.target.value)}
+                      placeholder='[{"provider":"OpenAI","model":"gpt-4.1","currency":"USD","inputPerMtok":2,"outputPerMtok":8,"cacheReadPerMtok":0.5,"cacheWritePerMtok":0,"effectiveFrom":"2026-12-01"}]'
+                      aria-label="导入单价 JSON"
+                    />
+                  </div>
+                  <div className="modal-actions">
+                    <Button variant="ghost" size="sm" onClick={() => void handleExportPrices()}>
+                      <Download size={14} aria-hidden="true" />
+                      导出单价
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={() => void handleImportPrices()}>
+                      <Upload size={14} aria-hidden="true" />
+                      导入 JSON
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
             </div>
             <div className="ui-modal__footer">
               <span className="hint">修改单价后，「估算」费用按当前表重算。</span>
               <div className="modal-actions">
-                {store.modelPrices.length > 0 ? (
-                  <Button variant="soft" onClick={() => store.addSamplePrices()}>
+                {priceList.length > 0 ? (
+                  <Button variant="soft" onClick={() => void handleAddSamples()}>
                     <Plus size={15} aria-hidden="true" />
                     补全示例单价
                   </Button>
@@ -713,7 +1348,7 @@ export function StatsView() {
                 <div className="ui-modal__eyebrow">清空统计</div>
                 <Dialog.Title className="ui-modal__title">清空用量记录？</Dialog.Title>
                 <Dialog.Description className="ui-modal__desc">
-                  仅删除本机用量记录（usage_records，原型中为内存数据），不影响会话、任务、导入副本与模型单价表。
+                  仅删除本机用量记录（usage_records），不影响会话、任务、导入副本与模型单价表。
                 </Dialog.Description>
               </div>
               <Dialog.Close asChild>
@@ -728,14 +1363,86 @@ export function StatsView() {
                 <Dialog.Close asChild>
                   <Button variant="ghost">取消</Button>
                 </Dialog.Close>
-                <Button
-                  variant="danger"
-                  onClick={() => {
-                    store.clearUsage();
-                    setClearOpen(false);
-                  }}
-                >
+                <Button variant="danger" onClick={() => void handleConfirmClear()}>
                   确认清空
+                </Button>
+              </div>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Usage settings */}
+      <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="ui-overlay" />
+          <Dialog.Content className="ui-modal ui-modal--sm" data-testid="usage-settings-dialog">
+            <div className="ui-modal__header">
+              <div>
+                <div className="ui-modal__eyebrow">用量统计 · 设置</div>
+                <Dialog.Title className="ui-modal__title">统计与采集设置</Dialog.Title>
+                <Dialog.Description className="ui-modal__desc">
+                  控制本机用量记录的保留时间与实验性 Token 明细采集；设置仅保存在本机。
+                </Dialog.Description>
+              </div>
+              <Dialog.Close asChild>
+                <button type="button" className="ui-modal__close" aria-label="关闭弹窗">
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <div className="ui-modal__body form-stack">
+              <label className="field">
+                <span className="field__label">用量记录保留天数（7–3650）</span>
+                <input
+                  className="ui-input"
+                  type="number"
+                  min={7}
+                  max={3650}
+                  value={settingsDraft.retentionDays}
+                  onChange={(event) =>
+                    setSettingsDraft((prev) => ({ ...prev, retentionDays: event.target.value }))
+                  }
+                  aria-label="保留天数"
+                />
+              </label>
+              <label className="field">
+                <span className="field__label">
+                  <input
+                    type="checkbox"
+                    checked={settingsDraft.tokenUsageDraftEnabled}
+                    onChange={(event) =>
+                      setSettingsDraft((prev) => ({ ...prev, tokenUsageDraftEnabled: event.target.checked }))
+                    }
+                    aria-label="启用实验性 Token 明细采集"
+                  />{' '}
+                  启用实验性 Token 明细采集（token_usage，草案）
+                </span>
+                <span className="hint">
+                  仅当智能体在握手时声明支持时才会请求；默认关闭。关闭后不再采集新的明细，已有记录保留。
+                </span>
+              </label>
+              <label className="field">
+                <span className="field__label">
+                  <input
+                    type="checkbox"
+                    checked={excludeSystem}
+                    onChange={(event) => setExcludeSystem(event.target.checked)}
+                    aria-label="排除系统默认项目"
+                  />{' '}
+                  统计时排除系统默认项目（仅当前视图）
+                </span>
+                <span className="hint">用于隔离默认项目与业务项目的用量汇总。</span>
+              </label>
+            </div>
+            <div className="ui-modal__footer">
+              <span className="hint">清空统计不会删除会话、任务与导入副本。</span>
+              <div className="modal-actions">
+                <Dialog.Close asChild>
+                  <Button variant="ghost">取消</Button>
+                </Dialog.Close>
+                <Button variant="primary" onClick={() => void handleSaveSettings()}>
+                  保存设置
                 </Button>
               </div>
             </div>

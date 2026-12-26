@@ -1,6 +1,6 @@
 import { mkdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import {
   AppError,
   type AgentDto,
@@ -16,6 +16,7 @@ import {
   type SessionImportRunsInput,
   type SessionImportRunsOutput,
   type SessionImportSelection,
+  type SessionManualImportInput,
   type WorkspaceChangeScope
 } from '@cotast/core';
 import {
@@ -61,6 +62,7 @@ import {
   toSessionImportRunDto
 } from '../../db/repos/session-imports';
 import {
+  createSession as createSessionRecord,
   findImportedSessionByAcpId,
   getSession,
   listImportedSessionsForAgent,
@@ -74,7 +76,7 @@ import {
 } from '../../db/session-import-projection';
 import { AcpEventMapper } from './acp-event-mapper';
 import { commitReplayImport, type ReplayCommitEvent } from './import-commit';
-import { persistableCapabilities } from './session-manager';
+import { persistableCapabilities, type SessionReplayCapture } from './session-manager';
 
 const INIT_TIMEOUT_MS = 15_000;
 const CLOSE_TIMEOUT_MS = 5_000;
@@ -86,6 +88,9 @@ export interface SessionSyncServiceOptions {
   projectId: string | null;
   workspaceRootForAgent: (agentId: string) => string;
   getSessionDto?: (sessionId: string) => SessionDto | null;
+  isSessionLive?: (sessionId: string) => boolean;
+  isSessionRecovering?: (sessionId: string) => boolean;
+  releaseLiveSession?: (sessionId: string) => void;
   onWorkspaceChanged?: (scopes: WorkspaceChangeScope[]) => void;
   onLog?: (message: string) => void;
   now?: () => Date;
@@ -175,6 +180,9 @@ export class SessionSyncService {
   private readonly projectId: string | null;
   private readonly workspaceRootForAgent: (agentId: string) => string;
   private readonly getSessionDto: ((sessionId: string) => SessionDto | null) | undefined;
+  private readonly isSessionLive: ((sessionId: string) => boolean) | undefined;
+  private readonly isSessionRecovering: ((sessionId: string) => boolean) | undefined;
+  private readonly releaseLiveSession: ((sessionId: string) => void) | undefined;
   private readonly onWorkspaceChanged: ((scopes: WorkspaceChangeScope[]) => void) | undefined;
   private readonly log: (message: string) => void;
   private readonly now: () => Date;
@@ -190,6 +198,9 @@ export class SessionSyncService {
     this.projectId = options.projectId;
     this.workspaceRootForAgent = options.workspaceRootForAgent;
     this.getSessionDto = options.getSessionDto;
+    this.isSessionLive = options.isSessionLive;
+    this.isSessionRecovering = options.isSessionRecovering;
+    this.releaseLiveSession = options.releaseLiveSession;
     this.onWorkspaceChanged = options.onWorkspaceChanged;
     this.log = options.onLog ?? ((): void => undefined);
     this.now = options.now ?? ((): Date => new Date());
@@ -373,6 +384,331 @@ export class SessionSyncService {
     return { runs: scoped.slice(0, limit).map((row) => toSessionImportRunDto(row)) };
   }
 
+  async manualImportSession(
+    input: SessionManualImportInput
+  ): Promise<{ result: SessionImportResultDto }> {
+    const agent = this.requireAgent(input.agentId);
+    const acpSessionId = input.sessionId.trim();
+    if (acpSessionId.length === 0) {
+      throw new AppError('VALIDATION_FAILED', '会话 ID 不能为空', {
+        details: { field: 'sessionId' }
+      });
+    }
+    const cwdInput = input.cwd !== undefined ? this.assertExistingAbsoluteDir(input.cwd, 'cwd') : null;
+    const existing = findImportedSessionByAcpId(
+      this.appDb,
+      this.workspaceId,
+      agent.id,
+      acpSessionId
+    );
+    const workspaceRoot = path.resolve(this.workspaceRootForAgent(agent.id));
+    mkdirSync(workspaceRoot, { recursive: true });
+    const cwd = cwdInput ?? existing?.cwd ?? workspaceRoot;
+
+    let capability: ReturnType<typeof resolveSessionSyncCapability>;
+    try {
+      capability = await this.probeCapability(agent);
+    } catch (error) {
+      const failure = this.describeImportFailure(error);
+      const run = createSessionImportRunRecord(
+        this.appDb,
+        {
+          sessionId: existing?.id ?? null,
+          agentId: agent.id,
+          acpSessionId,
+          mode: 'import'
+        },
+        this.now()
+      );
+      this.finishRunSafely(run.id, {
+        status: failure.status,
+        finishedAt: this.now().toISOString(),
+        replayedEvents: 0,
+        storedItems: 0,
+        truncated: false,
+        errorJson: toErrorJson(failure.error),
+        detailsJson: { stage: 'manual_probe' }
+      });
+      if (failure.error.code !== 'cancelled') this.markAgentHealth(agent.id, 'error');
+      return { result: this.buildFailureResult(acpSessionId, existing?.id ?? null, failure, 0) };
+    }
+
+    if (capability.canImport) {
+      return {
+        result: await this.importOne(agent, {
+          sessionId: acpSessionId,
+          cwd,
+          ...(input.title !== undefined && input.title.trim().length > 0
+            ? { title: input.title.trim() }
+            : {})
+        })
+      };
+    }
+
+    if (capability.support.resume) {
+      const lockKey = sessionImportLockKey({
+        workspaceId: this.workspaceId,
+        agentId: agent.id,
+        sessionId: acpSessionId
+      });
+      let lease: ImportLockLease;
+      try {
+        lease = this.locks.acquire(lockKey, acpSessionId);
+      } catch (error) {
+        const message = error instanceof ImportInProgressError ? error.message : describeError(error);
+        const failure: ImportFailure = {
+          status: 'failed',
+          error: {
+            code: 'lock_failed',
+            message: truncateMessage(message),
+            hint: '该会话正在导入，请稍后重试'
+          }
+        };
+        const run = createSessionImportRunRecord(
+          this.appDb,
+          { sessionId: existing?.id ?? null, agentId: agent.id, acpSessionId, mode: 'import' },
+          this.now()
+        );
+        this.finishRunSafely(run.id, {
+          status: 'failed',
+          finishedAt: this.now().toISOString(),
+          errorJson: toErrorJson(failure.error),
+          detailsJson: { stage: 'manual_lock' }
+        });
+        return { result: this.buildFailureResult(acpSessionId, existing?.id ?? null, failure, 0) };
+      }
+      try {
+        const latestExisting = findImportedSessionByAcpId(
+          this.appDb,
+          this.workspaceId,
+          agent.id,
+          acpSessionId
+        );
+        if (latestExisting) {
+          const transcriptCount = this.countTranscriptItems(latestExisting.id);
+          return {
+            result: {
+              sessionId: acpSessionId,
+              localSessionId: latestExisting.id,
+              session: this.getSessionDto?.(latestExisting.id) ?? null,
+              status: 'idempotent',
+              replayedEvents: 0,
+              storedItems: 0,
+              transcriptItems: transcriptCount,
+              truncated: false,
+              warnings: this.readImportWarnings(latestExisting.importStateJson),
+              error: null
+            }
+          };
+        }
+        return { result: this.createResumeOnlyImport(agent, acpSessionId, cwd, cwdInput, workspaceRoot, input.title) };
+      } finally {
+        this.locks.release(lockKey, lease.owner);
+      }
+    }
+
+    const run = createSessionImportRunRecord(
+      this.appDb,
+      { sessionId: existing?.id ?? null, agentId: agent.id, acpSessionId, mode: 'import' },
+      this.now()
+    );
+    const failure: ImportFailure = {
+      status: 'unsupported',
+      error: {
+        code: 'unsupported_capability',
+        message: `${capability.label}：${capability.hint}`,
+        hint: '该智能体不支持历史回放导入，请使用上下文包新建会话'
+      }
+    };
+    this.finishRunSafely(run.id, {
+      status: 'unsupported',
+      finishedAt: this.now().toISOString(),
+      replayedEvents: 0,
+      storedItems: 0,
+      truncated: false,
+      errorJson: toErrorJson(failure.error),
+      detailsJson: { capabilityState: capability.state, support: capability.support }
+    });
+    return { result: this.buildFailureResult(acpSessionId, existing?.id ?? null, failure, 0) };
+  }
+
+  private createResumeOnlyImport(
+    agent: AgentDto,
+    acpSessionId: string,
+    cwd: string,
+    cwdInput: string | null,
+    workspaceRoot: string,
+    titleInput: string | undefined
+  ): SessionImportResultDto {
+        const outsideWorkspaceRoot =
+          cwdInput !== null ? this.isOutsideConfiguredRoots(agent, workspaceRoot, cwd) : false;
+        const warnings = [
+          '该智能体仅支持 session/resume，未回放历史消息；可继续会话或生成上下文包新建会话',
+          ...(outsideWorkspaceRoot
+            ? ['会话工作目录位于已配置工作区根之外，继续对话需显式授权']
+            : [])
+        ];
+        const nowDate = this.now();
+        const nowIso = nowDate.toISOString();
+        const run = createSessionImportRunRecord(
+          this.appDb,
+          { agentId: agent.id, acpSessionId, mode: 'import' },
+          nowDate
+        );
+        const title =
+          titleInput !== undefined && titleInput.trim().length > 0
+            ? titleInput.trim()
+            : `厂商会话 ${acpSessionId}`;
+        const importStateJson: Record<string, unknown> = {
+          version: 1,
+          truncated: false,
+          truncatedLabel: null,
+          readOnly: false,
+          outsideWorkspaceRoot,
+          requiresResumeAuthorization: outsideWorkspaceRoot,
+          historyNotReplayed: true,
+          warnings,
+          error: null
+        };
+        const record = createSessionRecord(
+          this.appDb,
+          {
+            workspaceId: this.workspaceId,
+            title,
+            projectId: this.projectId,
+            agentId: agent.id,
+            taskId: null,
+            cwd,
+            acpSessionId,
+            origin: 'acp_imported',
+            resumeMode: 'resume',
+            importStateJson,
+            sourceUpdatedAt: null,
+            lastImportedAt: nowIso,
+            lastReplayAt: null,
+            summary: '厂商会话副本（仅元数据，历史未回放）',
+            status: 'closed',
+            permissionMode: null
+          },
+          nowDate
+        );
+        this.finishRunSafely(run.id, {
+          status: 'imported',
+          finishedAt: nowIso,
+          replayedEvents: 0,
+          storedItems: 0,
+          truncated: false,
+          errorJson: null,
+          detailsJson: { mode: 'metadata_only', sessionId: record.id }
+        });
+        this.broadcast(['sessions']);
+        return {
+          sessionId: acpSessionId,
+          localSessionId: record.id,
+          session: this.getSessionDto?.(record.id) ?? null,
+          status: 'imported',
+          replayedEvents: 0,
+          storedItems: 0,
+          transcriptItems: 0,
+          truncated: false,
+          warnings,
+          error: null
+        };
+  }
+
+  commitContinueReplay(input: SessionReplayCapture): void {
+    this.appDb.assertWritable();
+    const run = createSessionImportRunRecord(
+      this.appDb,
+      {
+        sessionId: input.existing.id,
+        agentId: input.agentId,
+        acpSessionId: input.acpSessionId,
+        mode: 'import'
+      },
+      input.now
+    );
+    const collected = input.collected;
+    const snapshotDigest = replaySnapshotDigest(collected);
+    const replayEventPrefix = buildReplayEventPrefix({
+      workspaceId: this.workspaceId,
+      agentId: input.agentId,
+      acpSessionId: input.acpSessionId,
+      snapshotDigest
+    });
+    const mapper = new AcpEventMapper('acp_replay');
+    const defaultTimestamp = input.now.toISOString();
+    const events: ReplayCommitEvent[] = [];
+    collected.forEach((event, index) => {
+      const normalized = normalizeSessionUpdate(input.acpSessionId, event.update);
+      const mapped = mapper.mapUpdate(normalized);
+      const timestamp =
+        typeof event.timestamp === 'string' && !Number.isNaN(Date.parse(event.timestamp))
+          ? new Date(event.timestamp).toISOString()
+          : defaultTimestamp;
+      mapped.forEach((mappedEvent, subIndex) => {
+        events.push({
+          origin: 'acp_replay',
+          type: mappedEvent.type,
+          payload: mappedEvent.payload,
+          eventId: `${replayEventPrefix}${index}_${subIndex}`,
+          createdAt: timestamp
+        });
+      });
+    });
+    const warnings = this.buildReplayWarnings(
+      input.summary,
+      input.conflicts,
+      input.outsideWorkspaceRoot
+    );
+    const title =
+      input.existing.title.trim().length > 0 ? input.existing.title : input.acpSessionId;
+    const resumeMode = input.supportResume ? 'resume' : 'load';
+    const summaryText = input.summary.truncated
+      ? '厂商会话副本（内容已截断）'
+      : input.outsideWorkspaceRoot
+        ? '厂商会话副本（工作区外已授权继续）'
+        : '厂商会话副本';
+    const replayMeta: Record<string, unknown> = {
+      truncated: input.summary.truncated,
+      truncatedMarker: input.summary.truncated ? '内容超出上限，已截断' : null,
+      droppedCount: input.summary.droppedCount,
+      duplicateCount: input.summary.duplicateCount,
+      unknownCount: input.summary.unknownCount,
+      conflictCount: input.summary.conflictCount,
+      conflicts: input.conflicts,
+      replayedEvents: input.summary.receivedCount,
+      storedEvents: events.length,
+      outsideWorkspaceRoot: input.outsideWorkspaceRoot,
+      readOnly: false,
+      requiresResumeAuthorization: false,
+      warnings,
+      sourceLabel: VENDOR_SOURCE_LABEL,
+      localSourceLabel: LOCAL_SOURCE_LABEL,
+      replayGeneratorVersion: 1
+    };
+    commitReplayImport(this.appDb, {
+      workspaceId: this.workspaceId,
+      projectId: input.existing.projectId ?? this.projectId,
+      agentId: input.agentId,
+      acpSessionId: input.acpSessionId,
+      title,
+      cwd: input.cwd,
+      sourceUpdatedAt: input.existing.sourceUpdatedAt,
+      resumeMode,
+      snapshotDigest,
+      replayEventPrefix,
+      events,
+      replayMeta,
+      runId: run.id,
+      truncated: input.summary.truncated,
+      replayedEvents: input.summary.receivedCount,
+      summary: summaryText,
+      now: input.now
+    });
+    this.broadcast(['sessions']);
+  }
+
   removeImportedSession(sessionId: string): { removed: boolean; sessionId: string } {
     this.appDb.assertWritable();
     const record = getSession(this.appDb, sessionId);
@@ -381,6 +717,15 @@ export class SessionSyncService {
     }
     if (record.origin !== 'acp_imported') {
       throw new AppError('CONFLICT', '只能移除导入的会话本地副本');
+    }
+    if (this.isSessionRecovering?.(record.id)) {
+      throw new AppError('CONFLICT', '会话正在继续或恢复中，暂不能移除');
+    }
+    if (this.isSessionLive?.(record.id)) {
+      if (!this.releaseLiveSession) {
+        throw new AppError('CONFLICT', '会话正在运行，请先关闭会话后再移除副本');
+      }
+      this.releaseLiveSession(record.id);
     }
     if (record.agentId !== null && record.acpSessionId !== null) {
       const key = sessionImportLockKey({
@@ -774,6 +1119,36 @@ export class SessionSyncService {
       status: 'failed',
       error: { code: 'import_failed', message: truncateMessage(text), hint: null }
     };
+  }
+
+  private async probeCapability(
+    agent: AgentDto
+  ): Promise<ReturnType<typeof resolveSessionSyncCapability>> {
+    const workspaceRoot = path.resolve(this.workspaceRootForAgent(agent.id));
+    mkdirSync(workspaceRoot, { recursive: true });
+    let host: AcpHostSession | null = null;
+    try {
+      host = await this.spawnHost(agent, workspaceRoot);
+      const snapshot = await host.initialize({ timeoutMs: INIT_TIMEOUT_MS });
+      this.persistAgentCapabilities(agent.id, snapshot);
+      return resolveSessionSyncCapability(getSessionSyncSupport(snapshot));
+    } finally {
+      if (host) await host.dispose().catch(() => undefined);
+    }
+  }
+
+  private countTranscriptItems(sessionId: string): number {
+    const row = requireDb(this.appDb)
+      .select({ count: sql<number>`count(*)` })
+      .from(transcriptItems)
+      .where(eq(transcriptItems.sessionId, sessionId))
+      .get();
+    return Number(row?.count ?? 0);
+  }
+
+  private readImportWarnings(importStateJson: Record<string, unknown> | null): string[] {
+    if (!importStateJson || !Array.isArray(importStateJson['warnings'])) return [];
+    return importStateJson['warnings'].filter((item): item is string => typeof item === 'string');
   }
 
   private buildReplayWarnings(

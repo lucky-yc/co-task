@@ -11,6 +11,10 @@ import {
 } from '../../../packages/core/src/index.js';
 import {
   devOriginFromRendererUrl,
+  isChannelAllowedForFrame,
+  isMainWindowOnlyChannel,
+  isMainWindowSenderFrame,
+  isMainWindowSenderUrl,
   isTrustedSenderFrame,
   isTrustedSenderUrl
 } from '../../../apps/desktop/src/main/ipc/trust.js';
@@ -58,6 +62,59 @@ describe('security: IPC sender trust', () => {
     expect(isTrustedSenderUrl('http://localhost:5174/index.html', { devRendererUrl: DEV_URL })).toBe(false);
     expect(isTrustedSenderUrl('https://localhost:5173/index.html', { devRendererUrl: DEV_URL })).toBe(false);
     expect(isTrustedSenderUrl('http://localhost:5173/index.html')).toBe(false);
+  });
+
+  it('restricts usage and session-center writes to the main window frame', () => {
+    for (const channel of [
+      IPC_CHANNELS.sessionsDiscover,
+      IPC_CHANNELS.sessionsImport,
+      IPC_CHANNELS.sessionsRemoveImported,
+      IPC_CHANNELS.sessionsContinue,
+      IPC_CHANNELS.sessionsManualImport,
+      IPC_CHANNELS.sessionsGenerateContextPack,
+      IPC_CHANNELS.sessionsStartWithContextPack,
+      IPC_CHANNELS.usageGetSummary,
+      IPC_CHANNELS.usageExportCsv,
+      IPC_CHANNELS.usagePricesUpsert,
+      IPC_CHANNELS.usagePricesImport,
+      IPC_CHANNELS.usageClear,
+      IPC_CHANNELS.usageUpdateSettings
+    ]) {
+      expect(isMainWindowOnlyChannel(channel), channel).toBe(true);
+    }
+    expect(isMainWindowOnlyChannel(IPC_CHANNELS.appearanceGet)).toBe(false);
+    expect(isMainWindowOnlyChannel(IPC_CHANNELS.tasksList)).toBe(false);
+    expect(isMainWindowOnlyChannel(IPC_CHANNELS.sessionsList)).toBe(false);
+
+    const mainFrame = { url: 'cotast://app/index.html', parent: null };
+    const widgetFrame = { url: 'cotast://app/widget.html?transparent=1', parent: null };
+    const childFrame = { url: 'cotast://app/index.html', parent: {} };
+    expect(isChannelAllowedForFrame(IPC_CHANNELS.usageGetSummary, mainFrame)).toBe(true);
+    expect(isChannelAllowedForFrame(IPC_CHANNELS.usageGetSummary, widgetFrame)).toBe(false);
+    expect(isChannelAllowedForFrame(IPC_CHANNELS.sessionsImport, widgetFrame)).toBe(false);
+    expect(isChannelAllowedForFrame(IPC_CHANNELS.usageClear, childFrame)).toBe(false);
+    expect(isChannelAllowedForFrame(IPC_CHANNELS.appearanceGet, widgetFrame)).toBe(true);
+    expect(isChannelAllowedForFrame(IPC_CHANNELS.appearanceGet, childFrame)).toBe(false);
+    expect(isChannelAllowedForFrame(IPC_CHANNELS.usageGetSummary, null)).toBe(false);
+    expect(isMainWindowSenderFrame(mainFrame)).toBe(true);
+    expect(isMainWindowSenderFrame(widgetFrame)).toBe(false);
+    expect(isMainWindowSenderFrame(childFrame)).toBe(false);
+
+    expect(isMainWindowSenderUrl('cotast://app/index.html#/settings')).toBe(true);
+    expect(isMainWindowSenderUrl('cotast://app/widget.html')).toBe(false);
+    expect(isMainWindowSenderUrl('cotast://app/secret.html')).toBe(false);
+    expect(isMainWindowSenderUrl('http://localhost:5173/app', { devRendererUrl: DEV_URL })).toBe(true);
+    expect(
+      isMainWindowSenderUrl('http://localhost:5173/app/widget.html?x=1', { devRendererUrl: DEV_URL })
+    ).toBe(false);
+    expect(
+      isMainWindowSenderUrl('http://localhost:5173/index.html', { devRendererUrl: DEV_URL })
+    ).toBe(false);
+    const devRoot = 'http://localhost:5173/';
+    expect(isMainWindowSenderUrl(devRoot, { devRendererUrl: devRoot })).toBe(true);
+    expect(
+      isMainWindowSenderUrl('http://localhost:5173/widget.html', { devRendererUrl: devRoot })
+    ).toBe(false);
   });
 
   it('requires the top-level frame', () => {

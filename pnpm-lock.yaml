@@ -436,6 +436,8 @@ importers:
 
   tests/mock-services: {}
 
+  tests/perf: {}
+
   tests/security: {}
 
 packages:

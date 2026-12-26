@@ -14,6 +14,12 @@ export interface CreateSessionInput {
   cwd?: string | null;
   acpSessionId?: string | null;
   origin?: 'local' | 'acp_imported';
+  resumeMode?: string | null;
+  importStateJson?: Record<string, unknown> | null;
+  sourceUpdatedAt?: string | null;
+  lastImportedAt?: string | null;
+  lastReplayAt?: string | null;
+  summary?: string | null;
   status?: string;
   permissionMode?: string | null;
 }
@@ -36,15 +42,15 @@ export function createSession(
     cwd: input.cwd ?? null,
     acpSessionId: input.acpSessionId ?? null,
     origin: input.origin ?? 'local',
-    resumeMode: null,
-    importStateJson: null,
+    resumeMode: input.resumeMode ?? null,
+    importStateJson: input.importStateJson ?? null,
     status: input.status ?? 'idle',
     permissionMode: input.permissionMode ?? null,
     modelModeJson: null,
-    sourceUpdatedAt: null,
-    lastImportedAt: null,
-    lastReplayAt: null,
-    summary: null,
+    sourceUpdatedAt: input.sourceUpdatedAt ?? null,
+    lastImportedAt: input.lastImportedAt ?? null,
+    lastReplayAt: input.lastReplayAt ?? null,
+    summary: input.summary ?? null,
     createdAt: isoTimestamp,
     updatedAt: isoTimestamp
   };

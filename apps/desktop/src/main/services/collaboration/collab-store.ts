@@ -1,4 +1,6 @@
 import {
+  defaultSessionImportState,
+  sessionImportStateSchema,
   type AgentDto,
   type AgentHealthStatus,
   type AgentPermissionMode,
@@ -8,6 +10,8 @@ import {
   type SessionDto,
   type SessionEventEnvelope,
   type SessionEventInput,
+  type SessionImportStateDto,
+  type SessionResumeMode,
   type SessionStatus,
   type TaskDto,
   type TaskStatus
@@ -20,6 +24,7 @@ import {
   type SessionRecord
 } from '../../db/repos/sessions';
 import { appendSessionEvents, listSessionEvents } from '../../db/repos/session-events';
+import { getLatestSessionTokens } from '../../db/repos/usage';
 import {
   buildImportedSessionProjection,
   readReplayEventPrefix
@@ -60,10 +65,53 @@ import type {
   SessionTaskPatch
 } from './session-manager';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseImportState(raw: unknown): SessionImportStateDto {
+  if (!isRecord(raw)) return defaultSessionImportState();
+  const errorRaw = isRecord(raw['error']) ? raw['error'] : null;
+  const error =
+    errorRaw &&
+    typeof errorRaw['code'] === 'string' &&
+    typeof errorRaw['message'] === 'string'
+      ? {
+          code: errorRaw['code'],
+          message: errorRaw['message'],
+          hint: typeof errorRaw['hint'] === 'string' ? errorRaw['hint'] : null
+        }
+      : null;
+  const candidate = {
+    truncated: raw['truncated'] === true,
+    truncatedLabel:
+      typeof raw['truncatedLabel'] === 'string'
+        ? raw['truncatedLabel']
+        : typeof raw['truncatedMarker'] === 'string'
+          ? raw['truncatedMarker']
+          : null,
+    readOnly: raw['readOnly'] === true,
+    outsideWorkspaceRoot: raw['outsideWorkspaceRoot'] === true,
+    requiresResumeAuthorization: raw['requiresResumeAuthorization'] === true,
+    historyNotReplayed: raw['historyNotReplayed'] === true,
+    warnings: Array.isArray(raw['warnings'])
+      ? raw['warnings'].filter((item): item is string => typeof item === 'string')
+      : [],
+    error
+  };
+  const parsed = sessionImportStateSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : defaultSessionImportState();
+}
+
+function parseResumeMode(raw: string | null): SessionResumeMode | null {
+  return raw === 'load' || raw === 'resume' ? raw : null;
+}
+
 function toSessionDto(appDb: AppDatabase, row: SessionRecord): SessionDto {
   const events = listSessionEvents(appDb, row.id);
   const projection = buildImportedSessionProjection(row.id, events, readReplayEventPrefix(row.importStateJson));
   const usage = projection.sessionUsage;
+  const tokens = getLatestSessionTokens(appDb, row.id);
   return {
     id: row.id,
     workspaceId: row.workspaceId,
@@ -74,6 +122,11 @@ function toSessionDto(appDb: AppDatabase, row: SessionRecord): SessionDto {
     cwd: row.cwd,
     acpSessionId: row.acpSessionId,
     origin: row.origin === 'acp_imported' ? 'acp_imported' : 'local',
+    resumeMode: parseResumeMode(row.resumeMode),
+    lastImportedAt: row.lastImportedAt,
+    lastReplayAt: row.lastReplayAt,
+    sourceUpdatedAt: row.sourceUpdatedAt,
+    importState: parseImportState(row.importStateJson),
     status: row.status as SessionStatus,
     permissionMode: (row.permissionMode as AgentPermissionMode | null) ?? null,
     summary: row.summary,
@@ -86,7 +139,10 @@ function toSessionDto(appDb: AppDatabase, row: SessionRecord): SessionDto {
       costCurrency: usage?.costCurrency ?? null,
       model: usage?.model ?? null,
       lastTurn: usage?.lastTurn ?? null,
-      updatedAt: usage?.updatedAt && usage.updatedAt.length > 0 ? usage.updatedAt : null
+      updatedAt: usage?.updatedAt && usage.updatedAt.length > 0 ? usage.updatedAt : null,
+      tokens: tokens?.tokens ?? null,
+      tokensModel: tokens?.model ?? null,
+      tokensReportedAt: tokens?.reportedAt ?? null
     }
   };
 }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  defaultSessionImportState,
   parseSessionEventInput,
   type AgentDto,
   type AgentHealthStatus,
@@ -94,6 +95,11 @@ export class FakeRuntimeStore implements SessionManagerStore {
       cwd: input.cwd,
       acpSessionId: null,
       origin: 'local',
+      resumeMode: null,
+      lastImportedAt: null,
+      lastReplayAt: null,
+      sourceUpdatedAt: null,
+      importState: defaultSessionImportState(),
       status: input.status,
       permissionMode: input.permissionMode,
       summary: null,
@@ -106,7 +112,10 @@ export class FakeRuntimeStore implements SessionManagerStore {
         costCurrency: null,
         model: null,
         lastTurn: null,
-        updatedAt: null
+        updatedAt: null,
+        tokens: null,
+        tokensModel: null,
+        tokensReportedAt: null
       }
     };
     this.sessions.set(session.id, session);
@@ -123,10 +132,41 @@ export class FakeRuntimeStore implements SessionManagerStore {
     if (!existing) throw new Error(`session not found: ${sessionId}`);
     const next: SessionDto = {
       ...existing,
+      ...(patch.importStateJson !== undefined
+        ? {
+            importState: patch.importStateJson === null
+              ? defaultSessionImportState()
+              : {
+                  truncated: patch.importStateJson['truncated'] === true,
+                  truncatedLabel:
+                    typeof patch.importStateJson['truncatedLabel'] === 'string'
+                      ? patch.importStateJson['truncatedLabel']
+                      : typeof patch.importStateJson['truncatedMarker'] === 'string'
+                        ? patch.importStateJson['truncatedMarker']
+                        : null,
+                  readOnly: patch.importStateJson['readOnly'] === true,
+                  outsideWorkspaceRoot: patch.importStateJson['outsideWorkspaceRoot'] === true,
+                  requiresResumeAuthorization: patch.importStateJson['requiresResumeAuthorization'] === true,
+                  historyNotReplayed: patch.importStateJson['historyNotReplayed'] === true,
+                  warnings: Array.isArray(patch.importStateJson['warnings'])
+                    ? patch.importStateJson['warnings'].filter((item): item is string => typeof item === 'string')
+                    : [],
+                  error: null
+                }
+          }
+        : {}),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.acpSessionId !== undefined ? { acpSessionId: patch.acpSessionId } : {}),
       ...(patch.summary !== undefined ? { summary: patch.summary } : {}),
       ...(patch.permissionMode !== undefined ? { permissionMode: patch.permissionMode } : {}),
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.projectId !== undefined ? { projectId: patch.projectId } : {}),
+      ...(patch.taskId !== undefined ? { taskId: patch.taskId } : {}),
+      ...(patch.cwd !== undefined ? { cwd: patch.cwd } : {}),
+      ...(patch.resumeMode !== undefined ? { resumeMode: patch.resumeMode } : {}),
+      ...(patch.sourceUpdatedAt !== undefined ? { sourceUpdatedAt: patch.sourceUpdatedAt } : {}),
+      ...(patch.lastImportedAt !== undefined ? { lastImportedAt: patch.lastImportedAt } : {}),
+      ...(patch.lastReplayAt !== undefined ? { lastReplayAt: patch.lastReplayAt } : {}),
       updatedAt: this.now().toISOString()
     };
     this.sessions.set(sessionId, next);

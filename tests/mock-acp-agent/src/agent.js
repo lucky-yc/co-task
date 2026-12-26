@@ -72,6 +72,7 @@ export class MockAcpAgent {
   constructor({
     profile,
     emitDraftTokenUsage = false,
+    failResume = false,
     input,
     output,
     defaultCwd = process.cwd(),
@@ -80,6 +81,7 @@ export class MockAcpAgent {
   }) {
     this.profile = profile;
     this.emitDraftTokenUsage = Boolean(emitDraftTokenUsage);
+    this.failResume = Boolean(failResume);
     this.input = input;
     this.output = output;
     this.defaultCwd = defaultCwd;
@@ -505,6 +507,9 @@ export class MockAcpAgent {
   async handleResumeSession(params) {
     const sessionId = this.parseSessionId(params, 'session/resume');
     const session = this.requireKnownSession(sessionId);
+    if (this.failResume) {
+      throw new RpcError(ERROR_INTERNAL, 'mock resume failure', { sessionId });
+    }
     const mcpServers = this.parseMcpServers(params.mcpServers, 'session/resume');
     const cwd = this.parseCwd(params, 'session/resume', { required: false }) ?? session.cwd;
 
@@ -747,6 +752,18 @@ export class MockAcpAgent {
     }
     if (turn.cancelled) {
       return 'cancelled';
+    }
+
+    if (
+      this.emitDraftTokenUsage &&
+      !turn.cancelled &&
+      this.clientCapabilities?.session?.tokenUsage
+    ) {
+      this.sendSessionUpdate(session.sessionId, {
+        sessionUpdate: 'token_usage',
+        usage: { totalTokens: 150, inputTokens: 100, outputTokens: 50 },
+        model: 'mock-model'
+      });
     }
 
     if (this.profile !== 'full') {

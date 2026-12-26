@@ -113,7 +113,7 @@ function sampleDraft(overrides: Partial<TaskDraft> = {}): TaskDraft {
 
 describe('DraftService.parse', () => {
   it('falls back to local rules when LLM is not configured and records skipped usage', async () => {
-    const { service, usage } = setup({ configured: false });
+    const { service, usage } = setup({ configured: false, now: new Date(2026, 11, 25, 9, 0) });
     expect(service.getStatus().configured).toBe(false);
     const output = await service.parse({ text: '明天 10:00 写周报 !高 @Beta' });
     expect(output.usageId).toBe('usage-1');

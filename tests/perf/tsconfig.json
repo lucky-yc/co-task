@@ -1,0 +1,21 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "noEmit": true,
+    "types": ["node"],
+    "paths": {
+      "@cotast/core": ["../../packages/core/src/index.ts"],
+      "@cotast/ui": ["../../packages/ui/src/index.ts"],
+      "@cotast/acp-host": ["../../packages/acp-host/src/index.ts"],
+      "@cotast/mcp-bridge": ["../../packages/mcp-bridge/src/index.ts"],
+      "@cotast/plugin-sdk": ["../../packages/plugin-sdk/src/index.ts"],
+      "@cotast/session-import": ["../../packages/session-import/src/index.ts"],
+      "@cotast/plugin-zentao": ["../../packages/plugins/zentao/src/index.ts"],
+      "@cotast/plugin-feishu-bitable": ["../../packages/plugins/feishu-bitable/src/index.ts"],
+      "@cotast/plugin-github-issues": ["../../packages/plugins/github-issues/src/index.ts"]
+    }
+  },
+  "include": ["*.ts"]
+}

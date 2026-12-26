@@ -7,7 +7,18 @@ export function formatNumber(value: number): string {
 }
 
 export function formatCurrencyAmount(amount: number, currency: string): string {
-  const fixed = amount >= 100 ? amount.toFixed(0) : amount.toFixed(2);
+  let fixed: string;
+  if (amount >= 100) {
+    fixed = amount.toFixed(0);
+  } else if (amount >= 1 || amount === 0) {
+    fixed = amount.toFixed(2);
+  } else if (amount >= 0.01) {
+    fixed = amount.toFixed(4);
+  } else if (amount >= 0.0001) {
+    fixed = amount.toFixed(6);
+  } else {
+    fixed = amount.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
+  }
   return `${currency} ${fixed}`;
 }
 

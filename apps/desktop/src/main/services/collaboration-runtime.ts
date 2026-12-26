@@ -20,6 +20,7 @@ import { insertUsageRecord } from '../db/repos/usage';
 import { listSessionEvents } from '../db/repos/session-events';
 import {
   createTaskRecord,
+  deleteUnlinkedTaskRecord,
   getTaskRecord,
   listTaskEventRecords,
   listTaskRecords,
@@ -33,6 +34,8 @@ import { McpRpcServer, SessionTokenRegistry } from './collaboration/mcp-rpc';
 import { ProactiveService } from './collaboration/proactive';
 import { SessionManager } from './collaboration/session-manager';
 import { SessionSyncService } from './collaboration/session-sync-service';
+import { ContextPackService, deriveContextPackTaskTitle } from './collaboration/context-pack';
+import { UsageService } from './usage/usage-service';
 import { DraftService } from './drafts/draft-service';
 import { readLlmConfigFromEnv } from './drafts/llm-client';
 import { sessionNoticeToNotification, type NotificationInput } from './notifications/notification-service';
@@ -138,6 +141,8 @@ export async function createCollaborationRuntime(
   const rpcUrl = await rpc.start();
   const workspaceRootForAgent = (agentId: string): string =>
     join(options.dataDir, 'agents', agentId);
+  const usageService = new UsageService({ appDb, workspaceId, onLog: log });
+  let sessionSyncService: SessionSyncService | null = null;
   const sessionManager = new SessionManager({
     store: collabStore,
     workspaceId,
@@ -145,13 +150,15 @@ export async function createCollaborationRuntime(
     bridgeCliPath,
     registry,
     workspaceRootForAgent,
+    ...(ready ? { usageRecorder: usageService } : {}),
+    onReplayCaptured: (input) => sessionSyncService?.commitContinueReplay(input),
     onSessionEvent: (envelope) => options.broadcastSessionEvent(envelope),
     onWorkspaceChanged: (scopes) => options.broadcastWorkspaceChanged(scopes),
     onNotice: (notice) => notify(sessionNoticeToNotification(notice)),
     onLog: log
   });
   manager = sessionManager;
-  const sessionSyncService = new SessionSyncService({
+  sessionSyncService = new SessionSyncService({
     appDb,
     workspaceId,
     projectId,
@@ -160,9 +167,20 @@ export async function createCollaborationRuntime(
       const session = collabStore.getSession(sessionId);
       return session && session.workspaceId === workspaceId ? session : null;
     },
+    isSessionLive: (sessionId) => sessionManager.hasLiveSession(sessionId),
+    isSessionRecovering: (sessionId) => sessionManager.isSessionRecovering(sessionId),
+    releaseLiveSession: (sessionId) => {
+      sessionManager.releaseLiveSession(sessionId);
+    },
     onWorkspaceChanged: (scopes) => options.broadcastWorkspaceChanged(scopes),
     onLog: log
   });
+  const activeSyncService = sessionSyncService;
+  const contextPackService = new ContextPackService({ appDb, workspaceId });
+
+  if (ready) {
+    usageService.pruneExpired();
+  }
 
   if (ready) {
     try {
@@ -275,6 +293,7 @@ export async function createCollaborationRuntime(
         inputTokens: record.inputTokens,
         outputTokens: record.outputTokens,
         totalTokens: record.totalTokens,
+        costSource: 'none',
         durationMs: record.durationMs,
         stopReason: record.stopReason,
         status: record.status,
@@ -381,12 +400,63 @@ export async function createCollaborationRuntime(
     [IPC_CHANNELS.sessionsRespondPermission]: (input) => ({
       session: sessionManager.respondPermission(input.sessionId, input.requestId, input.decision)
     }),
-    [IPC_CHANNELS.sessionsDiscover]: async (input) => sessionSyncService.discoverSessions(input),
-    [IPC_CHANNELS.sessionsImport]: async (input) => sessionSyncService.importSelected(input),
-    [IPC_CHANNELS.sessionsImportRuns]: (input) => sessionSyncService.listImportRuns(input),
-    [IPC_CHANNELS.sessionsCancelImport]: (input) => sessionSyncService.cancelImport(input),
+    [IPC_CHANNELS.sessionsDiscover]: async (input) => activeSyncService.discoverSessions(input),
+    [IPC_CHANNELS.sessionsImport]: async (input) => activeSyncService.importSelected(input),
+    [IPC_CHANNELS.sessionsImportRuns]: (input) => activeSyncService.listImportRuns(input),
+    [IPC_CHANNELS.sessionsCancelImport]: (input) => activeSyncService.cancelImport(input),
     [IPC_CHANNELS.sessionsRemoveImported]: (input) =>
-      sessionSyncService.removeImportedSession(input.sessionId),
+      activeSyncService.removeImportedSession(input.sessionId),
+    [IPC_CHANNELS.sessionsContinue]: async (input) =>
+      sessionManager.continueSession(input.sessionId, input.authorizeCwd === true),
+    [IPC_CHANNELS.sessionsManualImport]: async (input) => activeSyncService.manualImportSession(input),
+    [IPC_CHANNELS.sessionsGenerateContextPack]: (input) => ({
+      pack: contextPackService.generate(input)
+    }),
+    [IPC_CHANNELS.sessionsStartWithContextPack]: async (input) => {
+      const agent = getAgentDto(appDb, input.agentId);
+      if (!agent || agent.workspaceId !== workspaceId) {
+        throw new AppError('NOT_FOUND', '智能体不存在');
+      }
+      if (!agent.enabled) {
+        throw new AppError('CONFLICT', '智能体已停用');
+      }
+      const task = createTaskRecord(
+        appDb,
+        {
+          workspaceId,
+          ...(projectId !== null ? { projectId } : {}),
+          title: input.title ?? deriveContextPackTaskTitle(input.text),
+          description: input.text,
+          status: 'todo',
+          priority: 'medium',
+          assigneeAgentId: input.agentId,
+          sourceType: 'manual',
+          sourceRef: { kind: 'context_pack' },
+          createdBy: { type: 'user' }
+        },
+        { type: 'user' }
+      );
+      broadcast(['tasks']);
+      try {
+        const session = await sessionManager.startSession({
+          taskId: task.id,
+          agentId: input.agentId,
+          prompt: input.text
+        });
+        return { session };
+      } catch (error) {
+        let removed: boolean;
+        try {
+          removed = deleteUnlinkedTaskRecord(appDb, task.id, workspaceId);
+        } catch {
+          removed = false;
+        }
+        if (removed) {
+          broadcast(['tasks']);
+        }
+        throw error;
+      }
+    },
     [IPC_CHANNELS.proactiveList]: () => ({ records: proactive.listRecords(workspaceId) }),
     [IPC_CHANNELS.proactiveConfirm]: (input) => {
       const result: { record: McpAuditRecord; task: TaskDto | null } = proactive.confirm(input.auditId, workspaceId);
@@ -433,7 +503,23 @@ export async function createCollaborationRuntime(
       }
       return result;
     },
-    [IPC_CHANNELS.llmGetStatus]: () => draftService.getStatus()
+    [IPC_CHANNELS.llmGetStatus]: () => draftService.getStatus(),
+    [IPC_CHANNELS.usageGetSummary]: (input) => usageService.getSummary(input),
+    [IPC_CHANNELS.usageExportCsv]: (input) => usageService.exportCsv(input),
+    [IPC_CHANNELS.usagePricesList]: () => usageService.listPrices(),
+    [IPC_CHANNELS.usagePricesUpsert]: (input) => usageService.upsertPrice(input),
+    [IPC_CHANNELS.usagePricesRemove]: (input) => usageService.removePrice(input.id),
+    [IPC_CHANNELS.usagePricesAddSamples]: () => usageService.addSamplePrices(),
+    [IPC_CHANNELS.usagePricesExport]: () => usageService.exportPrices(),
+    [IPC_CHANNELS.usagePricesImport]: (input) => usageService.importPrices(input),
+    [IPC_CHANNELS.usageClear]: (input) => {
+      if (input.confirm !== true) {
+        throw new AppError('VALIDATION_FAILED', '清空统计需要确认');
+      }
+      return usageService.clearUsage();
+    },
+    [IPC_CHANNELS.usageGetSettings]: () => ({ settings: usageService.getSettings() }),
+    [IPC_CHANNELS.usageUpdateSettings]: (input) => usageService.updateSettings(input)
   };
 
   let disposed = false;
@@ -444,7 +530,7 @@ export async function createCollaborationRuntime(
     async dispose(): Promise<void> {
       if (disposed) return;
       disposed = true;
-      sessionSyncService.dispose();
+      activeSyncService.dispose();
       inboxService.dispose();
       pluginHost.dispose();
       await sessionManager.shutdown();

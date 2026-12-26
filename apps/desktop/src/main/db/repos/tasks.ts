@@ -12,7 +12,7 @@ import {
   type TaskStatus
 } from '@cotast/core';
 import { requireDb, type AppDatabase } from '../database';
-import { taskEvents, tasks } from '../schema';
+import { sessions, taskEvents, tasks } from '../schema';
 
 export type TaskRecord = typeof tasks.$inferSelect;
 export type TaskEventRecord = typeof taskEvents.$inferSelect;
@@ -329,4 +329,31 @@ export function listRecentTaskRecords(appDb: AppDatabase, workspaceId: string, l
     .limit(limit)
     .all()
     .map(mapTaskRow);
+}
+
+export function deleteUnlinkedTaskRecord(appDb: AppDatabase, taskId: string, workspaceId: string): boolean {
+  appDb.assertWritable();
+  const db = requireDb(appDb);
+  return db.transaction((txDb) => {
+    const existing = txDb
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.id, taskId), eq(tasks.workspaceId, workspaceId)))
+      .get();
+    if (!existing || existing.sessionId !== null) {
+      return false;
+    }
+    const linked = txDb
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(and(eq(sessions.taskId, taskId), eq(sessions.workspaceId, workspaceId)))
+      .limit(1)
+      .get();
+    if (linked) {
+      return false;
+    }
+    txDb.delete(taskEvents).where(eq(taskEvents.taskId, taskId)).run();
+    txDb.delete(tasks).where(and(eq(tasks.id, taskId), eq(tasks.workspaceId, workspaceId))).run();
+    return true;
+  });
 }

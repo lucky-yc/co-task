@@ -165,6 +165,9 @@ export interface PrototypeState {
   removePrice: (priceId: string) => void;
   clearUsage: () => void;
 
+  /* live bridge */
+  refreshWorkspace: (scopes: WorkspaceChangeScope[]) => Promise<void>;
+
   /* toasts */
   pushToast: (text: string, tone?: ToastTone) => void;
   dismissToast: (toastId: string) => void;
@@ -1444,6 +1447,14 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     clearUsage: () => {
       set({ usageRecords: [] });
       pushToast('已清空用量记录（不影响会话、任务与导入副本）', 'success');
+    },
+
+    refreshWorkspace: async (scopes) => {
+      const api = getApi();
+      if (!api) {
+        return;
+      }
+      await refreshScopes(api, scopes);
     }
   };
 });

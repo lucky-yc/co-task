@@ -42,8 +42,35 @@ import {
   sessionImportRunsInputSchema,
   sessionImportRunsOutputSchema,
   sessionRemoveImportedInputSchema,
-  sessionRemoveImportedOutputSchema
+  sessionRemoveImportedOutputSchema,
+  sessionContinueInputSchema,
+  sessionContinueOutputSchema,
+  sessionManualImportInputSchema,
+  sessionManualImportOutputSchema,
+  sessionContextPackInputSchema,
+  sessionContextPackOutputSchema,
+  sessionStartWithContextPackInputSchema,
+  sessionStartWithContextPackOutputSchema
 } from './session-sync.js';
+import {
+  modelPriceAddSamplesOutputSchema,
+  modelPriceExportOutputSchema,
+  modelPriceImportInputSchema,
+  modelPriceImportOutputSchema,
+  modelPriceInputSchema,
+  modelPriceListOutputSchema,
+  modelPriceRemoveInputSchema,
+  modelPriceRemoveOutputSchema,
+  modelPriceUpsertOutputSchema,
+  usageClearInputSchema,
+  usageClearOutputSchema,
+  usageExportCsvOutputSchema,
+  usageGetSettingsOutputSchema,
+  usageQueryInputSchema,
+  usageSummaryOutputSchema,
+  usageUpdateSettingsInputSchema,
+  usageUpdateSettingsOutputSchema
+} from './usage.js';
 import {
   inboxConvertInputSchema,
   inboxConvertOutputSchema,
@@ -85,6 +112,10 @@ export const IPC_CHANNELS = {
   sessionsImportRuns: 'sessions:import-runs',
   sessionsCancelImport: 'sessions:cancel-import',
   sessionsRemoveImported: 'sessions:remove-imported',
+  sessionsContinue: 'sessions:continue',
+  sessionsManualImport: 'sessions:manual-import',
+  sessionsGenerateContextPack: 'sessions:generate-context-pack',
+  sessionsStartWithContextPack: 'sessions:start-with-context-pack',
   proactiveList: 'proactive:list',
   proactiveConfirm: 'proactive:confirm',
   proactiveReject: 'proactive:reject',
@@ -103,6 +134,17 @@ export const IPC_CHANNELS = {
   inboxConvert: 'inbox:convert',
   inboxIgnore: 'inbox:ignore',
   inboxRestore: 'inbox:restore',
+  usageGetSummary: 'usage:get-summary',
+  usageExportCsv: 'usage:export-csv',
+  usagePricesList: 'usage:prices-list',
+  usagePricesUpsert: 'usage:prices-upsert',
+  usagePricesRemove: 'usage:prices-remove',
+  usagePricesAddSamples: 'usage:prices-add-samples',
+  usagePricesExport: 'usage:prices-export',
+  usagePricesImport: 'usage:prices-import',
+  usageClear: 'usage:clear',
+  usageGetSettings: 'usage:get-settings',
+  usageUpdateSettings: 'usage:update-settings',
   sessionEvent: 'session:event',
   workspaceChanged: 'workspace:changed'
 } as const;
@@ -208,6 +250,22 @@ export const IPC_CONTRACTS = {
     input: sessionRemoveImportedInputSchema,
     output: sessionRemoveImportedOutputSchema
   },
+  [IPC_CHANNELS.sessionsContinue]: {
+    input: sessionContinueInputSchema,
+    output: sessionContinueOutputSchema
+  },
+  [IPC_CHANNELS.sessionsManualImport]: {
+    input: sessionManualImportInputSchema,
+    output: sessionManualImportOutputSchema
+  },
+  [IPC_CHANNELS.sessionsGenerateContextPack]: {
+    input: sessionContextPackInputSchema,
+    output: sessionContextPackOutputSchema
+  },
+  [IPC_CHANNELS.sessionsStartWithContextPack]: {
+    input: sessionStartWithContextPackInputSchema,
+    output: sessionStartWithContextPackOutputSchema
+  },
   [IPC_CHANNELS.proactiveList]: {
     input: z.undefined(),
     output: z.object({ records: z.array(mcpAuditRecordSchema) }).strict()
@@ -279,6 +337,50 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.inboxRestore]: {
     input: inboxItemIdInputSchema,
     output: inboxItemOutputSchema
+  },
+  [IPC_CHANNELS.usageGetSummary]: {
+    input: usageQueryInputSchema,
+    output: usageSummaryOutputSchema
+  },
+  [IPC_CHANNELS.usageExportCsv]: {
+    input: usageQueryInputSchema,
+    output: usageExportCsvOutputSchema
+  },
+  [IPC_CHANNELS.usagePricesList]: {
+    input: z.undefined(),
+    output: modelPriceListOutputSchema
+  },
+  [IPC_CHANNELS.usagePricesUpsert]: {
+    input: modelPriceInputSchema,
+    output: modelPriceUpsertOutputSchema
+  },
+  [IPC_CHANNELS.usagePricesRemove]: {
+    input: modelPriceRemoveInputSchema,
+    output: modelPriceRemoveOutputSchema
+  },
+  [IPC_CHANNELS.usagePricesAddSamples]: {
+    input: z.undefined(),
+    output: modelPriceAddSamplesOutputSchema
+  },
+  [IPC_CHANNELS.usagePricesExport]: {
+    input: z.undefined(),
+    output: modelPriceExportOutputSchema
+  },
+  [IPC_CHANNELS.usagePricesImport]: {
+    input: modelPriceImportInputSchema,
+    output: modelPriceImportOutputSchema
+  },
+  [IPC_CHANNELS.usageClear]: {
+    input: usageClearInputSchema,
+    output: usageClearOutputSchema
+  },
+  [IPC_CHANNELS.usageGetSettings]: {
+    input: z.undefined(),
+    output: usageGetSettingsOutputSchema
+  },
+  [IPC_CHANNELS.usageUpdateSettings]: {
+    input: usageUpdateSettingsInputSchema,
+    output: usageUpdateSettingsOutputSchema
   }
 } as const;
 
