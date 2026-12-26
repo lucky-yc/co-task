@@ -69,10 +69,19 @@ test.describe('CoTask M0 原型端到端走查', () => {
     await expect(page).toHaveTitle('CoTask');
     const nav = page.getByRole('navigation', { name: '主导航' });
 
-    for (const item of NAV_ITEMS) {
+    for (const item of NAV_ITEMS.slice(0, -1)) {
       await nav.getByRole('link', { name: item.label, exact: true }).click();
       await expect(page.getByRole('heading', { level: 1, name: item.heading, exact: true })).toBeVisible();
     }
+
+    // 设置页为独立两栏工作区：主导航让位于设置侧栏，「返回」回到进入前的页面
+    await nav.getByRole('link', { name: '设置', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: '设置导航' })).toBeVisible();
+    await page.getByTestId('settings-back').click();
+    await expect(page.getByRole('heading', { level: 1, name: '会话', exact: true })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
   });
 
   test('点击链路：总览 → 看板 → 新建任务 → 启动会话 → 流式回复 → 验收 → 统计 → 主题 → 配色 → 待办窗', async () => {
@@ -159,6 +168,10 @@ test.describe('CoTask M0 原型端到端走查', () => {
     await expect(html).toHaveAttribute('data-accent', 'amber');
     await expect(page.getByTestId('preview-amber')).toBeVisible();
     await expect(page.getByTestId('accent-option-amber')).toHaveAttribute('aria-checked', 'true');
+
+    // 设置是独立工作区，「返回」回到任务页后再打开待办窗入口
+    await page.getByTestId('settings-back').click();
+    await expect(page.getByRole('heading', { level: 1, name: '任务', exact: true })).toBeVisible();
 
     // 待办窗入口：展开 ↔ 折叠胶囊
     await page.getByRole('button', { name: '待办窗', exact: true }).click();

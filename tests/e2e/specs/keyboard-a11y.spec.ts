@@ -245,7 +245,6 @@ test.describe('键盘可达性与焦点管理', () => {
       { path: '/inbox', label: '收件箱', heading: '收件箱' },
       { path: '/agents', label: '智能体', heading: '智能体' },
       { path: '/sessions', label: '会话', heading: '会话' },
-      { path: '/settings', label: '设置', heading: '设置' },
       { path: '/overview', label: '总览', heading: '总览' }
     ];
     for (const entry of pages) {
@@ -257,6 +256,23 @@ test.describe('键盘可达性与焦点管理', () => {
       await expect(page.locator('#main-content')).toBeFocused();
       await traverseMainWithKeyboard(page, entry.label);
     }
+
+    // 设置页为独立两栏工作区：主导航让位于设置侧栏，「返回」按钮把焦点交还给原页面
+    const settingsLink = page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '设置', exact: true });
+    await settingsLink.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => currentHash(page)).toBe('#/settings');
+    await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
+    await expect(page.locator('#main-content')).toBeFocused();
+    await traverseMainWithKeyboard(page, '设置');
+    const backButton = page.getByTestId('settings-back');
+    await backButton.focus();
+    await expectFocusedWithVisibleOutline(page);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => currentHash(page)).toBe('#/overview');
+    await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
+    await expect(page.locator('#main-content')).toBeFocused();
+    await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
     expect(pageErrors).toEqual([]);
   });
 
@@ -307,6 +323,11 @@ test.describe('键盘可达性与焦点管理', () => {
       )
       .toBe('dark:amber');
 
+    // 设置页隐藏主导航，先用键盘「返回」回到总览，再进入任务页
+    const backButton = page.getByTestId('settings-back');
+    await backButton.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
     const tasksLink = page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '任务', exact: true });
     await tasksLink.focus();
     await page.keyboard.press('Enter');
