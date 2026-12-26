@@ -218,6 +218,42 @@ function AppShell() {
     };
   }, []);
 
+  const isSettings = location.pathname === '/settings';
+
+  if (isSettings) {
+    return (
+      <div className="settings-shell">
+        <a
+          className="skip-link"
+          href="#main-content"
+          onClick={(event) => {
+            event.preventDefault();
+            mainRef.current?.focus();
+          }}
+        >
+          跳到主要内容
+        </a>
+        <SettingsPage
+          mainRef={mainRef}
+          hydrateError={hydrateError}
+          hydrating={hydrating}
+          onRetryHydrate={() => void hydrateFromIpc()}
+        />
+        <ToastViewport />
+        <WidgetPreviewDialog open={widgetOpen} onOpenChange={setWidgetOpen} />
+        {onboarding && !onboarding.completed ? (
+          <OnboardingWizard
+            initialWidgetEnabled={onboarding.widgetEnabled}
+            onCompleted={() => {
+              setOnboarding((prev) => (prev ? { ...prev, completed: true } : prev));
+              void hydrateFromIpc();
+            }}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
   const counts = selectSidebarCounts(store);
   const countFor = (key: NavCountKey): number | null => {
     if (key === null) {

@@ -116,7 +116,7 @@ async function freezeViewport(): Promise<void> {
   await page.mouse.move(0, 0);
   await page.evaluate(() => {
     const surface = globalThis as unknown as BrowserSurface;
-    const scrollers = surface.document.querySelectorAll('.app-content, .timeline, .session-list');
+    const scrollers = surface.document.querySelectorAll('.app-content, .settings-main, .timeline, .session-list');
     for (const el of Array.from(scrollers)) {
       el.scrollTop = 0;
     }
@@ -197,6 +197,7 @@ test.describe('@visual 原型页面视觉基线', () => {
     await bootAt({ mode: 'light', accent: 'jade' }, '#/settings');
     await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
     await expect(page.getByTestId('accent-option-jade')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('settings-db-indicator')).toContainText('数据库正常');
     await freezeViewport();
     await expect(page).toHaveScreenshot('settings-light.png', SCREENSHOT_OPTIONS);
   });
@@ -216,6 +217,7 @@ test.describe('@visual 原型页面视觉基线', () => {
     await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
     await expect(page.getByTestId('accent-option-amber')).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('preview-amber')).toBeVisible();
+    await expect(page.getByTestId('settings-db-indicator')).toContainText('数据库正常');
     await freezeViewport();
     await expect(page).toHaveScreenshot('settings-amber.png', SCREENSHOT_OPTIONS);
   });

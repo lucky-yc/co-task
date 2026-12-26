@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ModalContent } from '../components/ModalContent';
 import {
@@ -669,7 +669,17 @@ function ModelsTab() {
 }
 
 export function AgentsPage() {
-  const [tab, setTab] = useState<'agents' | 'models'>('agents');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab: 'agents' | 'models' = searchParams.get('tab') === 'models' ? 'models' : 'agents';
+  const setTab = (next: 'agents' | 'models'): void => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (next === 'models') {
+      nextParams.set('tab', 'models');
+    } else {
+      nextParams.delete('tab');
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
 
   return (
     <div className="page">

@@ -1,9 +1,9 @@
 # CoTask 发布检查表（M7 / RC 门槛）
 
 - 评估日期：2026-12-26
-- 版本/分支：0.0.1，`main`（M7 后补验之三已合并 `a8669fb`，性能基准补测，ADR-0017；M7 后补验之四已合并 `d2aa2e3` 并完成主线复跑，ADR-0018；`milestone-m7` tag 保持原位未移动）
-- 依据：方案书 §8.4 / §7.2、批准计划 M7 门禁、`docs/plan/m7-acceptance-matrix.md`、ADR-0015、ADR-0016、ADR-0017、ADR-0018
-- **总体结论：未通过，不可发布；不打 `v1.0.0-rc.1`。** 允许按计划打「带缺口里程碑」tag `milestone-m7`（已打并保持不动）；M7 后补验（ADR-0015）关闭「打包应用内 bridge→主进程 RPC 回环」缺口，M7 后补验之二（ADR-0016）关闭「核心页面键盘可达缺自动化证据」缺口（含独立待办窗 token 修复），M7 后补验之三（ADR-0017，已合并 main `a8669fb` 并完成主线复跑）补齐 ACP 更新上屏延迟与 10k 事件滚动基准，M7 后补验之四（ADR-0018，已合并 main `d2aa2e3` 并完成主线复跑）补齐 2,000 条回放导入端到端时长与导入期间 UI 可交互（均为本机自动化范围）；仍余真实 Agent/账号/签名/公证/macOS/staging/升级安装/待办窗空闲创建/严格内存/崩溃率缺口，下一步由用户决定补齐外部输入或明确接受缺口。
+- 版本/分支：0.0.1，`main`（M7 后补验之三已合并 `a8669fb`，性能基准补测，ADR-0017；M7 后补验之四已合并 `d2aa2e3` 并完成主线复跑，ADR-0018；设置页按 ADR-0023 重构为独立两栏工作区与只读概况，仅外观可编辑；`milestone-m7` tag 保持原位未移动）
+- 依据：方案书 §8.4 / §7.2、批准计划 M7 门禁、`docs/plan/m7-acceptance-matrix.md`、ADR-0015、ADR-0016、ADR-0017、ADR-0018、ADR-0023
+- **总体结论：未通过，不可发布；不打 `v1.0.0-rc.1`。** 允许按计划打「带缺口里程碑」tag `milestone-m7`（已打并保持不动）；M7 后补验（ADR-0015）关闭「打包应用内 bridge→主进程 RPC 回环」缺口，M7 后补验之二（ADR-0016）关闭「核心页面键盘可达缺自动化证据」缺口（含独立待办窗 token 修复），M7 后补验之三（ADR-0017，已合并 main `a8669fb` 并完成主线复跑）补齐 ACP 更新上屏延迟与 10k 事件滚动基准，M7 后补验之四（ADR-0018，已合并 main `d2aa2e3` 并完成主线复跑）补齐 2,000 条回放导入端到端时长与导入期间 UI 可交互（均为本机自动化范围）；设置页重构（ADR-0023）仅更新界面与只读概况，不改变门槛结论；仍余真实 Agent/账号/签名/公证/macOS/staging/升级安装/待办窗空闲创建/严格内存/崩溃率缺口，下一步由用户决定补齐外部输入或明确接受缺口。
 
 ## 1. 发布门槛核对
 
@@ -18,11 +18,11 @@
 | 7 | §8.4 #7 厂商会话同步默认不导入/显式多选/幂等/续聊/能力降级/副本隔离 | `m5-sessions-usage.spec.ts`、`session-sync-service.test.ts`、`session-import-projection.test.ts` | 通过（本机/mock） |
 | 8 | §8.4 #8 用量采集/未上报/覆盖率/分币种/筛选 CSV/清空隔离 | `m5-sessions-usage.spec.ts`、`usage-service.test.ts`、`session-usage-security.test.ts` | 通过（本机/mock） |
 | 9 | §8.4 #9 透明待办窗全部交互与多显示器位置恢复 | `m3-widget.spec.ts`、`prototype.spec.ts`、`widget-geometry.test.ts`、widget 冒烟 16/16 | 通过（本机 Win11；真实多屏/macOS 未验证） |
-| 10 | §8.4 #10 设置页仅外观、主题/配色/重启/双窗一致 | `appearance.spec.ts`、`m7-onboarding.spec.ts`、对比度脚本、视觉基线 11 项 | 通过（本机 Win11） |
+| 10 | §8.4 #10 设置页独立两栏工作区与只读概况、主题/配色/重启/双窗一致 | `appearance.spec.ts`、`settings.spec.ts`（5 项：两栏/分组/状态栏/返回、预览与对比、搜索/空态、智能体/模型服务/工作区概况与跳转、1080×680 无溢出）、`m7-onboarding.spec.ts`、对比度脚本、视觉基线 11 项（设置浅色/琥珀 2 张刷新并人工检查，其余未变） | 通过（本机 Win11；仅外观可写，其余只读概况+入口；ADR-0023） |
 | 11 | §8.4 #11 已签名安装包、可自动更新 staging、无 Node/CSP/IPC/凭据/脱敏/净化/统计不暴露 MCP | 安全测试 12 文件 80 项通过；未签名 NSIS + 本地回环 feed 发布冒烟 17/17（重新打包 `v0.0.1-r8`/`v0.0.2-r7`，含打包应用内 bridge→主进程 RPC 回环与无效 token 401，ADR-0015） | **未通过**：Authenticode、Apple 签名/公证/macOS 13+、staging 自动更新与升级安装/卸载未验证 |
 | 12 | §8.4 #11 渲染进程无 Node、CSP、IPC 来源校验、凭据加密、日志脱敏、导入净化、统计不暴露 MCP | 安全套件 + `appearance.spec.ts` 隔离断言 | 通过（自动测试范围内） |
 | 13 | 无 P0/P1 安全问题 | 安全 80 项 + M7 新增面审计（主窗口通道限定、widget 拒绝、无 shell 命令解析、限长、zod 校验）+ 补验审计（bridge 冒烟钩子仅打包态 CLI 绝对路径、用户目录隔离、瞬态令牌不落日志/证据） | 通过（无外部渗透测试） |
-| 14 | 核心页面键盘可达且自动对比度通过 | `corepack pnpm check:contrast` 通过（79 enforced pairs / 4 waived / 0 failure）；`tests/e2e/specs/keyboard-a11y.spec.ts` 4 项通过（ADR-0016：引导向导键盘完成、跳过链接/主导航/六页主内容区完整 Tab 遍历且焦点可见、设置页与任务分段键盘操作、任务弹窗与待办窗预览焦点陷阱与 Escape 归还、待办窗菜单/添加/完成/撤销，含 Tab 遍历每步轮廓断言）；`ModalContent` 修复 13 处外部状态弹窗焦点丢失；`widget.tsx` 导入 `@cotask/ui/tokens.css` 修复独立待办窗缺少设计 token 导致焦点轮廓/主题变量未解析 | **通过（本机 Windows 11 自动化范围）**：初始状态逐页 Tab 遍历与关键弹窗/待办窗流程；仅任务新建与待办窗预览强断言焦点归还，其余 11 处未逐一断言（`analyze-dialog`、`add-agent-dialog` 无既有 E2E 覆盖，其余 9 处有既有打开/关闭引用）；未做屏幕阅读器/局部对比度人工审计与 macOS 验证 |
+| 14 | 核心页面键盘可达且自动对比度通过 | `corepack pnpm check:contrast` 通过（79 enforced pairs / 4 waived / 0 failure）；`tests/e2e/specs/keyboard-a11y.spec.ts` 4 项通过（ADR-0016/ADR-0023：引导向导键盘完成、跳过链接/主导航/五页主内容区完整 Tab 遍历且焦点可见、设置独立页主内容区 Tab 遍历与返回后焦点回总览、设置页与任务分段键盘操作、任务弹窗与待办窗预览焦点陷阱与 Escape 归还、待办窗菜单/添加/完成/撤销，含 Tab 遍历每步轮廓断言）；`ModalContent` 修复 13 处外部状态弹窗焦点丢失；`widget.tsx` 导入 `@cotask/ui/tokens.css` 修复独立待办窗缺少设计 token 导致焦点轮廓/主题变量未解析 | **通过（本机 Windows 11 自动化范围）**：初始状态逐页 Tab 遍历与关键弹窗/待办窗流程；仅任务新建与待办窗预览强断言焦点归还，其余 11 处未逐一断言（`analyze-dialog`、`add-agent-dialog` 无既有 E2E 覆盖，其余 9 处有既有打开/关闭引用）；未做屏幕阅读器/局部对比度人工审计与 macOS 验证 |
 | 15 | §7.2 性能全部达标或有经评审的差距说明 | 见下方性能核对与 `m7-acceptance-matrix.md` §2；新增 ACP 上屏延迟与 10k 滚动基准（ADR-0017）及 2,000 条回放导入端到端/UI 可交互基准（ADR-0018，已合并 main 并完成主线复跑） | **未关闭**：ACP 延迟（分支中位数 9ms/最大 17ms；main 复跑 9.5ms/16ms）、10k 滚动（分支 60.02fps；main 复跑 60fps）与 2,000 条回放导入（分支 1,027ms、p95 21.5ms、最大 50.2ms（仅记录）、p95 断言 ≤33.33ms；main 复跑 997ms、p95 17.1ms、最大 50ms；范围与边界见 ADR-0017/0018）本机轻量场景基准通过；待办窗空闲创建 529ms（main 复跑 520ms/522ms、分支复跑 522ms）> 500ms、严格 RSS 682.81/1548.11MB（main 复跑 678.43/1547.61MB、684.86/1552MB；分支复跑 682.48/1550.21MB）> 350MB 差距保留 |
 | 16 | Beta 崩溃自由会话 ≥99.5% | 无遥测/样本 | **未验证** |
 | 17 | 用户/安装/隐私/SDK 文档 | `docs/user-guide.md`、`docs/install.md`、`docs/privacy.md`、`docs/sdk.md`、`docs/release/signing-runbook.md` | 已提供 |
