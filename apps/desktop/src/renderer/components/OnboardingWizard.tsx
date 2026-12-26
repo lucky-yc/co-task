@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   Bot,
@@ -95,6 +95,7 @@ export function OnboardingWizard({
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
+  const taskAttemptRef = useRef<{ text: string; key: string } | null>(null);
 
   useEffect(() => {
     const api = window.api;
@@ -188,9 +189,14 @@ export function OnboardingWizard({
       const text = firstTask.trim();
       if (createTask && text.length > 0) {
         const parsed = await api.drafts.parse({ text, captureMethod: 'nl' });
+        let idempotencyKey = taskAttemptRef.current?.key;
+        if (!idempotencyKey || taskAttemptRef.current?.text !== text) {
+          idempotencyKey = `onboarding-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+          taskAttemptRef.current = { text, key: idempotencyKey };
+        }
         await api.drafts.createTask({
           draft: parsed.draft,
-          idempotencyKey: `onboarding-${Date.now()}`,
+          idempotencyKey,
           captureMethod: 'nl'
         });
       }
@@ -509,12 +515,13 @@ export function OnboardingWizard({
                 <p className="hint">
                   创建后会出现在「总览」「任务」和「待办窗」中；未配置模型服务时会使用本地规则解析标题与时间。
                 </p>
-                {finishError ? (
-                  <p className="field__error" role="alert" data-testid="onboarding-error">
-                    {finishError}
-                  </p>
-                ) : null}
               </div>
+            ) : null}
+
+            {finishError ? (
+              <p className="field__error" role="alert" data-testid="onboarding-error">
+                {finishError}
+              </p>
             ) : null}
           </div>
 
