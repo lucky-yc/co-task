@@ -38,11 +38,9 @@ import {
   listModelPriceRows,
   listWorkspaceUsageCurrencies,
   listWorkspaceUsageModels,
-  listWorkspaceUsageSince,
   pruneWorkspaceUsage,
   updateModelPriceRow,
-  type ModelPriceRow,
-  type UsageRecordRow
+  type ModelPriceRow
 } from '../../db/repos/usage';
 
 const ASSISTANT_AGENT_KEY = '__assistant__';
@@ -163,33 +161,88 @@ export interface SessionUsageRecorder {
 
 type UnitTokens = TokenCountsDto;
 
-interface TurnUnit {
-  id: string;
-  source: string;
-  kind: 'turn_meta' | 'llm_call';
-  purpose: string | null;
-  agentId: string | null;
-  sessionId: string | null;
-  taskId: string | null;
-  projectId: string | null;
-  model: string | null;
-  status: 'ok' | 'failed' | 'cancelled';
-  durationMs: number;
-  ttftMs: number | null;
-  contextObserved: boolean;
-  tokenDetail: boolean;
-  tokens: UnitTokens | null;
-  system: boolean;
-  recordedAt: string;
-  dayOffset: number;
-}
-
 interface Bucket {
   row: UsageDimensionRowDto;
   durationSum: number;
   durationWeight: number;
   estimated: Map<string, number>;
   reported: Map<string, number>;
+}
+
+interface UsageTurnRow {
+  agentId: string | null;
+  sessionId: string | null;
+  projectId: string | null;
+  model: string | null;
+  status: 'ok' | 'failed' | 'cancelled';
+  durationMs: number;
+  ttftMs: number | null;
+  turnId: string | null;
+  purpose: string | null;
+  source: string;
+  contextObserved: number;
+  systemFlag: number;
+  dayOffset: number | null;
+}
+
+interface UsageTokenRow {
+  id: string;
+  source: string;
+  purpose: string | null;
+  turnId: string | null;
+  agentId: string | null;
+  sessionId: string | null;
+  projectId: string | null;
+  model: string | null;
+  status: string;
+  durationMs: number | null;
+  ttftMs: number | null;
+  recordedAt: string;
+  input: number | null;
+  output: number | null;
+  cacheRead: number | null;
+  cacheWrite: number | null;
+  thought: number | null;
+  total: number | null;
+}
+
+interface UsageAppLlmRow {
+  sessionId: string | null;
+  projectId: string | null;
+  model: string | null;
+  status: 'ok' | 'failed' | 'cancelled';
+  purpose: string | null;
+  durationMs: number;
+  ttftMs: number | null;
+  input: number | null;
+  output: number | null;
+  cacheRead: number | null;
+  cacheWrite: number | null;
+  thought: number | null;
+  total: number | null;
+  systemFlag: number;
+  dayOffset: number | null;
+}
+
+interface UsageSnapshotRow {
+  id: string;
+  agentId: string | null;
+  sessionId: string | null;
+  projectId: string | null;
+  purpose: string | null;
+  model: string | null;
+  currency: string | null;
+  costAmount: number | null;
+  costSource: string | null;
+  recordedAt: string;
+  rawJson: string | null;
+}
+
+interface TokenAggregate extends UnitTokens {
+  model: string | null;
+  modelRecordedAt: string;
+  modelId: string;
+  matched: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -207,43 +260,8 @@ function currencySums(map: Map<string, number>): CurrencySumDto[] {
     .map(([currency, amount]) => ({ currency, amount: roundAmount(amount) }));
 }
 
-function addTokens(target: UnitTokens, tokens: UnitTokens): void {
-  target.input += tokens.input;
-  target.output += tokens.output;
-  target.cacheRead += tokens.cacheRead;
-  target.cacheWrite += tokens.cacheWrite;
-  target.thought += tokens.thought;
-  target.total += tokens.total;
-}
-
-function emptyTokens(): UnitTokens {
-  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thought: 0, total: 0 };
-}
-
 function safeCount(value: number | null | undefined): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
-}
-
-function hasTokenFields(row: UsageRecordRow): boolean {
-  return (
-    row.kind === 'llm_call' &&
-    (row.inputTokens !== null ||
-      row.outputTokens !== null ||
-      row.cacheReadTokens !== null ||
-      row.cacheWriteTokens !== null ||
-      row.thoughtTokens !== null ||
-      row.totalTokens !== null)
-  );
-}
-
-function rowTokens(row: UsageRecordRow): UnitTokens {
-  const input = safeCount(row.inputTokens);
-  const output = safeCount(row.outputTokens);
-  const cacheRead = safeCount(row.cacheReadTokens);
-  const cacheWrite = safeCount(row.cacheWriteTokens);
-  const thought = safeCount(row.thoughtTokens);
-  const total = row.totalTokens !== null && row.totalTokens !== undefined ? safeCount(row.totalTokens) : input + output + cacheRead + cacheWrite + thought;
-  return { input, output, cacheRead, cacheWrite, thought, total };
 }
 
 function calibrate(day: Date): number {
@@ -285,12 +303,6 @@ function estimateCost(tokens: UnitTokens, price: ModelPriceDto): number {
   );
 }
 
-function percentile95(values: number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * 0.95) - 1));
-  return sorted[index] ?? 0;
-}
 
 function csvCell(value: string | number | boolean | null | undefined): string {
   const raw = value === null || value === undefined ? '' : String(value);
@@ -525,15 +537,28 @@ export class UsageService implements SessionUsageRecorder {
     const rangeDays = RANGE_DAYS[input.range];
     const rangeStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (rangeDays - 1), 0, 0, 0, 0);
     const rangeStartIso = rangeStart.toISOString();
-    const rows = listWorkspaceUsageSince(this.appDb, this.workspaceId, rangeStartIso);
-    const todayCal = calibrate(now);
-    const modelMap = new Map(
-      listAgentDtos(this.appDb, this.workspaceId).map((agent) => [agent.id, agent])
-    );
-    const projectMap = new Map(
-      listProjectDtos(this.appDb, this.workspaceId).map((project) => [project.id, project])
-    );
+    const tomorrowStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+    const tomorrowStartIso = tomorrowStart.toISOString();
     const todayStr = localDateString(now);
+    const todayCal = calibrate(now);
+    const sqlite = this.appDb.sqlite;
+    if (!sqlite) {
+      throw new AppError('DB_UNAVAILABLE', '数据库不可用');
+    }
+    const workspaceId = this.workspaceId;
+    const toDayOffset = (recordedAt: string): number => {
+      const parsed = new Date(recordedAt);
+      if (Number.isNaN(parsed.getTime())) return -1;
+      return todayCal - calibrate(parsed);
+    };
+
+    const agents = listAgentDtos(this.appDb, workspaceId);
+    const agentMap = new Map(agents.map((agent) => [agent.id, agent]));
+    const projectMap = new Map(
+      listProjectDtos(this.appDb, workspaceId).map((project) => [project.id, project])
+    );
+    const singleCurrencyPrices = new Map<string, ModelPriceDto>();
+    const multiCurrencyPrices = new Map<string, ModelPriceDto[]>();
     const pricesByModel = new Map<string, ModelPriceDto[]>();
     for (const row of listModelPriceRows(this.appDb)) {
       const dto = priceToDto(row);
@@ -543,210 +568,113 @@ export class UsageService implements SessionUsageRecorder {
       if (list) list.push(dto);
       else pricesByModel.set(key, [dto]);
     }
+    for (const [key, list] of pricesByModel) {
+      const currencies = new Set(list.map((item) => item.currency));
+      if (currencies.size === 1) singleCurrencyPrices.set(key, list[0]!);
+      else multiCurrencyPrices.set(key, list);
+    }
+    const priceCache = new Map<string, ModelPriceDto | null>();
+    const resolvePriceFor = (model: string | null, sessionCurrency: string | undefined): ModelPriceDto | undefined => {
+      if (!model) return undefined;
+      const cacheKey = sessionCurrency ? `${model}\u0000${sessionCurrency}` : model;
+      const cached = priceCache.get(cacheKey);
+      if (cached !== undefined) return cached ?? undefined;
+      const key = model.trim().toLowerCase();
+      let price: ModelPriceDto | undefined = singleCurrencyPrices.get(key);
+      if (!price && sessionCurrency) {
+        const candidates = multiCurrencyPrices.get(key);
+        if (candidates) price = candidates.find((item) => item.currency === sessionCurrency);
+      }
+      priceCache.set(cacheKey, price ?? null);
+      return price;
+    };
+
+    const agentFilter = input.agentIds && input.agentIds.length > 0 ? new Set(input.agentIds) : null;
+    const assistantOnly = input.assistantOnly === true;
+    const excludeSystem = input.excludeSystem === true;
+    const projectFilter = input.projectId || null;
+    const modelFilter = input.model || null;
+
+    const snapshotRows = sqlite
+      .prepare(
+        `SELECT
+           id,
+           agent_id AS agentId,
+           session_id AS sessionId,
+           project_id AS projectId,
+           purpose,
+           model,
+           currency,
+           cost_amount AS costAmount,
+           cost_source AS costSource,
+           recorded_at AS recordedAt,
+           raw_json AS rawJson
+         FROM usage_records
+         WHERE workspace_id = ? AND recorded_at >= ? AND kind = 'session_snapshot'
+         ORDER BY recorded_at DESC, id DESC`
+      )
+      .all(workspaceId, rangeStartIso) as UsageSnapshotRow[];
+
     const sessionCurrencyMap = new Map<string, string>();
-    for (const row of rows) {
-      if (row.kind !== 'session_snapshot' || !row.sessionId) continue;
+    for (const row of snapshotRows) {
+      if (!row.sessionId) continue;
       if (sessionCurrencyMap.has(row.sessionId)) continue;
       if (row.costAmount === null || row.costAmount === undefined || row.costSource === 'none') continue;
       if (!row.currency || !usageCurrencySchema.safeParse(row.currency).success) continue;
       sessionCurrencyMap.set(row.sessionId, row.currency);
     }
-    const resolvePrice = (unit: TurnUnit): ModelPriceDto | undefined => {
-      if (!unit.model) return undefined;
-      const candidates = pricesByModel.get(unit.model.trim().toLowerCase());
-      if (!candidates || candidates.length === 0) return undefined;
-      const currencies = new Set(candidates.map((item) => item.currency));
-      if (currencies.size === 1) return candidates[0];
-      const reportedCurrency = unit.sessionId ? sessionCurrencyMap.get(unit.sessionId) : undefined;
-      if (!reportedCurrency) return undefined;
-      return candidates.find((item) => item.currency === reportedCurrency);
-    };
-
-    const sessionModelMap = new Map<string, string>();
-    for (const row of rows) {
-      if (row.model && (row.kind === 'llm_call' || row.kind === 'turn_meta') && row.sessionId) {
-        if (!sessionModelMap.has(row.sessionId)) {
-          sessionModelMap.set(row.sessionId, row.model);
-        }
-      }
-    }
-
-    const turnMetaRows = rows.filter((row) => row.kind === 'turn_meta');
-    const appLlmRows = rows.filter(
-      (row) => row.source === 'app_llm' && row.kind === 'llm_call' && row.status !== 'skipped'
-    );
-    const tokenRows = rows.filter((row) => {
-      if (!hasTokenFields(row)) return false;
-      return row.source === 'acp_token_usage_draft' || row.source === 'agent_extension' || row.source === 'app_llm';
-    });
-    const acpTokenByTurn = new Map<string, UsageRecordRow[]>();
-    for (const row of tokenRows) {
-      if (row.source === 'app_llm') continue;
-      if (!row.turnId) continue;
-      const list = acpTokenByTurn.get(row.turnId);
-      if (list) list.push(row);
-      else acpTokenByTurn.set(row.turnId, [row]);
-    }
-
-    const toDayOffset = (recordedAt: string): number => {
-      const parsed = new Date(recordedAt);
-      if (Number.isNaN(parsed.getTime())) return -1;
-      return todayCal - calibrate(parsed);
-    };
-
-    const systemFlag = (row: UsageRecordRow): boolean => {
-      const raw = isRecord(row.rawJson) ? row.rawJson : null;
-      return raw?.['system'] === true || isSystemPurpose(row.purpose);
-    };
-
-    const units: TurnUnit[] = [];
-    for (const row of turnMetaRows) {
-      const dayOffset = toDayOffset(row.recordedAt);
-      if (dayOffset < 0 || dayOffset >= rangeDays) continue;
-      const tokenCandidates = row.turnId ? (acpTokenByTurn.get(row.turnId) ?? []) : [];
-      let tokens: UnitTokens | null = null;
-      let tokenModel: string | null = null;
-      for (const tokenRow of tokenCandidates) {
-        const rowTok = rowTokens(tokenRow);
-        if (!tokens) tokens = emptyTokens();
-        addTokens(tokens, rowTok);
-        if (tokenRow.model) tokenModel = tokenRow.model;
-      }
-      const raw = isRecord(row.rawJson) ? row.rawJson : null;
-      units.push({
-        id: row.id,
-        source: row.source,
-        kind: 'turn_meta',
-        purpose: row.purpose,
-        agentId: row.agentId,
-        sessionId: row.sessionId,
-        taskId: row.taskId,
-        projectId: row.projectId,
-        model: tokenModel ?? row.model ?? null,
-        status: normalizeStatus(row.status),
-        durationMs: Math.max(0, row.durationMs ?? 0),
-        ttftMs: row.ttftMs !== null ? Math.max(0, row.ttftMs) : null,
-        contextObserved: raw?.['contextObserved'] === true,
-        tokenDetail: tokens !== null,
-        tokens,
-        system: systemFlag(row),
-        recordedAt: row.recordedAt,
-        dayOffset
-      });
-    }
-    for (const row of appLlmRows) {
-      const dayOffset = toDayOffset(row.recordedAt);
-      if (dayOffset < 0 || dayOffset >= rangeDays) continue;
-      const tokens = hasTokenFields(row) ? rowTokens(row) : null;
-      units.push({
-        id: row.id,
-        source: row.source,
-        kind: 'llm_call',
-        purpose: row.purpose ?? 'task_draft',
-        agentId: null,
-        sessionId: row.sessionId,
-        taskId: row.taskId,
-        projectId: row.projectId,
-        model: row.model,
-        status: normalizeStatus(row.status),
-        durationMs: Math.max(0, row.durationMs ?? 0),
-        ttftMs: row.ttftMs !== null ? Math.max(0, row.ttftMs) : null,
-        contextObserved: false,
-        tokenDetail: tokens !== null,
-        tokens,
-        system: systemFlag(row),
-        recordedAt: row.recordedAt,
-        dayOffset
-      });
-    }
-
-    const matchedTokenIds = new Set<string>();
-    const turnMetaById = new Map(turnMetaRows.map((row) => [row.id, row]));
-    for (const unit of units) {
-      if (unit.kind !== 'turn_meta') continue;
-      const row = turnMetaById.get(unit.id);
-      if (!row?.turnId) continue;
-      for (const tokenRow of acpTokenByTurn.get(row.turnId) ?? []) matchedTokenIds.add(tokenRow.id);
-    }
-    const unmatchedGroups = new Map<string, UsageRecordRow[]>();
-    for (const row of tokenRows) {
-      if (row.source === 'app_llm' || matchedTokenIds.has(row.id)) continue;
-      const key = row.turnId ?? `row:${row.id}`;
-      const list = unmatchedGroups.get(key);
-      if (list) list.push(row);
-      else unmatchedGroups.set(key, [row]);
-    }
-    for (const group of unmatchedGroups.values()) {
-      const first = group[0];
-      if (!first) continue;
-      const dayOffset = toDayOffset(first.recordedAt);
-      if (dayOffset < 0 || dayOffset >= rangeDays) continue;
-      const tokens = emptyTokens();
-      let model: string | null = null;
-      for (const row of group) {
-        addTokens(tokens, rowTokens(row));
-        if (row.model) model = row.model;
-      }
-      units.push({
-        id: `synthetic:${first.id}`,
-        source: first.source,
-        kind: 'llm_call',
-        purpose: first.purpose,
-        agentId: first.agentId,
-        sessionId: first.sessionId,
-        taskId: first.taskId,
-        projectId: first.projectId,
-        model,
-        status: normalizeStatus(first.status),
-        durationMs: Math.max(0, first.durationMs ?? 0),
-        ttftMs: first.ttftMs !== null ? Math.max(0, first.ttftMs) : null,
-        contextObserved: false,
-        tokenDetail: true,
-        tokens,
-        system: systemFlag(first),
-        recordedAt: first.recordedAt,
-        dayOffset
-      });
-    }
-
-    const agentFilter = input.agentIds && input.agentIds.length > 0 ? new Set(input.agentIds) : null;
-    const assistantOnly = input.assistantOnly === true;
-    const excludeSystem = input.excludeSystem === true;
-    const matchesNonSnapshot = (unit: TurnUnit): boolean => {
-      if (assistantOnly) {
-        if (unit.source !== 'app_llm') return false;
-        if (unit.purpose && unit.purpose !== 'task_draft') return false;
-      }
-      if (unit.kind === 'llm_call' && unit.source === 'app_llm' && unit.purpose && unit.purpose !== 'task_draft' && assistantOnly) {
-        return false;
-      }
-      if (agentFilter) {
-        const key = unit.agentId ?? ASSISTANT_AGENT_KEY;
-        if (!agentFilter.has(key)) return false;
-      }
-      if (input.projectId && unit.projectId !== input.projectId) return false;
-      if (input.model && unit.model !== input.model) return false;
-      if (excludeSystem && unit.system) return false;
-      return true;
-    };
-    const filteredUnits = units.filter(matchesNonSnapshot);
-
-    const latestSnapshots = new Map<string, UsageRecordRow>();
-    for (const row of rows) {
-      if (row.kind !== 'session_snapshot') continue;
+    const latestSnapshots = new Map<string, UsageSnapshotRow>();
+    for (const row of snapshotRows) {
       const dayOffset = toDayOffset(row.recordedAt);
       if (dayOffset < 0 || dayOffset >= rangeDays) continue;
       const key = row.sessionId ?? `row:${row.id}`;
       if (!latestSnapshots.has(key)) latestSnapshots.set(key, row);
     }
-    const snapshotCosts: Array<{ row: UsageRecordRow; amount: number; currency: string; model: string | null }> = [];
+
+    const rawHasSystemFlag = (rawJson: string | null): boolean => {
+      if (!rawJson) return false;
+      try {
+        const parsed: unknown = JSON.parse(rawJson);
+        return isRecord(parsed) && parsed['system'] === true;
+      } catch {
+        return false;
+      }
+    };
+    const snapshotSystemFlag = (row: UsageSnapshotRow): boolean =>
+      isSystemPurpose(row.purpose) || rawHasSystemFlag(row.rawJson);
+
+    const sessionModelCache = new Map<string, string | null>();
+    const sessionModelStatement = sqlite.prepare(
+      `SELECT model FROM usage_records
+       WHERE workspace_id = ? AND session_id = ? AND recorded_at >= ?
+         AND model IS NOT NULL AND model <> '' AND kind IN ('llm_call', 'turn_meta')
+       ORDER BY recorded_at DESC, id DESC
+       LIMIT 1`
+    );
+    const sessionModelFor = (sessionId: string | null): string | null => {
+      if (!sessionId) return null;
+      if (sessionModelCache.has(sessionId)) return sessionModelCache.get(sessionId) ?? null;
+      const found = sessionModelStatement.get(workspaceId, sessionId, rangeStartIso) as
+        | { model: string }
+        | undefined;
+      const model = found?.model ?? null;
+      sessionModelCache.set(sessionId, model);
+      return model;
+    };
+
+    const snapshotCosts: Array<{
+      row: UsageSnapshotRow;
+      amount: number;
+      currency: string;
+      model: string | null;
+    }> = [];
     for (const row of latestSnapshots.values()) {
       if (assistantOnly) continue;
       if (agentFilter && (!row.agentId || !agentFilter.has(row.agentId))) continue;
-      if (input.projectId && row.projectId !== input.projectId) continue;
-      if (excludeSystem && systemFlag(row)) continue;
-      const model = row.model ?? (row.sessionId ? sessionModelMap.get(row.sessionId) ?? null : null);
-      if (input.model && model !== input.model) continue;
+      if (projectFilter && row.projectId !== projectFilter) continue;
+      if (excludeSystem && snapshotSystemFlag(row)) continue;
+      const model = row.model ?? sessionModelFor(row.sessionId);
+      if (modelFilter && model !== modelFilter) continue;
       if (row.costAmount === null || row.costAmount === undefined) continue;
       if (!Number.isFinite(row.costAmount) || row.costAmount < 0) continue;
       if (row.costSource === 'none') continue;
@@ -754,11 +682,143 @@ export class UsageService implements SessionUsageRecorder {
       snapshotCosts.push({ row, amount: row.costAmount, currency: row.currency, model });
     }
 
+    const tokenRows = sqlite
+      .prepare(
+        `SELECT
+           id,
+           source,
+           purpose,
+           turn_id AS turnId,
+           agent_id AS agentId,
+           session_id AS sessionId,
+           project_id AS projectId,
+           model,
+           status,
+           duration_ms AS durationMs,
+           ttft_ms AS ttftMs,
+           recorded_at AS recordedAt,
+           input_tokens AS input,
+           output_tokens AS output,
+           cache_read_tokens AS cacheRead,
+           cache_write_tokens AS cacheWrite,
+           thought_tokens AS thought,
+           total_tokens AS total
+         FROM usage_records
+         WHERE workspace_id = ? AND recorded_at >= ?
+           AND kind = 'llm_call'
+           AND source IN ('acp_token_usage_draft', 'agent_extension')
+           AND (
+             input_tokens IS NOT NULL OR output_tokens IS NOT NULL OR cache_read_tokens IS NOT NULL
+             OR cache_write_tokens IS NOT NULL OR thought_tokens IS NOT NULL OR total_tokens IS NOT NULL
+           )`
+      )
+      .all(workspaceId, rangeStartIso) as UsageTokenRow[];
+
+    const createTokenAggregate = (): TokenAggregate => ({
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      thought: 0,
+      total: 0,
+      model: null,
+      modelRecordedAt: '',
+      modelId: '',
+      matched: false
+    });
+    const addTokenRow = (aggregate: TokenAggregate, row: UsageTokenRow): void => {
+      const input = safeCount(row.input);
+      const output = safeCount(row.output);
+      const cacheRead = safeCount(row.cacheRead);
+      const cacheWrite = safeCount(row.cacheWrite);
+      const thought = safeCount(row.thought);
+      aggregate.input += input;
+      aggregate.output += output;
+      aggregate.cacheRead += cacheRead;
+      aggregate.cacheWrite += cacheWrite;
+      aggregate.thought += thought;
+      aggregate.total +=
+        row.total !== null && row.total !== undefined
+          ? safeCount(row.total)
+          : input + output + cacheRead + cacheWrite + thought;
+      if (
+        row.model &&
+        (aggregate.model === null ||
+          row.recordedAt < aggregate.modelRecordedAt ||
+          (row.recordedAt === aggregate.modelRecordedAt && row.id < aggregate.modelId))
+      ) {
+        aggregate.model = row.model;
+        aggregate.modelRecordedAt = row.recordedAt;
+        aggregate.modelId = row.id;
+      }
+    };
+    const tokenAggByTurn = new Map<string, TokenAggregate>();
+    for (const row of tokenRows) {
+      if (!row.turnId) continue;
+      let aggregate = tokenAggByTurn.get(row.turnId);
+      if (!aggregate) {
+        aggregate = createTokenAggregate();
+        tokenAggByTurn.set(row.turnId, aggregate);
+      }
+      addTokenRow(aggregate, row);
+    }
+
+    const statusSql = (column: string): string =>
+      `CASE WHEN ${column} IN ('cancelled', 'canceled') THEN 'cancelled' WHEN ${column} IN ('ok', 'success') THEN 'ok' ELSE 'failed' END`;
+    const dayOffsetSql = (column: string): string =>
+      `CAST(julianday('${todayStr}') - julianday(date(${column}, 'localtime')) AS INTEGER)`;
+
+    const turnRows = sqlite
+      .prepare(
+        `SELECT
+           agent_id AS agentId,
+           session_id AS sessionId,
+           project_id AS projectId,
+           model,
+           ${statusSql('status')} AS status,
+           CASE WHEN duration_ms > 0 THEN duration_ms ELSE 0 END AS durationMs,
+           CASE WHEN ttft_ms IS NULL THEN NULL WHEN ttft_ms > 0 THEN ttft_ms ELSE 0 END AS ttftMs,
+           turn_id AS turnId,
+           purpose,
+           source,
+           CASE WHEN json_type(raw_json, '$.contextObserved') = 'true' THEN 1 ELSE 0 END AS contextObserved,
+           CASE WHEN json_type(raw_json, '$.system') = 'true' THEN 1 ELSE 0 END AS systemFlag,
+           ${dayOffsetSql('recorded_at')} AS dayOffset
+         FROM usage_records
+         WHERE workspace_id = ? AND recorded_at >= ? AND recorded_at < ?
+           AND kind = 'turn_meta'`
+      )
+      .all(workspaceId, rangeStartIso, tomorrowStartIso) as UsageTurnRow[];
+
+    const appLlmRows = sqlite
+      .prepare(
+        `SELECT
+           session_id AS sessionId,
+           project_id AS projectId,
+           model,
+           ${statusSql('status')} AS status,
+           purpose,
+           CASE WHEN duration_ms > 0 THEN duration_ms ELSE 0 END AS durationMs,
+           CASE WHEN ttft_ms IS NULL THEN NULL WHEN ttft_ms > 0 THEN ttft_ms ELSE 0 END AS ttftMs,
+           input_tokens AS input,
+           output_tokens AS output,
+           cache_read_tokens AS cacheRead,
+           cache_write_tokens AS cacheWrite,
+           thought_tokens AS thought,
+           total_tokens AS total,
+           CASE WHEN json_type(raw_json, '$.system') = 'true' THEN 1 ELSE 0 END AS systemFlag,
+           ${dayOffsetSql('recorded_at')} AS dayOffset
+         FROM usage_records
+         WHERE workspace_id = ? AND recorded_at >= ? AND recorded_at < ?
+           AND source = 'app_llm' AND kind = 'llm_call' AND status <> 'skipped'`
+      )
+      .all(workspaceId, rangeStartIso, tomorrowStartIso) as UsageAppLlmRow[];
+
     const bucketAgentName = (key: string): { name: string; glyph: string; tone: Tone; note?: string } => {
       if (key === ASSISTANT_AGENT_KEY) {
         return { name: '任务助手（应用自有 LLM）', glyph: '助', tone: 'teal', note: 'L2 · 直接 LLM 调用' };
       }
-      const agent = modelMap.get(key);
+      const agent = agentMap.get(key);
       const name = agent?.name ?? key;
       const glyph = Array.from(name.trim())[0] ?? '智';
       return { name, glyph, tone: 'teal' };
@@ -801,18 +861,27 @@ export class UsageService implements SessionUsageRecorder {
       estimated: new Map<string, number>(),
       reported: new Map<string, number>()
     });
-    const agentBuckets = new Map<string, Bucket>();
-    const modelBuckets = new Map<string, Bucket>();
-    const projectBuckets = new Map<string, Bucket>();
-    const ensureBucket = (
-      map: Map<string, Bucket>,
-      key: string,
-      meta: { name: string; glyph: string; tone: Tone; note?: string }
-    ): Bucket => {
-      let bucket = map.get(key);
+    const ensureAgentBucket = (key: string): Bucket => {
+      let bucket = agentBuckets.get(key);
       if (!bucket) {
-        bucket = newBucket(key, meta);
-        map.set(key, bucket);
+        bucket = newBucket(key, bucketAgentName(key));
+        agentBuckets.set(key, bucket);
+      }
+      return bucket;
+    };
+    const ensureModelBucket = (key: string): Bucket => {
+      let bucket = modelBuckets.get(key);
+      if (!bucket) {
+        bucket = newBucket(key, bucketModelName(key));
+        modelBuckets.set(key, bucket);
+      }
+      return bucket;
+    };
+    const ensureProjectBucket = (key: string): Bucket => {
+      let bucket = projectBuckets.get(key);
+      if (!bucket) {
+        bucket = newBucket(key, bucketProjectName(key));
+        projectBuckets.set(key, bucket);
       }
       return bucket;
     };
@@ -820,104 +889,312 @@ export class UsageService implements SessionUsageRecorder {
       const target = reported ? bucket.reported : bucket.estimated;
       target.set(currency, (target.get(currency) ?? 0) + amount);
     };
-    const addUnitToBucket = (bucket: Bucket, unit: TurnUnit, price: ModelPriceDto | undefined): void => {
-      bucket.row.turns += 1;
-      if (unit.status === 'ok') bucket.row.ok += 1;
-      else if (unit.status === 'cancelled') bucket.row.cancelled += 1;
-      else bucket.row.failed += 1;
-      if (unit.contextObserved) bucket.row.contextSnapshots += 1;
-      if (unit.tokenDetail) bucket.row.tokenDetailTurns += 1;
-      if (unit.tokens) {
-        bucket.row.tokensTotal = (bucket.row.tokensTotal ?? 0) + unit.tokens.total;
-      }
-      if (unit.tokenDetail) {
-        if (price && unit.tokens) {
-          addCostToBucket(bucket, price.currency, estimateCost(unit.tokens, price), false);
-        } else {
-          bucket.row.unpricedTokenTurns += 1;
-        }
-      }
-      bucket.durationSum += unit.durationMs;
-      bucket.durationWeight += 1;
-    };
 
-    const totalTokens = emptyTokens();
-    let hasTokens = false;
+    const agentBuckets = new Map<string, Bucket>();
+    const modelBuckets = new Map<string, Bucket>();
+    const projectBuckets = new Map<string, Bucket>();
+    const dayInput = new Array<number>(rangeDays).fill(0);
+    const dayOutput = new Array<number>(rangeDays).fill(0);
+    const dayCache = new Array<number>(rangeDays).fill(0);
+    const dayThought = new Array<number>(rangeDays).fill(0);
+    const durations = new Float64Array(turnRows.length + appLlmRows.length + tokenRows.length);
+    let durationCount = 0;
     let turns = 0;
     let ok = 0;
     let cancelled = 0;
     let failed = 0;
     let contextSnapshots = 0;
     let tokenDetailTurns = 0;
-    let unpricedTokenTurns = 0;
-    let hasPricedTokenTurns = false;
-    const durationSum = { total: 0 };
-    const durations: number[] = [];
+    let tIn = 0;
+    let tOut = 0;
+    let tCacheRead = 0;
+    let tCacheWrite = 0;
+    let tThought = 0;
+    let tTotal = 0;
+    let durationSum = 0;
     let ttftSum = 0;
     let ttftWeight = 0;
+    let unpricedTokenTurns = 0;
+    let hasPricedTokenTurns = false;
+    let assistantCalls = 0;
+    let assistantOk = 0;
+    let assistantFailed = 0;
+    let assistantDuration = 0;
     const activeAgents = new Set<string>();
     const activeSessions = new Set<string>();
     const estimatedByCurrency = new Map<string, number>();
-    const dayBuckets = new Map<number, UsageTrendPointDto>();
-    for (let day = rangeDays - 1; day >= 0; day -= 1) {
-      dayBuckets.set(day, {
-        dayOffset: day,
-        label: dayLabel(day, now),
-        input: 0,
-        output: 0,
-        cache: 0,
-        thought: 0,
-        total: 0
-      });
-    }
 
-    for (const unit of filteredUnits) {
-      turns += 1;
-      if (unit.status === 'ok') ok += 1;
-      else if (unit.status === 'cancelled') cancelled += 1;
-      else failed += 1;
-      if (unit.contextObserved) contextSnapshots += 1;
-      if (unit.tokenDetail) tokenDetailTurns += 1;
-      if (unit.agentId) activeAgents.add(unit.agentId);
-      if (unit.sessionId) activeSessions.add(unit.sessionId);
-      durationSum.total += unit.durationMs;
-      durations.push(unit.durationMs);
-      if (unit.ttftMs !== null) {
-        ttftSum += unit.ttftMs;
-        ttftWeight += 1;
+    const passesFilters = (
+      agentId: string | null,
+      projectId: string | null,
+      model: string | null,
+      system: boolean,
+      source: string,
+      purpose: string | null
+    ): boolean => {
+      if (assistantOnly && !(source === 'app_llm' && (purpose === null || purpose === 'task_draft'))) {
+        return false;
       }
-      const price = resolvePrice(unit);
-      if (unit.tokens) {
-        hasTokens = true;
-        addTokens(totalTokens, unit.tokens);
-        const point = dayBuckets.get(unit.dayOffset);
-        if (point) {
-          point.input += unit.tokens.input;
-          point.output += unit.tokens.output;
-          point.cache += unit.tokens.cacheRead + unit.tokens.cacheWrite;
-          point.thought += unit.tokens.thought;
-          point.total = point.input + point.output + point.cache + point.thought;
+      if (agentFilter && !agentFilter.has(agentId ?? ASSISTANT_AGENT_KEY)) return false;
+      if (projectFilter && projectId !== projectFilter) return false;
+      if (modelFilter && model !== modelFilter) return false;
+      if (excludeSystem && system) return false;
+      return true;
+    };
+
+    const addUnitToBucket = (
+      bucket: Bucket,
+      status: 'ok' | 'failed' | 'cancelled',
+      contextObserved: boolean,
+      hasTokens: boolean,
+      tokensTotal: number,
+      amount: number | undefined,
+      priceCurrency: string | undefined,
+      durationMs: number
+    ): void => {
+      bucket.row.turns += 1;
+      if (status === 'ok') bucket.row.ok += 1;
+      else if (status === 'cancelled') bucket.row.cancelled += 1;
+      else bucket.row.failed += 1;
+      if (contextObserved) bucket.row.contextSnapshots += 1;
+      if (hasTokens) {
+        bucket.row.tokenDetailTurns += 1;
+        bucket.row.tokensTotal = (bucket.row.tokensTotal ?? 0) + tokensTotal;
+        if (amount !== undefined && priceCurrency !== undefined) {
+          addCostToBucket(bucket, priceCurrency, amount, false);
+        } else {
+          bucket.row.unpricedTokenTurns += 1;
         }
       }
-      if (unit.tokenDetail) {
-        if (price && unit.tokens) {
+      bucket.durationSum += durationMs;
+      bucket.durationWeight += 1;
+    };
+
+    const accumulateUnit = (
+      agentId: string | null,
+      sessionId: string | null,
+      projectId: string | null,
+      model: string | null,
+      status: 'ok' | 'failed' | 'cancelled',
+      durationMs: number,
+      ttftMs: number | null,
+      contextObserved: boolean,
+      tokens: UnitTokens | null,
+      source: string,
+      purpose: string | null,
+      dayOffset: number
+    ): void => {
+      const price = tokens ? resolvePriceFor(model, sessionId ? sessionCurrencyMap.get(sessionId) : undefined) : undefined;
+      let amount: number | undefined;
+      let priceCurrency: string | undefined;
+      if (tokens) {
+        if (price) {
+          amount = estimateCost(tokens, price);
+          priceCurrency = price.currency;
           hasPricedTokenTurns = true;
-          const amount = estimateCost(unit.tokens, price);
-          estimatedByCurrency.set(price.currency, (estimatedByCurrency.get(price.currency) ?? 0) + amount);
+          estimatedByCurrency.set(
+            price.currency,
+            (estimatedByCurrency.get(price.currency) ?? 0) + amount
+          );
         } else {
           unpricedTokenTurns += 1;
         }
       }
-      const agentKey = unit.agentId ?? ASSISTANT_AGENT_KEY;
+      turns += 1;
+      if (status === 'ok') ok += 1;
+      else if (status === 'cancelled') cancelled += 1;
+      else failed += 1;
+      if (contextObserved) contextSnapshots += 1;
+      if (tokens) {
+        tokenDetailTurns += 1;
+        tIn += tokens.input;
+        tOut += tokens.output;
+        tCacheRead += tokens.cacheRead;
+        tCacheWrite += tokens.cacheWrite;
+        tThought += tokens.thought;
+        tTotal += tokens.total;
+        dayInput[dayOffset] = (dayInput[dayOffset] ?? 0) + tokens.input;
+        dayOutput[dayOffset] = (dayOutput[dayOffset] ?? 0) + tokens.output;
+        dayCache[dayOffset] = (dayCache[dayOffset] ?? 0) + tokens.cacheRead + tokens.cacheWrite;
+        dayThought[dayOffset] = (dayThought[dayOffset] ?? 0) + tokens.thought;
+      }
+      if (agentId) activeAgents.add(agentId);
+      if (sessionId) activeSessions.add(sessionId);
+      durationSum += durationMs;
+      durations[durationCount] = durationMs;
+      durationCount += 1;
+      if (ttftMs !== null) {
+        ttftSum += ttftMs;
+        ttftWeight += 1;
+      }
+      const hasTokens = tokens !== null;
+      const tokensTotal = tokens ? tokens.total : 0;
+      const agentKey = agentId ?? ASSISTANT_AGENT_KEY;
       addUnitToBucket(
-        ensureBucket(agentBuckets, agentKey, bucketAgentName(agentKey)),
-        unit,
-        price
+        ensureAgentBucket(agentKey),
+        status,
+        contextObserved,
+        hasTokens,
+        tokensTotal,
+        amount,
+        priceCurrency,
+        durationMs
       );
-      const modelKey = unit.model ?? '__unreported_model__';
-      addUnitToBucket(ensureBucket(modelBuckets, modelKey, bucketModelName(modelKey)), unit, price);
-      const projectKey = unit.projectId ?? '__unassigned__';
-      addUnitToBucket(ensureBucket(projectBuckets, projectKey, bucketProjectName(projectKey)), unit, price);
+      const modelKey = model ?? '__unreported_model__';
+      addUnitToBucket(
+        ensureModelBucket(modelKey),
+        status,
+        contextObserved,
+        hasTokens,
+        tokensTotal,
+        amount,
+        priceCurrency,
+        durationMs
+      );
+      const projectKey = projectId ?? '__unassigned__';
+      addUnitToBucket(
+        ensureProjectBucket(projectKey),
+        status,
+        contextObserved,
+        hasTokens,
+        tokensTotal,
+        amount,
+        priceCurrency,
+        durationMs
+      );
+      if (source === 'app_llm' && (purpose === null || purpose === 'task_draft')) {
+        assistantCalls += 1;
+        if (status === 'ok') assistantOk += 1;
+        else if (status === 'failed') assistantFailed += 1;
+        assistantDuration += durationMs;
+      }
+    };
+
+    for (const row of turnRows) {
+      const dayOffset = row.dayOffset;
+      if (typeof dayOffset !== 'number' || !Number.isFinite(dayOffset) || dayOffset < 0 || dayOffset >= rangeDays) {
+        continue;
+      }
+      const aggregate = row.turnId ? tokenAggByTurn.get(row.turnId) : undefined;
+      if (aggregate) aggregate.matched = true;
+      const model = aggregate?.model ?? row.model ?? null;
+      const system = row.systemFlag === 1 || isSystemPurpose(row.purpose);
+      if (!passesFilters(row.agentId, row.projectId, model, system, row.source, row.purpose)) continue;
+      accumulateUnit(
+        row.agentId,
+        row.sessionId,
+        row.projectId,
+        model,
+        row.status,
+        row.durationMs,
+        row.ttftMs,
+        row.contextObserved === 1,
+        aggregate ?? null,
+        row.source,
+        row.purpose,
+        dayOffset
+      );
+    }
+
+    for (const row of appLlmRows) {
+      const dayOffset = row.dayOffset;
+      if (typeof dayOffset !== 'number' || !Number.isFinite(dayOffset) || dayOffset < 0 || dayOffset >= rangeDays) {
+        continue;
+      }
+      const rawPurpose = row.purpose;
+      const system = row.systemFlag === 1 || isSystemPurpose(rawPurpose);
+      const hasTokenFields =
+        row.input !== null ||
+        row.output !== null ||
+        row.cacheRead !== null ||
+        row.cacheWrite !== null ||
+        row.thought !== null ||
+        row.total !== null;
+      let tokens: UnitTokens | null = null;
+      if (hasTokenFields) {
+        const input = safeCount(row.input);
+        const output = safeCount(row.output);
+        const cacheRead = safeCount(row.cacheRead);
+        const cacheWrite = safeCount(row.cacheWrite);
+        const thought = safeCount(row.thought);
+        tokens = {
+          input,
+          output,
+          cacheRead,
+          cacheWrite,
+          thought,
+          total:
+            row.total !== null && row.total !== undefined
+              ? safeCount(row.total)
+              : input + output + cacheRead + cacheWrite + thought
+        };
+      }
+      const purpose = rawPurpose ?? 'task_draft';
+      if (!passesFilters(null, row.projectId, row.model ?? null, system, 'app_llm', purpose)) continue;
+      accumulateUnit(
+        null,
+        row.sessionId,
+        row.projectId,
+        row.model ?? null,
+        row.status,
+        row.durationMs,
+        row.ttftMs,
+        false,
+        tokens,
+        'app_llm',
+        purpose,
+        dayOffset
+      );
+    }
+
+    const unmatchedGroups = new Map<string, { first: UsageTokenRow; aggregate: TokenAggregate }>();
+    for (const row of tokenRows) {
+      if (row.turnId) {
+        const matched = tokenAggByTurn.get(row.turnId);
+        if (matched?.matched) continue;
+      }
+      const key = row.turnId ?? `row:${row.id}`;
+      let group = unmatchedGroups.get(key);
+      if (!group) {
+        group = { first: row, aggregate: createTokenAggregate() };
+        unmatchedGroups.set(key, group);
+      } else if (
+        row.recordedAt > group.first.recordedAt ||
+        (row.recordedAt === group.first.recordedAt && row.id > group.first.id)
+      ) {
+        group.first = row;
+      }
+      addTokenRow(group.aggregate, row);
+    }
+    if (unmatchedGroups.size > 0) {
+      const rawJsonStatement = sqlite.prepare('SELECT raw_json AS rawJson FROM usage_records WHERE id = ?');
+      for (const group of unmatchedGroups.values()) {
+        const first = group.first;
+        const dayOffset = toDayOffset(first.recordedAt);
+        if (dayOffset < 0 || dayOffset >= rangeDays) continue;
+        const model = group.aggregate.model ?? first.model ?? null;
+        const rawRow = rawJsonStatement.get(first.id) as { rawJson: string | null } | undefined;
+        const system = rawHasSystemFlag(rawRow?.rawJson ?? null) || isSystemPurpose(first.purpose);
+        if (
+          !passesFilters(first.agentId, first.projectId, model, system, first.source, first.purpose)
+        ) {
+          continue;
+        }
+        accumulateUnit(
+          first.agentId,
+          first.sessionId,
+          first.projectId,
+          model,
+          normalizeStatus(first.status),
+          Math.max(0, first.durationMs ?? 0),
+          first.ttftMs !== null ? Math.max(0, first.ttftMs) : null,
+          false,
+          group.aggregate,
+          first.source,
+          first.purpose,
+          dayOffset
+        );
+      }
     }
 
     const reportedByCurrency = new Map<string, number>();
@@ -927,27 +1204,12 @@ export class UsageService implements SessionUsageRecorder {
         (reportedByCurrency.get(snapshot.currency) ?? 0) + snapshot.amount
       );
       if (snapshot.row.agentId) {
-        addCostToBucket(
-          ensureBucket(agentBuckets, snapshot.row.agentId, bucketAgentName(snapshot.row.agentId)),
-          snapshot.currency,
-          snapshot.amount,
-          true
-        );
+        addCostToBucket(ensureAgentBucket(snapshot.row.agentId), snapshot.currency, snapshot.amount, true);
       }
       const modelKey = snapshot.model ?? '__unreported_model__';
-      addCostToBucket(
-        ensureBucket(modelBuckets, modelKey, bucketModelName(modelKey)),
-        snapshot.currency,
-        snapshot.amount,
-        true
-      );
+      addCostToBucket(ensureModelBucket(modelKey), snapshot.currency, snapshot.amount, true);
       const projectKey = snapshot.row.projectId ?? '__unassigned__';
-      addCostToBucket(
-        ensureBucket(projectBuckets, projectKey, bucketProjectName(projectKey)),
-        snapshot.currency,
-        snapshot.amount,
-        true
-      );
+      addCostToBucket(ensureProjectBucket(projectKey), snapshot.currency, snapshot.amount, true);
     }
 
     const finalizeBuckets = (map: Map<string, Bucket>): UsageDimensionRowDto[] =>
@@ -956,7 +1218,8 @@ export class UsageService implements SessionUsageRecorder {
           const row = bucket.row;
           row.successRate = row.turns > 0 ? row.ok / row.turns : 0;
           row.tokenCoverage = row.turns > 0 ? row.tokenDetailTurns / row.turns : 0;
-          row.avgDurationMs = bucket.durationWeight > 0 ? Math.round(bucket.durationSum / bucket.durationWeight) : 0;
+          row.avgDurationMs =
+            bucket.durationWeight > 0 ? Math.round(bucket.durationSum / bucket.durationWeight) : 0;
           row.reportedCosts = currencySums(bucket.reported);
           row.estimatedCosts = currencySums(bucket.estimated);
           if (!row.note && row.turns > 0 && row.tokensTotal === null) {
@@ -966,38 +1229,67 @@ export class UsageService implements SessionUsageRecorder {
         })
         .sort((a, b) => b.turns - a.turns || a.name.localeCompare(b.name));
 
-    const assistantUnits = filteredUnits.filter(
-      (unit) =>
-        unit.source === 'app_llm' && (unit.purpose === null || unit.purpose === 'task_draft')
-    );
+    let p95DurationMs = 0;
+    if (durationCount > 0) {
+      const sortedDurations = durations.subarray(0, durationCount);
+      sortedDurations.sort();
+      const index = Math.min(durationCount - 1, Math.max(0, Math.ceil(durationCount * 0.95) - 1));
+      p95DurationMs = Math.round(sortedDurations[index] ?? 0);
+    }
+
     let assistant: UsageAssistantSummaryDto | null = null;
-    if (assistantUnits.length > 0) {
-      const calls = assistantUnits.length;
-      const aOk = assistantUnits.filter((unit) => unit.status === 'ok').length;
-      const aFailed = assistantUnits.filter((unit) => unit.status === 'failed').length;
-      const aDuration = assistantUnits.reduce((sum, unit) => sum + unit.durationMs, 0);
+    if (assistantCalls > 0) {
       const startMs = rangeStart.getTime();
       const endMs = now.getTime() + DAY_MS;
-      const adopted = listTaskRecords(this.appDb, this.workspaceId).filter((task) => {
+      const adopted = listTaskRecords(this.appDb, workspaceId).filter((task) => {
         const created = Date.parse(task.createdAt);
         if (Number.isNaN(created) || created < startMs || created > endMs) return false;
         if (task.status === 'canceled') return false;
-        if (input.projectId && task.projectId !== input.projectId) return false;
+        if (projectFilter && task.projectId !== projectFilter) return false;
         const sourceRef = isRecord(task.sourceRef) ? task.sourceRef : null;
         const createdBy = isRecord(task.createdBy) ? task.createdBy : null;
         const method = sourceRef?.['captureMethod'] ?? createdBy?.['captureMethod'];
         return method === 'nl' && typeof sourceRef?.['draftId'] === 'string';
       }).length;
       assistant = {
-        calls,
-        ok: aOk,
-        failed: aFailed,
-        successRate: calls > 0 ? aOk / calls : 0,
-        avgDurationMs: calls > 0 ? Math.round(aDuration / calls) : 0,
+        calls: assistantCalls,
+        ok: assistantOk,
+        failed: assistantFailed,
+        successRate: assistantCalls > 0 ? assistantOk / assistantCalls : 0,
+        avgDurationMs: assistantCalls > 0 ? Math.round(assistantDuration / assistantCalls) : 0,
         draftsAdopted: adopted,
-        adoptionRate: aOk > 0 ? Math.min(1, adopted / aOk) : 0
+        adoptionRate: assistantOk > 0 ? Math.min(1, adopted / assistantOk) : 0
       };
     }
+
+    const byDay: UsageTrendPointDto[] = [];
+    for (let day = rangeDays - 1; day >= 0; day -= 1) {
+      const input = dayInput[day] ?? 0;
+      const output = dayOutput[day] ?? 0;
+      const cache = dayCache[day] ?? 0;
+      const thought = dayThought[day] ?? 0;
+      byDay.push({
+        dayOffset: day,
+        label: dayLabel(day, now),
+        input,
+        output,
+        cache,
+        thought,
+        total: input + output + cache + thought
+      });
+    }
+
+    const tokens =
+      tokenDetailTurns > 0
+        ? {
+            input: tIn,
+            output: tOut,
+            cacheRead: tCacheRead,
+            cacheWrite: tCacheWrite,
+            thought: tThought,
+            total: tTotal
+          }
+        : null;
 
     const summary: UsageSummaryDto = {
       turns,
@@ -1007,17 +1299,17 @@ export class UsageService implements SessionUsageRecorder {
       successRate: turns > 0 ? ok / turns : 0,
       activeAgents: activeAgents.size,
       activeSessions: activeSessions.size,
-      tokens: hasTokens ? totalTokens : null,
+      tokens,
       reportedCosts: currencySums(reportedByCurrency),
       estimatedCosts: currencySums(estimatedByCurrency),
       hasPricedTokenTurns,
       unpricedTokenTurns,
       contextCoverage: turns > 0 ? contextSnapshots / turns : 0,
       tokenCoverage: turns > 0 ? tokenDetailTurns / turns : 0,
-      avgDurationMs: turns > 0 ? Math.round(durationSum.total / turns) : 0,
-      p95DurationMs: Math.round(percentile95(durations)),
+      avgDurationMs: turns > 0 ? Math.round(durationSum / turns) : 0,
+      p95DurationMs,
       ttftMs: ttftWeight > 0 ? Math.round(ttftSum / ttftWeight) : null,
-      byDay: [...dayBuckets.values()],
+      byDay,
       trendStartLabel: dayLabel(rangeDays - 1, now),
       trendEndLabel: '今天',
       byAgent: finalizeBuckets(agentBuckets),
@@ -1026,7 +1318,6 @@ export class UsageService implements SessionUsageRecorder {
       assistant
     };
 
-    const agents = listAgentDtos(this.appDb, this.workspaceId);
     const agentIds = new Set(agents.map((agent) => agent.id));
     const importFailures = listSessionImportRunRecords(this.appDb)
       .filter((run) => {
@@ -1038,10 +1329,10 @@ export class UsageService implements SessionUsageRecorder {
     return {
       summary,
       filterOptions: {
-        models: listWorkspaceUsageModels(this.appDb, this.workspaceId),
-        currencies: listWorkspaceUsageCurrencies(this.appDb, this.workspaceId)
+        models: listWorkspaceUsageModels(this.appDb, workspaceId),
+        currencies: listWorkspaceUsageCurrencies(this.appDb, workspaceId)
       },
-      workspaceUsageCount: countWorkspaceUsage(this.appDb, this.workspaceId),
+      workspaceUsageCount: countWorkspaceUsage(this.appDb, workspaceId),
       importFailures,
       generatedAt: now.toISOString()
     };

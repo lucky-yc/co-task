@@ -1,3 +1,4 @@
+import { AppError } from '@cotast/core';
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import { requireDb, type AppDatabase } from '../database';
 import { modelPrices, usageRecords } from '../schema';
@@ -136,40 +137,46 @@ export function pruneWorkspaceUsage(
 
 export type UsageRecordRow = typeof usageRecords.$inferSelect;
 
-export function listWorkspaceUsageSince(
-  appDb: AppDatabase,
-  workspaceId: string,
-  sinceIso: string
-): UsageRecordRow[] {
-  return requireDb(appDb)
-    .select()
-    .from(usageRecords)
-    .where(and(eq(usageRecords.workspaceId, workspaceId), sql`${usageRecords.recordedAt} >= ${sinceIso}`))
-    .orderBy(desc(usageRecords.recordedAt), desc(usageRecords.id))
-    .all();
+function requireUsageSqlite(appDb: AppDatabase): NonNullable<AppDatabase['sqlite']> {
+  requireDb(appDb);
+  if (!appDb.sqlite) {
+    throw new AppError('DB_UNAVAILABLE', '数据库不可用');
+  }
+  return appDb.sqlite;
 }
 
 export function listWorkspaceUsageModels(appDb: AppDatabase, workspaceId: string): string[] {
-  const rows = requireDb(appDb)
-    .selectDistinct({ model: usageRecords.model })
-    .from(usageRecords)
-    .where(and(eq(usageRecords.workspaceId, workspaceId), sql`${usageRecords.model} is not null`))
-    .all();
-  return rows
-    .map((row) => row.model)
-    .filter((model): model is string => typeof model === 'string' && model.length > 0)
-    .sort((a, b) => a.localeCompare(b));
+  const sqlite = requireUsageSqlite(appDb);
+  const next = sqlite.prepare(
+    `SELECT model FROM usage_records
+     WHERE workspace_id = ? AND model IS NOT NULL AND model <> '' AND model > ?
+     ORDER BY model ASC LIMIT 1`
+  );
+  const models: string[] = [];
+  let cursor = '';
+  for (;;) {
+    const row = next.get(workspaceId, cursor) as { model: string } | undefined;
+    if (!row) break;
+    models.push(row.model);
+    cursor = row.model;
+  }
+  return models.sort((a, b) => a.localeCompare(b));
 }
 
 export function listWorkspaceUsageCurrencies(appDb: AppDatabase, workspaceId: string): string[] {
-  const rows = requireDb(appDb)
-    .selectDistinct({ currency: usageRecords.currency })
-    .from(usageRecords)
-    .where(and(eq(usageRecords.workspaceId, workspaceId), sql`${usageRecords.currency} is not null`))
-    .all();
+  const sqlite = requireUsageSqlite(appDb);
+  const next = sqlite.prepare(
+    `SELECT currency FROM usage_records
+     WHERE workspace_id = ? AND currency IS NOT NULL AND currency <> '' AND currency > ?
+     ORDER BY currency ASC LIMIT 1`
+  );
   const set = new Set<string>();
-  for (const row of rows) {
-    if (typeof row.currency === 'string' && row.currency.length > 0) set.add(row.currency);
+  let cursor = '';
+  for (;;) {
+    const row = next.get(workspaceId, cursor) as { currency: string } | undefined;
+    if (!row) break;
+    set.add(row.currency);
+    cursor = row.currency;
   }
   for (const row of requireDb(appDb).selectDistinct({ currency: modelPrices.currency }).from(modelPrices).all()) {
     if (typeof row.currency === 'string' && row.currency.length > 0) set.add(row.currency);
