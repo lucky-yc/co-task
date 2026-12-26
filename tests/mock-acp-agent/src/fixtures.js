@@ -115,10 +115,11 @@ export function buildPromptStreamUpdates(turnId, text) {
  *   (`replay-msg-agent-1`) AND the same `_meta.mockEventId`
  *   (`replay-evt-dup-1`)
  * - a plan snapshot and a usage_update snapshot
+ * - optionally N extra bulk `agent_message_chunk` updates (`extraMessageCount`)
  * - optionally (experimental gate) a Draft `token_usage` update
  * - an unknown vendor `sessionUpdate` that consumers must preserve
  */
-export function buildReplayUpdates(cwd, { emitDraftTokenUsage = false } = {}) {
+export function buildReplayUpdates(cwd, { emitDraftTokenUsage = false, extraMessageCount = 0 } = {}) {
   const readPath = path.join(cwd, 'mock-agent-readme.txt');
   const duplicateChunk = {
     sessionUpdate: 'agent_message_chunk',
@@ -186,6 +187,14 @@ export function buildReplayUpdates(cwd, { emitDraftTokenUsage = false } = {}) {
       cost: { amount: 0.0123, currency: 'USD' }
     }
   ];
+
+  for (let index = 0; index < extraMessageCount; index += 1) {
+    updates.push({
+      sessionUpdate: 'agent_message_chunk',
+      messageId: `replay-bulk-msg-${index + 1}`,
+      content: { type: 'text', text: `批量回放消息 ${index + 1}` }
+    });
+  }
 
   if (emitDraftTokenUsage) {
     // Draft / experimental (`clientCapabilities.session.tokenUsage` in the

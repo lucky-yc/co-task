@@ -30,6 +30,27 @@ const REPLAY_TYPES = [
 ];
 
 describe('session sync lifecycle (full profile)', () => {
+  it('appends MOCK_ACP_REPLAY_EXTRA_MESSAGES bulk chunks during load for large replay fixtures', async () => {
+    const { agent } = await startInitialized({
+      profile: 'full',
+      clientCapabilities: {},
+      env: { MOCK_ACP_REPLAY_EXTRA_MESSAGES: '4' }
+    });
+    track(agent);
+    await agent.request('session/load', { sessionId: 'mock-session-1', cwd: TEST_CWD, mcpServers: [] });
+    const replay = agent.sessionUpdates('mock-session-1');
+    expect(replay).toHaveLength(REPLAY_TYPES.length + 4);
+    const bulk = replay.filter((update) => update.messageId?.startsWith('replay-bulk-msg-'));
+    expect(bulk.map((update) => update.messageId)).toEqual([
+      'replay-bulk-msg-1',
+      'replay-bulk-msg-2',
+      'replay-bulk-msg-3',
+      'replay-bulk-msg-4'
+    ]);
+    expect(bulk.every((update) => update.sessionUpdate === 'agent_message_chunk')).toBe(true);
+    expect(bulk[0].content.text).toBe('批量回放消息 1');
+  });
+
   it('lists fixtures, loads with replay before responding, resumes without replay and closes sessions', async () => {
     const { agent } = await startInitialized({ profile: 'full', clientCapabilities: {} });
     track(agent);

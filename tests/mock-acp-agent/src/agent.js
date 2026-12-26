@@ -72,6 +72,7 @@ export class MockAcpAgent {
   constructor({
     profile,
     emitDraftTokenUsage = false,
+    extraReplayMessages = 0,
     failResume = false,
     input,
     output,
@@ -81,6 +82,7 @@ export class MockAcpAgent {
   }) {
     this.profile = profile;
     this.emitDraftTokenUsage = Boolean(emitDraftTokenUsage);
+    this.extraReplayMessages = extraReplayMessages;
     this.failResume = Boolean(failResume);
     this.input = input;
     this.output = output;
@@ -493,7 +495,8 @@ export class MockAcpAgent {
     session.closed = false;
 
     const updates = buildReplayUpdates(cwd, {
-      emitDraftTokenUsage: this.emitDraftTokenUsage
+      emitDraftTokenUsage: this.emitDraftTokenUsage,
+      extraMessageCount: this.extraReplayMessages
     });
     for (const update of updates) {
       this.sendSessionUpdate(sessionId, update);

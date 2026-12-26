@@ -19,6 +19,8 @@ const USAGE = [
   '  MOCK_ACP_EMIT_DRAFT         "1" enables Draft token_usage updates; safe under host env sanitization',
   '  MOCK_ACP_DRAFT_TOKEN_USAGE  "1" is an equivalent alias for direct runs (stripped by host sanitizers)',
   '  MOCK_ACP_DEFAULT_CWD        cwd reported by session/list when no cwd was supplied yet',
+  '  MOCK_ACP_REPLAY_EXTRA_MESSAGES  Extra bulk agent_message_chunk updates appended during session/load',
+  '                              (integer 0-50000, default 0; for large replay perf fixtures)',
   '',
   'stdout carries newline-delimited JSON-RPC 2.0 only; logs go to stderr.',
   ''
@@ -58,6 +60,23 @@ function envFlag(value) {
   return value === '1' || value === 'true' || value === 'TRUE';
 }
 
+function parseExtraReplayMessages() {
+  const raw = process.env.MOCK_ACP_REPLAY_EXTRA_MESSAGES;
+  if (raw === undefined || raw === '') {
+    return 0;
+  }
+  if (!/^\d+$/.test(raw)) {
+    log(`Invalid MOCK_ACP_REPLAY_EXTRA_MESSAGES "${raw}". Expected an integer between 0 and 50000`);
+    process.exit(2);
+  }
+  const count = Number(raw);
+  if (!Number.isSafeInteger(count) || count > 50_000) {
+    log(`Invalid MOCK_ACP_REPLAY_EXTRA_MESSAGES "${raw}". Expected an integer between 0 and 50000`);
+    process.exit(2);
+  }
+  return count;
+}
+
 function main() {
   let args;
   try {
@@ -84,11 +103,13 @@ function main() {
     (envFlag(process.env.MOCK_ACP_EMIT_DRAFT) ||
       envFlag(process.env.MOCK_ACP_DRAFT_TOKEN_USAGE));
   const defaultCwd = process.env.MOCK_ACP_DEFAULT_CWD || process.cwd();
+  const extraReplayMessages = parseExtraReplayMessages();
 
   let shuttingDown = false;
   const agent = new MockAcpAgent({
     profile,
     emitDraftTokenUsage,
+    extraReplayMessages,
     failResume: args.failResume,
     input: process.stdin,
     output: process.stdout,
@@ -123,7 +144,7 @@ function main() {
   process.on('SIGTERM', () => shutdown(0));
   process.on('SIGBREAK', () => shutdown(0));
 
-  log(`starting (profile=${profile}, draftTokenUsage=${emitDraftTokenUsage}, cwd=${defaultCwd})`);
+  log(`starting (profile=${profile}, draftTokenUsage=${emitDraftTokenUsage}, extraReplayMessages=${extraReplayMessages}, cwd=${defaultCwd})`);
   agent.start();
 }
 
