@@ -1,0 +1,64 @@
+# M7 §8.4 验收矩阵与证据（2026-12-26）
+
+- 依据：`docs/项目方案书.md` §8.4 / §7.2、ADR-0006（mock 口径）、ADR-0013（M6 差距）。
+- 环境：Windows 11（本机桌面会话），Electron 45.8.2，Node 24.16.0，pnpm 12.30.1；未在 macOS / macOS 13+ 运行。
+- 结论：**mock 主线功能验收 11 条均有证据；§8.4 #3（真实 2 个 ACP Agent）与 #11（签名安装包 / 公证 / macOS / staging 自动更新）未通过，按计划不得打 `v1.0.0-rc.1`**。本里程碑为「带缺口里程碑」，不构成可发布结论。
+- 状态口径：
+  - **通过（本机/mock）**：本机自动化测试或已提交冒烟证据覆盖条款全部要点，但外部依赖为 mock 或仅单测/算法验证。
+  - **部分**：条款内部分要点通过，存在未覆盖子项或仅单测/算法验证。
+  - **未验证**：无运行证据或外部输入缺失。
+
+## 1. 功能验收（§8.4 #1–#11）
+
+| 条款 | 验收要点 | 证据（命令 / 用例 / 文档） | 状态与缺口 |
+|---|---|---|---|
+| #1 引导 | 全新安装 → ≤5 分钟完成主题选择、创建第一个任务；不配置模型与 Agent 也能使用任务管理 | `corepack pnpm test:e2e`：`m7-onboarding.spec.ts`（全新数据目录启动 5 步引导：外观即时生效、跳过模型与 Agent、待办窗开关、一句话创建任务、重启不重复引导、已配置 Agent 可探测；首启完成时长未单独计时）；`m3-capture.spec.ts`（无模型本地降级建任务）；`tests/security/test/onboarding.test.ts`（状态校验/持久化/只读副本） | **通过（本机/mock）**；真实全新安装包流程归 #11 未验证 |
+| #2 任务创建与三处一致 | 手动、一句话 + LLM、无 LLM 降级建任务正常；总览 / 看板 / 待办窗状态一致 | `test:e2e`：`m7-acceptance-matrix.spec.ts`（手动创建 → 总览计数/桌面待办/看板/待办窗四处一致，`sourceType: manual`）；`m3-capture.spec.ts`（无 LLM 本地草稿、本地 mock OpenAI 兼容服务 LLM 草稿、HTTP 500 自动降级，均校验总览/看板/待办面板）；`m3-widget.spec.ts`（待办窗快速添加/勾选/撤销与主窗口实时同步）；`m3-system.spec.ts`（快捷键/新建任务入口）；`prototype.spec.ts`（总览→看板→新建→会话→验收链路） | **通过（本机/mock）**；LLM 仅本地 mock 服务，未联调真实模型服务商 |
+| #3 ACP Agent 协作 | 至少 2 个不同真实 Agent：握手/能力/新会话/流式/工具卡/权限/拒绝/取消/重启后转录保留/崩溃恢复；声明时 `session/list|load|resume|close` 与 `usage_update` 可用，未声明 UI 不显示 | E2E：`collaboration.spec.ts`（任务→会话→流式→验收；权限 ask 逐项确认/拒绝；取消→崩溃恢复→续聊；工作区外读写确认）；`m7-acceptance-matrix.spec.ts`（应用重启后 ping/pong 转录保留）；`m5-sessions-usage.spec.ts`（不支持会话同步的 Agent 显示缺失能力与上下文包入口）；单测：`session-manager.test.ts`（握手、四档策略、工具卡 `.tool-card`/`tool_call.upsert`、拒绝、取消/强杀、崩溃恢复、重启后清理遗留会话、能力 profile 降级、`session/list/load/resume/close`、`usage_update`/实验性 `token_usage`、回放不重复计数）；mock Agent 契约与 `acp-smoke` 64/64 | **部分**：仅 mock ACP Agent + 单测；**2 个真实 ACP Agent 未联调（阻塞 RC）**；工具卡以单测与组件渲染覆盖，未单独 E2E 截图断言 |
+| #4 权限与路径 | 四档生效；工作区外读写与符号链接逃逸拒绝；「本会话始终允许」仅当前会话 | 单测：`policy-redact.test.ts`（read_only/ask/auto_edit/full_access）；`session-manager.test.ts`（拒绝转拒绝、read_only 自动拒、会话授权不跨会话、工作区外确认、allowedRoots、read_only 拒外部）；安全：`path-guard.test.ts`（词法/符号链接逃逸、终端目录、字节上限）；`session-sync-service.test.ts`（符号链接/junction 工作目录判为工作区外）；E2E：`collaboration.spec.ts`（ask 确认/拒绝、工作区外允许一次读/拒绝写不落盘） | **通过（本机/mock，算法+单测+E2E 组合）**；无真实 Agent 实测 |
+| #5 主动建任务 | 默认关闭；未开启 `task_create`/`todo_add` 转草稿或拒绝；每设备手动开启后可自动创建并显示来源/撤销；不可读其他工作区 | E2E：`collaboration.spec.ts`（默认关闭→草稿确认/撤销/忽略；开启后自动创建+审计+撤销）；单测：`proactive.test.ts`（默认草稿、开启自动创建、启动后不可撤销、每日 50 上限、跨工作区拒绝、只列本工作区任务、审计脱敏、限流）；安全：`collaboration-security.test.ts`（token scope 隔离、过期/伪造 scope 拒绝、MCP 仅限当前工作区、每日上限）；`mcp-bridge.test.ts`（拒绝携带 token/workspace 字段，token 仅 header） | **通过（本机/mock）**；真实 Agent MCP 兼容性待补验（见 §6） |
+| #6 三内置数据源 | 禅道、飞书多维表格、GitHub Issues（mock）首次/增量同步、去重、手动同步、认证失败恢复提示、转任务保留关联、字段映射可调 | E2E：`m4-sources.spec.ts`（GitHub 本地回环 mock 服务：配置/同步去重/字段映射/转任务保留来源/认证失败脱敏）；插件单测：`packages/plugins/zentao|feishu-bitable|github-issues/test/*.test.ts`（清单契约、分页、增量 since、去重、错误映射、ETag/304、凭据不泄漏）；`inbox-convert.test.ts`（转任务来源关联/幂等/跨工作区项目与 Agent 拒绝/未信任内容标记）；`field-mapping.test.ts`、`sources-service.test.ts`（同步/错误恢复/重试/崩溃遗留 syncing 回收/分页游标续传/单飞）；契约：`plugin-contract.test.ts`；`m0:smoke` plugins 17/17 + worker 3/3 | **通过（mock 服务，符合条款）**；真实三源账号兼容性（禅道/飞书真实 REST 版本、鉴权、字段、多仓库）未验证 |
+| #7 厂商会话同步 | 默认不导入；显式多选导入 `session/list`→`session/load` 回放；无后台轮询；可查看检索；刷新幂等；支持 load/resume 续聊；不支持显示缺失能力与上下文包入口、不读本地历史、不做适配器；副本按 Agent 隔离；移除不影响原厂商会话 | E2E：`m5-sessions-usage.spec.ts`（发现默认不勾选、多选导入、幂等刷新/重复提示、续聊、移除副本；不支持 Agent 显示缺失能力与上下文包入口；load 回放续聊与工作区外目录显式授权）；单测：`session-sync-service.test.ts`（发现/能力降级/多选顺序/截断告警/只读外部目录/符号链接越界/超时回滚/取消/单飞锁/移除副本不调用厂商删除/版本化刷新/手工会话 ID/续聊幂等）；`session-import-projection.test.ts`（回放投影原子重建、冲突双保留、跨会话事件冲突回滚）；`session-manager.test.ts`（load/resume 续聊不重复计数、resume 失败回退 load/外部目录显式授权） | **通过（本机/mock）**；真实 Agent 回放时长/上限与真实会话兼容性待补验 |
+| #8 使用统计 | 直接 LLM 与 mock ACP `usage_update`/`token_usage`（实验开关）采集；未上报不伪造 0；覆盖率；上报费用与本地估算分离按币种；筛选与 CSV；回放/续聊不重复；清空统计不影响会话/任务/导入副本 | E2E：`m5-sessions-usage.spec.ts`（默认关闭明细：上报快照/费用、Token 显示未上报、CSV 不含正文；开启实验性明细：`token_usage`、单价增删改导入导出、估算费用、清空统计；回放不重复计数见同步续聊用例）；单测：`usage-service.test.ts`（L1–L4、未上报为 null 不按 0、币种与歧义未定价、CSV 公式注入防护、清空仅删除用量保留会话/任务/导入副本、保留期、100k 聚合）；`session-manager.test.ts`（每回合一条、Draft 开关门控、回放/续聊不重复计数）；安全：`session-usage-security.test.ts`（统计与会话工具不暴露给 MCP、上下文包脱敏与未信任标记） | **通过（本机/mock）**；真实 Agent `usage_update` 语义与真实模型账单差异未验证；`raw_json` 依赖 drizzle 写入不变量（ADR-0013） |
+| #9 透明待办窗 | 无边框透明、置顶、不透明度 20–100% 实时生效并持久化、点击穿透+全局快捷键恢复、折叠、快速添加、勾选完成、隐私模式、多显示器位置恢复 | E2E：`m3-widget.spec.ts`（快速添加/勾选/撤销/打开详情/同步；双不透明度/隐私/折叠/点击穿透恢复/设置持久化/置顶）；`prototype.spec.ts`（边界空态/隐私/点击穿透）；`m7-onboarding.spec.ts`（关闭待办后不自动创建、重启不创建）；单测：`widget-geometry.test.ts`（alpha 20–100、默认位置、记忆显示器夹取、显示器断开回退、相交重校验）、`widget-window.test.ts`（加载失败清理/受信 frame）、`widget-live.test.ts`（排序/截止标记）；`m0:smoke` widget 16/16 | **通过（本机 Windows 11，多显示器算法单测）**；真实多显示器热插拔/物理快捷键未自动化，macOS 未验证；系统通知不随隐私模式隐藏（M3 已知边界） |
+| #10 设置与外观 | 设置页只有外观；浅/深/跟随系统与 5 套配色即时生效、重启保留、主窗口与待办窗一致 | E2E：`appearance.spec.ts`（主题/配色即时切换、`nativeTheme` 同步、广播待办窗、非法值拒绝且不改状态、重启保留、设置页交互写库）；`SettingsPage.tsx` 仅「主题模式/配色/实时预览」三个区块；`m7-onboarding.spec.ts`（引导内外观选择重启保留）；自动化对比度 `pnpm check:contrast`；视觉基线 `test:visual` 11 项（浅/深/琥珀/换色、待办窗预览、统计） | **通过（本机 Windows 11）**；视觉基线仅 Win32 |
+| #11 安装、更新与安全 | 安装包已签名并可自动更新（staging）；渲染进程无 Node；CSP/IPC 来源/凭据加密/日志脱敏测试；导入净化与统计页不暴露 MCP | 安全测试 12 文件 79 项：`csp.test.ts`（5）、`ipc-foundation.test.ts`（20：生产/开发 frame、widget 白名单、输出校验、CSP/加固 webPreferences、受信 preload 通道覆盖）、`safe-storage.test.ts`（5：异步 API、Linux fail-closed）、`path-guard.test.ts`（5）、`process-env.test.ts`（2）、`sources-security.test.ts`（8：出网白名单/重定向/DNS/凭据剥离）、`egress.test.ts`（6）、`session-usage-security.test.ts`（5：MCP 不暴露统计/会话、导入净化/未信任标记）、`collaboration-security.test.ts`（7）、`mcp-bridge.test.ts`（4）、`onboarding.test.ts`（8：引导与 Agent 命令解析无 shell）、`smoke-hooks.test.ts`（4）；E2E `appearance.spec.ts`（渲染进程无 Node、`window.api` 冻结、待办窗拒绝受限通道）；`m0:smoke` release 15/15（未签名 NSIS、本地回环更新源、Fuses 前 8 字节、打包 SQLite、打包内置 bridge 独立握手）；文档 `docs/release/signing-runbook.md` | **部分 / 未通过关键门槛**：未签名 NSIS + 本地回环更新源通过；**Authenticode、Apple Developer ID 签名/公证/stapling、macOS 13+ 构建、`quitAndInstall` 升级安装/卸载、真实 staging 自动更新未验证**；打包应用内 bridge→主进程 RPC 回环联动未端到端验证（仅独立握手 + 单测） |
+
+## 2. 非功能验收
+
+| 项目 | 目标 | 最终实测（2026-12-26 `corepack pnpm perf`） | 判定 |
+|---|---|---|---|
+| 冷启动 | ≤3.0s | 冷启动 1826ms（M6 1032ms）；harness 到可交互 2480ms | 达标（本机波动记录） |
+| 热启动 | ≤1.5s | 热启动 1043ms（M6 1005ms）；harness 1580ms | 达标 |
+| 待办窗首次显示 | ≤500ms | 启动首次显示 40ms（页面加载 525ms）；空闲未创建中位数 569ms，样本 569/486/574/521/616ms | **差距未关闭**：空闲创建超 500ms（测试上限 800ms `WIDGET_CREATE_GAP_CAP_MS`） |
+| 待办窗缓存切换 | ≤150ms | 中位数 1.12ms | 达标 |
+| ACP 更新 → 界面 | ≤100ms + 1 frame | 无基准 | 未验证 |
+| 10k 事件滚动 | ≥55fps | 无基准；`SessionsPage` 未虚拟化 | 未验证 |
+| 空闲内存 | ≤350MB | privateBytes 口径 207.3MB（辅助）；严格 workingSetSize 作用域 682.28MB / 全进程 1548.46MB（M6 651.07/1511.13MB） | **差距未关闭**：严格 RSS 口径超目标，不宣称达标 |
+| 单批写 10 事件 | ≤10ms | 中位数 3.15ms（M6 1.80ms） | 达标 |
+| 2,000 条回放导入 | ≤5s、原子投影重建 ≤300ms、不阻塞 UI | ingest 308.19ms、rebuild 61.76ms、事务 commit 293.11ms（数据库达标）；UI 交互性无 E2E 计时（主进程同步事务约 0.28s 阻塞 IPC） | **部分**：DB 达标，UI 不阻塞未验证 |
+| 100k 用量 30 天聚合 | ≤300ms | 中位数 257.8ms（样本 225.4–335ms；M6 217.1ms） | 达标（中位数；单次最大 335ms 高于目标，波动披露） |
+| 崩溃自由会话 | Beta ≥99.5% | 无真实遥测/上报，未采集 | 未验证 |
+| 无 P0/P1 安全问题 | 无 | 安全套件 12 文件 79 项通过；M7 新增面审计：onboarding 通道仅主窗口、widget 拒绝 onboarding/agentsCreate、Agent 命令解析无 shell 且限长限 token、zod 严格校验、Agent 数量上限 50、IPC senderFrame + 输出校验 | 自动测试与审计范围内无 P0/P1（无外部渗透/真实 Agent 攻击测试） |
+| 键盘可达与对比度 | 核心页面键盘可达；自动对比度通过 | `check:contrast` 通过；引导向导含 radiogroup 键盘/aria-live/焦点样式、reduced-motion；无 DOM 焦点遍历自动化 | **部分**：对比度达标，键盘可达性无自动化验证 |
+
+## 3. 缺口与 RC 决策
+
+- **阻塞 `v1.0.0-rc.1` 的缺口**
+  1. §8.4 #3：未提供/未联调 **2 个真实 ACP Agent**（能力矩阵、工具卡、重启/崩溃、`session/list|load|resume|close`、`usage_update` 实测）。
+  2. §8.4 #11：**Windows 代码签名证书**、**Apple Developer ID + 公证**、**macOS 13+ 机器**、真实 staging 更新源与升级安装/卸载未验证；打包应用内 bridge→主进程 RPC 回环未端到端验证。
+  3. Beta 崩溃自由会话 ≥99.5% 无遥测样本；§7.2 待办窗空闲创建（569ms > 500ms）、严格 RSS 内存（682MB/1548MB > 350MB）、ACP 延迟、10k 滚动、回放 UI 不阻塞、键盘可达性差距未关闭。
+  4. 真实三源账号（禅道/飞书/GitHub）兼容性待补验（§8.4 #6 条款允许 mock，但生产可用性需真实账号）。
+- **不阻塞但待确认**：`@cotast/plugin-sdk` 许可证与仓库归属（暂按 Apache-2.0、V1 留 monorepo）。
+- **决策**：按批准计划 M7 门槛「8.4 #3 真实 2 Agent 与 #11 签名安装包未过不得打 RC」，本阶段**只打带缺口里程碑标签 `milestone-m7`，不打 `v1.0.0-rc.1`**，由用户决定提供外部输入补验或明确接受缺口。发布检查表见 `docs/release/release-checklist.md`。
+
+## 4. 复跑记录
+
+- `corepack pnpm verify`：通过（typecheck/lint；contrast 79 enforced pairs / 0 failure；vitest 81 文件 647 项；契约 2 文件 8 项；递归构建）。
+- `corepack pnpm test:security`：12 文件 79 项通过（2026-12-26）。
+- `corepack pnpm test:db`：通过（Electron SQLite WAL/FTS5/迁移/备份/投影/只读降级无回归）。
+- `corepack pnpm test:visual`：11/11 通过（Windows 11 基线）。
+- `corepack pnpm test:e2e`：29/29 通过（含 `m7-onboarding.spec.ts` 2 项、`m7-acceptance-matrix.spec.ts` 2 项）。
+- `corepack pnpm perf`：后端 2 文件 4 项 + 桌面 1 项通过（指标见第 2 节，差距保留；该次采集在审查 P2 修复前，修复仅涉及引导错误/重试分支）。
+- `corepack pnpm m0:smoke`：6/6 通过（release 复用 M6 产物 v0.0.1-r7 / v0.0.2-r6，打包产物不含 M7 代码；重写的 `docs/evidence/m0` 已恢复为已提交版本）。
+- M7 审查：无 P0/P1，P2 5 项关闭（详见 ADR-0014）；审查修复后 `verify`/安全/DB/视觉/E2E/冒烟复跑结果记录在 `docs/plan/status.md`「M7 验证记录」。

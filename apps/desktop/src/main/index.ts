@@ -10,7 +10,7 @@ import {
   safeStorage,
   session
 } from 'electron';
-import { IPC_CHANNELS, type AppearancePatch, type SystemStatus } from '@cotast/core';
+import { IPC_CHANNELS, type AppearancePatch, type OnboardingState, type SystemStatus } from '@cotast/core';
 import { createSettingsRepo, openAppDatabase, type AppDatabase } from './db';
 import { broadcastAppearance, broadcastSessionEvent, broadcastWorkspaceChanged, registerIpcHandlers } from './ipc/register';
 import type { IpcHandlers } from './ipc/router';
@@ -22,12 +22,9 @@ import { createAppearanceService } from './services/appearance';
 import { createAppShortcutService, type AppShortcutService } from './services/app-shortcuts';
 import { createCollaborationRuntime, type CollaborationRuntime } from './services/collaboration-runtime';
 import { createSafeStorageCipher } from './services/inbox/safe-storage-cipher';
-import {
-  createNotificationService,
-  type NotificationService,
-  type SystemNotificationPayload
-} from './services/notifications/notification-service';
+import { createNotificationService, type NotificationService, type SystemNotificationPayload } from './services/notifications/notification-service';
 import { createDbNotificationStore } from './services/notifications/notification-store';
+import { createOnboardingService, type OnboardingService } from './services/onboarding';
 import { createQuitGuard, type QuitGuard } from './services/quit-guard';
 import { createTrayService, type TrayService } from './services/tray';
 import type { TrayMenuAction, TrayMenuState } from './services/tray-menu';
@@ -42,8 +39,10 @@ const preloadPath = join(__dirname, '../preload/index.js');
 const migrationsFolder = join(__dirname, '../../drizzle');
 
 let appDb: AppDatabase | null = null;
+let onboardingService: OnboardingService | null = null;
 let collaborationRuntime: CollaborationRuntime | null = null;
 let widgetRuntime: WidgetRuntime | null = null;
+let widgetRuntimePromise: Promise<void> | null = null;
 let notificationService: NotificationService | null = null;
 let trayService: TrayService | null = null;
 let appShortcuts: AppShortcutService | null = null;
@@ -126,8 +125,15 @@ function handleTrayAction(action: TrayMenuAction): void {
       showMainWindow();
       break;
     case 'toggle-widget':
-      widgetRuntime?.toggleVisible();
-      trayService?.refresh();
+      if (widgetRuntime) {
+        widgetRuntime.toggleVisible();
+        trayService?.refresh();
+      } else {
+        void startWidgetRuntime().then(() => {
+          widgetRuntime?.show();
+          trayService?.refresh();
+        });
+      }
       break;
     case 'toggle-fold':
       if (widgetRuntime) {
@@ -245,6 +251,8 @@ async function startDesktopServices(): Promise<void> {
     },
     broadcast: broadcastAppearance
   });
+  const onboarding = createOnboardingService({ store: settingsRepo });
+  onboardingService = onboarding;
   notificationService = createNotificationService({
     store: createDbNotificationStore(database),
     showSystem: showSystemNotification,
@@ -274,6 +282,12 @@ async function startDesktopServices(): Promise<void> {
   const handlers: IpcHandlers = {
     [IPC_CHANNELS.appearanceGet]: () => appearance.get(),
     [IPC_CHANNELS.appearanceSet]: (patch: AppearancePatch) => appearance.set(patch),
+    [IPC_CHANNELS.onboardingGet]: () => onboarding.get(),
+    [IPC_CHANNELS.onboardingComplete]: async (input): Promise<OnboardingState> => {
+      const state = onboarding.complete(input);
+      await applyWidgetPreference(state.widgetEnabled);
+      return state;
+    },
     [IPC_CHANNELS.systemGetStatus]: (): SystemStatus => ({
       status: database.status,
       readonly: database.status !== 'ready',
@@ -321,34 +335,52 @@ function resolveWidgetUrl(): string {
   return 'cotast://app/widget.html';
 }
 
-async function startWidgetRuntime(): Promise<void> {
+async function applyWidgetPreference(enabled: boolean): Promise<void> {
   if (!appDb || appQuitting) return;
-  try {
-    const runtime = await createWidgetRuntime({
-      appDb,
-      preloadPath,
-      widgetUrl: resolveWidgetUrl(),
-      onOpenTask: (target: WidgetOpenTarget) => {
-        if (target.taskId) {
-          navigateMain(`/tasks?task=${encodeURIComponent(target.taskId)}`);
-        } else if (target.sessionId) {
-          navigateMain(`/sessions?session=${encodeURIComponent(target.sessionId)}`);
-        }
-      },
-      onStateChange: () => {
-        trayService?.refresh();
-      },
-      isAppQuitting: () => appQuitting,
-      log: (message) => console.warn(`[cotast] ${message}`)
-    });
-    if (appQuitting) {
-      runtime.destroy();
-      return;
+  if (enabled) {
+    if (!widgetRuntime) {
+      await startWidgetRuntime();
     }
-    widgetRuntime = runtime;
-  } catch (error) {
-    console.error(`[cotast] widget runtime failed to start: ${error instanceof Error ? error.name : 'unknown error'}`);
+    widgetRuntime?.show();
+  } else {
+    widgetRuntime?.hide();
   }
+}
+
+async function startWidgetRuntime(): Promise<void> {
+  if (!appDb || appQuitting || widgetRuntime) return;
+  if (widgetRuntimePromise) return widgetRuntimePromise;
+  widgetRuntimePromise = (async () => {
+    try {
+      const runtime = await createWidgetRuntime({
+        appDb: appDb!,
+        preloadPath,
+        widgetUrl: resolveWidgetUrl(),
+        onOpenTask: (target: WidgetOpenTarget) => {
+          if (target.taskId) {
+            navigateMain(`/tasks?task=${encodeURIComponent(target.taskId)}`);
+          } else if (target.sessionId) {
+            navigateMain(`/sessions?session=${encodeURIComponent(target.sessionId)}`);
+          }
+        },
+        onStateChange: () => {
+          trayService?.refresh();
+        },
+        isAppQuitting: () => appQuitting,
+        log: (message) => console.warn(`[cotast] ${message}`)
+      });
+      if (appQuitting) {
+        runtime.destroy();
+        return;
+      }
+      widgetRuntime = runtime;
+    } catch (error) {
+      console.error(`[cotast] widget runtime failed to start: ${error instanceof Error ? error.name : 'unknown error'}`);
+    }
+  })().finally(() => {
+    widgetRuntimePromise = null;
+  });
+  return widgetRuntimePromise;
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -377,9 +409,14 @@ if (!gotSingleInstanceLock) {
     quitGuard = createAppQuitGuard();
     const win = openMainWindow();
     win.webContents.once('did-finish-load', () => {
-      void startWidgetRuntime().finally(() => {
+      const onboarding = onboardingService?.get();
+      if (onboarding?.completed && onboarding.widgetEnabled) {
+        void startWidgetRuntime().finally(() => {
+          startDesktopIntegrations();
+        });
+      } else {
         startDesktopIntegrations();
-      });
+      }
     });
     if (smokeHooks.update) {
       const updateConfig = smokeHooks.update;

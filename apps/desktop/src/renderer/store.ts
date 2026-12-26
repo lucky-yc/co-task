@@ -146,7 +146,7 @@ export interface PrototypeState {
   setAgentPermission: (agentId: string, mode: PermissionMode) => Promise<void>;
   setAgentCanCreateTasks: (agentId: string, enabled: boolean) => Promise<void>;
   testAgentConnection: (agentId: string) => void;
-  addCustomAgent: (name: string, command: string) => string;
+  addCustomAgent: (name: string, command: string) => Promise<string>;
 
   /* proactive drafts & tasks */
   confirmDraft: (draftId: string) => Promise<void>;
@@ -1182,14 +1182,21 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast(agent ? `「${agent.name}」连接正常（ACP v1 握手完成）` : '连接正常', 'success');
     },
 
-    addCustomAgent: (name, command) => {
+    addCustomAgent: async (name, command) => {
       const api = getApi();
+      const trimmedName = name.trim() || '自定义智能体';
       if (api) {
-        get().pushToast('自定义智能体管理将在后续里程碑提供', 'info');
-        return '';
+        try {
+          const { agent } = await api.agents.create({ name: trimmedName, command: command.trim() });
+          await refreshScopes(api, ['agents']);
+          pushToast(`已添加「${agent.name}」，点击「测试连接」协商能力`, 'success');
+          return agent.id;
+        } catch (error) {
+          pushToast(errorMessage(error), 'error');
+          return '';
+        }
       }
       const id = nextId('agent_custom');
-      const trimmedName = name.trim() || '自定义智能体';
       const glyphs = [...trimmedName];
       const agent: Agent = {
         id,

@@ -1,6 +1,12 @@
 import { z } from 'zod';
-import { agentDtoSchema, agentProbeInputSchema, agentUpdateInputSchema } from './agents.js';
+import {
+  agentCreateInputSchema,
+  agentDtoSchema,
+  agentProbeInputSchema,
+  agentUpdateInputSchema
+} from './agents.js';
 import { appearancePatchSchema, appearanceStateSchema } from './appearance.js';
+import { onboardingCompleteInputSchema, onboardingStateSchema } from './onboarding.js';
 import type { IpcErrorPayload } from './errors.js';
 import {
   proactiveDecisionInputSchema,
@@ -91,6 +97,8 @@ export const IPC_CHANNELS = {
   appearanceGet: 'appearance:get',
   appearanceSet: 'appearance:set',
   appearanceChanged: 'appearance:changed',
+  onboardingGet: 'onboarding:get',
+  onboardingComplete: 'onboarding:complete',
   systemGetStatus: 'system:get-status',
   tasksList: 'tasks:list',
   tasksGet: 'tasks:get',
@@ -98,6 +106,7 @@ export const IPC_CHANNELS = {
   tasksTransition: 'tasks:transition',
   projectsList: 'projects:list',
   agentsList: 'agents:list',
+  agentsCreate: 'agents:create',
   agentsUpdate: 'agents:update',
   agentsProbe: 'agents:probe',
   sessionsList: 'sessions:list',
@@ -167,6 +176,11 @@ export type SystemStatus = z.infer<typeof systemStatusSchema>;
 export const IPC_CONTRACTS = {
   [IPC_CHANNELS.appearanceGet]: { input: z.undefined(), output: appearanceStateSchema },
   [IPC_CHANNELS.appearanceSet]: { input: appearancePatchSchema, output: appearanceStateSchema },
+  [IPC_CHANNELS.onboardingGet]: { input: z.undefined(), output: onboardingStateSchema },
+  [IPC_CHANNELS.onboardingComplete]: {
+    input: onboardingCompleteInputSchema,
+    output: onboardingStateSchema
+  },
   [IPC_CHANNELS.systemGetStatus]: { input: z.undefined(), output: systemStatusSchema },
   [IPC_CHANNELS.tasksList]: {
     input: listTasksInputSchema,
@@ -191,6 +205,10 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.agentsList]: {
     input: z.undefined(),
     output: z.object({ agents: z.array(agentDtoSchema) }).strict()
+  },
+  [IPC_CHANNELS.agentsCreate]: {
+    input: agentCreateInputSchema,
+    output: z.object({ agent: agentDtoSchema }).strict()
   },
   [IPC_CHANNELS.agentsUpdate]: {
     input: agentUpdateInputSchema,

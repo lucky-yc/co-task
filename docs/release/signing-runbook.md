@@ -1,6 +1,6 @@
-# 签名、公证与更新发布 Runbook（M6 更新）
+# 签名、公证与更新发布 Runbook（M6 更新，M7 复核）
 
-- 状态：M6 更新（Windows 未签名 NSIS + 本地回环 generic 更新源已复验 15/15；真实签名/公证/macOS/升级安装/真实 staging 仍待补验）
+- 状态：M7 复核（2026-12-26）：仍未完成真实签名/公证/macOS/staging 更新与打包应用内 bridge→主进程 RPC 回环验证；M7 发布检查表见 `docs/release/release-checklist.md`，当前结论为不可发布、不打 RC
 - 日期：2026-12-26
 - 相关：方案书 §8.4 #11、ADR-0003、ADR-0006、ADR-0007、ADR-0013、`tests/smoke/release-smoke.mjs`
 

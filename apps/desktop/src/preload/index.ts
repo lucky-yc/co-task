@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type {
+  AgentCreateInput,
   AgentDto,
   AgentPermissionMode,
   AgentUpdateInput,
@@ -16,6 +17,8 @@ import type {
   McpAuditRecord,
   ModelPriceDto,
   ModelPriceInput,
+  OnboardingCompleteInput,
+  OnboardingState,
   PermissionDecision,
   ProjectDto,
   SessionCancelImportInput,
@@ -103,6 +106,8 @@ const CHANNELS = {
   appearanceGet: 'appearance:get',
   appearanceSet: 'appearance:set',
   appearanceChanged: 'appearance:changed',
+  onboardingGet: 'onboarding:get',
+  onboardingComplete: 'onboarding:complete',
   systemGetStatus: 'system:get-status',
   tasksList: 'tasks:list',
   tasksGet: 'tasks:get',
@@ -110,6 +115,7 @@ const CHANNELS = {
   tasksTransition: 'tasks:transition',
   projectsList: 'projects:list',
   agentsList: 'agents:list',
+  agentsCreate: 'agents:create',
   agentsUpdate: 'agents:update',
   agentsProbe: 'agents:probe',
   sessionsList: 'sessions:list',
@@ -193,6 +199,12 @@ const appearance = Object.freeze({
     subscribe<AppearanceState>(CHANNELS.appearanceChanged, listener)
 });
 
+const onboarding = Object.freeze({
+  get: (): Promise<OnboardingState> => invoke<OnboardingState>(CHANNELS.onboardingGet, undefined),
+  complete: (input: OnboardingCompleteInput): Promise<OnboardingState> =>
+    invoke<OnboardingState>(CHANNELS.onboardingComplete, input)
+});
+
 const system = Object.freeze({
   getStatus: (): Promise<SystemStatus> => invoke<SystemStatus>(CHANNELS.systemGetStatus, undefined),
   onNavigate: (listener: (path: string) => void): (() => void) =>
@@ -221,6 +233,8 @@ const projects = Object.freeze({
 
 const agents = Object.freeze({
   list: (): Promise<{ agents: AgentDto[] }> => invoke<{ agents: AgentDto[] }>(CHANNELS.agentsList, undefined),
+  create: (input: AgentCreateInput): Promise<{ agent: AgentDto }> =>
+    invoke<{ agent: AgentDto }>(CHANNELS.agentsCreate, input),
   update: (input: AgentUpdateInput): Promise<{ agent: AgentDto }> =>
     invoke<{ agent: AgentDto }>(CHANNELS.agentsUpdate, input),
   probe: (input: { agentId: string }): Promise<{ agent: AgentDto }> =>
@@ -395,6 +409,7 @@ const api = Object.freeze({
   }),
   widget,
   appearance,
+  onboarding,
   system,
   tasks,
   projects,

@@ -4,7 +4,9 @@
 
 - 项目方案书：[docs/项目方案书.md](docs/项目方案书.md)（V1.2）
 - 执行状态账本：[docs/plan/status.md](docs/plan/status.md)
+- §8.4 验收矩阵与缺口：[docs/plan/m7-acceptance-matrix.md](docs/plan/m7-acceptance-matrix.md)
 - 架构决策记录：[docs/adr/](docs/adr/)
+- 用户指南：[docs/user-guide.md](docs/user-guide.md) · 安装与构建：[docs/install.md](docs/install.md) · 隐私说明：[docs/privacy.md](docs/privacy.md) · 插件 SDK：[docs/sdk.md](docs/sdk.md) · 发布检查表：[docs/release/release-checklist.md](docs/release/release-checklist.md) · 签名/更新 Runbook：[docs/release/signing-runbook.md](docs/release/signing-runbook.md)
 
 ## 目录结构
 
@@ -27,4 +29,4 @@
 | `pnpm perf` | 性能基准 |
 | `pnpm package:win` | Windows 打包冒烟 |
 
-> 当前处于 M0 预研与原型阶段；真实外部依赖（2 个真实 ACP Agent、三源账号、签名证书、macOS 机器）Mock 先行，后续补验。
+> 当前处于 M7 内测与 RC 门槛阶段（带缺口里程碑，不可发布）：真实外部依赖（2 个真实 ACP Agent、真实三源账号、Windows 签名证书、Apple Developer ID + 公证、macOS 13+、真实 staging）未补齐，§8.4 #3/#11 与部分 §7.2/崩溃率缺口未关闭，不得打 `v1.0.0-rc.1`。详见验收矩阵与发布检查表。

@@ -12,6 +12,9 @@ export interface TrustedFrameLike {
 const APP_FRAME_PATHS = new Set(['/index.html', '/widget.html']);
 
 const MAIN_WINDOW_ONLY_CHANNELS = new Set<string>([
+  IPC_CHANNELS.onboardingGet,
+  IPC_CHANNELS.onboardingComplete,
+  IPC_CHANNELS.agentsCreate,
   IPC_CHANNELS.sessionsDiscover,
   IPC_CHANNELS.sessionsImport,
   IPC_CHANNELS.sessionsImportRuns,

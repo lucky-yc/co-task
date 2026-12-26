@@ -19,11 +19,13 @@ import {
   X
 } from 'lucide-react';
 import { Avatar, Button, cn, useTheme } from '@cotast/ui';
+import type { OnboardingState } from '@cotast/core';
 import { PROTOTYPE_VERSION_LABEL } from './fixtures/data';
 import { hydrateFromIpc, selectSidebarCounts, teardownIpcSubscriptions, usePrototypeStore } from './store';
 import type { ToastMessage } from './store';
 import { WIDGET_PREVIEW_EVENT } from './lib/widgetPreview';
 import { WidgetPreviewDialog } from './components/WidgetPreviewDialog';
+import { OnboardingWizard } from './components/OnboardingWizard';
 import { OverviewPage } from './pages/OverviewPage';
 import { TasksPage } from './pages/TasksPage';
 import { InboxPage } from './pages/InboxPage';
@@ -141,6 +143,7 @@ function AppShell() {
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const [widgetOpen, setWidgetOpen] = useState(false);
+  const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
   const hydrateError = usePrototypeStore((state) => state.hydrateError);
   const hydrating = usePrototypeStore((state) => state.hydrating);
   const mainRef = useRef<HTMLElement>(null);
@@ -194,6 +197,25 @@ function AppShell() {
     }
     void hydrateFromIpc();
     return () => teardownIpcSubscriptions();
+  }, []);
+
+  useEffect(() => {
+    const bridge = window.api?.onboarding;
+    if (!bridge) {
+      return;
+    }
+    let active = true;
+    void bridge
+      .get()
+      .then((state) => {
+        if (active) setOnboarding(state);
+      })
+      .catch(() => {
+        if (active) setOnboarding({ completed: true, widgetEnabled: true, completedAt: null });
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const counts = selectSidebarCounts(store);
@@ -368,6 +390,15 @@ function AppShell() {
 
       <ToastViewport />
       <WidgetPreviewDialog open={widgetOpen} onOpenChange={setWidgetOpen} />
+      {onboarding && !onboarding.completed ? (
+        <OnboardingWizard
+          initialWidgetEnabled={onboarding.widgetEnabled}
+          onCompleted={() => {
+            setOnboarding((prev) => (prev ? { ...prev, completed: true } : prev));
+            void hydrateFromIpc();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
