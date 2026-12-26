@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 export interface UpdateSmokeConfig {
   feedUrl: string;
@@ -7,10 +7,20 @@ export interface UpdateSmokeConfig {
   install: boolean;
 }
 
+export interface BridgeSmokeConfig {
+  outPath: string;
+  dataDir: string;
+}
+
 export interface SmokeHookConfig {
   dbOutPath?: string;
   sqliteOutPath?: string;
   update?: UpdateSmokeConfig;
+  bridge?: BridgeSmokeConfig;
+}
+
+export interface SmokeHookOptions {
+  packaged?: boolean;
 }
 
 const DB_OUT_FLAG = '--cotast-smoke-db-out=';
@@ -19,6 +29,7 @@ const UPDATE_FEED_FLAG = '--cotast-smoke-update-feed=';
 const UPDATE_OUT_FLAG = '--cotast-smoke-update-out=';
 const UPDATE_EXIT_FLAG = '--cotast-smoke-update-exit';
 const UPDATE_INSTALL_FLAG = '--cotast-smoke-update-install';
+const BRIDGE_OUT_FLAG = '--cotast-smoke-bridge-out=';
 
 function readFlagValue(argv: readonly string[], prefix: string): string | undefined {
   for (const arg of argv) {
@@ -50,8 +61,13 @@ export function isLoopbackUpdateFeed(rawUrl: string): boolean {
  * Smoke/update test hooks are opt-in through explicit command-line switches only.
  * Ambient environment variables never activate them, and the update feed must be
  * a loopback HTTP(S) origin so a stray switch cannot point production at arbitrary feeds.
+ * The bridge smoke hook is packaged-only and isolates its data directory beside the
+ * absolute output path, where a fresh transient session token is written for the smoke run.
  */
-export function resolveSmokeHooks(argv: readonly string[]): SmokeHookConfig {
+export function resolveSmokeHooks(
+  argv: readonly string[],
+  options: SmokeHookOptions = {}
+): SmokeHookConfig {
   const config: SmokeHookConfig = {};
   const dbOutPath = readFlagValue(argv, DB_OUT_FLAG);
   if (dbOutPath !== undefined) config.dbOutPath = dbOutPath;
@@ -66,6 +82,14 @@ export function resolveSmokeHooks(argv: readonly string[]): SmokeHookConfig {
       outDir,
       exitWhenDone: hasFlag(argv, UPDATE_EXIT_FLAG),
       install: hasFlag(argv, UPDATE_INSTALL_FLAG)
+    };
+  }
+
+  const bridgeOutPath = readFlagValue(argv, BRIDGE_OUT_FLAG);
+  if (options.packaged === true && bridgeOutPath !== undefined && isAbsolute(bridgeOutPath)) {
+    config.bridge = {
+      outPath: bridgeOutPath,
+      dataDir: join(dirname(bridgeOutPath), 'bridge-data')
     };
   }
   return config;
