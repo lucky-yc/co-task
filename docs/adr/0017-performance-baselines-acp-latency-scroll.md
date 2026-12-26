@@ -1,0 +1,70 @@
+# ADR-0017：M7 性能补测基准——ACP 更新上屏延迟与 10k 事件会话滚动
+
+- 状态：已接受（2026-12-26，M7 后补验；不改变带缺口里程碑结论；独立审查见文末）
+- 相关：方案书 §7.2、批准计划 §5、ADR-0006（mock 口径）、ADR-0013（M6 性能差距）、`tests/e2e/specs/perf-latency-scroll.spec.ts`、`docs/plan/m7-acceptance-matrix.md`、`docs/release/release-checklist.md`
+
+## 背景
+
+M6/M7 验收矩阵 §2 将「ACP 更新 → 界面 ≤100ms + 1 frame」与「10k 事件滚动 ≥55fps」记录为**无基准 / 未验证**，发布检查表第 15 项因此保持未关闭。两项指标不依赖外部证书或真实账号，可用现有 mock ACP Agent 与隔离数据目录在本机自动化补齐基线，但需明确测量边界与数据形态，不能把有限基准写成全场景达标。
+
+本补验仅新增 `@perf` 测试与文档，不改动生产代码；`SessionsPage` 时间线仍未虚拟化。
+
+## 决策
+
+### 1. 新增 `@perf` 用例 `tests/e2e/specs/perf-latency-scroll.spec.ts`
+
+用例位于 `@perf` Playwright 项目（`pnpm perf` 运行，不进入 `pnpm test:e2e` 的 33 项常规回归），用隔离数据目录启动未打包 Electron 应用，窗口内容尺寸 1440×900。每项在隔离目录内启动/清理，不写入用户数据。
+
+### 2. ACP 更新上屏延迟基准
+
+- 创建 `agent_mock` 任务并启动会话；在渲染页面安装 `MutationObserver`，当 `.tl-bubble--agent` 文本包含 `pong` 时，在下一个 `requestAnimationFrame` 回调记录 `Date.now()` 作为该序号气泡的上屏时刻（每序号只记首次）。
+- 顺序发送 8 次 `ping`，每次等待 `turn-footer-*` 数量增加且 `.session-head` 回到「空闲」。mock ACP Agent 的 `ping` 回合只产生一个 `agent_message_chunk`（文本 `pong`）与回合结束，不触发权限确认。
+- 结束后经既有 `window.api.sessions.list()` / `window.api.sessions.get()` 读取持久化事件，按顺序筛选 `message.delta` 且 `payload.role === 'agent'`、`payload.delta === 'pong'` 的事件；延迟 = 上屏标记时间 − 事件 `createdAt`。
+- 断言 8 个样本均非负，且中位数与最大值均 ≤ `100ms + 33ms`（目标 100ms 加 1 个 33ms 渲染帧预算）。日志输出 `metric: "acp-update-to-screen"`、样本与统计值。
+
+测量边界：`createdAt` 由主进程 `appendSessionEvents` 在写入事件时生成（`session-events.ts`，事务内、插入前），因此计时**包含**事件落库、主进程 IPC 发送、渲染端事件映射与 React DOM 更新，直到首个 rAF 回调；**不包含** mock Agent 发送到主进程 ACP 客户端接收、解析与 `AcpEventMapper` 映射之前的耗时，也不包含浏览器合成器实际 present/像素上屏。仅覆盖简单单块 `ping`/`pong` 回合，不代表流式长文本、工具卡或批量写入路径。
+
+### 3. 10,000 条事件会话滚动基准
+
+- 先启动并关闭一次应用以初始化隔离 `cotast.db`，再用 Node 内置 `node:sqlite` 的 `DatabaseSync` 打开该库，在一个 `BEGIN IMMEDIATE` 事务中写入会话 `perf_scroll_session_10k` 及 10,000 条 `message.completed` 用户消息事件（payload `role: 'user'`、文本 `性能滚动消息 N`，时间戳间隔 10ms）。
+- 重新启动应用，进入「会话」页，搜索并打开该会话，等待 `.timeline .tl-row` 数量达到 10,000；显示并聚焦主窗口后，在页面内将 `.timeline` 的 `scrollTop` 每帧增加 60px，持续 2.5s，用 `requestAnimationFrame` 时间戳统计帧数、FPS、p95/最大帧时长与 >25ms 长帧数。
+- 断言 `scrollHeight > clientHeight`、`finalScrollTop > 2000`、FPS ≥55，并输出 `metric: "session-10k-scroll"` 及测量数据。
+
+测量边界：该数据为 10,000 条轻量用户文本气泡（`.tl-row`），不包含 Agent Markdown、工具卡、权限卡、图片或混合事件；测量的是已加载完成后的程序化滚动，不是首屏挂载/水合耗时，也不是真实滚轮/触控板输入或内存占用。时间线当前仍一次性渲染全部行，未做虚拟化；若后续引入重型事件，需补充对应形态基准。
+
+### 4. 验证结果（2026-12-26）
+
+分支 `feat/m7-perf-baselines`（提交 `ec9c7ae` 及文档提交）：
+
+- `corepack pnpm verify`：通过（typecheck/lint；contrast 79 enforced pairs / 4 waived / 0 failure；vitest 81 文件 648 项；契约 2 文件 8 项；递归构建）。
+- 全量 `corepack pnpm perf`：**7 项通过**（后端 2 文件 4 项 + 桌面 3 项）。
+  - 新增 ACP 延迟：中位数 **10ms**、最大 **18ms**、最小 9ms，样本 `[9, 10, 18, 9, 9, 16, 10, 10]`（目标 100ms + 33ms 帧预算，通过）。
+  - 新增 10k 滚动：10,000 行，151 帧 / 2515.9ms，**60.02fps**，p95 16.8ms、最大 19.9ms、>25ms 长帧 0，`finalScrollTop` 9060，`scrollHeight` 863960，`clientHeight` 244（目标 ≥55fps，通过）。
+  - 既有桌面项复跑：冷启动 1748ms（≤3.0s）、热启动 1065ms（≤1.5s）、待办窗启动首次显示 34ms（页面加载 524ms）、空闲未创建中位数 **533ms**（样本 533/518/528/560/588；目标 ≤500ms 仍未达标，低于评审差距上限 800ms）、缓存切换 1.19ms（≤150ms）；空闲 privateBytes 207.37MB（辅助口径），严格 workingSetSize 作用域 682.19MB / 全进程 1549.29MB（仍超 350MB），空闲 acp-host 0。
+  - 既有后端项复跑：单批 10 事件中位数 1.63ms（≤10ms）；2,000 条回放 ingest 255.23ms、重建 62.61ms、原子提交 275.14ms；100k 用量 30 天聚合中位数 235.9ms（样本 190.1–281.2ms，≤300ms）。
+- 测试清理健壮性小改（初始应用实例提前纳入 `finally` 关闭）后定向复跑 `specs/perf-latency-scroll.spec.ts`：**2/2** 通过（17.2s），ACP 中位数 8.5ms、最大 19ms（样本 `[9, 8, 10, 7, 5, 19, 7, 9]`），滚动 60.02fps、p95 16.8ms、最大 17.1ms、长帧 0。
+- 日志（未入库）：`.tmp/perf-full-baselines.log`、`.tmp/perf-extra-run3.log`、`.tmp/verify-perf-baselines.log`。
+
+## 后果
+
+- 验收矩阵 §2 的「ACP 更新 → 界面」与「10k 事件滚动」从**未验证**更新为**通过（本机 Windows 11 自动化范围，限制如上）**；发布检查表第 15 项仍为**未关闭**，因为待办窗空闲创建 533ms > 500ms、严格 RSS 内存 682MB/1549MB > 350MB、2,000 条回放导入 UI 不阻塞无 E2E 计时等差距仍在，且本基准仅覆盖轻量 mock 回合与用户消息形态。
+- 未发现需要改动生产代码的回归；`.timeline` 未虚拟化。若后续基准扩展到混合/重型事件而低于 55fps，再评估虚拟化或增量渲染优化。
+- 外部阻塞与 RC 结论不变：§8.4 #3 真实 2 个 ACP Agent、§8.4 #11 签名/公证/macOS 13+/真实 staging 与升级安装、真实三源账号、Beta 崩溃自由会话率 ≥99.5% 仍未验证。`milestone-m7` 保持原位，不创建 `v1.0.0-rc.1`。
+
+## 限制与未验证
+
+- 仅在当前 Windows 11 开发机（未固定参考硬件型号）运行；不同运行存在波动（如 ACP 中位数 8.5–10ms、滚动最大帧 17.1–19.9ms、待办窗空闲创建历史 569ms/本次 533ms）。
+- ACP 基准仅 8 个简单 `ping`/`pong` 回合：不覆盖真实 2 个 ACP Agent 的传输/解析耗时、长流式分片、权限弹窗、工具卡、取消/崩溃恢复或批量写入；起止边界见决策 2。
+- 10k 滚动基准仅 10,000 条轻量用户消息事件：不覆盖 Agent Markdown/工具卡/权限卡/混合事件、长文本排版、图片、首屏挂载耗时、真实输入设备与内存/CPU；未开启虚拟化，DOM 仍为 10,000 行。
+- 不覆盖 2,000 条回放导入时的 UI 不阻塞计时、Beta 崩溃自由会话率、macOS 13+、签名与自动更新。
+
+## 备选
+
+- **预先把 `.timeline` 改为虚拟列表**：暂不做；本基准在轻量用户消息形态下已达 60fps，改动会扩大范围并影响滚动定位、截图与既有 E2E；先记录混合/富内容形态缺口，出现低于 55fps 的基准后再优化。
+- **用 mock Agent 发送时间或跨进程 `performance.now()` 计时**：拒绝；跨进程时钟需额外同步且会改动 mock/协议；采用持久化事件 `createdAt` 并明确披露边界，保持测试只读生产路径。
+- **新增生产端埋点记录上屏时间**：拒绝；会引入运行时开销与额外 IPC 面，且无必要；E2E 用现有 `window.api` 与 DOM/rAF 观察即可。
+- **用 jsdom/单测模拟 10k 行滚动**：拒绝；无法反映 Electron 渲染进程布局、合成与 rAF 真实帧间隔。
+
+## 审查与关闭
+
+- 待独立代码审查；审查意见与合并后主线复跑结果将在此记录。
