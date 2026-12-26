@@ -1,11 +1,90 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="CoTast">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="CoTask">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#2b9a74"/>
-      <stop offset="1" stop-color="#14614a"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f7f4ee"/>
     </linearGradient>
+    <linearGradient id="c-face" x1="16" y1="12" x2="44" y2="47" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffb65f"/>
+      <stop offset="0.46" stop-color="#f97316"/>
+      <stop offset="1" stop-color="#d94802"/>
+    </linearGradient>
+    <linearGradient id="c-sheen" x1="30.8" y1="13" x2="30.8" y2="47" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff3e3" stop-opacity="0.82"/>
+      <stop offset="0.34" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="0.62" stop-color="#7c2d12" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#7c2d12" stop-opacity="0.3"/>
+    </linearGradient>
+    <radialGradient id="dot-face" cx="0.34" cy="0.28" r="0.82">
+      <stop offset="0" stop-color="#63ddb4"/>
+      <stop offset="0.52" stop-color="#1f9d79"/>
+      <stop offset="1" stop-color="#0b5f4a"/>
+    </radialGradient>
+    <linearGradient id="reflect-ink" x1="0" y1="46.9" x2="0" y2="22.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f97316" stop-opacity="0.6"/>
+      <stop offset="0.55" stop-color="#f97316" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#f97316" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="tile-clip">
+      <rect width="64" height="64" rx="14.5"/>
+    </clipPath>
+    <filter id="c-shadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0.4" dy="1.5" stdDeviation="1.15" flood-color="#9a3412" flood-opacity="0.3"/>
+    </filter>
+    <filter id="blur-soft" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="1"/>
+    </filter>
+    <filter id="blur-reflect" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="0.9"/>
+    </filter>
+    <filter id="dot-shadow" x="-80%" y="-80%" width="260%" height="260%">
+      <feDropShadow dx="0.3" dy="0.8" stdDeviation="0.7" flood-color="#064e3b" flood-opacity="0.3"/>
+    </filter>
+    <linearGradient id="rim-outer" x1="0" y1="19" x2="0" y2="41.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff7ee" stop-opacity="0.9"/>
+      <stop offset="0.45" stop-color="#ffd8ad" stop-opacity="0.25"/>
+      <stop offset="0.62" stop-color="#a83a05" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#7c2d12" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="rim-inner" x1="0" y1="23.5" x2="0" y2="37.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7c2d12" stop-opacity="0.42"/>
+      <stop offset="0.42" stop-color="#a83a05" stop-opacity="0.12"/>
+      <stop offset="0.62" stop-color="#ffd8ad" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#ffe8cf" stop-opacity="0.62"/>
+    </linearGradient>
+    <filter id="rim-soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="0.42"/>
+    </filter>
+    <path id="c-arc" d="M39.87 22.24A12.2 12.2 0 1 0 39.87 38.56"/>
+    <path id="c-rim-outer" d="M42.5 20.23A15.5 15.5 0 1 0 42.5 40.57"/>
+    <path id="c-rim-inner" d="M37.52 24.56A8.9 8.9 0 1 0 37.52 36.24"/>
   </defs>
-  <rect width="64" height="64" rx="16" fill="url(#g)"/>
-  <path d="M41.5 22.5A13 13 0 1 0 41.5 41.5" fill="none" stroke="#fff" stroke-width="7.5" stroke-linecap="round"/>
-  <circle cx="45" cy="32" r="4.2" fill="#f3d9a4"/>
+  <g clip-path="url(#tile-clip)">
+    <rect width="64" height="64" fill="url(#tile)"/>
+    <rect x="0.6" y="0.6" width="62.8" height="62.8" rx="13.9" fill="none" stroke="#e5dfd2" stroke-width="1.1"/>
+    <rect x="1.55" y="1.55" width="60.9" height="60.9" rx="13" fill="none" stroke="#ffffff" stroke-width="0.9" opacity="0.9"/>
+
+    <ellipse cx="30.8" cy="47.6" rx="12.4" ry="1.35" fill="#c2410c" opacity="0.14" filter="url(#blur-soft)"/>
+
+    <g opacity="0.78">
+      <g transform="matrix(1 0 0 -0.52 0 72.1)">
+        <use href="#c-arc" fill="none" stroke="url(#reflect-ink)" stroke-width="8.2" stroke-linecap="round" filter="url(#blur-reflect)"/>
+      </g>
+    </g>
+
+    <g filter="url(#c-shadow)">
+      <use href="#c-arc" fill="none" stroke="#a83a05" stroke-width="8.2" stroke-linecap="round" transform="translate(0.6 1)" opacity="0.62"/>
+      <use href="#c-arc" fill="none" stroke="#cf4a04" stroke-width="8.2" stroke-linecap="round" transform="translate(0.3 0.5)"/>
+      <use href="#c-arc" fill="none" stroke="url(#c-face)" stroke-width="8.2" stroke-linecap="round"/>
+      <use href="#c-arc" fill="none" stroke="url(#c-sheen)" stroke-width="8.2" stroke-linecap="round"/>
+      <path d="M22.96 21.05A12.2 12.2 0 0 1 29.1 18.32" fill="none" stroke="#fff6ec" stroke-width="1.6" stroke-linecap="round" opacity="0.5"/>
+      <use href="#c-rim-outer" fill="none" stroke="url(#rim-outer)" stroke-width="1.8" stroke-linecap="round" filter="url(#rim-soft)" opacity="0.85"/>
+      <use href="#c-rim-inner" fill="none" stroke="url(#rim-inner)" stroke-width="1.6" stroke-linecap="round" filter="url(#rim-soft)" opacity="0.78"/>
+    </g>
+
+    <g filter="url(#dot-shadow)">
+      <circle cx="45.2" cy="30.4" r="4" fill="url(#dot-face)" stroke="#ffffff" stroke-width="1.4"/>
+    </g>
+    <circle cx="43.9" cy="29" r="1.05" fill="#ffffff" opacity="0.56"/>
+  </g>
 </svg>

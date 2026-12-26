@@ -26,6 +26,7 @@
 
 - `docs/adr/0001`–`0018`、`docs/plan/status.md`、`docs/plan/m0-mock-matrix.md`、`docs/evidence/m0/*` 以及被 gitignore 的 `release/` 下既有产物保持旧名（`CoTast` / `cotast` / `COTAST`）与当时实际命令、路径、结果；其中出现的旧 scope、环境变量、CLI 开关与 `CoTast.exe` 等均视为历史名称。ADR-0001 第 4 条记录的内部包 scope 由本文变更为 `@cotask/*`。
 - 图标仍在设计中，未纳入本次重命名：`apps/desktop/resources/icon.png`（本地已修改）与 `apps/desktop/src/renderer/favicon.svg`（本地已修改，含 `aria-label="CoTast"`），以及未跟踪的 `icon-v1..v3.png`、`favicon-v2.svg`；待图标定稿时一并更新 SVG 的 `aria-label`。
+  - 后续（2026-12-26）：上述图标文件已单独提交（`apps/desktop/resources/icon.png`、`icon-v1..v3.png`、`apps/desktop/src/renderer/favicon.svg`、`favicon-v2.svg`），两个 SVG 的 `aria-label` 已同步为 `CoTask`；图标设计仍为暂定，最终视觉以定稿为准。
 - 本次不重新打包、不重跑 `m0:smoke` / release 冒烟（按当时决定保留历史产物与证据）；下次 `package:win` 与冒烟将按新名称产出并重写证据文件。在此之前，打包证据仍是 CoTast 时期（commit `bc43c62` 及之前）的结果。
 
 ### 4. 兼容性影响
