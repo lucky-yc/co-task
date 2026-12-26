@@ -36,9 +36,8 @@ let dbPayload;
 try {
   sqliteResult = await launchAppSmoke({
     command: resolveElectronBinary(),
-    args: [entry],
+    args: [entry, `--cotast-smoke-sqlite-out=${sqliteOutPath}`],
     cwd: desktopDir,
-    env: { COTAST_SMOKE_SQLITE_OUT: sqliteOutPath },
     sentinelPath: sqliteOutPath,
     timeoutMs: 60000
   });
@@ -46,9 +45,8 @@ try {
 
   dbResult = await launchAppSmoke({
     command: resolveElectronBinary(),
-    args: [entry],
+    args: [entry, `--cotast-smoke-db-out=${dbOutPath}`],
     cwd: desktopDir,
-    env: { COTAST_SMOKE_DB_OUT: dbOutPath },
     sentinelPath: dbOutPath,
     timeoutMs: 120000
   });

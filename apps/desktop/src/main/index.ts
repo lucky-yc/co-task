@@ -17,9 +17,11 @@ import type { IpcHandlers } from './ipc/router';
 import { resolveDataDir } from './paths';
 import { registerAppProtocol } from './protocol';
 import { installNavigationGuards, installSecurityPolicy } from './security';
+import { resolveSmokeHooks } from './smoke-hooks';
 import { createAppearanceService } from './services/appearance';
 import { createAppShortcutService, type AppShortcutService } from './services/app-shortcuts';
 import { createCollaborationRuntime, type CollaborationRuntime } from './services/collaboration-runtime';
+import { createSafeStorageCipher } from './services/inbox/safe-storage-cipher';
 import {
   createNotificationService,
   type NotificationService,
@@ -260,11 +262,7 @@ async function startDesktopServices(): Promise<void> {
       notify: (input) => {
         notificationService?.notify(input);
       },
-      secretCipher: {
-        isEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
-        encryptString: (plain) => safeStorage.encryptStringAsync(plain),
-        decryptString: async (encrypted) => (await safeStorage.decryptStringAsync(encrypted)).result
-      },
+      secretCipher: createSafeStorageCipher(safeStorage),
       log: (message) => console.warn(`[cotast] ${message}`)
     });
     collaborationRuntime = runtime;
@@ -362,14 +360,15 @@ if (!gotSingleInstanceLock) {
   });
 
   void app.whenReady().then(async () => {
-    const dbSmokeOut = process.env['COTAST_SMOKE_DB_OUT'];
-    if (dbSmokeOut) {
-      void import('./db/db-smoke').then(({ runDbSmoke }) => runDbSmoke(dbSmokeOut, migrationsFolder));
+    const smokeHooks = resolveSmokeHooks(process.argv);
+    if (smokeHooks.dbOutPath) {
+      const dbOutPath = smokeHooks.dbOutPath;
+      void import('./db/db-smoke').then(({ runDbSmoke }) => runDbSmoke(dbOutPath, migrationsFolder));
       return;
     }
-    const sqliteSmokeOut = process.env['COTAST_SMOKE_SQLITE_OUT'];
-    if (sqliteSmokeOut) {
-      void import('./sqlite-smoke').then(({ runSqliteSmoke }) => runSqliteSmoke(sqliteSmokeOut));
+    if (smokeHooks.sqliteOutPath) {
+      const sqliteOutPath = smokeHooks.sqliteOutPath;
+      void import('./sqlite-smoke').then(({ runSqliteSmoke }) => runSqliteSmoke(sqliteOutPath));
       return;
     }
     registerAppProtocol(rendererDir);
@@ -382,9 +381,9 @@ if (!gotSingleInstanceLock) {
         startDesktopIntegrations();
       });
     });
-    const updateSmokeFeed = process.env['COTAST_UPDATE_SMOKE_FEED'];
-    if (updateSmokeFeed) {
-      void import('./update-smoke').then(({ runUpdateSmoke }) => runUpdateSmoke(updateSmokeFeed));
+    if (smokeHooks.update) {
+      const updateConfig = smokeHooks.update;
+      void import('./update-smoke').then(({ runUpdateSmoke }) => runUpdateSmoke(updateConfig));
     }
     app.on('activate', () => {
       showMainWindow();

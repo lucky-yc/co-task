@@ -2,10 +2,10 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { app } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import type { UpdateSmokeConfig } from './smoke-hooks';
 
-export async function runUpdateSmoke(feedUrl: string): Promise<void> {
-  const outDir = process.env['COTAST_UPDATE_SMOKE_OUT'];
-  if (!outDir) return;
+export async function runUpdateSmoke(config: UpdateSmokeConfig): Promise<void> {
+  const { feedUrl, outDir } = config;
   const events: Array<{ type: string; at: string; detail?: unknown }> = [];
   const log = (type: string, detail?: unknown): void => {
     const entry = { type, at: new Date().toISOString(), ...(detail !== undefined ? { detail } : {}) };
@@ -26,7 +26,7 @@ export async function runUpdateSmoke(feedUrl: string): Promise<void> {
     } catch {
       // ignore evidence write failures
     }
-    if (process.env['COTAST_UPDATE_SMOKE_EXIT'] === '1') {
+    if (config.exitWhenDone) {
       app.exit(0);
     }
   };
@@ -54,7 +54,7 @@ export async function runUpdateSmoke(feedUrl: string): Promise<void> {
   autoUpdater.on('update-downloaded', (info) => {
     const downloadedFile = (info as { downloadedFile?: string }).downloadedFile ?? null;
     log('update-downloaded', { version: info.version, downloadedFile });
-    const install = process.env['COTAST_UPDATE_SMOKE_INSTALL'] === '1';
+    const install = config.install;
     finish({ status: 'downloaded', newVersion: info.version, downloadedFile, installRequested: install });
     if (install) {
       setTimeout(() => {

@@ -229,8 +229,7 @@ try {
         const outFile = join(tempDir, 'packaged-sqlite.json');
         const launched = await launchAppSmoke({
           command: a1.unpackedExe,
-          args: [],
-          env: { COTAST_SMOKE_SQLITE_OUT: outFile },
+          args: [`--cotast-smoke-sqlite-out=${outFile}`],
           sentinelPath: outFile,
           timeoutMs: 60000
         });
@@ -260,12 +259,11 @@ try {
           const sentinelPath = join(outDir, 'update-smoke.json');
           const launched = await launchAppSmoke({
             command: a1.unpackedExe,
-            args: [],
-            env: {
-              COTAST_UPDATE_SMOKE_FEED: `${server.url}/`,
-              COTAST_UPDATE_SMOKE_OUT: outDir,
-              COTAST_UPDATE_SMOKE_EXIT: '1'
-            },
+            args: [
+              `--cotast-smoke-update-feed=${server.url}/`,
+              `--cotast-smoke-update-out=${outDir}`,
+              '--cotast-smoke-update-exit'
+            ],
             sentinelPath,
             timeoutMs: 90000
           });
@@ -313,12 +311,11 @@ try {
           const sentinelPath = join(outDir, 'update-smoke.json');
           const launched = await launchAppSmoke({
             command: a1.unpackedExe,
-            args: [],
-            env: {
-              COTAST_UPDATE_SMOKE_FEED: `${server.url}/`,
-              COTAST_UPDATE_SMOKE_OUT: outDir,
-              COTAST_UPDATE_SMOKE_EXIT: '1'
-            },
+            args: [
+              `--cotast-smoke-update-feed=${server.url}/`,
+              `--cotast-smoke-update-out=${outDir}`,
+              '--cotast-smoke-update-exit'
+            ],
             sentinelPath,
             timeoutMs: 180000,
             killGraceMs: 10000
