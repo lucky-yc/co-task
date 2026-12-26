@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
+import { ModalContent } from './ModalContent';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
@@ -268,9 +269,9 @@ export function TaskDetailDialog({
     >
       <Dialog.Portal>
         <Dialog.Overlay className="ui-overlay" />
-        <Dialog.Content className="ui-modal ui-modal--wide" data-testid="task-detail-dialog">
+        <ModalContent className="ui-modal ui-modal--wide" data-testid="task-detail-dialog">
           <TaskDetailContent task={task} onClose={onClose} />
-        </Dialog.Content>
+        </ModalContent>
       </Dialog.Portal>
     </Dialog.Root>
   );
@@ -354,7 +355,7 @@ export function CreateTaskDialog({
     >
       <Dialog.Portal>
         <Dialog.Overlay className="ui-overlay" />
-        <Dialog.Content className="ui-modal" data-testid="create-task-dialog">
+        <ModalContent className="ui-modal" data-testid="create-task-dialog">
           <form onSubmit={(event) => void handleSubmit(event)}>
             <div className="ui-modal__header">
               <div>
@@ -481,7 +482,7 @@ export function CreateTaskDialog({
               </div>
             </div>
           </form>
-        </Dialog.Content>
+        </ModalContent>
       </Dialog.Portal>
     </Dialog.Root>
   );

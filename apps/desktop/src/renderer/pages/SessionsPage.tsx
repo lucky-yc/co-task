@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
+import { ModalContent } from '../components/ModalContent';
 import ReactMarkdown from 'react-markdown';
 import type {
   SessionContextPackDto,
@@ -2106,9 +2107,9 @@ export function SessionsPage() {
         >
           <Dialog.Portal>
             <Dialog.Overlay className="ui-overlay" />
-            <Dialog.Content className="ui-modal ui-modal--wide" data-testid="sync-dialog">
+            <ModalContent className="ui-modal ui-modal--wide" data-testid="sync-dialog">
               <SyncDialog initialAgentId={syncAgentId} onImported={handleImported} />
-            </Dialog.Content>
+            </ModalContent>
           </Dialog.Portal>
         </Dialog.Root>
       ) : null}

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
+import { ModalContent } from '../components/ModalContent';
 import {
   CircleAlert,
   CircleCheck,
@@ -956,14 +957,14 @@ export function InboxPage() {
         >
           <Dialog.Portal>
             <Dialog.Overlay className="ui-overlay" />
-            <Dialog.Content className="ui-modal" data-testid="convert-dialog">
+            <ModalContent className="ui-modal" data-testid="convert-dialog">
               <ConvertDialog
                 key={convertItem.id}
                 item={convertItem}
                 sourceName={SOURCE_META[convertItem.sourceId].name}
                 onClose={() => setConvertItemId(null)}
               />
-            </Dialog.Content>
+            </ModalContent>
           </Dialog.Portal>
         </Dialog.Root>
       ) : null}
@@ -979,9 +980,9 @@ export function InboxPage() {
         >
           <Dialog.Portal>
             <Dialog.Overlay className="ui-overlay" />
-            <Dialog.Content className="ui-modal" data-testid="analyze-dialog">
+            <ModalContent className="ui-modal" data-testid="analyze-dialog">
               <AnalyzeDialog key={analyzeItem.id} item={analyzeItem} onClose={() => setAnalyzeItemId(null)} />
-            </Dialog.Content>
+            </ModalContent>
           </Dialog.Portal>
         </Dialog.Root>
       ) : null}
@@ -989,9 +990,9 @@ export function InboxPage() {
       <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="ui-overlay" />
-          <Dialog.Content className="ui-modal ui-modal--drawer" data-testid="source-drawer">
+          <ModalContent className="ui-modal ui-modal--drawer" data-testid="source-drawer">
             <SourceDrawer />
-          </Dialog.Content>
+          </ModalContent>
         </Dialog.Portal>
       </Dialog.Root>
     </div>
