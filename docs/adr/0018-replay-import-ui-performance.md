@@ -1,6 +1,6 @@
 # ADR-0018：M7 性能补验——2,000 条回放导入端到端时长与导入期间 UI 可交互
 
-- 状态：已接受（2026-12-26，M7 后补验；待独立审查；不改变带缺口里程碑结论）
+- 状态：已接受（2026-12-26，M7 后补验；初审 P2/P3 已修复并复跑，待复审；不改变带缺口里程碑结论）
 - 相关：方案书 §7.2、批准计划 §5、ADR-0006（mock 口径）、ADR-0017（性能基准补测）、`tests/e2e/specs/perf-replay-import.spec.ts`、`tests/mock-acp-agent/README.md`、`docs/plan/m7-acceptance-matrix.md`、`docs/release/release-checklist.md`
 
 ## 背景
@@ -14,7 +14,8 @@
 ### 1. mock ACP Agent 增加大回放夹具开关
 
 - 新增环境变量 `MOCK_ACP_REPLAY_EXTRA_MESSAGES`（整数 `0`–`50000`，默认 `0`；非法值写 stderr 并以退出码 `2` 退出）。`full` profile 的 `session/load` 回放会在原有 10 条更新之后、可选 Draft `token_usage` 与未知 `vendor_future_update` 之前，追加 N 条 `agent_message_chunk`：`messageId: replay-bulk-msg-1..N`，文本 `批量回放消息 1..N`，每条消息独立 `messageId`、单块文本。
-- 环境变量名不含 token/secret/password 等敏感词且不以 `COTAST_` 开头，可经宿主 `buildSanitizedEnv` 传入 mock 子进程；默认 `0` 时既有回放输出与契约测试不变。mock 单测新增 `MOCK_ACP_REPLAY_EXTRA_MESSAGES=4` 用例，断言回放长度与 4 条批量消息的 ID/类型/文本；README 记录新变量与回放顺序。
+- 环境变量名不含 token/secret/password 等敏感词且不以 `COTAST_` 开头，可经宿主 `buildSanitizedEnv` 传入 mock 子进程；默认 `0` 时既有回放输出与契约测试不变。mock 单测新增 `MOCK_ACP_REPLAY_EXTRA_MESSAGES=4` 用例，断言回放长度与 4 条批量消息的 ID/类型/文本；并新增非法值 `-1`/`50001`/`abc` 用例（退出码 `2`、无 stdout、stderr 含 `Invalid MOCK_ACP_REPLAY_EXTRA_MESSAGES`）。README 记录新变量与回放顺序。
+- 环境隔离（初审修复）：E2E 公共 `buildElectronEnv` 与 mock 测试 `spawnCli`/`helpers.mjs` 默认剔除继承的 `MOCK_ACP_REPLAY_EXTRA_MESSAGES`，仅显式 `extraEnv` 可注入，避免开发机环境变量污染其他 E2E/回放用例。
 
 ### 2. 新增 `@perf` 用例 `tests/e2e/specs/perf-replay-import.spec.ts`
 
@@ -27,31 +28,31 @@
 5. 断言：
    - 导入结果 `status === 'imported'`、`truncated === false`，`replayedEvents` 与 `storedItems` 均 ≥2000；
    - `importDurationMs ≤ 5000`；
-   - `pendingAtStart`、`pendingAfterNavigation`、`pendingAfterDialog` 均为 `true`（导入仍在进行时完成了导航与弹窗交互）；
-   - 导入期间帧间隔样本数 >0；p95 帧间隔 ≤ `1000/30 ≈ 33.33ms`（60Hz 下约 2 帧预算），最大帧间隔 ≤150ms；
+   - `pendingAtStart === true`（导入在交互开始前尚未完成），且真实切页 + 打开/关闭新建任务弹窗耗时 `interactionDurationMs ≤ 2000ms`；
+   - 导入期间帧间隔样本数 >0；p95 帧间隔 ≤ `1000/30 ≈ 33.33ms`（60Hz 下约 2 帧预算）；最大帧间隔与 >100ms 长帧数仅记录、不设硬断言（初审修复：避免单帧偶发抖动导致误报，p95 已覆盖持续卡顿）；
    - 导入后打开会话，时间线行数 ≥2000。
-6. 日志输出 `metric: "session-replay-import"`、目标值、阈值、导入时长、事件/存储/转录计数、pending 状态、交互耗时、帧间隔统计、打开会话耗时与时间线行数。
+6. 日志输出 `metric: "session-replay-import"`、目标值、阈值、导入时长、事件/存储/转录计数、`pendingAtStart` 及观察到的 `pendingAfterNavigation`/`pendingAfterDialog`（仅记录，不作为断言；初审修复：消除与导入完成时序的竞争）、交互耗时、帧间隔统计、打开会话耗时与时间线行数。
 
 ### 3. 测量边界
 
 - **触发路径**：通过 `window.api.sessions.importSelected` 直接触发与同步对话框相同的主进程导入链路（`session-sync-service` 启动 mock Agent、`session/load` 回放收集、去重、`commitReplayImport` 持久化与投影重建）。未点击同步对话框的「开始导入」按钮：该弹窗在导入中禁用取消/关闭并遮挡主导航，无法同时验证页面导航；`discover`、候选列表渲染、弹窗状态与按钮点击耗时不计入 5s 目标。
 - **数据形态**：Session/load 共回放 2,010 条更新 = 原 10 条基线更新（含一条重复投递、工具卡、计划、用量、未知厂商更新）+ 2,000 条独立 `messageId` 的单块 agent 文本增量。不是单条长流式分片，也不包含每条消息的工具卡/图片/二进制/富 Markdown；mock Agent 为本地 stdio 进程。
 - **导入口径**：`importDurationMs` 从渲染进程调用 RPC 前开始，到 Promise 返回（结果已落库并返回计数）结束；包含 mock Agent 启动、`session/load` 请求与回放、主进程导入收集/去重/数据库事务/投影重建与 IPC 响应；不包含 `discover`、窗口启动，也不包含导入完成后打开并渲染 2,002 行时间线的耗时（`openSessionDurationMs` 单独记录，不计入 5s 判定）。
-- **交互性口径**：以 Playwright 真实点击/键盘操作与 rAF 帧间隔作为「UI 可交互」代理；rAF 帧间隔反映渲染进程主线程节拍，不测量合成器 present/像素上屏、输入事件到响应延迟、真实滚轮/触控，也未覆盖导入中取消、大量并发写入或真实 Agent 网络/进程行为。p95 ≤33.33ms 与最大 ≤150ms 是本用例定义的可交互阈值，不是方案书 §7.2 明示指标；目标是证明导入未冻结渲染线程且导航/弹窗可完成。
+- **交互性口径**：以 Playwright 真实点击/键盘操作与 rAF 帧间隔作为「UI 可交互」代理；rAF 帧间隔反映渲染进程主线程节拍，不测量合成器 present/像素上屏、输入事件到响应延迟、真实滚轮/触控，也未覆盖导入中取消、大量并发写入或真实 Agent 网络/进程行为。p95 ≤33.33ms 与交互耗时 ≤2000ms 是本用例定义的可交互阈值，不是方案书 §7.2 明示指标；目标是证明导入期间页面可完成真实导航与弹窗交互且渲染线程未冻结。最大帧间隔仅作信息记录。
 - **数据库预算**：原子投影重建 ≤300ms 仍由既有后端 `@perf` 用例覆盖（`tests/perf/db-replay.perf.ts`），本用例不重复断言 DB 子阶段耗时。
 
-## 验证结果（2026-12-26，分支最终复跑）
+## 验证结果（2026-12-26，初审修复 `4a7e99a` 后分支最终复跑）
 
-分支 `feat/m7-replay-import-perf`：
+分支 `feat/m7-replay-import-perf`（`2105ecf` mock 夹具、`aecd7f2` `@perf` 用例、`3cee086` 文档、`4a7e99a` 审查修复）：
 
-- `corepack pnpm --filter @cotast/mock-acp-agent test`：5 文件 46 项通过（含新增批量回放用例）。
-- 全量 `corepack pnpm verify`：通过（typecheck/lint；contrast 79 enforced pairs / 4 waived / 0 failure；vitest 81 文件 649 项；契约 2 文件 8 项；递归构建）。
+- `corepack pnpm --filter @cotast/mock-acp-agent test`：5 文件 **49 项**通过（含批量回放用例与 3 个非法环境变量负向用例）。
+- 全量 `corepack pnpm verify`：通过（typecheck/lint；contrast 79 enforced pairs / 4 waived / 0 failure；vitest 81 文件 **652 项**；契约 2 文件 8 项；递归构建）。
 - 全量 `corepack pnpm perf`：**8 项通过**（后端 2 文件 4 项 + 桌面 4 项）。
-  - 新增回放导入：**1,045ms**（≤5,000ms），`replayedEvents` 2,010、`storedItems` 2,009、`transcriptItems` 2,006、`truncated: false`；`pendingAtStart`/`pendingAfterNavigation`/`pendingAfterDialog` 均为 true，交互耗时 163ms；导入期间 61 帧，p95 帧间隔 **16.8ms**、最大 **49.9ms**、>100ms 长帧 0；导入后打开会话 269ms，时间线 2,002 行。
-  - 同次后端复跑：单批 10 事件中位数 1.85ms；2,000 条回放 ingest 228.75ms、rebuild 62.11ms、原子 commit 277.22ms；100k 用量 30 天聚合中位数 225.7ms（样本 182.5–242.8ms）。
-  - 既有桌面项复跑：冷启动 1719ms、热启动 1033ms、待办窗首次显示 33ms（页面加载 514ms）、空闲创建中位数 **514ms**（508/514/510/531/520ms；仍 >500ms）、缓存切换 1.09ms、privateBytes 204.8MB、严格 workingSetSize 678.34MB / 全进程 1545.53MB（仍 >350MB）、空闲 acp-host 0。
-  - 新增用例在分支上单独/全量共运行 7 次（含审查前迭代）：导入时长 1,032–1,315ms，帧 p95 16.8–21.4ms、最大 49.7–83.2ms、>100ms 长帧 0；每次 `pendingAtStart`/`pendingAfterNavigation`/`pendingAfterDialog` 均为 true，`replayedEvents` 2,010、`storedItems` 2,009、`transcriptItems` 2,006、`timelineRows` 2,002。开发中曾将最大帧间隔上限设为 100ms；在一次全量 `perf` 中最大值为 83.2ms（其余 49.7–50ms），为降低单帧偶发抖动误报，将上限调整为 150ms 并保留 >100ms 长帧计数作为信息记录；p95 上限保持 33.33ms 不变，调整后全量复跑通过（上条为最终值）。
-  - 日志（未入库）：`.tmp/perf-replay-import-run1.log`、`.tmp/perf-replay-import-run2.log`、`.tmp/perf-replay-import-run3.log`、`.tmp/perf-replay-import-tightened.log`、`.tmp/perf-replay-import-final-run1.log`、`.tmp/perf-replay-import-full-branch.log`、`.tmp/perf-replay-import-full-branch-final.log`、`.tmp/verify-m7-replay-import-final.log`、`.tmp/mock-acp-replay-import-test.log`。
+  - 新增回放导入：**1,027ms**（≤5,000ms），`replayedEvents` 2,010、`storedItems` 2,009、`transcriptItems` 2,006、`truncated: false`；`pendingAtStart` true，`pendingAfterNavigation`/`pendingAfterDialog` 观察值均为 true（仅记录），交互耗时 **159ms**（≤2,000ms）；导入期间 58 帧，p95 帧间隔 **21.5ms**（≤33.33ms）、最大 **50.2ms**（仅记录）、>100ms 长帧 0；导入后打开会话 281ms，时间线 2,002 行。
+  - 同次后端复跑：单批 10 事件中位数 2.01ms；2,000 条回放 ingest 277.37ms、rebuild 68.73ms、原子 commit 292.77ms；100k 用量 30 天聚合中位数 229.3ms（样本 186.6–261.4ms）。
+  - 既有桌面项复跑：冷启动 1736ms、热启动 1037ms、待办窗首次显示 32ms（页面加载 507ms）、空闲创建中位数 **522ms**（493/528/506/541/522ms；仍 >500ms）、缓存切换 1.25ms、privateBytes 206.03MB、严格 workingSetSize 682.48MB / 全进程 1550.21MB（仍 >350MB）、空闲 acp-host 0；ACP 更新上屏中位数 9ms/最大 17ms（帧预算 16.67ms）；10k 滚动 60.02fps（151 帧/2516.0ms，p95 16.8ms、最大 17ms、长帧 0、scrollCoverage 1.05%）。
+  - 新增用例在分支上单独/全量共运行 8 次（含初审前迭代与修复后复跑）：导入时长 1,027–1,315ms，帧 p95 16.8–21.5ms、最大 49.7–83.2ms、>100ms 长帧 0；每次 `replayedEvents` 2,010、`storedItems` 2,009、`transcriptItems` 2,006、`timelineRows` 2,002。阈值演进：开发中曾设最大帧间隔上限 100ms，一次全量 `perf` 出现 83.2ms（其余 49.7–50.2ms），先调至 150ms，初审后进一步移除最大帧硬断言（仅记录最大帧与 >100ms 长帧数），p95 ≤33.33ms 与交互耗时 ≤2000ms 硬断言保持；修复后复跑通过（上条为最终值）。
+  - 日志（未入库）：`.tmp/perf-replay-import-run1.log`、`.tmp/perf-replay-import-run2.log`、`.tmp/perf-replay-import-run3.log`、`.tmp/perf-replay-import-tightened.log`、`.tmp/perf-replay-import-final-run1.log`、`.tmp/perf-replay-import-full-branch.log`、`.tmp/perf-replay-import-full-branch-final.log`、`.tmp/perf-replay-import-full-branch-fix.log`、`.tmp/verify-m7-replay-import-final.log`、`.tmp/mock-acp-replay-import-test.log`、`.tmp/mock-acp-replay-import-test-fix.log`。
 
 ## 后果
 
@@ -61,11 +62,11 @@
 
 ## 限制与未验证
 
-- 仅在当前 Windows 11 开发机（未固定参考硬件型号）运行；不同运行存在波动（导入 1,032–1,315ms；最大帧间隔 49.7–83.2ms）。
+- 仅在当前 Windows 11 开发机（未固定参考硬件型号）运行；不同运行存在波动（导入 1,027–1,315ms；最大帧间隔 49.7–83.2ms）。
 - 只覆盖 1 个 mock ACP Agent 的 `full` profile；2,000 条独立单块 `agent_message_chunk` 不等同于真实厂商会话的混合事件、长流式分片、工具卡、图片/富 Markdown、未知更新比例或真实传输延迟。
 - 未从同步对话框按钮触发计时；未覆盖候选发现、勾选、弹窗状态切换、导入中取消/失败回滚、并发导入、20,000 条上限截断或跨工作区/符号链接导入路径（这些由功能 E2E/单测覆盖，但未纳入本性能计时）。
 - 未将导入后打开并渲染 2,002 行时间线的耗时纳入 5s 判定；该值（253–479ms）仅记录，且 `SessionsPage` 时间线仍未虚拟化。
-- rAF 帧间隔不证明合成器 present/掉帧；交互阈值（p95 ≤33.33ms、最大 ≤150ms）为测试自定义；未做精确实时输入延迟、CPU/GPU 占用或低配机器验证。
+- rAF 帧间隔不证明合成器 present/掉帧；交互阈值（p95 ≤33.33ms、交互耗时 ≤2000ms）为测试自定义，最大帧间隔仅记录；`pendingAfterNavigation`/`pendingAfterDialog` 为时序观察值（实跑均为 true），不作为硬断言；未做精确实时输入延迟、CPU/GPU 占用或低配机器验证。
 - 不覆盖 Beta 崩溃自由会话率、macOS 13+、签名与自动更新。
 
 ## 备选
@@ -77,4 +78,8 @@
 
 ## 审查与关闭
 
-- 待独立审查（软件开发专家团 · 代码审查员）。
+- 初审（软件开发专家团 · 代码审查员，范围 `e24d609..3cee086`）：无 P0/P1，同意 `--no-ff` 合并；提出 1 项 P2、4 项 P3：
+  - P2：`pendingAfterNavigation`/`pendingAfterDialog` 断言与导入完成存在时序竞争（慢机可能导入已结束而误报失败）。修复：仅硬断言 `pendingAtStart === true` 与 `interactionDurationMs ≤ 2000ms`，后两次 pending 仅记录（`4a7e99a`）。
+  - P3：验收矩阵 §2 表头与既有行数值口径不一致、矩阵 §4 仍引用旧验证日志；`buildElectronEnv` 未剔除继承的 `MOCK_ACP_REPLAY_EXTRA_MESSAGES`；缺少非法环境变量负向用例；最大帧间隔硬阈值对单帧抖动敏感。修复：矩阵/检查表/状态文档同步为分支最终值并更名日志引用；`launch.ts`、`tests/mock-acp-agent/test/helpers.mjs`、`profiles.test.mjs` 剔除继承变量并新增 `-1`/`50001`/`abc` 负向用例；移除最大帧硬断言（仅记录）并保留 p95 ≤33.33ms 硬断言（`4a7e99a` 与文档提交）。
+- 修复后复跑：mock 49 项、`verify` 652 项、全量 `perf` 8 项均通过（见上节）。
+- 复审：待软件开发专家团 · 代码审查员复核 `e24d609..HEAD`。
