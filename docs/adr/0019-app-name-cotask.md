@@ -1,6 +1,6 @@
 # ADR-0019：应用名称更正 CoTast → CoTask
 
-- 状态：已接受（2026-12-26；全量重命名完成并通过门禁；独立审查 P3 1 项已修复；不移动里程碑 tag、不改变带缺口里程碑与 RC 缺口结论，不构成可发布结论）
+- 状态：已接受（2026-12-26；全量重命名完成并通过门禁；已合并 main（`14dcd5a`）并完成主线复跑；独立审查 P3 1 项已修复；不移动里程碑 tag、不改变带缺口里程碑与 RC 缺口结论，不构成可发布结论）
 - 相关：方案书 V1.2、ADR-0001（内部包 scope 原记录 `@cotast/*`）、`README.md`、`docs/user-guide.md`、`docs/install.md`、`docs/privacy.md`、`docs/sdk.md`、`docs/plan/m7-acceptance-matrix.md`、`docs/release/release-checklist.md`、`docs/release/signing-runbook.md`、`.github/workflows/ci.yml`、`pnpm-lock.yaml`
 
 ## 背景
@@ -44,3 +44,7 @@
 - `corepack pnpm perf`：**8 项**通过（后端 4 + 桌面 4；回放导入 1,116ms / p95 16.9ms、ACP 上屏中位数 8.5ms / 最大 18ms、10k 滚动 60.01fps、待办窗空闲创建中位数 507ms、严格 workingSetSize 678.96/1547.29MB 等；既有 §7.2 差距结论不变）。
 - 未重跑：`m0:smoke`、`package:win`、release 打包冒烟（见决策第 3 节）。
 - 独立代码审查：P0/P1/P2 0 项，P3 1 项已修复——`docs/release/signing-runbook.md` 把两处历史事实（`%LOCALAPPDATA%\Programs\@cotastdesktop` 安装位置、既有 `release/` 产物名）误替换为新名；已恢复旧名并标注「旧名时期」，同时为 §1.2 历史冒烟结果加注「保留旧名与旧 CLI 开关原样」。
+
+主线复跑（`main` 合并提交 `14dcd5a`，合并树与分支提交 `a99197e` 一致）：
+
+- `corepack pnpm verify`：通过（typecheck/lint；contrast 79 enforced pairs / 4 waived / 0 failure；vitest 81 文件 652 项；契约 2 文件 8 项；递归构建）。其余门禁（安全、DB、mock ACP、视觉、E2E、perf、`stage:bridge`）在树内容完全一致的分支提交上通过，未在主线重复执行。
