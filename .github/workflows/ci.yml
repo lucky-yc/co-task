@@ -1,0 +1,98 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: verify (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            package: true
+          - os: macos-14
+            package: false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.16.0
+
+      - name: Enable pnpm
+        shell: bash
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.30.1 --activate
+          corepack pnpm --version
+
+      - name: Install dependencies
+        shell: bash
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Rebuild native modules for Electron
+        shell: bash
+        run: corepack pnpm rebuild:native
+
+      - name: Typecheck, lint, contrast, unit, contract and build
+        shell: bash
+        run: corepack pnpm verify
+
+      - name: Security baseline
+        shell: bash
+        run: corepack pnpm test:security
+
+      - name: Database smoke
+        shell: bash
+        run: corepack pnpm test:db
+
+      - name: Stage MCP bridge runtime
+        shell: bash
+        run: corepack pnpm stage:bridge
+
+      - name: End-to-end tests (Windows)
+        if: matrix.package
+        shell: bash
+        run: corepack pnpm test:e2e
+
+      - name: Package Windows NSIS and run release smoke
+        if: matrix.package
+        shell: bash
+        run: node tests/smoke/release-smoke.mjs
+
+      - name: Upload Windows release artifacts
+        if: matrix.package
+        uses: actions/upload-artifact@v4
+        with:
+          name: cotast-windows-release
+          path: |
+            release/v*/CoTast-Setup-*.exe
+            release/v*/CoTast-Setup-*.exe.blockmap
+            release/v*/latest.yml
+          if-no-files-found: error
+
+      - name: macOS package placeholder
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          echo "macOS packaging, signing and notarization are not implemented or verified yet (see docs/release/signing-runbook.md)."
+          test -d apps/desktop/out
