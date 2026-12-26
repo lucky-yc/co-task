@@ -36,7 +36,7 @@ const TYPE_LABEL: Record<InboxItem['type'], string> = {
 };
 
 const SOURCE_CONFIG: Record<InboxSourceId, string[]> = {
-  zentao: ['地址：https://zentao.local（内网）', '范围：CoTask 项目 / 全部产品线', '令牌：已保存到系统安全存储（safeStorage）'],
+  zentao: ['地址：http://10.10.0.66/zentao/api.php/v1（内网）', '接口：REST API v1 · 执行任务只读（仅 GET）', '令牌：未配置'],
   feishu: ['应用：cli_a8f…（多维表格只读）', '表格：客户跟进表 / 客户反馈汇总', '令牌：已过期，需重新授权'],
   github: ['仓库：cotask/cotask', '范围：Issues 与标签', '令牌：已保存到系统安全存储（safeStorage）']
 };
@@ -51,8 +51,10 @@ interface SourceFieldSpec {
 
 const SOURCE_FIELD_SCHEMAS: Record<InboxSourceId, SourceFieldSpec[]> = {
   zentao: [
-    { key: 'baseUrl', label: '禅道地址', placeholder: 'https://zentao.example.com' },
-    { key: 'token', label: 'API Token', secret: true }
+    { key: 'baseUrl', label: '禅道 API 地址', placeholder: 'http://10.10.0.66/zentao/api.php/v1' },
+    { key: 'executionId', label: '执行 ID', placeholder: '1' },
+    { key: 'pageSize', label: '每页数量（默认 20）', placeholder: '20' },
+    { key: 'token', label: 'API Token（可粘贴，或下方登录自动获取）', secret: true }
   ],
   feishu: [
     { key: 'baseUrl', label: '飞书开放平台地址', placeholder: 'https://open.feishu.cn' },
@@ -106,7 +108,18 @@ function liveConfigSummary(source: InboxSource): string[] {
       }
     }
   }
-  lines.push(source.allowLoopback ? '出网策略：允许本机回环地址（仅本地联调）' : '出网策略：仅公网地址（禁止回环与内网）');
+  if (source.id === 'zentao' && typeof config.baseUrl === 'string' && config.baseUrl.trim().toLowerCase().startsWith('http://')) {
+    lines.push('传输安全：仅内网 HTTP 明文传输，请确认网络可信');
+  }
+  const policy = [
+    source.allowLoopback ? '本机回环' : null,
+    source.allowPrivateNetwork ? 'RFC1918 私网' : null
+  ].filter((entry): entry is string => entry !== null);
+  lines.push(
+    policy.length > 0
+      ? `出网策略：允许${policy.join('与')}地址（仅本地联调/受信任内网）`
+      : '出网策略：仅公网地址（禁止回环与内网）'
+  );
   return lines.length > 0 ? lines : ['尚未配置连接信息'];
 }
 
@@ -125,6 +138,10 @@ function SourceConfigFields({ source }: { source: InboxSource }) {
   });
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [allowLoopback, setAllowLoopback] = useState(Boolean(source.allowLoopback ?? false));
+  const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(Boolean(source.allowPrivateNetwork ?? false));
+  const [zentaoAccount, setZentaoAccount] = useState('');
+  const [zentaoPassword, setZentaoPassword] = useState('');
+  const [loggingIn, setLoggingIn] = useState(false);
   const [mapping, setMapping] = useState<Record<string, string>>(() => ({ ...(source.fieldMapping ?? {}) }));
   const [saving, setSaving] = useState(false);
 
@@ -147,11 +164,30 @@ function SourceConfigFields({ source }: { source: InboxSource }) {
     const saved = await store.saveSourceConfig(source.id, {
       config,
       ...(Object.keys(secrets).length > 0 ? { secrets } : {}),
-      allowLoopback
+      allowLoopback,
+      allowPrivateNetwork
     });
     setSaving(false);
     if (saved) setSecretValues({});
   };
+
+  const handleZentaoLogin = async () => {
+    if (loggingIn || source.id !== 'zentao') return;
+    const account = zentaoAccount.trim();
+    if (account === '' || zentaoPassword === '') return;
+    setLoggingIn(true);
+    try {
+      await store.zentaoLogin(source.id, account, zentaoPassword);
+    } finally {
+      setLoggingIn(false);
+      setZentaoPassword('');
+    }
+  };
+
+  const isPlainHttpZentao =
+    source.id === 'zentao' &&
+    typeof values.baseUrl === 'string' &&
+    values.baseUrl.trim().toLowerCase().startsWith('http://');
 
   const handleSaveMapping = async () => {
     const cleaned: Record<string, string> = {};
@@ -200,6 +236,11 @@ function SourceConfigFields({ source }: { source: InboxSource }) {
               </label>
             )
           )}
+          {isPlainHttpZentao ? (
+            <div className="callout callout--warning" role="note" data-testid="zentao-http-warning">
+              <div className="callout__text">仅内网 HTTP 明文传输，请确认网络可信；不会跳过 TLS 校验。</div>
+            </div>
+          ) : null}
           <label className="field field--checkbox">
             <input
               type="checkbox"
@@ -207,8 +248,57 @@ function SourceConfigFields({ source }: { source: InboxSource }) {
               onChange={(event) => setAllowLoopback(event.target.checked)}
               aria-label={`${source.name} 允许本机回环地址`}
             />
-            <span>允许本机回环地址（仅本地联调/测试；内网与元数据地址仍禁止）</span>
+            <span>允许本机回环地址（仅本地联调/测试；私网、内网与元数据地址仍需单独放行或始终禁止）</span>
           </label>
+          <label className="field field--checkbox">
+            <input
+              type="checkbox"
+              checked={allowPrivateNetwork}
+              onChange={(event) => setAllowPrivateNetwork(event.target.checked)}
+              aria-label={`${source.name} 允许 RFC1918 内网地址`}
+            />
+            <span>允许 RFC1918 内网地址（10/8、172.16/12、192.168/16；仅受信任内网；链路本地/元数据/保留地址始终禁止）</span>
+          </label>
+          {source.id === 'zentao' ? (
+            <div className="form-stack" data-testid="zentao-login-fields">
+              <div className="source-config__name">禅道账号登录（可选，换取 API Token）</div>
+              <label className="field">
+                <span className="field__label">禅道账号</span>
+                <input
+                  className="ui-input"
+                  type="text"
+                  value={zentaoAccount}
+                  autoComplete="off"
+                  placeholder="输入禅道账号"
+                  onChange={(event) => setZentaoAccount(event.target.value)}
+                  aria-label="禅道账号"
+                />
+              </label>
+              <label className="field">
+                <span className="field__label">禅道密码（仅本次使用，不保存）</span>
+                <input
+                  className="ui-input"
+                  type="password"
+                  value={zentaoPassword}
+                  autoComplete="off"
+                  placeholder="输入密码以换取 Token"
+                  onChange={(event) => setZentaoPassword(event.target.value)}
+                  aria-label="禅道密码"
+                />
+              </label>
+              <div className="source-config__actions">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={loggingIn || zentaoAccount.trim() === '' || zentaoPassword === ''}
+                  onClick={() => void handleZentaoLogin()}
+                >
+                  {loggingIn ? '登录中…' : '登录并保存 Token'}
+                </Button>
+                <span className="hint">请先保存禅道 API 地址与私网放行配置；账号密码仅用于本次向 /api.php/v1/tokens 换取 Token，不落盘、不记录；Token 由系统安全存储加密保存。</span>
+              </div>
+            </div>
+          ) : null}
           <div className="source-config__actions">
             <Button variant="primary" size="sm" disabled={saving} onClick={() => void handleSaveConfig()}>
               保存配置

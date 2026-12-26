@@ -1,33 +1,48 @@
-# M8 验证与验收矩阵（模板；2026-12-26 建立）
+# M8 验证与验收矩阵（2026-12-26）
 
 - 范围：M8 紧急任务——Qoder CN 外部智能体（检测/安装指引/只读更新提示/真实 ACP）与禅道 REST API v1 只读数据源（受控登录换 Token、GET-only 硬守卫、`allowPrivateNetwork`）。
-- 约束：仅调试只读接口；除用户显式点击 `POST {apiBase}/tokens` 外不访问任何创建、修改、删除类接口；凭据不写入任何文件/日志/证据。
-- 结论口径：`通过（本机/mock）`、`部分`、`未验证`、`阻塞`。**WorkBuddy/CodeBuddy 与自定义智能体未实现**；不移动 `milestone-*` 标签，不宣称 RC/可发布；§8.4 #3 仅记录 Qoder CN 真机结果，不判定达标。
-- 环境：Windows 11，Node 24.16.0，pnpm 12.30.1，Electron 45.8.2；本机 `qodercn 1.2.6`（npm 全局，包 `@qodercn-ai/qoderclicn`）。
+- 约束：仅调试只读接口；除用户显式点击 `POST {apiBase}/tokens` 外不访问任何创建、修改、删除类接口；凭据不写入任何文件/日志/证据。**WorkBuddy/CodeBuddy 与自定义智能体未实现**；不移动 `milestone-*` 标签，不宣称 RC/可发布；§8.4 #3 仅记录 Qoder CN 真机结果，不判定达标。
+- 环境：Windows 11，Node 24.16.0，pnpm 12.30.1，Electron 45.8.2；本机原生 Qoder CN CLI 1.2.1，npm 全局包 `@qodercn-ai/qoderclicn` 1.2.6。
+- 结论口径：`通过（真实 + mock）`、`通过（mock/自动化）`、`部分`、`未验证`、`阻塞`。
+- 证据分离：mock/自动化索引见 [`docs/evidence/m8/mock/README.md`](../evidence/m8/mock/README.md)；真机脱敏证据见 [`docs/evidence/m8/real/qodercn.md`](../evidence/m8/real/qodercn.md) 与 [`docs/evidence/m8/real/zentao.md`](../evidence/m8/real/zentao.md)。
 
 ## 1. 功能验收
 
 | 编号 | 验收要点 | 证据（mock / 自动化） | 真实证据 | 状态与缺口 |
 |---|---|---|---|---|
-| M8-1 | Qoder CN 自动发现、版本与登录状态、安装指引、更新只读提示、启用/路径覆盖/验证 | 待填（M8.1 测试） | `docs/evidence/m8/real/qodercn.md`（待填） | 待验证 |
-| M8-2 | Qoder CN 真实 ACP：握手/能力/新会话/流式/权限/取消/恢复/认证错误 | 待填（M8.2 mock ACP + 单测） | 待填 | 待验证 |
-| M8-3 | 禅道 v1 只读任务同步、受控登录换 Token、GET-only 守卫、私网放行、UI | 待填（M8.3 单测/契约/安全/E2E） | `docs/evidence/m8/real/zentao.md`（待填；只读审计） | 待验证 |
-| M8-4 | 外部智能体页签、旧智能体页回归、Inbox 禅道配置与 HTTP 警告 | 待填（E2E/视觉） | — | 待验证 |
+| M8-1 | Qoder CN 自动发现、版本与登录状态、安装指引、更新只读提示、启用/路径覆盖/验证 | `apps/desktop/test/external-agents/{qodercn,external-agent-service,agent-workspace,preflight}.test.ts`（35 项：含探测缓存 cwd、探测 cwd 不可用时失败关闭、POSIX 原生候选 `--help` 校验、POSIX 进程组/超时进程树清理、检测异常降级 `unsupported`、semver 预发布比较、外部智能体 preflight 中文指引、并发写入读取最新记录合并与过期结果丢弃）；`tests/e2e/specs/m8-external-agents.spec.ts`（4 项：未安装指引不自动安装、不支持启动器拒绝/恢复、未登录 `qodercn login` 提示且不回显账号、已安装更新/检测/启用/ACP 验证/路径覆盖/旧页签回归）；`tests/e2e/specs/support/qoder-fixture.ts` 受控 CLI 夹具 | `docs/evidence/m8/real/qodercn.md` §1/§3：默认探测原生 1.2.1 `ready/loggedIn/ native`；手动路径覆盖 npm 1.2.6 `ready/manual/node`，spawn spec 仅追加 `--acp`；非 npm 更新检查 `unknown`（不联网）；npm 通道真实只读请求落为 `check_failed` | **部分**：检测/版本/登录态/安装指引/路径覆盖/非 npm 未知提示真机通过，更新可用/已最新提示由 mock/单测覆盖；真实在线 npm 版本比较因本机 Windows schannel 吊销检查离线（`CRYPT_E_REVOCATION_OFFLINE`）返回 `check_failed`，未绕过 TLS/网络控制 |
+| M8-2 | Qoder CN 真实 ACP：握手/能力/新会话/流式/权限/取消/恢复/认证错误；协议 elicitation/模型加固 | `packages/acp-host/test/elicitation-models.test.ts`（4 项：表单 elicitation 仅在有处理器时声明、无处理器安全拒绝、models/configOptions 规范化、能力保真）；`tests/mock-acp-agent/test/*.test.mjs`（5 文件，覆盖能力矩阵/权限/取消/resume/未知更新/elicitation 分支）；`qodercn.test.ts`（15 项：spawn 参数无 `--yolo`、权限计划、登录提示、POSIX `--help` 校验、探测 cwd 不可用失败关闭）；`session-manager.test.ts`（外部智能体 preflight 接入、探测健康失败、recover/continue 认证提示仅限 `external:qoder-cn`） | `docs/evidence/m8/real/qodercn.md` §2：npm 1.2.6 在临时工作区完成 initialize/能力、newSession（15 模型/3 configOptions）、流式回复、权限允许/拒绝、取消、重启后 `resumeSession` 召回识别词、隔离配置认证失败提示；原生 1.2.1 完成基础握手/提示词探针 | **通过（本机真机探针 + mock，范围受限）**：真实矩阵由调用生产 ACP/检测模块的 Node 探针完成，非 Electron 界面逐项点击（桌面流程由 mock fixture E2E 覆盖）；桌面不提供 `elicitation/create` 表单 UI、不注册处理器并默认拒绝（已接受限制，见 ADR-0021），真实 Qoder 若依赖表单 elicitation 的流程未验证；未读取 `.auth/`、未默认传 `--yolo`、未自动安装/升级 |
+| M8-3 | 禅道 v1 只读任务同步、受控登录换 Token、GET-only 守卫、私网放行、UI | `packages/plugins/zentao/test/zentao.test.ts`（14 项：含响应分页 `limit` 判定与 403 `auth_expired`）；`apps/desktop/test/inbox/zentao-auth.test.ts`（7 项）；`apps/desktop/test/plugins/plugin-read-only.test.ts`（3 项：含 worker 路径飞书 POST 鉴权/检索回归）；`apps/desktop/test/inbox/sources-service.test.ts`（13 项：含非密钥缺省保存仅限禅道、飞书缺 `appSecret` 拒绝）；`tests/security/test/egress-m8.test.ts`（7 项）；`tests/mock-services/test/zentao.test.mjs`（9 项）；`tests/e2e/specs/m8-zentao.spec.ts`（2 项：登录换 Token→同步→转任务→审计仅 `POST /tokens` + GET tasks→数据目录明文扫描；粘贴 Token 不触发登录、出网默认仅回环） | `docs/evidence/m8/real/zentao.md`：目标 `http://10.10.0.66/zentao/api.php/v1`，`allowPrivateNetwork: true`/`allowLoopback: false`/`readOnlyOnly: true`/`rejectRedirects: true`；唯一 `POST /tokens` 201 后审计仅 GET；`GET /executions?limit=100` 200（total 187，返回 100）；生产 `plugin.pull` 拉取执行 335 第一页任务 2 条、`hasMore: false`、规范化有效；最终审计不含凭据 | **通过（真实只读 + mock）**：真实实例仅拉取执行 ID 335 第一页（2 条）以确认链路，未穷举 187 个执行/后续分页；目标为内网 HTTP 明文（显式放行并告警），未在真实目标验证 HTTPS/TLS、Token 过期/撤销、429/403；未访问任何业务写接口或探测写接口；未追加需求/Bug 资源（按计划仅任务列表） |
+| M8-4 | 外部智能体页签、旧智能体页回归、Inbox 禅道配置与 HTTP 警告 | `tests/e2e/specs/m8-external-agents.spec.ts`（含旧页签回归）；`tests/e2e/specs/m8-zentao.spec.ts`；`tests/e2e/specs/m8-visual.spec.ts`（4 项，浅/深色外部智能体与禅道配置基线共 4 张，位于 `tests/e2e/specs/m8-visual.spec.ts-snapshots/`）；`tests/e2e/specs/visual.spec.ts-snapshots/agents-light-visual-win32.png` 因分段控件更新；`appearance.spec.ts`/`m4-sources.spec.ts` 断言同步 | —（界面行为与视觉基线为自动化范围） | **通过（本机 Windows 11）**：视觉基线仅 Win32；未在 macOS 验证；真实 Qoder 界面点击流程未自动化（见 M8-2 限制） |
 
 ## 2. 安全验收
 
 | 项 | 要求 | 证据 | 状态 |
 |---|---|---|---|
-| S-1 | 插件宿主只允许 GET；任意非 GET 被拒且 mock 零触达 | 待填 | 待验证 |
-| S-2 | `allowPrivateNetwork` 默认关闭；仅 RFC1918；回环独立；链路本地/元数据/保留/组播永拒；DNS 钉选/重定向复验；跨源认证重定向拒绝；TLS 不跳过 | 待填 | 待验证 |
-| S-3 | 禅道登录仅精确 `/api.php/v1/tokens`；密码/Token 不进日志、错误、IPC 返回值、SQLite 明文、渲染状态、证据 | 待填 | 待验证 |
-| S-4 | 外部智能体探测无 shell、敏感环境剥离、输出上限/超时/进程树清理、路径越界伪造拒绝 | 待填 | 待验证 |
-| S-5 | ACP 不注入 `--yolo`，不读取 `.auth/`，认证错误脱敏中文提示 | 待填 | 待验证 |
+| S-1 | 登记为 GET-only 的禅道插件在出网守卫/worker 强制仅 GET；任意非 GET 被拒且 mock 零触达；`manifest.readOnly` 仅表示“无外部写回”，飞书 POST 鉴权/检索不受影响 | `tests/security/test/egress-m8.test.ts`（所有非 GET 方法返回 `read_only_violation` 且服务端零请求；在 DNS/白名单检查前拒绝；登录通道拒绝重定向）；`apps/desktop/test/plugins/plugin-read-only.test.ts`（显式 `{zentao}` GET-only 集合、worker 强制 `readOnlyOnly` 且忽略请求覆盖、非 GET 在到达 mock 前被拒、worker 路径飞书 POST 鉴权/检索回归）；`tests/mock-services/test/zentao.test.mjs`（业务路径非 GET 返回 405 且不改状态）；E2E 审计仅 `POST /tokens` + GET | **通过（自动测试 + 真实只读审计）**；守卫覆盖插件 `ctx.fetch` 出网路径，不宣称是恶意插件代码的完整 Node 沙箱（当前仅内置受信任插件）；真实实例除显式登录 `POST /tokens` 外仅 GET，未触碰任何写接口 |
+| S-2 | `allowPrivateNetwork` 默认关闭；仅 RFC1918；回环独立；链路本地/元数据/保留/组播/CGNAT/ULA 永拒；DNS 钉选/重定向复验；跨源认证重定向拒绝；TLS 不跳过 | `tests/security/test/egress-m8.test.ts`（7 项：仅 RFC1918、回环不随私网开关放行、元数据/链路本地/CGNAT/保留/组播/ULA 永拒、URL 字面量与 DNS 应答矩阵、重定向逐跳复验拒元数据）；`tests/security/test/sources-security.test.ts`（8 项：回环默认拒绝、私网/元数据仍拦截、DNS 重绑定拦截、跨源认证头拒绝/剥离、worker 环境白名单与错误脱敏）；`packages/plugins/zentao/test/zentao.test.ts`（出网守卫用例）；真实联调 `allowPrivateNetwork: true` 放行 `10.10.0.66` 且 `allowLoopback: false` | **通过（自动测试 + 真实私网只读）**；TLS 未跳过为代码复核（HTTPS 请求未设置 `rejectUnauthorized=false`，无跳过开关）；真实目标为 HTTP 明文，未验证 HTTPS/自签证书场景 |
+| S-3 | 禅道登录仅精确 `/api.php/v1/tokens`；密码/Token 不进日志、错误、IPC 返回值、SQLite 明文、渲染状态、证据 | `apps/desktop/test/inbox/zentao-auth.test.ts`（7 项：仅一次精确 POST 且只加密存 Token、回环需显式、非法输入零网络调用、HTTP 失败固定中文文案不泄漏上游体、畸形/空/超长响应拒绝且不保存、登录重定向拒绝、安全存储不可用失败关闭）；`tests/e2e/specs/m8-zentao.spec.ts`（页面/抽屉不回显凭据、登录后仅 `POST /tokens` 与 GET、数据目录字节扫描不含密码/Token）；真实 `zentao.md` 审计不含凭据 | **通过（自动测试 + 真实脱敏审计）**；真实探针凭据仅进程内存使用，密码换取 Token 后立即清除，未写入任何文件/日志/证据 |
+| S-4 | 外部智能体探测无 shell、敏感环境剥离、输出上限/超时/进程树清理、受控 cwd、路径越界伪造拒绝 | `apps/desktop/test/external-agents/qodercn.test.ts`（15 项：伪造/非模板 npm shim 拒绝且不回退 shell、PATH/环境变量/手动覆盖优先级、POSIX 原生候选 `--help` 校验与跳过拒绝候选、探测 cwd 不可用失败关闭且不派生子进程、环境净化、输出上限与超时、受控缓存 cwd、状态探测异常降级、semver 预发布数值比较）；`external-agent-service.test.ts`（16 项：无账号值泄漏、单飞/冷却、检测异常落为 `unsupported` 且无启动器、detect/checkUpdates/verify 并发写入合并最新记录并丢弃过期结果）；`preflight.test.ts`（2 项：缺失/停用/不支持/未安装/未登录/启动文件缺失均给出中文可操作指引，未知外部 ID 不硬编码 `qodercn login`）；E2E 不受支持启动器拒绝与恢复、调用参数不含 update/install/`--yolo` | **通过（自动化）**；真实探测使用同一生产检测器，未执行 shell，未输出账号信息；POSIX 探针作为进程组 leader（`detached`），超时等待进程树清理后再返回 |
+| S-5 | ACP 不注入 `--yolo`，不读取 `.auth/`，认证错误脱敏中文提示且提示仅作用于 Qoder CN；启动前外部智能体 preflight 拒绝不可用状态 | `qodercn.test.ts`（spawn spec 仅 `--acp`、绝不传 `--yolo`/dangerous、权限计划不伪称只读沙箱、`qodercn login` 提示）；`external-agent-service.test.ts`（verify 认证失败映射提示）；`session-manager.test.ts`（外部智能体 preflight 阻断启动/探测/恢复/继续，`qodercn login` 提示仅追加到 `external:qoder-cn` 的启动/探测/recover/continue 错误，未知外部 ID 与非外部 Agent 错误保持原样）；E2E 调用日志断言参数不含 `update`/`install`/`--yolo`/skip 权限；`src/main/services/external-agents/` 代码复核未读取 `.auth/` | **通过（自动测试 + 真机探针）**；真实隔离配置启动认证失败返回脱敏错误并附 `qodercn login` 提示，未触碰真实登录状态/`.auth/` |
 
 ## 3. 自动验证记录
 
-- 待填（每次合并前 `pnpm verify`、`test:db`、`test:security`、`test:e2e`、`test:visual` 结果）。
+- 分支 `feat/m8.1-qodercn-detect`（合并 main 前）最终门禁（2026-12-26；复审修复后复跑；终端日志 `.tmp/m8-review-*.log` 未入库）：
+  - `pnpm verify`：通过（typecheck/lint；contrast 79 enforced / 4 waived / 0 failure；Vitest 89 文件 715 项全过；契约 2 文件 8 项全过；递归构建完成）。
+  - `pnpm test:db`：通过（`passed:true`；Electron SQLite WAL/FTS5、迁移含 `external_agents` 表、备份/投影/只读降级无回归）。
+  - `pnpm test:security`：通过（13 文件 87 项）。
+  - `pnpm test:e2e`：通过（39/39，4.2m；含 M8 外部智能体 4 项、禅道 2 项）。
+  - `pnpm test:visual`：通过（15/15，33.2s；含 M8 4 张基线）。
+- 主线合并（`main` 合并提交 `d221aa1`，2026-12-26）后复跑（终端日志 `.tmp/m8-main-*.log` 未入库）：`pnpm verify` 通过（typecheck/lint；contrast 79 enforced / 4 waived / 0 failure；Vitest 89 文件 715 项全过；契约 2 文件 8 项全过；递归构建完成）；`pnpm test:db` 通过（`passed:true`）；`pnpm test:security` 13 文件 87 项全过；`pnpm test:e2e` 39/39 通过（4.2m）；`pnpm test:visual` 15/15 通过（33.1s）。
+- 独立复审（第二轮，只读静态审查，基于工作区 diff 与 `.tmp/m8-review-*.log` 门禁结果）：**无 P0/P1/P2、同意合并 main**；初审 P1/P2/P3 与第二轮 P2/P3 全部关闭。仅余 3 项低风险 P3 观察（不阻塞合并，登记后续优化）：① `withAgentAuthHint` 仍硬编码 `external:qoder-cn`，后续新增外部 provider 时应改走注册表 `loginCommand`；② `setExecutablePath` 写库后至探测完成前记录短暂保留旧 launcher，极端并发预检/启动可能使用旧启动器；③ `AgentsPage` 挂载调用 `detect` 由 IPC 固定 `force:true`，每次打开页签绕过 5 秒冷却（有单飞/超时保护）。
 
 ## 4. 真实与缺口记录
 
-- 待填（Qoder CN 真机矩阵、禅道真实只读联调或阻塞原因、WorkBuddy/自定义智能体暂缓说明）。
+- **Qoder CN 真机**：见 `docs/evidence/m8/real/qodercn.md`。默认探测到原生 1.2.1；完整 ACP 矩阵通过手动路径覆盖 npm 1.2.6 在临时工作区完成（握手/能力、新会话、流式、权限允许/拒绝、取消、重启恢复、隔离认证失败提示），原生 1.2.1 完成基础握手/提示词探针。未读取 `.auth/`、未记录账号/会话 ID、未自动安装或升级、未默认传 `--yolo`。
+- **Qoder CN 缺口**：① 真实 npm registry 只读查询在本机因 Windows schannel 吊销检查离线失败（`CRYPT_E_REVOCATION_OFFLINE`），生产检查器落为 `check_failed`，真实 `update_available`/`up_to_date` 未验证（mock/单测覆盖）；② 桌面未提供 `elicitation/create` 表单 UI，默认安全拒绝，真实依赖表单的流程未验证；③ 真机矩阵由共用生产模块的 Node 探针完成，未在 Electron UI 中逐项点击真实 Qoder。
+- **禅道真机**：见 `docs/evidence/m8/real/zentao.md`。目标 `http://10.10.0.66/zentao/api.php/v1`，`allowPrivateNetwork=true`、`allowLoopback=false`、`readOnlyOnly=true`、`rejectRedirects=true`；显式一次 `POST /tokens` 201 后仅 `GET /executions?limit=100`（200，total 187/返回 100）与执行 335 任务页（200，生产 `pull` 2 条、`hasMore:false`、规范化有效），审计仅方法与路径且不含凭据。
+- **禅道缺口**：真实实例仅验证单执行任务页；未验证真实 Token 过期/撤销、429/403、HTTPS/TLS 形态；未实现需求/Bug 资源；未访问任何业务写接口。真实登录/同步在桌面 UI 的完整点击流程由 mock 服务 E2E 验证，真实联调由 Node 探针调用生产出网守卫与插件完成。
+- **审查问题修复（2026-12-26）**：已处理并复验：P1 插件 worker GET-only 改为显式 `{zentao}` 集合，补充 worker 路径飞书 POST 鉴权/检索回归，并修正 ADR-0022/隐私说明（不再宣称所有只读插件 GET-only 或完整 Node 沙箱）；P2 探测超时等待进程树清理、POSIX 进程组 leader、受控应用缓存 cwd、外部智能体启动/探测 preflight、`qodercn login` 提示仅限 `external:qoder-cn`、`elicitation/create` 无 UI 默认安全拒绝登记为已接受限制；P3 检测异常降级 `unsupported`、semver 预发布数值/标识符比较、禅道响应 `limit` 分页、403 映射 `auth_expired`、非密钥缺省保存仅限禅道。全部修复后的分支门禁见 §3。
+- **复审问题修复（2026-12-26，第二轮）**：已处理并复验：P2 外部智能体异步写入覆盖并发的启用/路径变更——`external-agents/service.ts` 在 detect 写入前读取最新记录合并并按 `configuredPath` 排队/丢弃过期在途检测结果，`checkUpdates` 与 `verify` 捕获目标 identity 并在配置/路径变化时丢弃过期结果后重试/返回最新；新增 6 项并发回归测试（`external-agent-service.test.ts` 16 项）。P3-2 认证提示一致性——注册表新增 provider `loginCommand: 'qodercn login'` 与 `findExternalAgentProviderByAgentId`，preflight 仅对已知 provider 使用其 `loginCommand`（未知外部 ID 不硬编码），`session-manager.ts` recover/continue 失败统一追加 `withAgentAuthHint`；补充 preflight 未知 ID 与 recover/continue 401 回归。P3-3 ADR 与实现偏差——增加 `qodercn` 原生候选、实现 POSIX 原生候选 `--help` 校验（退出码 0、未超时、输出含 `qoder`，否则跳过并 `unsupported`）、更新 URL 覆盖加 `COTASK_E2E=1` 与回环无凭据 HTTP 门控并同步 ADR-0020 与 E2E；P3-4 探测 cwd 失败关闭——工作目录不可用时 `runCommandProbe` 不派生子进程、`detectExternalAgent` 返回 `unsupported` 且无启动器。第二轮复审结论见 `docs/plan/status.md`。
+- **未实现/暂缓**：WorkBuddy/CodeBuddy 接入、自定义智能体管理（按要求暂缓，未实现，后续另行确认）；ZenTao v2 全套多资源、代理设置页签、自动安装/自动升级（未实现）。详见 `docs/plan/status.md`「后续计划 / 暂缓」。
+- **RC / 里程碑口径**：不移动任何 `milestone-*` 标签，不宣称 `v1.0.0-rc.1` 或可发布；§8.4 #3 仍需 2 个不同真实 ACP Agent 的完整能力/重启/崩溃/会话同步/用量实测，本次仅 Qoder CN 单 Agent 部分真机证据，**不判定 #3 达标**；§8.4 #6 仅新增禅道单实例只读真机证据，飞书/GitHub 真实账号未验证；§8.4 #11 无变化。

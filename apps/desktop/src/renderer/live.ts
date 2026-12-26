@@ -106,6 +106,7 @@ export function mapSourceDto(dto: SourceDto, now = Date.now()): InboxSource {
     secretKeys: dto.secretKeys,
     secretConfigured: dto.secretConfigured,
     allowLoopback: dto.allowLoopback,
+    allowPrivateNetwork: dto.allowPrivateNetwork,
     fieldMapping: mapping,
     pollIntervalSec: dto.pollIntervalSec
   };

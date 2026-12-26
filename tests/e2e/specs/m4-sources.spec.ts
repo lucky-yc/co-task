@@ -157,7 +157,7 @@ test.describe('M4 数据源同步、字段映射与收件箱转任务', () => {
     await githubCard.getByRole('button', { name: '保存配置', exact: true }).click();
     await expect(page.locator('.toast').filter({ hasText: '数据源配置已保存' }).last()).toBeVisible();
     await expect(githubCard).toContainText('Personal Access Token：已保存到系统安全存储（safeStorage）');
-    await expect(githubCard).toContainText('出网策略：允许本机回环地址（仅本地联调）');
+    await expect(githubCard).toContainText('出网策略：允许本机回环地址（仅本地联调/受信任内网）');
     await expect(githubCard.getByLabel('GitHub Issues Personal Access Token')).toHaveValue('');
     expect(await drawer.innerText()).not.toContain(VALID_TOKEN);
 

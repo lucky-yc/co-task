@@ -387,6 +387,7 @@ export const inboxSources = sqliteTable(
     lastSyncedAt: text('last_synced_at'),
     fieldMappingJson: jsonText<Record<string, string> | null>('field_mapping_json'),
     allowLoopback: integer('allow_loopback', { mode: 'boolean' }).notNull().default(false),
+    allowPrivateNetwork: integer('allow_private_network', { mode: 'boolean' }).notNull().default(false),
     failureCount: integer('failure_count').notNull().default(0),
     nextRetryAt: text('next_retry_at'),
     pausedFromError: integer('paused_from_error', { mode: 'boolean' }).notNull().default(false),
@@ -479,4 +480,30 @@ export const mcpToolCalls = sqliteTable(
     index('mcp_tool_calls_session_idx').on(table.sessionId),
     uniqueIndex('mcp_tool_calls_idempotency_uq').on(table.sessionId, table.tool, table.idempotencyKey)
   ]
+);
+
+export const externalAgents = sqliteTable(
+  'external_agents',
+  {
+    providerId: text('provider_id').primaryKey(),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    configuredPath: text('configured_path'),
+    status: text('status').notNull().default('not_installed'),
+    executablePath: text('executable_path'),
+    launcherJson: jsonText<Record<string, unknown> | null>('launcher_json'),
+    version: text('version'),
+    installChannel: text('install_channel').notNull().default('unknown'),
+    loggedIn: integer('logged_in', { mode: 'boolean' }),
+    accountLabel: text('account_label'),
+    latestVersion: text('latest_version'),
+    updateStatus: text('update_status').notNull().default('unknown'),
+    updateCheckedAt: text('update_checked_at'),
+    updateMessage: text('update_message'),
+    detectedAt: text('detected_at'),
+    lastVerifiedAt: text('last_verified_at'),
+    acpReady: integer('acp_ready', { mode: 'boolean' }),
+    lastError: text('last_error'),
+    updatedAt: text('updated_at').notNull()
+  },
+  (table) => [index('external_agents_status_idx').on(table.status)]
 );

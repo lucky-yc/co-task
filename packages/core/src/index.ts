@@ -63,6 +63,8 @@ export {
   sourceUpdateFieldMappingInputSchema,
   sourceUpdateFieldMappingOutputSchema,
   sourceUpsertInputSchema,
+  zentaoLoginInputSchema,
+  zentaoLoginOutputSchema,
   type InboxConvertInput,
   type InboxConvertOutput,
   type InboxFieldMapping,
@@ -78,7 +80,9 @@ export {
   type SourceSyncMode,
   type SourceSyncOutput,
   type SourceUpdateFieldMappingInput,
-  type SourceUpsertInput
+  type SourceUpsertInput,
+  type ZentaoLoginInput,
+  type ZentaoLoginOutput
 } from './inbox.js';
 
 export {
@@ -417,3 +421,5 @@ export {
   type UsageTrendPointDto,
   type UsageUpdateSettingsInput
 } from './usage.js';
+
+export * from './external-agents.js';

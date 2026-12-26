@@ -113,7 +113,7 @@ describe('inbox sources service', () => {
   async function configureZentao(extra: Record<string, unknown> = {}) {
     return service.upsertSource({
       sourceId: 'zentao',
-      config: { baseUrl: 'https://zentao.example.com' },
+      config: { baseUrl: 'https://zentao.example.com', executionId: '1' },
       secrets: { token: 'zt-secret-token' },
       allowLoopback: true,
       ...extra
@@ -139,7 +139,7 @@ describe('inbox sources service', () => {
   it('stores credentials encrypted and never returns secret values in DTOs or errors', async () => {
     const { source } = await configureZentao();
     expect(source.secretConfigured).toEqual(['token']);
-    expect(source.config).toEqual({ baseUrl: 'https://zentao.example.com' });
+    expect(source.config).toEqual({ baseUrl: 'https://zentao.example.com', executionId: '1' });
     expect(source.allowLoopback).toBe(true);
     expect(JSON.stringify(source)).not.toContain('zt-secret-token');
     const rows = requireDb(appDb).select().from(secrets).where(eq(secrets.ref, sourceSecretRef('zentao', 'token'))).all();
@@ -150,8 +150,8 @@ describe('inbox sources service', () => {
     host.testConnection.mockResolvedValueOnce({ ok: true });
     await expect(service.testSource('zentao')).resolves.toEqual({ ok: true });
     const [, config, hostOptions] = host.testConnection.mock.calls[0] ?? [];
-    expect(config).toEqual({ baseUrl: 'https://zentao.example.com', token: 'zt-secret-token' });
-    expect(hostOptions).toEqual({ allowLoopback: true });
+    expect(config).toEqual({ baseUrl: 'https://zentao.example.com', executionId: '1', token: 'zt-secret-token' });
+    expect(hostOptions).toEqual({ allowLoopback: true, allowPrivateNetwork: false });
 
     host.testConnection.mockRejectedValueOnce(new PluginHostError('auth_expired', 'token zt-secret-token rejected'));
     await expect(service.testSource('zentao')).resolves.toEqual({ ok: false, message: 'auth_expired' });
@@ -168,6 +168,31 @@ describe('inbox sources service', () => {
     );
     await expect(service.upsertSource({ sourceId: 'zentao', config: { bogus: 'x' } })).rejects.toThrow('未知配置项');
     await expect(service.upsertSource({ sourceId: 'zentao', secrets: { other: 'x' } })).rejects.toThrow('未知凭据项');
+  });
+
+  it('only allows saving without a secret for ZenTao password-login setup', async () => {
+    await expect(
+      service.upsertSource({
+        sourceId: 'feishu',
+        config: {
+          baseUrl: 'https://open.feishu.cn/open-apis',
+          appId: 'cli_test',
+          appToken: 'app_test',
+          tableId: 'tbl_test'
+        }
+      })
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+      message: expect.stringContaining('appSecret')
+    });
+    const saved = await service.upsertSource({
+      sourceId: 'zentao',
+      config: {
+        baseUrl: 'https://zentao.example.com',
+        executionId: '1'
+      }
+    });
+    expect(saved.source.secretConfigured).toEqual([]);
   });
 
   it('reports encryption unavailability instead of storing plaintext', async () => {
@@ -198,9 +223,9 @@ describe('inbox sources service', () => {
     expect(host.sync).toHaveBeenCalledWith(
       'zentao',
       expect.objectContaining({
-        config: { baseUrl: 'https://zentao.example.com', token: 'zt-secret-token' },
+        config: { baseUrl: 'https://zentao.example.com', executionId: '1', token: 'zt-secret-token' },
         mode: 'full',
-        hostOptions: { allowLoopback: true }
+        hostOptions: { allowLoopback: true, allowPrivateNetwork: false }
       })
     );
     const { items } = service.listItems();
@@ -302,15 +327,45 @@ describe('inbox sources service', () => {
     try {
       const { source } = await fresh.upsertSource({
         pluginId: 'zentao',
-        config: { baseUrl: 'https://zentao.example.com' },
+        config: { baseUrl: 'https://zentao.example.com', executionId: '1' },
         secrets: { token: 'fresh-token' },
         allowLoopback: true
       });
       expect(source.allowLoopback).toBe(true);
+      expect(source.allowPrivateNetwork).toBe(false);
       expect(getSourceRecord(appDb, source.id)?.allowLoopback).toBe(true);
     } finally {
       fresh.dispose();
     }
+  });
+
+  it('persists allowPrivateNetwork separately from allowLoopback and passes both to the host', async () => {
+    const { source } = await service.upsertSource({
+      sourceId: 'zentao',
+      config: { baseUrl: 'https://zentao.example.com', executionId: '1' },
+      secrets: { token: 'zt-secret-token' },
+      allowPrivateNetwork: true
+    });
+    expect(source.allowLoopback).toBe(false);
+    expect(source.allowPrivateNetwork).toBe(true);
+    expect(getSourceRecord(appDb, 'zentao')?.allowPrivateNetwork).toBe(true);
+
+    host.testConnection.mockResolvedValueOnce({ ok: true });
+    await service.testSource('zentao');
+    expect(host.testConnection.mock.calls[0]?.[2]).toEqual({
+      allowLoopback: false,
+      allowPrivateNetwork: true
+    });
+
+    host.sync.mockResolvedValueOnce(syncResult([item('1', '2026-12-20T10:00:00.000Z')]));
+    await service.syncSource('zentao');
+    expect(host.sync.mock.calls[0]?.[1]).toMatchObject({
+      hostOptions: { allowLoopback: false, allowPrivateNetwork: true }
+    });
+
+    const { source: disabled } = await service.upsertSource({ sourceId: 'zentao', allowPrivateNetwork: false });
+    expect(disabled.allowPrivateNetwork).toBe(false);
+    expect(disabled.allowLoopback).toBe(false);
   });
 
   it('retries a failed initial sync once its backoff elapses', async () => {
@@ -326,7 +381,7 @@ describe('inbox sources service', () => {
     try {
       await schedulerService.upsertSource({
         sourceId: 'zentao',
-        config: { baseUrl: 'https://zentao.example.com' },
+        config: { baseUrl: 'https://zentao.example.com', executionId: '1' },
         secrets: { token: 'zt-secret-token' }
       });
       host.sync.mockRejectedValueOnce(new PluginHostError('network', 'offline'));
@@ -363,7 +418,7 @@ describe('inbox sources service', () => {
     try {
       await schedulerService.upsertSource({
         sourceId: 'zentao',
-        config: { baseUrl: 'https://zentao.example.com' },
+        config: { baseUrl: 'https://zentao.example.com', executionId: '1' },
         secrets: { token: 'zt-secret-token' }
       });
       updateSourceRecord(

@@ -9,6 +9,11 @@ import type {
   DraftCreateTaskOutput,
   DraftParseInput,
   DraftParseOutput,
+  ExternalAgentInput,
+  ExternalAgentOutput,
+  ExternalAgentSetEnabledInput,
+  ExternalAgentSetExecutablePathInput,
+  ExternalAgentListOutput,
   InboxConvertInput,
   InboxConvertOutput,
   InboxFieldMapping,
@@ -121,6 +126,16 @@ declare global {
     probe(input: { agentId: string }): Promise<{ agent: AgentDto }>;
   }
 
+  interface CotaskExternalAgentsBridge {
+    list(): Promise<ExternalAgentListOutput>;
+    detect(input: ExternalAgentInput): Promise<ExternalAgentOutput>;
+    checkUpdates(input: ExternalAgentInput): Promise<ExternalAgentOutput>;
+    setEnabled(input: ExternalAgentSetEnabledInput): Promise<ExternalAgentOutput>;
+    setExecutablePath(input: ExternalAgentSetExecutablePathInput): Promise<ExternalAgentOutput>;
+    resetExecutablePath(input: ExternalAgentInput): Promise<ExternalAgentOutput>;
+    verify(input: ExternalAgentInput): Promise<ExternalAgentOutput>;
+  }
+
   interface CotaskSessionsBridge {
     list(): Promise<{ sessions: SessionDto[] }>;
     get(input: { sessionId: string }): Promise<{ session: SessionDto; events: SessionEventEnvelope[] }>;
@@ -179,6 +194,7 @@ declare global {
     list(): Promise<{ sources: SourceDto[] }>;
     upsert(input: SourceUpsertInput): Promise<{ source: SourceDto }>;
     test(input: { sourceId: string }): Promise<{ ok: boolean; message?: string }>;
+    zentaoLogin(input: { sourceId: string; account: string; password: string }): Promise<{ ok: true }>;
     sync(input: { sourceId: string; mode?: SourceSyncMode }): Promise<SourceSyncOutput>;
     pause(input: { sourceId: string }): Promise<{ source: SourceDto }>;
     resume(input: { sourceId: string }): Promise<{ source: SourceDto }>;
@@ -212,6 +228,7 @@ declare global {
     tasks: CotaskTasksBridge;
     projects: CotaskProjectsBridge;
     agents: CotaskAgentsBridge;
+    externalAgents: CotaskExternalAgentsBridge;
     sessions: CotaskSessionsBridge;
     proactive: CotaskProactiveBridge;
     drafts: CotaskDraftsBridge;

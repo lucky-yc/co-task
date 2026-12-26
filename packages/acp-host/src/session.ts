@@ -21,12 +21,15 @@ import type {
   AcpAgentExitEvent,
   AcpClientCapabilities,
   AcpClientHandlers,
+  AcpElicitationDecision,
   AcpExitListener,
   AcpListSessionsParams,
   AcpListSessionsResult,
   AcpLoadSessionParams,
   AcpNewSessionParams,
   AcpNewSessionResult,
+  AcpSessionModelInfo,
+  AcpSessionModelsState,
   AcpNormalizedUpdate,
   AcpPermissionDecision,
   AcpPromptInput,
@@ -78,18 +81,80 @@ function resolvePositiveInt(value: number | undefined, fallback: number): number
   return fallback;
 }
 
-function mergeClientCapabilities(extended: AcpClientCapabilities | undefined): acp.ClientCapabilities {
+function mergeClientCapabilities(
+  extended: AcpClientCapabilities | undefined,
+  supportsElicitation: boolean
+): acp.ClientCapabilities {
   const base: AcpClientCapabilities = {
     fs: { readTextFile: true, writeTextFile: true },
     terminal: true
   };
-  if (!extended) return base as unknown as acp.ClientCapabilities;
+  if (!extended) {
+    const defaults: AcpClientCapabilities = {
+      ...base,
+      ...(supportsElicitation ? { elicitation: { form: {} } } : {})
+    };
+    return defaults as unknown as acp.ClientCapabilities;
+  }
   const merged: AcpClientCapabilities = {
     ...base,
     ...extended,
-    fs: { ...(base.fs ?? {}), ...(extended.fs ?? {}) }
+    fs: { ...(base.fs ?? {}), ...(extended.fs ?? {}) },
+    ...(extended.elicitation !== undefined
+      ? { elicitation: extended.elicitation }
+      : supportsElicitation
+        ? { elicitation: { form: {} } }
+        : {})
   };
   return merged as unknown as acp.ClientCapabilities;
+}
+
+function normalizeSessionModels(raw: Record<string, unknown>): AcpSessionModelsState | null {
+  const models = isRecord(raw.models) ? raw.models : null;
+  const list = Array.isArray(models?.availableModels)
+    ? models.availableModels
+    : Array.isArray(raw.availableModels)
+      ? raw.availableModels
+      : null;
+  if (!list) return null;
+  const availableModels: AcpSessionModelInfo[] = [];
+  for (const item of list) {
+    if (!isRecord(item)) continue;
+    const modelId =
+      typeof item.modelId === 'string'
+        ? item.modelId
+        : typeof item.id === 'string'
+          ? item.id
+          : null;
+    if (!modelId) continue;
+    availableModels.push({
+      modelId,
+      name: typeof item.name === 'string' && item.name.length > 0 ? item.name : modelId,
+      description: typeof item.description === 'string' ? item.description : null
+    });
+  }
+  const current =
+    typeof models?.currentModelId === 'string'
+      ? models.currentModelId
+      : typeof raw.currentModelId === 'string'
+        ? raw.currentModelId
+        : null;
+  return { availableModels, currentModelId: current };
+}
+
+function normalizeConfigOptions(value: unknown): Array<Record<string, unknown>> | null {
+  if (!Array.isArray(value)) return null;
+  return value.filter((item): item is Record<string, unknown> => isRecord(item));
+}
+
+function normalizeElicitationDecision(decision: AcpElicitationDecision): acp.CreateElicitationResponse {
+  if (!isRecord(decision)) return { action: 'decline' };
+  if (decision.action === 'accept') {
+    const content = isRecord(decision.content) ? decision.content : undefined;
+    return content === undefined ? { action: 'accept' } : { action: 'accept', content };
+  }
+  if (decision.action === 'cancel') return { action: 'cancel' };
+  return { action: 'decline' };
 }
 
 function resolveOptions(options: SpawnAcpAgentOptions): ResolvedOptions {
@@ -121,7 +186,10 @@ function resolveOptions(options: SpawnAcpAgentOptions): ResolvedOptions {
     env,
     workspaceRoot,
     clientInfo,
-    clientCapabilities: mergeClientCapabilities(options.clientCapabilities),
+    clientCapabilities: mergeClientCapabilities(
+      options.clientCapabilities,
+      typeof options.handlers?.createElicitation === 'function'
+    ),
     handlers: options.handlers ?? {},
     requestTimeoutMs: options.requestTimeoutMs,
     maxFrameBytes: resolvePositiveInt(options.maxFrameBytes, DEFAULT_MAX_FRAME_BYTES),
@@ -312,6 +380,17 @@ export class AcpHostSession {
     const overrides = this.options.handlers;
     const pathGuard = this.pathGuard;
     const terminals = this.terminalManager;
+
+    clientApp.onRequest(acp.methods.client.elicitation.create, ({ params, method, signal }) =>
+      runHandler(async () => {
+        if (overrides.createElicitation) {
+          return normalizeElicitationDecision(
+            await overrides.createElicitation(params, { method, signal })
+          );
+        }
+        return { action: 'decline' } satisfies acp.CreateElicitationResponse;
+      })
+    );
 
     clientApp.onRequest(acp.methods.client.session.requestPermission, ({ params, method, signal }) =>
       runHandler(async () => {
@@ -691,7 +770,13 @@ export class AcpHostSession {
       { timeoutMs: params.timeoutMs }
     );
     this.rememberCwd(raw.sessionId, cwd);
-    return { sessionId: raw.sessionId, raw };
+    const rawRecord = raw as unknown as Record<string, unknown>;
+    return {
+      sessionId: raw.sessionId,
+      models: normalizeSessionModels(rawRecord),
+      configOptions: normalizeConfigOptions(rawRecord.configOptions),
+      raw
+    };
   }
 
   async prompt(input: AcpPromptInput): Promise<AcpPromptResult> {

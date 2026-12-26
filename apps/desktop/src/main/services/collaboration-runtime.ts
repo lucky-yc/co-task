@@ -41,6 +41,7 @@ import { McpRpcServer, SessionTokenRegistry } from './collaboration/mcp-rpc';
 import { ProactiveService } from './collaboration/proactive';
 import { SessionManager } from './collaboration/session-manager';
 import { SessionSyncService } from './collaboration/session-sync-service';
+import { agentWorkspaceDirName } from './collaboration/agent-workspace';
 import { ContextPackService, deriveContextPackTaskTitle } from './collaboration/context-pack';
 import { UsageService } from './usage/usage-service';
 import { DraftService } from './drafts/draft-service';
@@ -50,8 +51,32 @@ import { createPluginHostService } from './plugin-host-service';
 import { createDbSecretStore, type SecretCipher } from './inbox/secret-store';
 import { convertInboxItemToTask } from './inbox/convert';
 import { ensureDefaultSources, InboxSourceService } from './inbox/sources-service';
+import { loginZentaoWithPassword } from './inbox/zentao-auth';
+import { ExternalAgentService } from './external-agents/service';
+import { getExternalAgentRecord } from '../db/repos/external-agents';
+import { preflightExternalAgent } from './external-agents/preflight';
 
 export const MOCK_AGENT_ID = 'agent_mock';
+
+function resolveE2eUpdateUrlOverride(env: NodeJS.ProcessEnv): string | undefined {
+  if (env['COTASK_E2E'] !== '1') return undefined;
+  const raw = env['COTASK_QODERCN_UPDATE_URL']?.trim();
+  if (!raw) return undefined;
+  try {
+    const parsed = new URL(raw);
+    if (
+      parsed.protocol !== 'http:' ||
+      parsed.username !== '' ||
+      parsed.password !== '' ||
+      !['127.0.0.1', 'localhost', '[::1]', '::1'].includes(parsed.hostname)
+    ) {
+      return undefined;
+    }
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
 
 export interface CollaborationRuntimeOptions {
   appDb: AppDatabase;
@@ -165,7 +190,7 @@ export async function createCollaborationRuntime(
   });
   const rpcUrl = await rpc.start();
   const workspaceRootForAgent = (agentId: string): string =>
-    join(options.dataDir, 'agents', agentId);
+    join(options.dataDir, 'agents', agentWorkspaceDirName(agentId));
   if (options.smokeBridge) {
     const outPath = options.smokeBridge.outPath;
     try {
@@ -246,6 +271,13 @@ export async function createCollaborationRuntime(
     onSessionEvent: (envelope) => options.broadcastSessionEvent(envelope),
     onWorkspaceChanged: (scopes) => options.broadcastWorkspaceChanged(scopes),
     onNotice: (notice) => notify(sessionNoticeToNotification(notice)),
+    externalAgentPreflight: (agent) => {
+      if (appDb.status !== 'ready' || !agent.id.startsWith('external:')) return { ok: true };
+      return preflightExternalAgent(
+        agent,
+        getExternalAgentRecord(appDb, agent.id.slice('external:'.length))
+      );
+    },
     onLog: log
   });
   manager = sessionManager;
@@ -311,6 +343,19 @@ export async function createCollaborationRuntime(
   if (ready) {
     ensureDefaultSources(appDb, workspaceId, new Date());
     inboxService.startScheduler();
+  }
+  const externalAgentUpdateUrl = resolveE2eUpdateUrlOverride(process.env);
+  const externalAgentService = new ExternalAgentService({
+    appDb,
+    workspaceId,
+    probeAgent: (agentId) => sessionManager.probeAgent(agentId),
+    broadcast,
+    cacheDir: join(options.dataDir, 'cache', 'external-agents'),
+    ...(externalAgentUpdateUrl ? { latestVersionUrl: externalAgentUpdateUrl } : {}),
+    ...(process.env['COTASK_LOG_LEVEL'] === 'silent' ? {} : { log })
+  });
+  if (ready && process.env['COTASK_DISABLE_EXTERNAL_AGENTS_STARTUP'] !== '1') {
+    externalAgentService.scheduleStartupTasks();
   }
 
   const requireTask = (taskId: string): TaskDto => {
@@ -488,6 +533,25 @@ export async function createCollaborationRuntime(
       return { agent };
     },
     [IPC_CHANNELS.agentsProbe]: async (input) => ({ agent: await sessionManager.probeAgent(input.agentId) }),
+    [IPC_CHANNELS.externalAgentsList]: () => externalAgentService.list(),
+    [IPC_CHANNELS.externalAgentsDetect]: async (input) => ({
+      agent: await externalAgentService.detect(input.providerId, { force: true })
+    }),
+    [IPC_CHANNELS.externalAgentsCheckUpdates]: async (input) => ({
+      agent: await externalAgentService.checkUpdates(input.providerId)
+    }),
+    [IPC_CHANNELS.externalAgentsSetEnabled]: async (input) => ({
+      agent: await externalAgentService.setEnabled(input.providerId, input.enabled)
+    }),
+    [IPC_CHANNELS.externalAgentsSetExecutablePath]: async (input) => ({
+      agent: await externalAgentService.setExecutablePath(input.providerId, input.executablePath)
+    }),
+    [IPC_CHANNELS.externalAgentsResetExecutablePath]: async (input) => ({
+      agent: await externalAgentService.setExecutablePath(input.providerId, null)
+    }),
+    [IPC_CHANNELS.externalAgentsVerify]: async (input) => ({
+      agent: await externalAgentService.verify(input.providerId)
+    }),
     [IPC_CHANNELS.sessionsList]: () => ({ sessions: collabStore.listSessions(workspaceId) }),
     [IPC_CHANNELS.sessionsGet]: (input) => {
       const session = requireSession(input.sessionId);
@@ -582,6 +646,7 @@ export async function createCollaborationRuntime(
     [IPC_CHANNELS.sourcesList]: () => inboxService.listSources(),
     [IPC_CHANNELS.sourcesUpsert]: async (input) => inboxService.upsertSource(input),
     [IPC_CHANNELS.sourcesTest]: async (input) => inboxService.testSource(input.sourceId),
+    [IPC_CHANNELS.sourcesZentaoLogin]: (input) => loginZentaoWithPassword(inboxService, input),
     [IPC_CHANNELS.sourcesSync]: async (input) => inboxService.syncSource(input.sourceId, input.mode),
     [IPC_CHANNELS.sourcesPause]: (input) => inboxService.pauseSource(input.sourceId),
     [IPC_CHANNELS.sourcesResume]: (input) => inboxService.resumeSource(input.sourceId),
@@ -636,6 +701,7 @@ export async function createCollaborationRuntime(
     async dispose(): Promise<void> {
       if (disposed) return;
       disposed = true;
+      externalAgentService.dispose();
       activeSyncService.dispose();
       inboxService.dispose();
       pluginHost.dispose();

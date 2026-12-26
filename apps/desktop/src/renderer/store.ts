@@ -76,6 +76,7 @@ export interface SourceConfigInput {
   config?: Record<string, unknown>;
   secrets?: Record<string, string | null>;
   allowLoopback?: boolean;
+  allowPrivateNetwork?: boolean;
   pollIntervalSec?: number;
 }
 
@@ -139,6 +140,7 @@ export interface PrototypeState {
   pauseSource: (sourceId: InboxSourceId) => Promise<void>;
   resumeSource: (sourceId: InboxSourceId) => Promise<void>;
   testSource: (sourceId: InboxSourceId) => Promise<void>;
+  zentaoLogin: (sourceId: InboxSourceId, account: string, password: string) => Promise<boolean>;
   saveSourceConfig: (sourceId: InboxSourceId, input: SourceConfigInput) => Promise<boolean>;
   updateSourceFieldMapping: (sourceId: InboxSourceId, fieldMapping: Record<string, string>) => Promise<boolean>;
 
@@ -1052,6 +1054,25 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         }
       } catch (error) {
         pushToast(errorMessage(error), 'error');
+      }
+    },
+
+    zentaoLogin: async (sourceId, account, password) => {
+      const api = getApi();
+      const source = get().sources.find((entry) => entry.id === sourceId);
+      const name = source?.name ?? sourceId;
+      if (!api) {
+        pushToast(`「${name}」登录成功（演示模式）`, 'success');
+        return true;
+      }
+      try {
+        await api.sources.zentaoLogin({ sourceId, account, password });
+        await refreshScopes(api, ['inbox']);
+        pushToast(`「${name}」登录成功，Token 已加密保存`, 'success');
+        return true;
+      } catch (error) {
+        pushToast(errorMessage(error), 'error');
+        return false;
       }
     },
 

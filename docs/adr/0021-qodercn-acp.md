@@ -21,14 +21,15 @@ CoTask 已具备 ACP v1 宿主（`packages/acp-host`）与会话管理器（`app
 ### 2. 权限映射与诚实降级
 - CoTask 权限模式与 Qoder 语义：
   - 默认 `ask` 对应 Qoder ACP 默认权限请求流（`default`）；所有工具调用继续经 CoTask 权限经纪与用户确认。
-  - `auto_edit` / `full_access` 仅在用户显式选择且真机/协议确认支持时才可能映射；本次不静默启用更宽松模式。
+  - 当前所有非 `read_only` 模式均映射为 Qoder `default`（仍由 ACP 权限请求与 CoTask 权限经纪逐次确认），不静默启用 `yolo` 或其他更宽松模式；后续仅在真机/协议确认后才考虑更细映射。
   - Qoder ACP 不提供原生只读沙箱；`read_only` 在 Qoder CN 场景**不伪称只读**：UI/文档显式提示该限制，必要时提示降级/禁用（由 CoTask 侧权限策略尽量拒绝写操作，但不作为 OS 沙箱保证）。
 - 不默认、不静默使用 `yolo`。
 
 ### 3. 握手、事件与动态能力
 - `probeAgent` 使用解析后的启动器执行 `initialize` 握手，按现有 `persistableCapabilities` 保存能力快照并更新 `health`，不发起 prompt、不安装/更新。
 - 仅展示握手能力快照中声明的能力；`availableModels/configOptions` 动态读取允许空模型列表（免费账号可能为空）并快速返回。
-- 事件流容错：`session/update` 未知类型归一化记录脱敏摘要；`session/request_permission` 走现有权限经纪；`elicitation/create`（AskUserQuestion）映射为等待用户输入；`session/cancel`、`session/resume`、MCP 服务器注入沿用现有 ACP 宿主。
+- 事件流容错：`session/update` 未知类型归一化记录脱敏摘要；`session/request_permission` 走现有权限经纪；`session/cancel`、`session/resume`、MCP 服务器注入沿用现有 ACP 宿主。
+- **已接受限制（elicitation）**：`@agentclientprotocol/sdk` 仅在提供处理器时声明表单 `elicitation/create` 能力；桌面当前没有表单 UI 与处理器，因此不声明该能力并对 elicitation 请求安全拒绝（decline）。真实 Qoder 若依赖表单 elicitation（如 AskUserQuestion）的流程未验证、不进入等待用户输入状态；基础 ACP 握手/会话/权限/取消/恢复不受影响。若后续需要该交互，需单独设计表单 UI 与权限/输入校验后再启用。
 - 认证/登录失败（HTTP 401/authRequired/未登录错误）映射为中文提示“请先在终端运行 `qodercn login` 后重新验证”，不展示/记录敏感错误体。
 
 ### 4. 测试与证据口径

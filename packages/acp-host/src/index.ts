@@ -40,6 +40,7 @@ export type {
   AcpCost,
   AcpCurrentModeUpdate,
   AcpDraftTokenUsageUpdate,
+  AcpElicitationDecision,
   AcpExitListener,
   AcpExitReason,
   AcpListSessionsParams,
@@ -57,6 +58,8 @@ export type {
   AcpRequestOptions,
   AcpResumeSessionParams,
   AcpSessionInfo,
+  AcpSessionModelInfo,
+  AcpSessionModelsState,
   AcpTokenCounts,
   AcpToolCallUpdate,
   AcpUnknownUpdate,
@@ -65,6 +68,8 @@ export type {
   AcpUsageSnapshot,
   AcpUsageUpdate,
   ContentBlock,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   CreateTerminalRequest,
   CreateTerminalResponse,
   InitializeResponse,
@@ -88,3 +93,6 @@ export type {
   WriteTextFileRequest,
   WriteTextFileResponse
 } from './types.js';
+
+export { buildSanitizedEnv, isSensitiveEnvName, killProcessTree, taskkillTree, waitForChildExit } from './process-utils.js';
+export type { KillProcessTreeDeps } from './process-utils.js';

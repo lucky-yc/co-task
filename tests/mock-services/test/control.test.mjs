@@ -17,7 +17,7 @@ describe('control endpoints', () => {
         zentao: {
           addedIds: [108],
           updatedIds: [102],
-          timestamp: '2026-12-10 12:00:00'
+          timestamp: '2026-12-10T12:00:00.000Z'
         },
         feishu: {
           addedIds: ['rec006'],
@@ -37,10 +37,10 @@ describe('control endpoints', () => {
     });
 
     // All three datasets reflect the mutation.
-    const zentao = await request(`${url}/zentao/api.php/v1/my-tasks`, {
+    const zentao = await request(`${url}/zentao/api.php/v1/executions/1/tasks`, {
       headers: { Token: 'zt-valid-token' }
     });
-    expect(zentao.body.pager.total).toBe(8);
+    expect(zentao.body.total).toBe(8);
 
     const feishu = await request(
       `${url}/feishu/bitable/v1/apps/appMock001/tables/tblMock001/records/search`,
@@ -61,7 +61,7 @@ describe('control endpoints', () => {
     expect(second.body.mutated.zentao).toEqual({
       addedIds: [109],
       updatedIds: [102],
-      timestamp: '2026-12-10 12:01:00'
+      timestamp: '2026-12-10T12:01:00.000Z'
     });
     expect(second.body.mutated.github.etag).toBe('"mock-etag-3"');
   });
@@ -76,10 +76,10 @@ describe('control endpoints', () => {
     expect(reset.status).toBe(200);
     expect(reset.body).toEqual({ ok: true, reset: true });
 
-    const zentao = await request(`${url}/zentao/api.php/v1/my-tasks`, {
+    const zentao = await request(`${url}/zentao/api.php/v1/executions/1/tasks`, {
       headers: { Token: 'zt-valid-token' }
     });
-    expect(zentao.body.pager.total).toBe(7);
+    expect(zentao.body.total).toBe(7);
     expect(zentao.body.tasks.find((task) => task.id === 102).name).toBe('修复登录页偶发白屏');
     expect(zentao.body.tasks.some((task) => task.id === 108)).toBe(false);
 
@@ -108,7 +108,7 @@ describe('control endpoints', () => {
       zentao: {
         addedIds: [108],
         updatedIds: [102],
-        timestamp: '2026-12-10 12:00:00'
+        timestamp: '2026-12-10T12:00:00.000Z'
       }
     });
   });
@@ -184,13 +184,13 @@ describe('control endpoints', () => {
 
     await request(`${first.url}/__control/mutate`, { method: 'POST' });
 
-    const mutated = await request(`${first.url}/zentao/api.php/v1/my-tasks`, {
+    const mutated = await request(`${first.url}/zentao/api.php/v1/executions/1/tasks`, {
       headers: { Token: 'zt-valid-token' }
     });
-    const pristine = await request(`${second.url}/zentao/api.php/v1/my-tasks`, {
+    const pristine = await request(`${second.url}/zentao/api.php/v1/executions/1/tasks`, {
       headers: { Token: 'zt-valid-token' }
     });
-    expect(mutated.body.pager.total).toBe(8);
-    expect(pristine.body.pager.total).toBe(7);
+    expect(mutated.body.total).toBe(8);
+    expect(pristine.body.total).toBe(7);
   });
 });

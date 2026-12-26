@@ -183,7 +183,7 @@ describe('security: redirects are revalidated under loopback opt-in', () => {
 });
 
 describe('security: cross-origin redirects never forward credentials', () => {
-  it('keeps authorization on same-origin hops and strips sensitive headers across origins', async () => {
+  it('keeps authorization on same-origin hops, rejects auth-header cross-origin hops, and strips other headers', async () => {
     const destination = await listen((request, response) => {
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(
@@ -248,7 +248,22 @@ describe('security: cross-origin redirects never forward credentials', () => {
       custom: 'custom-secret'
     });
 
-    const cross = await guard.fetch(`${origin.baseUrl}/cross`, { headers: credentials });
+    for (const authHeader of ['authorization', 'token', 'cookie', 'proxy-authorization']) {
+      await expect(
+        guard.fetch(`${origin.baseUrl}/cross`, {
+          headers: { ...credentials, [authHeader]: headersValue(authHeader) }
+        })
+      ).rejects.toMatchObject({ name: 'PluginError', code: 'network' });
+    }
+
+    const cross = await guard.fetch(`${origin.baseUrl}/cross`, {
+      headers: {
+        'x-api-key': 'api-key-secret',
+        'x-custom': 'custom-secret',
+        'x-request-id': 'request-123',
+        accept: 'application/json'
+      }
+    });
     expect(cross.status).toBe(200);
     expect(await cross.json()).toEqual({
       authorization: null,
@@ -263,6 +278,10 @@ describe('security: cross-origin redirects never forward credentials', () => {
     });
   });
 });
+
+function headersValue(name: string): string {
+  return name === 'cookie' ? 'sid=secret-cookie' : name === 'proxy-authorization' ? 'Basic secret-proxy' : 'secret';
+}
 
 describe('security: plugin worker environment and error redaction', () => {
   it('passes only whitelisted host variables to the plugin worker', () => {

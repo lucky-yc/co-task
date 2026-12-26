@@ -529,6 +529,24 @@ ol {
   color: var(--status-red-ink);
 }
 
+.field--checkbox {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.field--checkbox input[type='checkbox'] {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
 .modal-actions {
   display: inline-flex;
   align-items: center;

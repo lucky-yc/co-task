@@ -34,7 +34,15 @@ const MAIN_WINDOW_ONLY_CHANNELS = new Set<string>([
   IPC_CHANNELS.usagePricesImport,
   IPC_CHANNELS.usageClear,
   IPC_CHANNELS.usageGetSettings,
-  IPC_CHANNELS.usageUpdateSettings
+  IPC_CHANNELS.usageUpdateSettings,
+  IPC_CHANNELS.sourcesZentaoLogin,
+  IPC_CHANNELS.externalAgentsList,
+  IPC_CHANNELS.externalAgentsDetect,
+  IPC_CHANNELS.externalAgentsCheckUpdates,
+  IPC_CHANNELS.externalAgentsSetEnabled,
+  IPC_CHANNELS.externalAgentsSetExecutablePath,
+  IPC_CHANNELS.externalAgentsResetExecutablePath,
+  IPC_CHANNELS.externalAgentsVerify
 ]);
 
 const WIDGET_ALLOWED_CHANNELS = new Set<string>([

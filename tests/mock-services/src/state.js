@@ -34,64 +34,87 @@ export function formatZentaoDate(epochMs) {
   return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
 }
 
+function zentaoTask(definition) {
+  const assignedTo = definition.assignedTo ?? null;
+  return {
+    id: definition.id,
+    project: 1,
+    execution: 1,
+    module: 0,
+    story: 0,
+    type: 'task',
+    name: definition.name,
+    pri: definition.pri ?? 3,
+    estimate: 0,
+    left: 0,
+    deadline: null,
+    consumed: 0,
+    status: definition.status,
+    desc: definition.desc ?? '',
+    openedBy: { account: 'admin', realname: '管理员' },
+    openedDate: '2026-11-30T02:00:00.000Z',
+    assignedTo,
+    assignedToRealName: assignedTo === null ? null : assignedTo.realname,
+    lastEditedDate: definition.lastEditedDate,
+    storyID: 0,
+    storyTitle: '',
+    progress: 0,
+    deleted: '0'
+  };
+}
+
 function createZentaoTasks() {
   return [
-    {
+    zentaoTask({
       id: 101,
       name: '整理本周评审待办',
       status: 'wait',
       assignedTo: { account: 'dev1', realname: '张三' },
-      url: 'http://zentao.local/task/101',
-      lastEditedDate: '2026-12-01 10:00:00'
-    },
-    {
+      desc: '汇总本周待评审事项',
+      lastEditedDate: '2026-12-01T10:00:00.000Z'
+    }),
+    zentaoTask({
       id: 102,
       name: '修复登录页偶发白屏',
       status: 'doing',
       assignedTo: { account: 'dev1', realname: '张三' },
-      url: 'http://zentao.local/task/102',
-      lastEditedDate: '2026-12-01 11:30:00'
-    },
-    {
+      lastEditedDate: '2026-12-01T11:30:00.000Z'
+    }),
+    zentaoTask({
       id: 103,
       name: '补充回归测试用例',
       status: 'wait',
       assignedTo: { account: 'dev2', realname: '李四' },
-      url: 'http://zentao.local/task/103',
-      lastEditedDate: '2026-12-02 09:15:00'
-    },
-    {
+      lastEditedDate: '2026-12-02T09:15:00.000Z'
+    }),
+    zentaoTask({
       id: 104,
       name: '更新发布说明',
       status: 'done',
       assignedTo: { account: 'dev2', realname: '李四' },
-      url: 'http://zentao.local/task/104',
-      lastEditedDate: '2026-12-02 14:20:00'
-    },
-    {
+      lastEditedDate: '2026-12-02T14:20:00.000Z'
+    }),
+    zentaoTask({
       id: 105,
       name: '清理旧版接口文档',
       status: 'closed',
       assignedTo: null,
-      url: 'http://zentao.local/task/105',
-      lastEditedDate: '2026-12-03 08:45:00'
-    },
-    {
+      lastEditedDate: '2026-12-03T08:45:00.000Z'
+    }),
+    zentaoTask({
       id: 106,
       name: '优化任务看板加载速度',
       status: 'doing',
       assignedTo: { account: 'dev3', realname: '王五' },
-      url: 'http://zentao.local/task/106',
-      lastEditedDate: '2026-12-03 16:05:00'
-    },
-    {
+      lastEditedDate: '2026-12-03T16:05:00.000Z'
+    }),
+    zentaoTask({
       id: 107,
       name: '核对迭代排期',
       status: 'wait',
       assignedTo: { account: 'dev1', realname: '张三' },
-      url: 'http://zentao.local/task/107',
-      lastEditedDate: '2026-12-04 10:10:00'
-    }
+      lastEditedDate: '2026-12-04T10:10:00.000Z'
+    })
   ];
 }
 
@@ -197,6 +220,7 @@ export function createInitialState() {
   return {
     mutationCount: 0,
     githubVersion: 0,
+    zentaoAudit: [],
     zentao: createZentaoTasks(),
     feishu: createFeishuRecords(),
     github: createGithubIssues()
@@ -211,17 +235,17 @@ export function resetState(state) {
   Object.assign(state, fresh);
 }
 
-function mutateZentao(state, mutationNumber, timestampMs) {
-  const stamp = formatZentaoDate(timestampMs);
+function mutateZentao(state, mutationNumber) {
+  const stamp = new Date(computeMutationTimestamp(mutationNumber)).toISOString();
   const newId = 101 + state.zentao.length;
-  const added = {
+  const added = zentaoTask({
     id: newId,
     name: `增量任务 #${mutationNumber}`,
     status: 'wait',
     assignedTo: { account: 'dev1', realname: '张三' },
-    url: `http://zentao.local/task/${newId}`,
+    desc: '',
     lastEditedDate: stamp
-  };
+  });
   state.zentao.push(added);
 
   const updated = state.zentao.find((task) => task.id === 102) ?? state.zentao[0];
@@ -303,7 +327,7 @@ export function mutateState(state, source = null) {
   const mutated = {};
   for (const target of targets) {
     if (target === 'zentao') {
-      mutated.zentao = mutateZentao(state, mutationNumber, timestampMs);
+      mutated.zentao = mutateZentao(state, mutationNumber);
     } else if (target === 'feishu') {
       mutated.feishu = mutateFeishu(state, mutationNumber, timestampMs);
     } else if (target === 'github') {

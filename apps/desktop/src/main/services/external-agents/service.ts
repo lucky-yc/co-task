@@ -1,0 +1,625 @@
+import {
+  AppError,
+  type AgentDto,
+  type ExternalAgentDto,
+  type ExternalAgentLauncherKind,
+  type ExternalAgentProviderId,
+  type ExternalAgentStatus,
+  type ExternalAgentUpdateStatus,
+  type WorkspaceChangeScope
+} from '@cotask/core';
+import type { AppDatabase } from '../../db/database';
+import {
+  getExternalAgentRecord,
+  saveExternalAgentRecord,
+  type ExternalAgentRecord
+} from '../../db/repos/external-agents';
+import { syncExternalAgentAgentRecord } from '../../db/repos/agents';
+import {
+  detectExternalAgent,
+  type ExternalAgentDetection,
+  type ExternalAgentLauncher
+} from './qodercn-detector';
+import { checkQoderCnUpdate } from './update-checker';
+import { buildQoderCnSpawnSpec, withQoderCnAuthHint } from './qodercn-acp';
+import {
+  externalAgentsAgentId,
+  getExternalAgentProvider,
+  listExternalAgentProviders,
+  type ExternalAgentProviderDefinition
+} from './registry';
+
+export interface ExternalAgentServiceOptions {
+  appDb: AppDatabase;
+  workspaceId: string;
+  probeAgent: (agentId: string) => Promise<AgentDto>;
+  broadcast?: (scopes: WorkspaceChangeScope[]) => void;
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  now?: () => Date;
+  fetchImpl?: typeof fetch;
+  latestVersionUrl?: string;
+  startupDelayMs?: number;
+  cacheDir?: string;
+  detect?: typeof detectExternalAgent;
+  log?: (message: string) => void;
+}
+
+const DETECT_COOLDOWN_MS = 5000;
+const LAUNCHER_KINDS = new Set<ExternalAgentLauncherKind>(['native', 'node', 'unsupported']);
+const STATUSES = new Set<ExternalAgentStatus>([
+  'not_installed',
+  'installed',
+  'needs_login',
+  'ready',
+  'unsupported'
+]);
+const UPDATE_STATUSES = new Set<ExternalAgentUpdateStatus>([
+  'unknown',
+  'up_to_date',
+  'update_available',
+  'check_failed'
+]);
+
+function parseLauncher(raw: unknown): ExternalAgentLauncher | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  if (typeof record.kind !== 'string' || !LAUNCHER_KINDS.has(record.kind as ExternalAgentLauncherKind)) {
+    return null;
+  }
+  if (typeof record.command !== 'string' || record.command.trim() === '') return null;
+  const args = Array.isArray(record.args)
+    ? record.args.filter((item): item is string => typeof item === 'string')
+    : [];
+  if (record.kind === 'unsupported') return null;
+  return {
+    kind: record.kind as ExternalAgentLauncherKind,
+    command: record.command,
+    args,
+    installChannel:
+      record.installChannel === 'native' ||
+      record.installChannel === 'npm' ||
+      record.installChannel === 'manual'
+        ? record.installChannel
+        : 'unknown',
+    ...(typeof record.entryPath === 'string' ? { entryPath: record.entryPath } : {})
+  };
+}
+
+function defaultRecord(providerId: ExternalAgentProviderId, nowIso: string): ExternalAgentRecord {
+  return {
+    providerId,
+    enabled: true,
+    configuredPath: null,
+    status: 'not_installed',
+    executablePath: null,
+    launcherJson: null,
+    version: null,
+    installChannel: 'unknown',
+    loggedIn: null,
+    accountLabel: null,
+    latestVersion: null,
+    updateStatus: 'unknown',
+    updateCheckedAt: null,
+    updateMessage: null,
+    detectedAt: null,
+    lastVerifiedAt: null,
+    acpReady: null,
+    lastError: null,
+    updatedAt: nowIso
+  };
+}
+
+function normalizeStatus(value: string): ExternalAgentStatus {
+  return STATUSES.has(value as ExternalAgentStatus)
+    ? (value as ExternalAgentStatus)
+    : 'not_installed';
+}
+
+function normalizeUpdateStatus(value: string): ExternalAgentUpdateStatus {
+  return UPDATE_STATUSES.has(value as ExternalAgentUpdateStatus)
+    ? (value as ExternalAgentUpdateStatus)
+    : 'unknown';
+}
+
+interface DetectInFlightEntry {
+  configuredPath: string | null;
+  promise: Promise<ExternalAgentDto>;
+}
+
+function targetIdentity(record: ExternalAgentRecord): string {
+  return JSON.stringify({
+    configuredPath: record.configuredPath,
+    status: normalizeStatus(record.status),
+    version: record.version,
+    installChannel: record.installChannel,
+    executablePath: record.executablePath,
+    launcherJson: record.launcherJson ?? null
+  });
+}
+
+function launcherSummary(launcher: ExternalAgentLauncher | null): {
+  launchCommand: string | null;
+  launchArgs: string[];
+  launcherKind: ExternalAgentLauncherKind | null;
+} {
+  if (!launcher) return { launchCommand: null, launchArgs: [], launcherKind: null };
+  return {
+    launchCommand: launcher.command,
+    launchArgs: launcher.args,
+    launcherKind: launcher.kind
+  };
+}
+
+function sanitizeFailureMessage(message: string): string {
+  const firstLine = message.split(/\r?\n/).find((line) => line.trim() !== '') ?? message;
+  return withQoderCnAuthHint(firstLine.trim().slice(0, 400));
+}
+
+export class ExternalAgentService {
+  private readonly appDb: AppDatabase;
+  private readonly workspaceId: string;
+  private readonly probeAgent: (agentId: string) => Promise<AgentDto>;
+  private readonly broadcastScopes: (scopes: WorkspaceChangeScope[]) => void;
+  private readonly env?: NodeJS.ProcessEnv;
+  private readonly platform?: NodeJS.Platform;
+  private readonly now: () => Date;
+  private readonly fetchImpl?: typeof fetch;
+  private readonly latestVersionUrl?: string;
+  private readonly startupDelayMs: number;
+  private readonly cacheDir?: string;
+  private readonly detectImpl: typeof detectExternalAgent;
+  private readonly log: (message: string) => void;
+  private readonly detectInFlight = new Map<string, DetectInFlightEntry>();
+  private readonly updateInFlight = new Map<string, Promise<ExternalAgentDto>>();
+  private readonly lastDetectedAt = new Map<string, number>();
+  private startupTimer: NodeJS.Timeout | null = null;
+  private disposed = false;
+
+  constructor(options: ExternalAgentServiceOptions) {
+    this.appDb = options.appDb;
+    this.workspaceId = options.workspaceId;
+    this.probeAgent = options.probeAgent;
+    this.broadcastScopes = options.broadcast ?? (() => undefined);
+    this.env = options.env;
+    this.platform = options.platform;
+    this.now = options.now ?? (() => new Date());
+    this.fetchImpl = options.fetchImpl;
+    this.latestVersionUrl = options.latestVersionUrl;
+    this.startupDelayMs = options.startupDelayMs ?? 3000;
+    this.cacheDir = options.cacheDir;
+    this.detectImpl = options.detect ?? detectExternalAgent;
+    this.log = options.log ?? ((message) => console.warn(`[cotask] ${message}`));
+  }
+
+  private provider(providerId: ExternalAgentProviderId): ExternalAgentProviderDefinition {
+    return getExternalAgentProvider(providerId);
+  }
+
+  private recordOrNull(providerId: ExternalAgentProviderId): ExternalAgentRecord | null {
+    return this.appDb.status === 'ready' ? getExternalAgentRecord(this.appDb, providerId) ?? null : null;
+  }
+
+  private toDto(
+    provider: ExternalAgentProviderDefinition,
+    record: ExternalAgentRecord
+  ): ExternalAgentDto {
+    const launcher = parseLauncher(record.launcherJson);
+    const summary = launcherSummary(launcher);
+    return {
+      providerId: provider.id,
+      name: provider.name,
+      description: provider.description,
+      status: normalizeStatus(record.status),
+      enabled: record.enabled,
+      executablePath: record.executablePath,
+      configuredPath: record.configuredPath,
+      ...summary,
+      version: record.version,
+      installChannel:
+        record.installChannel === 'native' ||
+        record.installChannel === 'npm' ||
+        record.installChannel === 'manual'
+          ? record.installChannel
+          : 'unknown',
+      loggedIn: record.loggedIn,
+      accountLabel: null,
+      latestVersion: record.latestVersion,
+      updateStatus: normalizeUpdateStatus(record.updateStatus),
+      updateCheckedAt: record.updateCheckedAt,
+      updateMessage: record.updateMessage,
+      updateCommand: provider.updateCommand,
+      detectedAt: record.detectedAt,
+      lastVerifiedAt: record.lastVerifiedAt,
+      acpReady: record.acpReady,
+      lastError: record.lastError,
+      acpSupported: true,
+      installInstructions: provider.installInstructions,
+      updatedAt: record.updatedAt
+    };
+  }
+
+  private syncInternalAgent(provider: ExternalAgentProviderDefinition, record: ExternalAgentRecord): void {
+    if (this.appDb.status !== 'ready') return;
+    const launcher = parseLauncher(record.launcherJson);
+    const installed =
+      record.status === 'installed' || record.status === 'needs_login' || record.status === 'ready';
+    const agentId = externalAgentsAgentId(provider.id);
+    const spawnSpec = launcher ? buildQoderCnSpawnSpec(launcher) : null;
+    const command = spawnSpec?.command ?? '';
+    const args = spawnSpec?.args ?? [];
+    syncExternalAgentAgentRecord(this.appDb, {
+      id: agentId,
+      workspaceId: this.workspaceId,
+      name: provider.name,
+      command: command.length > 0 ? command : 'qodercn',
+      args,
+      enabled: record.enabled && installed && launcher !== null
+    }, this.now());
+  }
+
+  private emitChanged(): void {
+    try {
+      this.broadcastScopes(['agents']);
+    } catch (error) {
+      this.log(`external agents broadcast failed: ${error instanceof Error ? error.name : 'unknown'}`);
+    }
+  }
+
+  list(): { agents: ExternalAgentDto[] } {
+    const nowIso = this.now().toISOString();
+    const agents = listExternalAgentProviders().map((provider) => {
+      const record = this.recordOrNull(provider.id) ?? defaultRecord(provider.id, nowIso);
+      return this.toDto(provider, record);
+    });
+    return { agents };
+  }
+
+  private async settleDetect(providerId: ExternalAgentProviderId): Promise<void> {
+    const inFlight = this.detectInFlight.get(providerId);
+    if (!inFlight) return;
+    try {
+      await inFlight.promise;
+    } catch {
+      // Detection persistence failures are rethrown to explicit callers; update checks proceed from latest state.
+    }
+  }
+
+  private async runDetect(
+    provider: ExternalAgentProviderDefinition,
+    configuredPath: string | null
+  ): Promise<ExternalAgentDto> {
+    let detection: ExternalAgentDetection;
+    try {
+      detection = await this.detectImpl({
+        providerId: provider.id,
+        configuredPath,
+        ...(this.env ? { env: this.env } : {}),
+        ...(this.platform ? { platform: this.platform } : {}),
+        ...(this.cacheDir ? { cwd: this.cacheDir } : {}),
+        now: this.now
+      });
+    } catch (error) {
+      detection = {
+        status: 'unsupported',
+        executablePath: null,
+        launcher: null,
+        version: null,
+        installChannel: 'unknown',
+        loggedIn: null,
+        lastError: `检测失败：${error instanceof Error ? error.message : String(error)}`.slice(0, 400),
+        detectedAt: this.now().toISOString()
+      };
+    }
+    const now = this.now();
+    const nowIso = now.toISOString();
+    const latest = this.appDb.status === 'ready' ? this.recordOrNull(provider.id) : null;
+    if (latest && (latest.configuredPath ?? null) !== configuredPath) {
+      return this.toDto(provider, latest);
+    }
+    const base = latest ?? defaultRecord(provider.id, nowIso);
+    const previousLauncher = JSON.stringify(base.launcherJson ?? null);
+    const nextLauncher = detection.launcher
+      ? {
+          kind: detection.launcher.kind,
+          command: detection.launcher.command,
+          args: detection.launcher.args,
+          installChannel: detection.launcher.installChannel,
+          ...(detection.launcher.entryPath ? { entryPath: detection.launcher.entryPath } : {})
+        }
+      : null;
+    const launcherChanged = previousLauncher !== JSON.stringify(nextLauncher);
+    const versionChanged = base.version !== detection.version;
+    const installed =
+      detection.status === 'installed' ||
+      detection.status === 'needs_login' ||
+      detection.status === 'ready';
+    const updateReset = !installed || versionChanged;
+    const row: ExternalAgentRecord = {
+      ...base,
+      configuredPath,
+      status: detection.status,
+      executablePath: detection.executablePath,
+      launcherJson: nextLauncher,
+      version: detection.version,
+      installChannel: detection.installChannel,
+      loggedIn: detection.loggedIn,
+      accountLabel: null,
+      latestVersion: updateReset ? null : base.latestVersion,
+      updateStatus: updateReset ? 'unknown' : base.updateStatus,
+      updateCheckedAt: updateReset ? null : base.updateCheckedAt,
+      updateMessage: updateReset ? null : base.updateMessage,
+      detectedAt: detection.detectedAt,
+      lastVerifiedAt: launcherChanged || versionChanged ? null : base.lastVerifiedAt,
+      acpReady: launcherChanged || versionChanged ? null : base.acpReady,
+      lastError: detection.lastError,
+      updatedAt: nowIso
+    };
+    if (this.appDb.status === 'ready') {
+      saveExternalAgentRecord(this.appDb, row);
+      this.syncInternalAgent(provider, row);
+    }
+    this.lastDetectedAt.set(provider.id, now.getTime());
+    this.emitChanged();
+    return this.toDto(provider, row);
+  }
+
+  async detect(
+    providerId: ExternalAgentProviderId,
+    options: { force?: boolean } = {}
+  ): Promise<ExternalAgentDto> {
+    const provider = this.provider(providerId);
+    for (;;) {
+      const existing = this.recordOrNull(providerId);
+      const targetPath = existing?.configuredPath ?? null;
+      const inFlight = this.detectInFlight.get(providerId);
+      if (inFlight) {
+        if (inFlight.configuredPath === targetPath) return inFlight.promise;
+        try {
+          await inFlight.promise;
+        } catch {
+          // Retry against the current configured path after a failed stale detection.
+        }
+        continue;
+      }
+      const lastAt = this.lastDetectedAt.get(providerId);
+      if (
+        !options.force &&
+        existing &&
+        lastAt !== undefined &&
+        this.now().getTime() - lastAt < DETECT_COOLDOWN_MS
+      ) {
+        return this.toDto(provider, existing);
+      }
+      const entry: DetectInFlightEntry = {
+        configuredPath: targetPath,
+        promise: this.runDetect(provider, targetPath)
+      };
+      void entry.promise
+        .finally(() => {
+          if (this.detectInFlight.get(providerId) === entry) {
+            this.detectInFlight.delete(providerId);
+          }
+        })
+        .catch(() => undefined);
+      this.detectInFlight.set(providerId, entry);
+      return entry.promise;
+    }
+  }
+
+  async detectAll(options: { force?: boolean } = {}): Promise<{ agents: ExternalAgentDto[] }> {
+    const agents: ExternalAgentDto[] = [];
+    for (const provider of listExternalAgentProviders()) {
+      agents.push(await this.detect(provider.id, options));
+    }
+    return { agents };
+  }
+
+  async checkUpdates(providerId: ExternalAgentProviderId): Promise<ExternalAgentDto> {
+    const provider = this.provider(providerId);
+    const inFlight = this.updateInFlight.get(providerId);
+    if (inFlight) return inFlight;
+    const task = (async (): Promise<ExternalAgentDto> => {
+      const computeFor = async (base: ExternalAgentRecord) => {
+        const status = normalizeStatus(base.status);
+        const launcher = parseLauncher(base.launcherJson);
+        if (status === 'installed' || status === 'needs_login' || status === 'ready') {
+          return checkQoderCnUpdate({
+            currentVersion: base.version,
+            launcherKind: launcher?.kind ?? null,
+            installChannel: base.installChannel,
+            ...(this.fetchImpl ? { fetchImpl: this.fetchImpl } : {}),
+            ...(this.latestVersionUrl ? { latestVersionUrl: this.latestVersionUrl } : {})
+          });
+        }
+        return {
+          updateStatus: 'unknown' as const,
+          latestVersion: null,
+          updateMessage: null
+        };
+      };
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await this.settleDetect(providerId);
+        let record = this.recordOrNull(providerId);
+        if (!record || record.detectedAt === null) {
+          await this.detect(providerId, { force: false });
+          await this.settleDetect(providerId);
+          record = this.recordOrNull(providerId);
+        }
+        const base = record ?? defaultRecord(providerId, this.now().toISOString());
+        const identity = targetIdentity(base);
+        const result = await computeFor(base);
+        const nowIso = this.now().toISOString();
+        if (this.appDb.status === 'ready') {
+          const latest = this.recordOrNull(providerId);
+          if (latest && targetIdentity(latest) !== identity) {
+            if (attempt === 0) continue;
+            return this.toDto(provider, latest);
+          }
+          const target = latest ?? base;
+          const row: ExternalAgentRecord = {
+            ...target,
+            latestVersion: result.latestVersion,
+            updateStatus: result.updateStatus,
+            updateCheckedAt: nowIso,
+            updateMessage: result.updateMessage,
+            updatedAt: nowIso
+          };
+          saveExternalAgentRecord(this.appDb, row);
+          this.emitChanged();
+          return this.toDto(provider, row);
+        }
+        const row: ExternalAgentRecord = {
+          ...base,
+          latestVersion: result.latestVersion,
+          updateStatus: result.updateStatus,
+          updateCheckedAt: nowIso,
+          updateMessage: result.updateMessage,
+          updatedAt: nowIso
+        };
+        this.emitChanged();
+        return this.toDto(provider, row);
+      }
+      const fallback = this.recordOrNull(providerId) ?? defaultRecord(providerId, this.now().toISOString());
+      return this.toDto(provider, fallback);
+    })().finally(() => {
+      this.updateInFlight.delete(providerId);
+    });
+    this.updateInFlight.set(providerId, task);
+    return task;
+  }
+
+  async checkUpdatesAll(): Promise<{ agents: ExternalAgentDto[] }> {
+    const agents: ExternalAgentDto[] = [];
+    for (const provider of listExternalAgentProviders()) {
+      agents.push(await this.checkUpdates(provider.id));
+    }
+    return { agents };
+  }
+
+  async setEnabled(
+    providerId: ExternalAgentProviderId,
+    enabled: boolean
+  ): Promise<ExternalAgentDto> {
+    const provider = this.provider(providerId);
+    let record = this.recordOrNull(providerId);
+    if (!record) {
+      await this.detect(providerId, { force: true });
+      record = this.recordOrNull(providerId);
+    }
+    const nowIso = this.now().toISOString();
+    const row: ExternalAgentRecord = {
+      ...(record ?? defaultRecord(providerId, nowIso)),
+      enabled,
+      updatedAt: nowIso
+    };
+    if (this.appDb.status === 'ready') {
+      saveExternalAgentRecord(this.appDb, row);
+      this.syncInternalAgent(provider, row);
+    }
+    this.emitChanged();
+    return this.toDto(provider, row);
+  }
+
+  async setExecutablePath(
+    providerId: ExternalAgentProviderId,
+    executablePath: string | null
+  ): Promise<ExternalAgentDto> {
+    const nowIso = this.now().toISOString();
+    const existing = this.recordOrNull(providerId) ?? defaultRecord(providerId, nowIso);
+    const row: ExternalAgentRecord = {
+      ...existing,
+      configuredPath: executablePath,
+      updatedAt: nowIso
+    };
+    if (this.appDb.status === 'ready') saveExternalAgentRecord(this.appDb, row);
+    return this.detect(providerId, { force: true });
+  }
+
+  async verify(providerId: ExternalAgentProviderId): Promise<ExternalAgentDto> {
+    const provider = this.provider(providerId);
+    await this.detect(providerId, { force: true });
+    const record = this.recordOrNull(providerId) ?? defaultRecord(providerId, this.now().toISOString());
+    const checkedAt = this.now().toISOString();
+    const launcher = parseLauncher(record.launcherJson);
+    if (!launcher) {
+      const latest = this.appDb.status === 'ready' ? this.recordOrNull(providerId) : null;
+      const base = latest ?? record;
+      const row: ExternalAgentRecord = {
+        ...base,
+        acpReady: false,
+        lastVerifiedAt: checkedAt,
+        lastError: base.lastError ?? '未检测到可用的 Qoder CN CLI',
+        updatedAt: checkedAt
+      };
+      if (this.appDb.status === 'ready') saveExternalAgentRecord(this.appDb, row);
+      this.emitChanged();
+      return this.toDto(provider, row);
+    }
+    this.syncInternalAgent(provider, record);
+    const identity = targetIdentity(record);
+    const agentId = externalAgentsAgentId(provider.id);
+    let acpReady: boolean;
+    let lastError: string | null;
+    try {
+      await this.probeAgent(agentId);
+      acpReady = true;
+      lastError = null;
+    } catch (error) {
+      acpReady = false;
+      lastError = sanitizeFailureMessage(
+        error instanceof AppError ? error.message : error instanceof Error ? error.message : String(error)
+      );
+    }
+    const verifiedAt = this.now().toISOString();
+    if (this.appDb.status === 'ready') {
+      const latest = this.recordOrNull(providerId);
+      if (latest && targetIdentity(latest) !== identity) {
+        return this.toDto(provider, latest);
+      }
+      const target = latest ?? record;
+      const row: ExternalAgentRecord = {
+        ...target,
+        acpReady,
+        lastVerifiedAt: verifiedAt,
+        lastError,
+        updatedAt: verifiedAt
+      };
+      saveExternalAgentRecord(this.appDb, row);
+      this.emitChanged();
+      return this.toDto(provider, row);
+    }
+    const row: ExternalAgentRecord = {
+      ...record,
+      acpReady,
+      lastVerifiedAt: verifiedAt,
+      lastError,
+      updatedAt: verifiedAt
+    };
+    this.emitChanged();
+    return this.toDto(provider, row);
+  }
+
+  scheduleStartupTasks(): void {
+    if (this.disposed || this.startupTimer) return;
+    const delay = Math.max(0, this.startupDelayMs);
+    this.startupTimer = setTimeout(() => {
+      this.startupTimer = null;
+      if (this.disposed) return;
+      void this.detectAll()
+        .then(() => this.checkUpdatesAll())
+        .catch((error) => {
+          this.log(`external agents startup check failed: ${error instanceof Error ? error.name : 'unknown'}`);
+        });
+    }, delay);
+    this.startupTimer.unref?.();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.startupTimer) {
+      clearTimeout(this.startupTimer);
+      this.startupTimer = null;
+    }
+  }
+}
