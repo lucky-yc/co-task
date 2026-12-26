@@ -1,6 +1,6 @@
-# @cotast/acp-host
+# @cotask/acp-host
 
-Minimal ACP (Agent Client Protocol) v1 client package for CoTast M0. It spawns an
+Minimal ACP (Agent Client Protocol) v1 client package for CoTask M0. It spawns an
 ACP Agent child process, speaks JSON-RPC 2.0 over NDJSON stdio, exposes typed
 session methods, and provides default client-side handlers for permission
 requests, filesystem access, and terminals.
@@ -24,7 +24,7 @@ factory is available as `AcpHostSession.spawn(options)`; the constructor is
 private.
 
 ```ts
-import { spawnAcpAgent } from '@cotast/acp-host';
+import { spawnAcpAgent } from '@cotask/acp-host';
 
 const host = await spawnAcpAgent({
   command: process.execPath,
@@ -52,7 +52,7 @@ await host.dispose();
 | `cwd` | `string` | required | Agent process working directory (resolved absolute). |
 | `env` | `Record<string, string>` | — | Extra env merged over `process.env` for the Agent process. |
 | `workspaceRoot` | `string` | `cwd` | Root enforced by the default fs guard and terminal cwd guard. |
-| `clientInfo` | `{ name; version; title? }` | `{ name: 'CoTast', version: '0.0.0' }` | Sent in `initialize.clientInfo`. |
+| `clientInfo` | `{ name; version; title? }` | `{ name: 'CoTask', version: '0.0.0' }` | Sent in `initialize.clientInfo`. |
 | `clientCapabilities` | extended `ClientCapabilities` | `fs.readTextFile`, `fs.writeTextFile`, `terminal` | Merged over defaults; pass `session.tokenUsage` to opt in to the Draft capability. |
 | `handlers` | `Partial<AcpClientHandlers>` | `{}` | Overrides for client-side callbacks. |
 | `requestTimeoutMs` | `number` | none | Default timeout for Agent requests; per-call `timeoutMs` wins. |
@@ -311,7 +311,7 @@ Default terminal details:
   decoding.
 - **Environment.** `buildSanitizedEnv` starts from `process.env`, drops names
   matching `token|secret|password|passwd|passphrase|credential|api[_-]?key|access[_-]?key|private[_-]?key`
-  and any `COTAST_*` variable, then applies the Agent request's `env` entries.
+  and any `COTASK_*` variable, then applies the Agent request's `env` entries.
   `HOME`/`USERPROFILE` are never rewritten.
 - **Process tree.** On Windows `taskkill /T /F` is used for Agent dispose and
   terminal kill; on POSIX terminals spawn detached and are signalled by process
@@ -327,7 +327,7 @@ stable v1 entry). The host therefore uses the v1-compatible app path:
 
 ```ts
 import * as acp from '@agentclientprotocol/sdk';
-const app = acp.client({ name: 'cotast-acp-host' });
+const app = acp.client({ name: 'cotask-acp-host' });
 app.onRequest(acp.methods.client.fs.readTextFile, handler);
 const connection = app.connect(acp.ndJsonStream(writable, readable));
 const agent = connection.agent;
@@ -381,8 +381,8 @@ Consequences and how the host adapts:
 ## Verification
 
 ```bash
-corepack pnpm --filter @cotast/acp-host typecheck
-corepack pnpm --filter @cotast/acp-host build
+corepack pnpm --filter @cotask/acp-host typecheck
+corepack pnpm --filter @cotask/acp-host build
 corepack pnpm exec vitest run packages/acp-host
 corepack pnpm exec eslint packages/acp-host
 ```

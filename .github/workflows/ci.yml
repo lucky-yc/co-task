@@ -83,10 +83,10 @@ jobs:
         if: matrix.package
         uses: actions/upload-artifact@v4
         with:
-          name: cotast-windows-release
+          name: cotask-windows-release
           path: |
-            release/v*/CoTast-Setup-*.exe
-            release/v*/CoTast-Setup-*.exe.blockmap
+            release/v*/CoTask-Setup-*.exe
+            release/v*/CoTask-Setup-*.exe.blockmap
             release/v*/latest.yml
           if-no-files-found: error
 

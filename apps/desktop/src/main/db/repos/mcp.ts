@@ -5,7 +5,7 @@ import {
   type McpAuditRecord,
   type McpAuditStatus,
   type McpToolName
-} from '@cotast/core';
+} from '@cotask/core';
 import { requireDb, type AppDatabase } from '../database';
 import { agents, mcpToolCalls } from '../schema';
 

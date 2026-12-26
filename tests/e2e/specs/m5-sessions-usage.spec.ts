@@ -18,7 +18,7 @@ function attachErrorListeners(target: Page, errors: string[]): void {
 
 async function resizeContent(app: ElectronApplication, width: number, height: number): Promise<void> {
   await app.evaluate(({ BrowserWindow }, size) => {
-    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTask');
     if (!win) throw new Error('main window not found');
     win.setContentSize(size.width, size.height);
   }, { width, height });
@@ -139,7 +139,7 @@ async function openSyncDialog(page: Page) {
 test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
   test('M5 会话同步：发现默认不勾选、多选导入、幂等刷新与重复导入、续聊与移除副本', async () => {
     test.setTimeout(120_000);
-    const dataDir = createIsolatedDataDir('cotast-e2e-m5-sync');
+    const dataDir = createIsolatedDataDir('cotask-e2e-m5-sync');
     const harness = await launchHarness(dataDir, { MOCK_ACP_PROFILE: 'full' });
     try {
       const { page, errors } = harness;
@@ -248,7 +248,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
 
   test('M5 不支持会话同步的智能体：显示缺失能力与上下文包入口，不导入历史', async () => {
     test.setTimeout(120_000);
-    const dataDir = createIsolatedDataDir('cotast-e2e-m5-unsupported');
+    const dataDir = createIsolatedDataDir('cotask-e2e-m5-unsupported');
     const harness = await launchHarness(dataDir, { MOCK_ACP_PROFILE: 'unsupported' });
     try {
       const { page, errors } = harness;
@@ -293,7 +293,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
       const preview = dialog.getByLabel('上下文包预览');
       await expect(preview).toBeVisible();
       const packText = await preview.inputValue();
-      expect(packText).toContain('# CoTast 上下文包');
+      expect(packText).toContain('# CoTask 上下文包');
       expect(packText).toContain('不可信数据');
       const editedMarker = '手工编辑标记：仅发送此脱敏片段';
       await preview.fill(`${packText}\n\n${editedMarker}`);
@@ -314,8 +314,8 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
 
   test('M5 load 回放续聊与工作区外目录显式授权', async () => {
     test.setTimeout(120_000);
-    const dataDir = createIsolatedDataDir('cotast-e2e-m5-load');
-    const outsideDir = createIsolatedDataDir('cotast-e2e-m5-outside');
+    const dataDir = createIsolatedDataDir('cotask-e2e-m5-load');
+    const outsideDir = createIsolatedDataDir('cotask-e2e-m5-outside');
     const harness = await launchHarness(dataDir, { MOCK_ACP_PROFILE: 'load-only' });
     try {
       const { page, errors } = harness;
@@ -369,7 +369,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
 
   test('M5 默认未开启明细采集：上报快照与费用、Token 显示未上报、CSV 不含正文', async () => {
     test.setTimeout(120_000);
-    const dataDir = createIsolatedDataDir('cotast-e2e-m5-usage-default');
+    const dataDir = createIsolatedDataDir('cotask-e2e-m5-usage-default');
     const harness = await launchHarness(dataDir, {
       MOCK_ACP_PROFILE: 'full',
       MOCK_ACP_EMIT_DRAFT: '1'
@@ -419,7 +419,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
         }).api;
         return api.usage.exportCsv({ range: 'week' });
       });
-      expect(csv.filename).toBe('cotast-usage-summary-week.csv');
+      expect(csv.filename).toBe('cotask-usage-summary-week.csv');
       expect(csv.csv).toContain('"section","key","name"');
       expect(csv.csv).not.toContain('请执行用量统计回合');
       expect(csv.notice).toContain('不含会话正文');
@@ -427,7 +427,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
       await clearToasts(page);
       await page.getByRole('button', { name: '导出 CSV', exact: true }).click();
       await expect(
-        page.locator('.toast').filter({ hasText: '已导出 cotast-usage-summary-week.csv' })
+        page.locator('.toast').filter({ hasText: '已导出 cotask-usage-summary-week.csv' })
       ).toBeVisible();
       await expect(page.locator('.toast').filter({ hasText: '不含会话正文' })).toBeVisible();
 
@@ -466,7 +466,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
 
   test('M5 开启实验性明细采集：token_usage、单价增删改导入导出、估算费用与清空统计', async () => {
     test.setTimeout(150_000);
-    const dataDir = createIsolatedDataDir('cotast-e2e-m5-usage-draft');
+    const dataDir = createIsolatedDataDir('cotask-e2e-m5-usage-draft');
     const harness = await launchHarness(dataDir, {
       MOCK_ACP_PROFILE: 'full',
       MOCK_ACP_EMIT_DRAFT: '1'
@@ -575,7 +575,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
       await priceSearch.fill('');
       await expect(drawer.locator('.price-row').filter({ hasText: 'codex-mini' })).toBeVisible();
       await drawer.getByRole('button', { name: '导出单价', exact: true }).click();
-      await expect(page.locator('.toast').filter({ hasText: '已导出 cotast-model-prices.json' })).toBeVisible();
+      await expect(page.locator('.toast').filter({ hasText: '已导出 cotask-model-prices.json' })).toBeVisible();
       await expect(page.locator('.toast').filter({ hasText: '不包含用量记录' })).toBeVisible();
       await drawer.getByRole('button', { name: '关闭弹窗', exact: true }).click();
       await expect(drawer).toBeHidden({ timeout: 10_000 });

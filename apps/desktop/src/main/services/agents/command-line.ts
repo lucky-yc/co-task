@@ -1,4 +1,4 @@
-import { AppError } from '@cotast/core';
+import { AppError } from '@cotask/core';
 
 const MAX_COMMAND_LENGTH = 1024;
 const MAX_TOKENS = 64;

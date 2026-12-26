@@ -8,7 +8,7 @@ import {
   type IpcInvokeChannel,
   type IpcOutput,
   type IpcResult
-} from '@cotast/core';
+} from '@cotask/core';
 
 export type IpcHandlers = {
   [C in IpcInvokeChannel]?: (input: IpcInput<C>) => IpcOutput<C> | Promise<IpcOutput<C>>;

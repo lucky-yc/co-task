@@ -1,4 +1,4 @@
-import { IPC_CHANNELS } from '@cotast/core';
+import { IPC_CHANNELS } from '@cotask/core';
 
 export interface TrustedSenderOptions {
   devRendererUrl?: string;
@@ -80,7 +80,7 @@ export function isTrustedSenderUrl(rawUrl: string, options: TrustedSenderOptions
   } catch {
     return false;
   }
-  if (url.protocol === 'cotast:' && url.host === 'app') {
+  if (url.protocol === 'cotask:' && url.host === 'app') {
     return APP_FRAME_PATHS.has(url.pathname);
   }
   const devOrigin = devOriginFromRendererUrl(options.devRendererUrl);
@@ -119,7 +119,7 @@ export function isMainWindowSenderUrl(rawUrl: string, options: TrustedSenderOpti
   } catch {
     return false;
   }
-  if (url.protocol === 'cotast:') {
+  if (url.protocol === 'cotask:') {
     return url.host === 'app' && url.pathname === '/index.html';
   }
   const devOrigin = devOriginFromRendererUrl(options.devRendererUrl);
@@ -157,7 +157,7 @@ export function isWidgetSenderUrl(rawUrl: string, options: TrustedSenderOptions 
   } catch {
     return false;
   }
-  if (url.protocol === 'cotast:') {
+  if (url.protocol === 'cotask:') {
     return url.host === 'app' && url.pathname === '/widget.html';
   }
   const devOrigin = devOriginFromRendererUrl(options.devRendererUrl);

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import type { SessionEventInput } from '@cotast/core';
+import type { SessionEventInput } from '@cotask/core';
 import { openAppDatabase, type AppDatabase } from '../../apps/desktop/src/main/db/database';
 import { appendSessionEvents } from '../../apps/desktop/src/main/db/repos/session-events';
 import { createSession } from '../../apps/desktop/src/main/db/repos/sessions';
@@ -54,7 +54,7 @@ function messageEvents(count: number, prefix: string, origin: SessionEventInput[
 
 describe('perf: database event batch write and 2,000-event replay projection', () => {
   it('writes a 10-event transaction batch within 10ms median', () => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotast-perf-db-'));
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotask-perf-db-'));
     const dataDir = path.join(tempRoot, 'data');
     mkdirSync(dataDir, { recursive: true });
     const now = new Date('2026-12-26T10:00:00.000Z');

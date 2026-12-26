@@ -13,7 +13,7 @@ const SEEDED_SESSION_ID = 'perf_scroll_session_10k';
 const SEEDED_TITLE = '性能滚动 10,000 条事件';
 
 interface PerfMarksSurface {
-  __cotastPerf?: {
+  __cotaskPerf?: {
     marks: Record<number, number>;
   };
 }
@@ -32,7 +32,7 @@ function median(values: number[]): number {
 
 async function resizeContent(app: ElectronApplication, width: number, height: number): Promise<void> {
   await app.evaluate(({ BrowserWindow }, size) => {
-    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTask');
     if (!win) throw new Error('未找到主窗口');
     win.setContentSize(size.width, size.height);
   }, { width, height });
@@ -40,7 +40,7 @@ async function resizeContent(app: ElectronApplication, width: number, height: nu
 
 async function focusMainWindow(app: ElectronApplication, page: Page): Promise<void> {
   await app.evaluate(({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTask');
     win?.show();
     win?.focus();
   });
@@ -92,7 +92,7 @@ async function installPongBubbleMarks(page: Page): Promise<void> {
       requestAnimationFrame(callback: (time: number) => void): number;
     } & PerfMarksSurface;
     const state = { marks: {} as Record<number, number> };
-    surface.__cotastPerf = state;
+    surface.__cotaskPerf = state;
     const scheduleMarks = () => {
       const bubbles = surface.document.querySelectorAll('.tl-bubble--agent');
       let pongCount = 0;
@@ -116,7 +116,7 @@ async function installPongBubbleMarks(page: Page): Promise<void> {
 }
 
 async function seedTenThousandEventSession(dataDir: string): Promise<void> {
-  const databasePath = path.join(dataDir, 'cotast.db');
+  const databasePath = path.join(dataDir, 'cotask.db');
   const sqlite = new DatabaseSync(databasePath);
   try {
     sqlite.exec('PRAGMA busy_timeout = 5000;');
@@ -173,10 +173,10 @@ async function seedTenThousandEventSession(dataDir: string): Promise<void> {
   }
 }
 
-test.describe('CoTast M7 性能补测 @perf', () => {
+test.describe('CoTask M7 性能补测 @perf', () => {
   test('ACP 更新到文本上屏延迟满足 100ms + 1 帧目标', async () => {
     test.setTimeout(120_000);
-    const dataDir = createIsolatedDataDir('cotast-perf-acp-latency');
+    const dataDir = createIsolatedDataDir('cotask-perf-acp-latency');
     let app: ElectronApplication | undefined;
     try {
       const launched = await launchElectron(dataDir);
@@ -200,7 +200,7 @@ test.describe('CoTast M7 性能补测 @perf', () => {
       }
 
       const marks = await page.evaluate(
-        () => (globalThis as unknown as PerfMarksSurface).__cotastPerf?.marks ?? {}
+        () => (globalThis as unknown as PerfMarksSurface).__cotaskPerf?.marks ?? {}
       );
       const events = await page.evaluate(async (taskTitle) => {
         const api = (
@@ -253,7 +253,7 @@ test.describe('CoTast M7 性能补测 @perf', () => {
 
   test('10,000 条事件会话滚动帧率满足 ≥55fps 目标', async () => {
     test.setTimeout(180_000);
-    const dataDir = createIsolatedDataDir('cotast-perf-scroll-10k');
+    const dataDir = createIsolatedDataDir('cotask-perf-scroll-10k');
     let app: ElectronApplication | undefined;
     try {
       const initial = await launchElectron(dataDir);

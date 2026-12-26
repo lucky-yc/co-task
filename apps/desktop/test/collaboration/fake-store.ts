@@ -5,7 +5,7 @@ import type {
   ProjectDto,
   TaskDto,
   TaskStatus
-} from '@cotast/core';
+} from '@cotask/core';
 import type {
   ProactiveSession,
   ProactiveStore,

@@ -64,7 +64,7 @@ function stableIdentity(
  */
 export function deriveReplayEventId(scope: string, seq: number, rawJson: string): string {
   const digest = createHash('sha256')
-    .update(`cotast:replay:event:v1\n${scope}\n${seq}\n${rawJson}\n`)
+    .update(`cotask:replay:event:v1\n${scope}\n${seq}\n${rawJson}\n`)
     .digest('hex')
     .slice(0, 32);
   return `replay_${digest}`;
@@ -233,7 +233,7 @@ export class ReplayCollector implements Iterable<ReplayEvent> {
  */
 export function replaySnapshotDigest(events: Iterable<ReplayEvent>): string {
   const hash = createHash('sha256');
-  hash.update('cotast:replay:snapshot:v1\n');
+  hash.update('cotask:replay:snapshot:v1\n');
   for (const event of events) {
     hash.update(canonicalJsonStringify(event));
     hash.update('\n');

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { asc, eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { SessionImportResultDto, SessionImportSelection, WorkspaceChangeScope } from '@cotast/core';
+import type { SessionImportResultDto, SessionImportSelection, WorkspaceChangeScope } from '@cotask/core';
 import { openAppDatabase, requireDb, type AppDatabase } from '../../src/main/db/database';
 import { ensureCollaborationSeed } from '../../src/main/db/seed';
 import {
@@ -89,7 +89,7 @@ afterEach(async () => {
 });
 
 function createHarness(): Harness {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotast-session-sync-'));
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotask-session-sync-'));
   const projectDir = path.join(tempRoot, 'project');
   const dataDir = path.join(tempRoot, 'data');
   mkdirSync(projectDir, { recursive: true });

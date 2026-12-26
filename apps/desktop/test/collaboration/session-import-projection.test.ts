@@ -8,7 +8,7 @@ import {
   type SessionEventEnvelope,
   type SessionEventOrigin,
   type SessionEventType
-} from '@cotast/core';
+} from '@cotask/core';
 import { openAppDatabase, requireDb, type AppDatabase } from '../../src/main/db/database';
 import { ensureCollaborationSeed } from '../../src/main/db/seed';
 import { createSessionImportRunRecord } from '../../src/main/db/repos/session-imports';
@@ -410,7 +410,7 @@ describe('commitReplayImport', () => {
   let clockMs: number;
 
   beforeEach(() => {
-    tempDir = mkdtempSync(path.join(os.tmpdir(), 'cotast-import-commit-'));
+    tempDir = mkdtempSync(path.join(os.tmpdir(), 'cotask-import-commit-'));
     appDb = openAppDatabase({ dataDir: path.join(tempDir, 'data'), migrationsFolder });
     clockMs = Date.parse('2026-12-25T09:00:00.000Z');
     const seed = ensureCollaborationSeed(appDb, {

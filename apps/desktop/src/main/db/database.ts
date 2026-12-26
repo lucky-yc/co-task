@@ -3,15 +3,15 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
-import { AppError, type DbStatus } from '@cotast/core';
+import { AppError, type DbStatus } from '@cotask/core';
 import { createBackup, ensureDailyBackup } from './backup';
 import * as schema from './schema';
 
-export const DB_FILE_NAME = 'cotast.db';
+export const DB_FILE_NAME = 'cotask.db';
 export const BACKUPS_DIR_NAME = 'backups';
 export const MIGRATIONS_TABLE = '__drizzle_migrations';
 
-export type CoTastDb = BetterSQLite3Database<typeof schema>;
+export type CoTaskDb = BetterSQLite3Database<typeof schema>;
 
 export interface AppDatabase {
   readonly dataDir: string;
@@ -20,7 +20,7 @@ export interface AppDatabase {
   readonly status: DbStatus;
   readonly error: string | null;
   readonly sqlite: Database.Database | null;
-  readonly db: CoTastDb | null;
+  readonly db: CoTaskDb | null;
   close(): void;
   assertWritable(): void;
 }
@@ -85,7 +85,7 @@ function applyReadOnlyPragmas(sqlite: Database.Database): void {
   sqlite.pragma('busy_timeout = 5000');
 }
 
-export function requireDb(appDb: AppDatabase): CoTastDb {
+export function requireDb(appDb: AppDatabase): CoTaskDb {
   if (!appDb.db) {
     throw new AppError('DB_UNAVAILABLE', '数据库不可用');
   }

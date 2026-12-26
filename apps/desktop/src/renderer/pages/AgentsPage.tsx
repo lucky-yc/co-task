@@ -17,7 +17,7 @@ import {
   TriangleAlert,
   X
 } from 'lucide-react';
-import { Avatar, Badge, Button, EmptyState, Segmented, Switch } from '@cotast/ui';
+import { Avatar, Badge, Button, EmptyState, Segmented, Switch } from '@cotask/ui';
 import type { Agent, CapabilityKey, PermissionMode } from '../fixtures/types';
 import { PERMISSION_MODE_OPTIONS } from '../fixtures/data';
 import { formatCurrencySums, formatPercent } from '../lib/format';
@@ -618,7 +618,7 @@ function ModelsTab() {
             </div>
           </div>
           <ul className="spec-list">
-            <li>任务助手只请求你配置的服务端点，不经过 CoTast 中转。</li>
+            <li>任务助手只请求你配置的服务端点，不经过 CoTask 中转。</li>
             <li>发送内容限于：原文、当前时间与时区、项目列表与智能体列表摘要。</li>
             <li>超时 4 秒或请求失败时，自动降级为本地规则草稿，不阻塞创建任务。</li>
             <li>模型单价表由你手动维护；未配置单价时估算费用显示「未配置单价」。</li>

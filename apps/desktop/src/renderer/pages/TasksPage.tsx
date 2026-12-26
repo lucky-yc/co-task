@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CircleCheck, Clock, Plus, Rows3, SquareKanban, X } from 'lucide-react';
-import { Badge, Button, EmptyState, Segmented, cn } from '@cotast/ui';
+import { Badge, Button, EmptyState, Segmented, cn } from '@cotask/ui';
 import type { Agent, Session, Task, TaskSourceType, TaskStatus } from '../fixtures/types';
 import { PROJECTS } from '../fixtures/data';
 import { TASK_STATUS_META, formatPercent, taskStatusLabel, taskStatusTone } from '../lib/format';

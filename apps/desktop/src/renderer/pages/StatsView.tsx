@@ -20,14 +20,14 @@ import {
   Upload,
   X
 } from 'lucide-react';
-import { Avatar, Badge, Button, EmptyState, Meter, Segmented } from '@cotast/ui';
+import { Avatar, Badge, Button, EmptyState, Meter, Segmented } from '@cotask/ui';
 import type {
   ModelPriceDto,
   ModelPriceInput,
   UsageQueryInput,
   UsageSettingsDto,
   UsageSummaryOutput
-} from '@cotast/core';
+} from '@cotask/core';
 import { PROJECTS } from '../fixtures/data';
 import type { ModelPrice } from '../fixtures/types';
 import {

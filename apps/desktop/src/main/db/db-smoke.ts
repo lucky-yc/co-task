@@ -8,7 +8,7 @@ import {
   applyTaskTransition,
   isUuidV7,
   type SessionEventInput
-} from '@cotast/core';
+} from '@cotask/core';
 import {
   appendSessionEvents,
   BACKUP_RETENTION,
@@ -73,7 +73,7 @@ function tableNames(sqlite: Database.Database): string[] {
 
 export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void {
   const migrationsFolder = migrationsFolderArg ?? join(__dirname, '../../../drizzle');
-  const workDir = join(tmpdir(), `cotast-db-smoke-${Date.now()}`);
+  const workDir = join(tmpdir(), `cotask-db-smoke-${Date.now()}`);
   mkdirSync(workDir, { recursive: true });
   const checks: SmokeCheck[] = [];
   const addCheck = (name: string, passed: boolean, detail?: unknown): void => {
@@ -132,7 +132,7 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
     const initialBackups = listBackups(appDb.backupsDir);
     addCheck(
       'daily-backup-created-on-startup',
-      initialBackups.length === 1 && initialBackups[0]?.name === 'cotast-20261225-daily.db',
+      initialBackups.length === 1 && initialBackups[0]?.name === 'cotask-20261225-daily.db',
       { backups: initialBackups.map((file) => file.name) }
     );
     addCheck(
@@ -609,8 +609,8 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
       'backup-retention-keeps-seven',
       prunedBackups.length === BACKUP_RETENTION &&
         backupFiles.every((name) => name.endsWith('-manual.db')) &&
-        backupFiles.includes('cotast-20261225T010004000Z-manual.db') &&
-        !backupFiles.includes('cotast-20261225T010000000Z-manual.db'),
+        backupFiles.includes('cotask-20261225T010004000Z-manual.db') &&
+        !backupFiles.includes('cotask-20261225T010000000Z-manual.db'),
       { backupFiles }
     );
     const newestBackup = prunedBackups[prunedBackups.length - 1];
@@ -651,7 +651,7 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
       reopened.status === 'ready' &&
         reopenedEvents.length === 16 &&
         JSON.stringify(reopenedSettings) === JSON.stringify({ mode: 'light', accent: 'ink' }) &&
-        reopenedBackups.includes('cotast-20261226-daily.db') &&
+        reopenedBackups.includes('cotask-20261226-daily.db') &&
         appendedAfterReopen[0]?.seq === 17,
       { status: reopened.status, eventCount: reopenedEvents.length, backups: reopenedBackups }
     );
@@ -734,7 +734,7 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
 
     const corruptDir = join(workDir, 'corrupt');
     mkdirSync(corruptDir, { recursive: true });
-    writeFileSync(join(corruptDir, 'cotast.db'), Buffer.from('this is definitely not a sqlite database file'), 'utf8');
+    writeFileSync(join(corruptDir, 'cotask.db'), Buffer.from('this is definitely not a sqlite database file'), 'utf8');
     const corruptDb = openAppDatabase({ dataDir: corruptDir, migrationsFolder, now: fixedNow });
     const corruptWriteCode = errorCode(() => corruptDb.assertWritable());
     addCheck(

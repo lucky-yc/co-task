@@ -5,7 +5,7 @@ import {
   onboardingStateSchema,
   type OnboardingCompleteInput,
   type OnboardingState
-} from '@cotast/core';
+} from '@cotask/core';
 
 export interface OnboardingStore {
   get(key: string): unknown;

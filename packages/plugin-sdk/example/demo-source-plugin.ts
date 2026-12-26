@@ -10,7 +10,7 @@ import {
   type PullOptions,
   type PullResult,
   type TestConnectionResult
-} from '@cotast/plugin-sdk';
+} from '@cotask/plugin-sdk';
 
 export const DEMO_PLUGIN_ID = 'demo-source';
 
@@ -20,7 +20,7 @@ export const manifest: DataSourceManifest = {
   version: '1.0.0',
   apiVersion: 1,
   entry: 'dist/index.js',
-  description: 'Minimal read-only example plugin for the CoTast plugin SDK v1',
+  description: 'Minimal read-only example plugin for the CoTask plugin SDK v1',
   readOnly: true,
   poll: { minIntervalSec: 60, defaultIntervalSec: 300 },
   permissions: { network: ['$config.baseUrl'], secrets: ['token'] },

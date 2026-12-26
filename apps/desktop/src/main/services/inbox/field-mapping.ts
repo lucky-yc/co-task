@@ -1,4 +1,4 @@
-import type { InboxFieldMapping } from '@cotast/core';
+import type { InboxFieldMapping } from '@cotask/core';
 
 export interface MappedInboxFields {
   title?: string;

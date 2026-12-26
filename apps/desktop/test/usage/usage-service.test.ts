@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { CurrencySumDto, UsageSettingsDto, UsageSummaryOutput } from '@cotast/core';
+import type { CurrencySumDto, UsageSettingsDto, UsageSummaryOutput } from '@cotask/core';
 import { openAppDatabase, type AppDatabase } from '../../src/main/db/database';
 import { ensureCollaborationSeed } from '../../src/main/db/seed';
 import { createSession, getSession } from '../../src/main/db/repos/sessions';
@@ -47,7 +47,7 @@ afterEach(() => {
 });
 
 function createHarness(): Harness {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotast-usage-'));
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotask-usage-'));
   const dataDir = path.join(tempRoot, 'data');
   mkdirSync(dataDir, { recursive: true });
   const base = new Date(2026, 11, 25, 12, 0, 0);
@@ -559,7 +559,7 @@ describe('UsageService', () => {
       .run('=HYPERLINK("http://evil.example","x")', h.agentId);
 
     const exported = h.usage.exportCsv({ range: 'today' });
-    expect(exported.filename).toBe('cotast-usage-summary-today.csv');
+    expect(exported.filename).toBe('cotask-usage-summary-today.csv');
     expect(exported.notice).toContain('不含会话正文');
     expect(exported.notice).toContain('提示词');
     expect(exported.notice).toContain('MCP');
@@ -676,7 +676,7 @@ describe('UsageService', () => {
     expect(updated.prices.filter((price) => price.model === 'gpt-4.1' && price.currency === 'USD')).toHaveLength(1);
 
     const exported = h.usage.exportPrices();
-    expect(exported.filename).toBe('cotast-model-prices.json');
+    expect(exported.filename).toBe('cotask-model-prices.json');
     expect(exported.notice).toContain('不包含用量记录');
     const parsed = JSON.parse(exported.json) as { version: number; prices: unknown[] };
     expect(parsed.version).toBe(1);

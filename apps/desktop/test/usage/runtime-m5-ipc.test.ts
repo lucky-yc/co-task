@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { IPC_CHANNELS, type IpcResult } from '@cotast/core';
+import { IPC_CHANNELS, type IpcResult } from '@cotask/core';
 import { openAppDatabase, type AppDatabase } from '../../src/main/db/database';
 import { updateAgentPermissionRecord } from '../../src/main/db/repos/agents';
 import { createIpcRouter, type IpcRouter } from '../../src/main/ipc/router';
@@ -40,7 +40,7 @@ afterEach(async () => {
 });
 
 async function setupRuntime(): Promise<RuntimeHarness> {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotast-m5-ipc-'));
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotask-m5-ipc-'));
   const dataDir = path.join(tempRoot, 'data');
   mkdirSync(dataDir, { recursive: true });
   const appDb = openAppDatabase({ dataDir, migrationsFolder: MIGRATIONS_FOLDER });
@@ -121,7 +121,7 @@ describe('M5 runtime IPC handlers', () => {
       taskId: null,
       truncated: false
     });
-    expect(String(emptyPack.pack['text'])).toContain('# CoTast 上下文包');
+    expect(String(emptyPack.pack['text'])).toContain('# CoTask 上下文包');
 
     const started = await invokeOk<{ session: Record<string, unknown> }>(
       router,
@@ -230,7 +230,7 @@ describe('M5 runtime IPC handlers', () => {
       IPC_CHANNELS.usagePricesExport,
       undefined
     );
-    expect(exportedPrices.filename).toBe('cotast-model-prices.json');
+    expect(exportedPrices.filename).toBe('cotask-model-prices.json');
     expect(exportedPrices.notice).toContain('不包含用量记录');
     expect(JSON.parse(exportedPrices.json)).toMatchObject({ version: 1 });
 
@@ -282,7 +282,7 @@ describe('M5 runtime IPC handlers', () => {
       IPC_CHANNELS.usageExportCsv,
       { range: 'today' }
     );
-    expect(csv.filename).toBe('cotast-usage-summary-today.csv');
+    expect(csv.filename).toBe('cotask-usage-summary-today.csv');
     expect(csv.rowCount).toBeGreaterThan(0);
     expect(csv.csv).toContain('"section","key","name"');
     expect(csv.notice).toContain('不含会话正文');

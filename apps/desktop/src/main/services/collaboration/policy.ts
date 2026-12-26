@@ -1,4 +1,4 @@
-import type { AgentPermissionMode } from '@cotast/core';
+import type { AgentPermissionMode } from '@cotask/core';
 
 export type ToolActionKind = 'read' | 'write' | 'terminal';
 export type ToolActionLocation = 'workspace' | 'allowed_root' | 'outside';

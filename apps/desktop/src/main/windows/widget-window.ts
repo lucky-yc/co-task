@@ -153,7 +153,7 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
     fullscreenable: false,
     hasShadow: false,
     show: false,
-    title: 'CoTast 待办',
+    title: 'CoTask 待办',
     webPreferences: {
       preload: options.preloadPath,
       ...SECURE_WEB_PREFERENCES

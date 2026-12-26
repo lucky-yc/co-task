@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
-import { uuidv7 } from '@cotast/core';
+import { uuidv7 } from '@cotask/core';
 import { requireDb, type AppDatabase } from '../database';
 import { inboxItems, inboxSources } from '../schema';
 

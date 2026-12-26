@@ -33,7 +33,7 @@ function attachErrorListeners(target: Page): void {
 
 async function resizeContent(width: number, height: number): Promise<void> {
   await app.evaluate(({ BrowserWindow }, size) => {
-    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTask');
     if (!win) throw new Error('main window not found');
     if (!win) {
       throw new Error('未找到主窗口');
@@ -42,9 +42,9 @@ async function resizeContent(width: number, height: number): Promise<void> {
   }, { width, height });
 }
 
-test.describe('CoTast M0 原型端到端走查', () => {
+test.describe('CoTask M0 原型端到端走查', () => {
   test.beforeAll(async () => {
-    dataDir = createIsolatedDataDir('cotast-e2e-prototype');
+    dataDir = createIsolatedDataDir('cotask-e2e-prototype');
     const launched = await launchElectron(dataDir);
     app = launched.app;
     page = launched.page;
@@ -66,7 +66,7 @@ test.describe('CoTast M0 原型端到端走查', () => {
   });
 
   test('打开应用并切换六个主导航页面', async () => {
-    await expect(page).toHaveTitle('CoTast');
+    await expect(page).toHaveTitle('CoTask');
     const nav = page.getByRole('navigation', { name: '主导航' });
 
     for (const item of NAV_ITEMS) {

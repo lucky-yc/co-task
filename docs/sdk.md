@@ -1,6 +1,6 @@
-# CoTast 数据源插件 SDK 指南
+# CoTask 数据源插件 SDK 指南
 
-`@cotast/plugin-sdk@1.0.0` 是 CoTast 的只读数据源插件开发包，冻结 `apiVersion: 1`，提供清单校验、收件箱条目契约、带出网防护的 `fetch`、同步分页/去重编排与退避工具。完整字段、错误模型与示例说明见 [`packages/plugin-sdk/README.md`](../packages/plugin-sdk/README.md)，可复制示例见 `packages/plugin-sdk/example/demo-source-plugin.ts`。
+`@cotask/plugin-sdk@1.0.0` 是 CoTask 的只读数据源插件开发包，冻结 `apiVersion: 1`，提供清单校验、收件箱条目契约、带出网防护的 `fetch`、同步分页/去重编排与退避工具。完整字段、错误模型与示例说明见 [`packages/plugin-sdk/README.md`](../packages/plugin-sdk/README.md)，可复制示例见 `packages/plugin-sdk/example/demo-source-plugin.ts`。
 
 > 许可证状态：`Apache-2.0` 为暂定默认（`packages/plugin-sdk/LICENSE` 与 `package.json#license`），**最终许可证与独立仓库归属待用户确认**（ADR-0003）。V1 暂留 monorepo；如确认不同许可证，仅需更新 `LICENSE` 与 `package.json#license`。
 
@@ -24,7 +24,7 @@ import {
   type PullOptions,
   type PullResult,
   type TestConnectionResult
-} from '@cotast/plugin-sdk';
+} from '@cotask/plugin-sdk';
 
 export const plugin: DataSourcePlugin = {
   manifest: {
@@ -101,7 +101,7 @@ export const plugin: DataSourcePlugin = {
 - `permissions.network` 是白名单模式，可引用 `$config.<field>`；默认阻止回环、私网、链路本地、云元数据与保留地址；私网/元数据无豁免；回环仅通过显式 `allowLoopbackForTests` 测试开关放开，**生产配置不得开启**。
 - DNS 解析结果逐个校验并钉选连接地址（防 DNS rebinding）；最多 3 次重定向，每跳重新校验白名单/DNS/IP；跨源重定向不转发凭据头。
 - 单请求默认 15s 超时、响应体上限 5 MiB；`permissions.secrets` 必须与 `secret: true` 配置项完全一致；拒绝将 secret 写入日志或错误消息。
-- 宿主的 `utilityProcess` worker 只接收白名单环境变量；测试专用回环需服务测试选项 + `COTAST_PLUGIN_HOST_TEST_MODE=1` + 请求字段三重门控。
+- 宿主的 `utilityProcess` worker 只接收白名单环境变量；测试专用回环需服务测试选项 + `COTASK_PLUGIN_HOST_TEST_MODE=1` + 请求字段三重门控。
 
 ## 4. 同步与退避
 
@@ -126,7 +126,7 @@ export const plugin: DataSourcePlugin = {
 本地验证：
 
 ```bash
-corepack pnpm --filter @cotast/plugin-sdk build
+corepack pnpm --filter @cotask/plugin-sdk build
 corepack pnpm exec vitest run packages/plugin-sdk packages/plugins
 corepack pnpm test:contract
 corepack pnpm test:security

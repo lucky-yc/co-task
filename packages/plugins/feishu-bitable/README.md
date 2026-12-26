@@ -1,4 +1,4 @@
-# @cotast/plugin-feishu-bitable
+# @cotask/plugin-feishu-bitable
 
 Read-only Feishu (飞书) Bitable data source plugin. M4: adapter pinned to the mock contract (`tests/mock-services`) and hosted by the plugin-host utility process; real Feishu tenant token / search behavior is verified later (ADR-0006 honesty boundary).
 

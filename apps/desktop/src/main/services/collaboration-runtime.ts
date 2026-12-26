@@ -13,7 +13,7 @@ import {
   type TaskListFilter,
   type TaskSourceType,
   type WorkspaceChangeScope
-} from '@cotast/core';
+} from '@cotask/core';
 import {
   createAgentRecord,
   getAgentDto,
@@ -92,7 +92,7 @@ export async function createCollaborationRuntime(
   options: CollaborationRuntimeOptions
 ): Promise<CollaborationRuntime> {
   const { appDb } = options;
-  const log = options.log ?? ((message: string): void => console.warn(`[cotast] ${message}`));
+  const log = options.log ?? ((message: string): void => console.warn(`[cotask] ${message}`));
   const ready = appDb.status === 'ready';
 
   const mockAgentPath = options.isPackaged

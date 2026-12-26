@@ -13,8 +13,8 @@ import {
   type Accent,
   type ResolvedTheme,
   type ThemeMode
-} from '@cotast/ui';
-import type { SystemStatus } from '@cotast/core';
+} from '@cotask/ui';
+import type { SystemStatus } from '@cotask/core';
 import { PageHeader } from '../components/common';
 
 const MODE_ICON: Record<ThemeMode, typeof Sun> = {

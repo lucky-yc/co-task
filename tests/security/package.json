@@ -1,5 +1,5 @@
 {
-  "name": "@cotast/security-tests",
+  "name": "@cotask/security-tests",
   "version": "0.0.0",
   "private": true,
   "type": "module",

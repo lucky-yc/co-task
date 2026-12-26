@@ -15,13 +15,13 @@ import {
   type PullOptions,
   type PullResult,
   type TestConnectionResult
-} from '@cotast/plugin-sdk';
+} from '@cotask/plugin-sdk';
 
 export const PLUGIN_ID = 'github-issues' as const;
 
 const DEFAULT_BASE_URL = 'https://api.github.com';
 const DEFAULT_PER_PAGE = 30;
-const USER_AGENT = 'cotast-github-issues-plugin';
+const USER_AGENT = 'cotask-github-issues-plugin';
 
 export const manifest: DataSourceManifest = {
   id: PLUGIN_ID,

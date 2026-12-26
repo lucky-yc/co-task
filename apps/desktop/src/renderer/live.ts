@@ -1,4 +1,4 @@
-import { sessionEventPayloadSchemas } from '@cotast/core';
+import { sessionEventPayloadSchemas } from '@cotask/core';
 import type {
   AgentDto,
   InboxItemDto,
@@ -13,8 +13,8 @@ import type {
   SessionStatus as CoreSessionStatus,
   SourceDto,
   TaskDto
-} from '@cotast/core';
-import type { AvatarTone } from '@cotast/ui';
+} from '@cotask/core';
+import type { AvatarTone } from '@cotask/ui';
 import { formatNumber } from './lib/format';
 import type {
   Agent,

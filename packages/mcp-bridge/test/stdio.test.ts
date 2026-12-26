@@ -254,7 +254,7 @@ class BridgeProcess {
     const response = await this.request('initialize', {
       protocolVersion: MCP_PROTOCOL_VERSION,
       capabilities: {},
-      clientInfo: { name: 'cotast-mcp-bridge-test', version: '0.0.0' }
+      clientInfo: { name: 'cotask-mcp-bridge-test', version: '0.0.0' }
     });
     if (response.error !== undefined) {
       throw new Error(`initialize failed: ${JSON.stringify(response.error)}; stderr=${this.stderr}`);
@@ -287,8 +287,8 @@ class BridgeProcess {
 
 function cleanEnv(overrides: Record<string, string | undefined>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env.COTAST_RPC_URL;
-  delete env.COTAST_SESSION_TOKEN;
+  delete env.COTASK_RPC_URL;
+  delete env.COTASK_SESSION_TOKEN;
   for (const [key, value] of Object.entries(overrides)) {
     if (value === undefined) delete env[key];
     else env[key] = value;
@@ -345,7 +345,7 @@ function ensureBuilt(): void {
   if (distMtime >= latestMtimeMs(srcDir)) {
     return;
   }
-  const args = ['pnpm', '--filter', '@cotast/mcp-bridge', 'build'];
+  const args = ['pnpm', '--filter', '@cotask/mcp-bridge', 'build'];
   const result =
     process.platform === 'win32'
       ? spawnSync(
@@ -361,7 +361,7 @@ function ensureBuilt(): void {
       : spawnSync('corepack', args, { cwd: repoRoot, encoding: 'utf8', timeout: 180_000 });
   if (result.status !== 0) {
     throw new Error(
-      `failed to build @cotast/mcp-bridge (status=${String(result.status)}): ${
+      `failed to build @cotask/mcp-bridge (status=${String(result.status)}): ${
         result.stderr || result.stdout || result.error?.message || 'unknown error'
       }`
     );
@@ -381,7 +381,7 @@ const spawned: BridgeProcess[] = [];
 beforeAll(async () => {
   ensureBuilt();
   stub = await startRpcStub(defaultStubHandler);
-  validClient = spawnBridge(cleanEnv({ COTAST_RPC_URL: stub.url, COTAST_SESSION_TOKEN: VALID_TOKEN }));
+  validClient = spawnBridge(cleanEnv({ COTASK_RPC_URL: stub.url, COTASK_SESSION_TOKEN: VALID_TOKEN }));
   await validClient.initialize();
 }, 200_000);
 
@@ -440,7 +440,7 @@ describe('mcp-bridge stdio protocol', () => {
     expect(recorded.method).toBe('POST');
     expect(recorded.url).toBe('/rpc');
     expect(recorded.headers['content-type']).toBe('application/json');
-    expect(recorded.headers['x-cotast-session-token']).toBe(VALID_TOKEN);
+    expect(recorded.headers['x-cotask-session-token']).toBe(VALID_TOKEN);
     expect(recorded.body).toEqual({
       tool: 'task_create',
       arguments: { title: 'Prepare release notes' }
@@ -473,7 +473,7 @@ describe('mcp-bridge stdio protocol', () => {
 
     const recorded = stub.requests[0];
     if (!recorded) throw new Error('expected one RPC request');
-    expect(recorded.headers['x-cotast-session-token']).toBe(VALID_TOKEN);
+    expect(recorded.headers['x-cotask-session-token']).toBe(VALID_TOKEN);
     expect(recorded.body).toEqual({ tool: 'task_create', arguments: args });
   });
 
@@ -496,7 +496,7 @@ describe('mcp-bridge stdio protocol', () => {
     expect(stub.requests).toHaveLength(1);
     const recorded = stub.requests[0];
     if (!recorded) throw new Error('expected one RPC request');
-    expect(recorded.headers['x-cotast-session-token']).toBe(VALID_TOKEN);
+    expect(recorded.headers['x-cotask-session-token']).toBe(VALID_TOKEN);
     expect(recorded.body).toEqual({ tool: toolName, arguments: expectedRpcArgs });
     expect(recorded.rawBody).not.toContain(VALID_TOKEN);
   });
@@ -530,7 +530,7 @@ describe('mcp-bridge stdio protocol', () => {
 
   it('maps a forged/unknown session token (HTTP 401) to an unauthorized error', async () => {
     stub.setHandler((request) =>
-      request.headers['x-cotast-session-token'] === FORGED_TOKEN
+      request.headers['x-cotask-session-token'] === FORGED_TOKEN
         ? {
             status: 401,
             body: { ok: false, error: { code: 'unauthorized', message: 'unknown session token' } }
@@ -538,7 +538,7 @@ describe('mcp-bridge stdio protocol', () => {
         : defaultStubHandler(request)
     );
     const forgedClient = spawnBridge(
-      cleanEnv({ COTAST_RPC_URL: stub.url, COTAST_SESSION_TOKEN: FORGED_TOKEN })
+      cleanEnv({ COTASK_RPC_URL: stub.url, COTASK_SESSION_TOKEN: FORGED_TOKEN })
     );
     await forgedClient.initialize();
 
@@ -551,7 +551,7 @@ describe('mcp-bridge stdio protocol', () => {
 
     const recorded = stub.requests[0];
     if (!recorded) throw new Error('expected one RPC request');
-    expect(recorded.headers['x-cotast-session-token']).toBe(FORGED_TOKEN);
+    expect(recorded.headers['x-cotask-session-token']).toBe(FORGED_TOKEN);
     expect(recorded.rawBody).not.toContain(FORGED_TOKEN);
     expect(forgedClient.unparsedStdoutLines).toEqual([]);
   });
@@ -599,9 +599,9 @@ describe('mcp-bridge stdio protocol', () => {
     expect(validClient.isAlive).toBe(true);
   });
 
-  it('accepts a COTAST_RPC_URL with a trailing slash', async () => {
+  it('accepts a COTASK_RPC_URL with a trailing slash', async () => {
     const client = spawnBridge(
-      cleanEnv({ COTAST_RPC_URL: `${stub.url}/`, COTAST_SESSION_TOKEN: VALID_TOKEN })
+      cleanEnv({ COTASK_RPC_URL: `${stub.url}/`, COTASK_SESSION_TOKEN: VALID_TOKEN })
     );
     await client.initialize();
     const response = await client.callTool('task_list', {});
@@ -619,7 +619,7 @@ describe('mcp-bridge stdio protocol', () => {
     await tempStub.close();
 
     const client = spawnBridge(
-      cleanEnv({ COTAST_RPC_URL: closedUrl, COTAST_SESSION_TOKEN: VALID_TOKEN })
+      cleanEnv({ COTASK_RPC_URL: closedUrl, COTASK_SESSION_TOKEN: VALID_TOKEN })
     );
     await client.initialize();
 
@@ -648,28 +648,28 @@ describe('mcp-bridge CLI environment validation', () => {
     });
   }
 
-  it('exits 1 with a stderr message when COTAST_RPC_URL is missing', () => {
-    const result = runCli(cleanEnv({ COTAST_SESSION_TOKEN: VALID_TOKEN }));
+  it('exits 1 with a stderr message when COTASK_RPC_URL is missing', () => {
+    const result = runCli(cleanEnv({ COTASK_SESSION_TOKEN: VALID_TOKEN }));
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
-    expect(result.stderr).toContain('COTAST_RPC_URL');
+    expect(result.stderr).toContain('COTASK_RPC_URL');
   });
 
-  it('exits 1 with a stderr message when COTAST_SESSION_TOKEN is missing', () => {
-    const result = runCli(cleanEnv({ COTAST_RPC_URL: stub.url }));
+  it('exits 1 with a stderr message when COTASK_SESSION_TOKEN is missing', () => {
+    const result = runCli(cleanEnv({ COTASK_RPC_URL: stub.url }));
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
-    expect(result.stderr).toContain('COTAST_SESSION_TOKEN');
+    expect(result.stderr).toContain('COTASK_SESSION_TOKEN');
   });
 
   it.each([
     ['not a URL', 'not-a-url', VALID_TOKEN, 'not a valid URL'],
     ['unsupported scheme', 'ftp://127.0.0.1:43123', VALID_TOKEN, 'http or https'],
-    ['empty token', 'http://127.0.0.1:43123', '   ', 'COTAST_SESSION_TOKEN']
+    ['empty token', 'http://127.0.0.1:43123', '   ', 'COTASK_SESSION_TOKEN']
   ])('exits 1 for invalid configuration (%s)', (_label, rpcUrl, token, expectedStderr) => {
-    const result = runCli(cleanEnv({ COTAST_RPC_URL: rpcUrl, COTAST_SESSION_TOKEN: token }));
+    const result = runCli(cleanEnv({ COTASK_RPC_URL: rpcUrl, COTASK_SESSION_TOKEN: token }));
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');

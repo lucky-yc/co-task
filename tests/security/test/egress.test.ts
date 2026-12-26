@@ -5,7 +5,7 @@ import {
   createEgressGuard,
   PluginError,
   type DataSourceManifest
-} from '@cotast/plugin-sdk';
+} from '@cotask/plugin-sdk';
 
 const BASE = 'https://api.example.test';
 const REBIND = 'https://rebind.example.test';

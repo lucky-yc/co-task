@@ -9,7 +9,7 @@ import {
   type AgentPermissionMode,
   type AgentUpdateInput,
   type ProjectDto
-} from '@cotast/core';
+} from '@cotask/core';
 import { requireDb, type AppDatabase } from '../database';
 import { agentPermissions, agents, projects } from '../schema';
 

@@ -9,7 +9,7 @@ import {
   type SourceSyncOutput,
   type SourceUpsertInput,
   type WorkspaceChangeScope
-} from '@cotast/core';
+} from '@cotask/core';
 import {
   nextBackoffMs,
   toInboxError,
@@ -17,10 +17,10 @@ import {
   type DataSourceManifest,
   type InboxErrorCode,
   type InboxItem as SdkInboxItem
-} from '@cotast/plugin-sdk';
-import { manifest as feishuManifest } from '@cotast/plugin-feishu-bitable';
-import { manifest as githubManifest } from '@cotast/plugin-github-issues';
-import { manifest as zentaoManifest } from '@cotast/plugin-zentao';
+} from '@cotask/plugin-sdk';
+import { manifest as feishuManifest } from '@cotask/plugin-feishu-bitable';
+import { manifest as githubManifest } from '@cotask/plugin-github-issues';
+import { manifest as zentaoManifest } from '@cotask/plugin-zentao';
 import { requireDb } from '../../db/database';
 import type { AppDatabase } from '../../db/database';
 import {
@@ -284,7 +284,7 @@ export class InboxSourceService implements InboxServiceLike {
     this.secretStore = options.secretStore;
     this.broadcastScopes = options.broadcast;
     this.notify = options.notify;
-    this.log = options.log ?? ((message) => console.warn(`[cotast] ${message}`));
+    this.log = options.log ?? ((message) => console.warn(`[cotask] ${message}`));
     this.now = options.now ?? (() => new Date());
   }
 

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { AppError, type SourceSyncOutput } from '@cotast/core';
+import { AppError, type SourceSyncOutput } from '@cotask/core';
 import { PluginHostError, type PluginHostService, type PluginHostSyncInput } from '../../src/main/services/plugin-host-service';
 import { openAppDatabase, requireDb, type AppDatabase } from '../../src/main/db/database';
 import { secrets } from '../../src/main/db/schema';
@@ -83,7 +83,7 @@ describe('inbox sources service', () => {
   let notifications: Array<Record<string, unknown>>;
 
   beforeEach(() => {
-    tempDir = mkdtempSync(join(tmpdir(), 'cotast-inbox-test-'));
+    tempDir = mkdtempSync(join(tmpdir(), 'cotask-inbox-test-'));
     appDb = openAppDatabase({ dataDir: tempDir, migrationsFolder });
     expect(appDb.status).toBe('ready');
     workspaceId = ensureCollaborationSeed(appDb).workspaceId;

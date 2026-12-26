@@ -11,7 +11,7 @@ import {
   taskUpdateInputSchema,
   todoAddInputSchema,
   type McpToolName
-} from '@cotast/core';
+} from '@cotask/core';
 
 export {
   inboxLinkTaskInputSchema,
@@ -24,20 +24,20 @@ export {
 };
 export type { McpToolName };
 
-export const MCP_SERVER_NAME = 'cotast' as const;
+export const MCP_SERVER_NAME = 'cotask' as const;
 export const MCP_SERVER_VERSION = '0.0.0' as const;
 export const DEFAULT_RPC_TIMEOUT_MS = 10_000;
 export const DEFAULT_LIST_LIMIT = MCP_DEFAULT_LIST_LIMIT;
 export const MAX_LIST_LIMIT = MCP_MAX_LIST_LIMIT;
 export const RPC_PATH = '/rpc';
-export const SESSION_TOKEN_HEADER = 'x-cotast-session-token';
+export const SESSION_TOKEN_HEADER = 'x-cotask-session-token';
 
 export interface BridgeConfig {
   rpcUrl: string;
   sessionToken: string;
 }
 
-export interface CreateCotastMcpServerOptions {
+export interface CreateCotaskMcpServerOptions {
   rpcUrl: string;
   sessionToken: string;
   fetchImpl?: typeof fetch;
@@ -73,45 +73,45 @@ class RpcTimeoutError extends Error {
 }
 
 /**
- * Validates and normalizes `COTAST_RPC_URL`. Trailing slashes are stripped so
+ * Validates and normalizes `COTASK_RPC_URL`. Trailing slashes are stripped so
  * both `http://127.0.0.1:1234` and `http://127.0.0.1:1234/` are accepted.
  */
 export function normalizeRpcUrl(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
     throw new BridgeConfigError(
-      'COTAST_RPC_URL is required (expected an http://127.0.0.1:<port> base URL)'
+      'COTASK_RPC_URL is required (expected an http://127.0.0.1:<port> base URL)'
     );
   }
   let url: URL;
   try {
     url = new URL(trimmed);
   } catch {
-    throw new BridgeConfigError(`COTAST_RPC_URL is not a valid URL: ${JSON.stringify(trimmed)}`);
+    throw new BridgeConfigError(`COTASK_RPC_URL is not a valid URL: ${JSON.stringify(trimmed)}`);
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new BridgeConfigError(
-      `COTAST_RPC_URL must use http or https: ${JSON.stringify(trimmed)}`
+      `COTASK_RPC_URL must use http or https: ${JSON.stringify(trimmed)}`
     );
   }
   if (url.username.length > 0 || url.password.length > 0) {
-    throw new BridgeConfigError('COTAST_RPC_URL must not include credentials');
+    throw new BridgeConfigError('COTASK_RPC_URL must not include credentials');
   }
   if (url.search.length > 0 || url.hash.length > 0) {
-    throw new BridgeConfigError('COTAST_RPC_URL must not include a query string or fragment');
+    throw new BridgeConfigError('COTASK_RPC_URL must not include a query string or fragment');
   }
   const pathname = url.pathname.replace(/\/+$/u, '');
   return `${url.origin}${pathname}`;
 }
 
-/** Validates `COTAST_SESSION_TOKEN`; the token is sent only in the RPC header, never in tool arguments. */
+/** Validates `COTASK_SESSION_TOKEN`; the token is sent only in the RPC header, never in tool arguments. */
 export function normalizeSessionToken(raw: string): string {
   const token = raw.trim();
   if (token.length === 0) {
-    throw new BridgeConfigError('COTAST_SESSION_TOKEN is required and must not be empty');
+    throw new BridgeConfigError('COTASK_SESSION_TOKEN is required and must not be empty');
   }
   if (/[\r\n]/u.test(token)) {
-    throw new BridgeConfigError('COTAST_SESSION_TOKEN must not contain line breaks');
+    throw new BridgeConfigError('COTASK_SESSION_TOKEN must not contain line breaks');
   }
   return token;
 }
@@ -132,7 +132,7 @@ export function buildRpcEndpoint(rpcUrl: string): string {
 
 /**
  * Builds the local RPC request for one tool call. The session token is carried
- * only in the `x-cotast-session-token` header; the JSON body is `{ tool, arguments }`.
+ * only in the `x-cotask-session-token` header; the JSON body is `{ tool, arguments }`.
  */
 export function buildRpcRequest(
   config: BridgeConfig,
@@ -353,11 +353,11 @@ function createRpcCaller(config: BridgeConfig, fetchImpl: typeof fetch, timeoutM
 }
 
 /**
- * Creates the CoTast MCP server with the M0 tool set registered. The bridge is
- * policy-neutral: it relays validated tool calls to the CoTast local RPC, which
+ * Creates the CoTask MCP server with the M0 tool set registered. The bridge is
+ * policy-neutral: it relays validated tool calls to the CoTask local RPC, which
  * owns session scoping, default-off proactive task creation, audit and limits.
  */
-export function createCotastMcpServer(options: CreateCotastMcpServerOptions): McpServer {
+export function createCotaskMcpServer(options: CreateCotaskMcpServerOptions): McpServer {
   const config = resolveBridgeConfig(options);
   const timeoutMs = options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
@@ -373,7 +373,7 @@ export function createCotastMcpServer(options: CreateCotastMcpServerOptions): Mc
     {
       title: 'Create task',
       description:
-        'Create a task in the current CoTast workspace. CoTast policy decides whether the task is created or returned as a pending_confirmation draft.',
+        'Create a task in the current CoTask workspace. CoTask policy decides whether the task is created or returned as a pending_confirmation draft.',
       inputSchema: taskCreateInputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
     },
@@ -385,7 +385,7 @@ export function createCotastMcpServer(options: CreateCotastMcpServerOptions): Mc
     {
       title: 'Update task',
       description:
-        'Update the title, description, status, or due date of a task in the current CoTast workspace. Provide at least one change.',
+        'Update the title, description, status, or due date of a task in the current CoTask workspace. Provide at least one change.',
       inputSchema: taskUpdateInputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true }
     },
@@ -396,7 +396,7 @@ export function createCotastMcpServer(options: CreateCotastMcpServerOptions): Mc
     'task_list',
     {
       title: 'List tasks',
-      description: 'List tasks in the current CoTast workspace, optionally filtered by status.',
+      description: 'List tasks in the current CoTask workspace, optionally filtered by status.',
       inputSchema: taskListInputSchema,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true }
     },
@@ -408,7 +408,7 @@ export function createCotastMcpServer(options: CreateCotastMcpServerOptions): Mc
     {
       title: 'Add todo',
       description:
-        'Add a personal todo to the current CoTast workspace; optionally link it to an existing task.',
+        'Add a personal todo to the current CoTask workspace; optionally link it to an existing task.',
       inputSchema: todoAddInputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
     },
@@ -420,7 +420,7 @@ export function createCotastMcpServer(options: CreateCotastMcpServerOptions): Mc
     {
       title: 'List inbox items',
       description:
-        'List synced external inbox items (summaries only) in the current CoTast workspace.',
+        'List synced external inbox items (summaries only) in the current CoTask workspace.',
       inputSchema: inboxListInputSchema,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true }
     },
@@ -432,7 +432,7 @@ export function createCotastMcpServer(options: CreateCotastMcpServerOptions): Mc
     {
       title: 'Link inbox item to task',
       description:
-        'Link a synced inbox item to a task in the current CoTast workspace. This only writes the local association and never writes back to the external system.',
+        'Link a synced inbox item to a task in the current CoTask workspace. This only writes the local association and never writes back to the external system.',
       inputSchema: inboxLinkTaskInputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true }
     },

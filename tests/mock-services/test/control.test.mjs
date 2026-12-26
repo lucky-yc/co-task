@@ -48,7 +48,7 @@ describe('control endpoints', () => {
     );
     expect(feishu.body.data.total).toBe(6);
 
-    const github = await request(`${url}/github/repos/acme/cotast/issues`, {
+    const github = await request(`${url}/github/repos/acme/cotask/issues`, {
       headers: { Authorization: 'Bearer ghp_mocktoken' }
     });
     expect(github.body).toHaveLength(7);
@@ -91,7 +91,7 @@ describe('control endpoints', () => {
     expect(feishu.body.data.items[0].fields.Title).toBe('整理本周评审待办');
     expect(feishu.body.data.items[0].last_modified_time).toBe('1796083200000');
 
-    const github = await request(`${url}/github/repos/acme/cotast/issues`, {
+    const github = await request(`${url}/github/repos/acme/cotask/issues`, {
       headers: { Authorization: 'Bearer ghp_mocktoken' }
     });
     expect(github.body).toHaveLength(6);
@@ -124,7 +124,7 @@ describe('control endpoints', () => {
     expect(Object.keys(targeted.body.mutated)).toEqual(['zentao']);
 
     // Other datasets were untouched.
-    const github = await request(`${url}/github/repos/acme/cotast/issues`, {
+    const github = await request(`${url}/github/repos/acme/cotask/issues`, {
       headers: { Authorization: 'Bearer ghp_mocktoken' }
     });
     expect(github.body).toHaveLength(6);
@@ -167,7 +167,7 @@ describe('control endpoints', () => {
     expect(wrongControl.status).toBe(405);
     expect(wrongControl.body).toEqual({ error: 'method_not_allowed', allow: 'POST' });
 
-    const wrongGithub = await request(`${url}/github/repos/acme/cotast/issues`, {
+    const wrongGithub = await request(`${url}/github/repos/acme/cotask/issues`, {
       method: 'PUT',
       headers: { Authorization: 'Bearer ghp_mocktoken' },
       body: {}

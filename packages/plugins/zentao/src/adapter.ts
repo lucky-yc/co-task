@@ -14,7 +14,7 @@ import {
   type PullOptions,
   type PullResult,
   type TestConnectionResult
-} from '@cotast/plugin-sdk';
+} from '@cotask/plugin-sdk';
 
 export const PLUGIN_ID = 'zentao' as const;
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { AcpNormalizedUpdate } from '@cotast/acp-host';
+import type { AcpNormalizedUpdate } from '@cotask/acp-host';
 import { AcpEventMapper } from '../../src/main/services/collaboration/acp-event-mapper';
 import { PermissionBroker } from '../../src/main/services/collaboration/permission-broker';
-import type { SessionEventInput } from '@cotast/core';
+import type { SessionEventInput } from '@cotask/core';
 
 describe('AcpEventMapper', () => {
   it('maps streaming, tool calls, plans and usage with redaction', () => {

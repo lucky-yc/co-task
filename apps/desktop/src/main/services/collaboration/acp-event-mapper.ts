@@ -1,5 +1,5 @@
-import type { AcpNormalizedUpdate } from '@cotast/acp-host';
-import type { SessionEventInput } from '@cotast/core';
+import type { AcpNormalizedUpdate } from '@cotask/acp-host';
+import type { SessionEventInput } from '@cotask/core';
 import { redactSensitive } from './redact';
 
 function defined(record: Record<string, unknown>): Record<string, unknown> {
@@ -11,7 +11,7 @@ function defined(record: Record<string, unknown>): Record<string, unknown> {
 }
 
 /**
- * Maps normalized ACP session updates into persisted CoTast session events.
+ * Maps normalized ACP session updates into persisted CoTask session events.
  * Raw tool payloads are redacted before hitting the event log.
  */
 export class AcpEventMapper {

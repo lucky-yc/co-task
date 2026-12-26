@@ -36,12 +36,12 @@ interface ReplayPerfState {
 }
 
 interface ReplayPerfSurface {
-  __cotastReplayPerf?: ReplayPerfState;
+  __cotaskReplayPerf?: ReplayPerfState;
 }
 
 async function resizeContent(app: ElectronApplication, width: number, height: number): Promise<void> {
   await app.evaluate(({ BrowserWindow }, size) => {
-    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTask');
     if (!win) throw new Error('未找到主窗口');
     win.setContentSize(size.width, size.height);
   }, { width, height });
@@ -49,7 +49,7 @@ async function resizeContent(app: ElectronApplication, width: number, height: nu
 
 async function focusMainWindow(app: ElectronApplication, page: Page): Promise<void> {
   await app.evaluate(({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTask');
     win?.show();
     win?.focus();
   });
@@ -67,10 +67,10 @@ function percentile(sorted: number[], ratio: number): number {
   return sorted[index] ?? 0;
 }
 
-test.describe('CoTast M7 回放导入性能 @perf', () => {
+test.describe('CoTask M7 回放导入性能 @perf', () => {
   test('2,000 条回放事件导入满足 ≤5s 且导入期间界面保持可交互', async () => {
     test.setTimeout(180_000);
-    const dataDir = createIsolatedDataDir('cotast-perf-replay-import');
+    const dataDir = createIsolatedDataDir('cotask-perf-replay-import');
     let app: ElectronApplication | undefined;
     try {
       const launched = await launchElectron(dataDir, {
@@ -134,7 +134,7 @@ test.describe('CoTast M7 回放导入性能 @perf', () => {
           frameTimes: [],
           promise: Promise.resolve({ results: [] })
         };
-        surface.__cotastReplayPerf = state;
+        surface.__cotaskReplayPerf = state;
         const step = (now: number) => {
           if (!state.active) return;
           state.frameTimes.push(now);
@@ -156,7 +156,7 @@ test.describe('CoTast M7 回放导入性能 @perf', () => {
       }, selection);
 
       const pendingAtStart = await page.evaluate(
-        () => (globalThis as unknown as ReplayPerfSurface).__cotastReplayPerf?.pending ?? false
+        () => (globalThis as unknown as ReplayPerfSurface).__cotaskReplayPerf?.pending ?? false
       );
       const interactionStartedAt = Date.now();
       await page
@@ -165,13 +165,13 @@ test.describe('CoTast M7 回放导入性能 @perf', () => {
         .click();
       await expect(page.getByRole('heading', { level: 1, name: '任务', exact: true })).toBeVisible();
       const pendingAfterNavigation = await page.evaluate(
-        () => (globalThis as unknown as ReplayPerfSurface).__cotastReplayPerf?.pending ?? false
+        () => (globalThis as unknown as ReplayPerfSurface).__cotaskReplayPerf?.pending ?? false
       );
       await page.getByRole('button', { name: '新建任务', exact: true }).click();
       const dialog = page.getByTestId('create-task-dialog');
       await expect(dialog).toBeVisible();
       const pendingAfterDialog = await page.evaluate(
-        () => (globalThis as unknown as ReplayPerfSurface).__cotastReplayPerf?.pending ?? false
+        () => (globalThis as unknown as ReplayPerfSurface).__cotaskReplayPerf?.pending ?? false
       );
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
@@ -179,7 +179,7 @@ test.describe('CoTast M7 回放导入性能 @perf', () => {
 
       const imported = await page.evaluate(async () => {
         const surface = globalThis as unknown as ReplayPerfSurface;
-        const state = surface.__cotastReplayPerf;
+        const state = surface.__cotaskReplayPerf;
         if (!state) throw new Error('未找到回放性能探针');
         const response = await state.promise;
         await new Promise<void>((resolve) => {

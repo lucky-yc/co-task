@@ -1,4 +1,4 @@
-# @cotast/plugin-github-issues
+# @cotask/plugin-github-issues
 
 Read-only GitHub Issues data source plugin. M4: minimal adapter pinned to the mock contract (`tests/mock-services`); real GitHub API behavior is verified later (ADR-0006).
 
@@ -19,7 +19,7 @@ Exports: `PLUGIN_ID` (`"github-issues"`), `manifest` (`DataSourceManifest`), `pl
 
 `GET {baseUrl}/repos/{owner}/{repo}/issues?state=open&per_page={perPage}[&since={since}][&page={n}]`
 
-Headers: `Authorization: Bearer {token}`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: cotast-github-issues-plugin`.
+Headers: `Authorization: Bearer {token}`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: cotask-github-issues-plugin`.
 
 - **Pagination (`link`)**: parses the `Link` response header for `rel="next"` (absolute or relative, resolved against the request URL) and returns it as `nextCursor` with `hasMore: true`. On resume, `options.cursor` is treated as the next request URL (resolved against `baseUrl`). The host bounds pagination to 50 pages.
 - **Incremental**: `mode: 'incremental'` passes `since` to the API (server-side filtering). Invalid `since` is left to GitHub (`422` → `unknown`).

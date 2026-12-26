@@ -57,9 +57,9 @@ async function main() {
 
   const smoke = spawnSync(nodeTarget, [join(outDir, cliBundleName)], {
     encoding: 'utf8',
-    env: { ...process.env, COTAST_RPC_URL: '', COTAST_SESSION_TOKEN: '' }
+    env: { ...process.env, COTASK_RPC_URL: '', COTASK_SESSION_TOKEN: '' }
   });
-  if (smoke.status !== 1 || !String(smoke.stderr).includes('COTAST_RPC_URL')) {
+  if (smoke.status !== 1 || !String(smoke.stderr).includes('COTASK_RPC_URL')) {
     throw new Error(
       `staged bridge entrypoint smoke failed (status=${smoke.status ?? 'null'}): ${
         smoke.stderr || smoke.error?.message || smoke.stdout || 'no output'

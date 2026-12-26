@@ -1,4 +1,4 @@
-import { AppError } from '@cotast/core';
+import { AppError } from '@cotask/core';
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import { requireDb, type AppDatabase } from '../database';
 import { modelPrices, usageRecords } from '../schema';

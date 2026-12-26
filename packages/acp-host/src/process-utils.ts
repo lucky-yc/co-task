@@ -55,7 +55,7 @@ export function taskkillTree(pid: number): Promise<void> {
 }
 
 const SENSITIVE_ENV_PATTERN =
-  /(?:token|secret|password|passwd|passphrase|credential|api[_-]?key|access[_-]?key|private[_-]?key|^COTAST_)/i;
+  /(?:token|secret|password|passwd|passphrase|credential|api[_-]?key|access[_-]?key|private[_-]?key|^COTASK_)/i;
 
 export function isSensitiveEnvName(name: string): boolean {
   return SENSITIVE_ENV_PATTERN.test(name);

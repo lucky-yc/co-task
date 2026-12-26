@@ -8,7 +8,7 @@ import type {
   SessionDiscoveryBatchDto,
   SessionImportResultDto,
   SessionImportSelection
-} from '@cotast/core';
+} from '@cotask/core';
 import {
   Bot,
   ChartColumn,
@@ -41,7 +41,7 @@ import {
   Wrench,
   X
 } from 'lucide-react';
-import { Avatar, Badge, Button, EmptyState, cn } from '@cotast/ui';
+import { Avatar, Badge, Button, EmptyState, cn } from '@cotask/ui';
 import type {
   Agent,
   PermissionRisk,
@@ -761,7 +761,7 @@ function SessionCenter({
             <div className="banner__body">
               <div className="banner__title">从本工具移除该导入副本？</div>
               <div className="banner__text">
-                仅删除 CoTast 本机保存的副本、时间线与会话引用；不会修改或删除原厂商会话，也不影响其他 Agent 的导入副本。
+                仅删除 CoTask 本机保存的副本、时间线与会话引用；不会修改或删除原厂商会话，也不影响其他 Agent 的导入副本。
               </div>
             </div>
             <div className="banner__actions">
@@ -790,7 +790,7 @@ function SessionCenter({
               <div className="banner__title">需要授权工作区外目录</div>
               <div className="banner__text">
                 该会话的工作目录 <code className="ui-mono">{pendingAuthCwd}</code>{' '}
-                位于当前已配置工作区根之外。继续会话前需要你显式授权；CoTast 不会在未授权时启动 Agent 或修改该目录。
+                位于当前已配置工作区根之外。继续会话前需要你显式授权；CoTask 不会在未授权时启动 Agent 或修改该目录。
               </div>
             </div>
             <div className="banner__actions">
@@ -1414,7 +1414,7 @@ function SyncDialog({
                       <div className="callout__title">该智能体不支持会话列表、历史加载与续聊</div>
                       <div className="callout__text">
                         缺少能力：{capability.missing.map((item) => `sessionCapabilities.${item}`).join('、')}。
-                        CoTast 不会读取它的本地历史文件，也不会为它编写本地适配器；请使用下方「用上下文包新建会话」。
+                        CoTask 不会读取它的本地历史文件，也不会为它编写本地适配器；请使用下方「用上下文包新建会话」。
                       </div>
                     </div>
                   </div>
@@ -1601,7 +1601,7 @@ function SyncDialog({
                   <div className="sync-fallback__text">
                     <div className="sync-fallback__title">替代方式：用上下文包新建会话</div>
                     <div className="hint">
-                      把 CoTast 中已有会话与任务摘录成带不可信内容标注的上下文包，放入该 Agent 的新会话；不会读取或导入厂商历史文件。
+                      把 CoTask 中已有会话与任务摘录成带不可信内容标注的上下文包，放入该 Agent 的新会话；不会读取或导入厂商历史文件。
                     </div>
                     {store.sessions.length > 0 ? (
                       <label className="field">
@@ -1762,7 +1762,7 @@ function SyncDialog({
               <div className="callout__body">
                 <div className="callout__title">该智能体未声明「会话列表」能力</div>
                 <div className="callout__text">
-                  缺少能力：<code>sessionCapabilities.list</code>。CoTast 不会读取它的本地历史文件，也不会为它编写本地适配器；
+                  缺少能力：<code>sessionCapabilities.list</code>。CoTask 不会读取它的本地历史文件，也不会为它编写本地适配器；
                   {fixtureCanResume
                     ? '若你已知厂商会话 ID，可手动提供后通过 session/resume 续聊（不导入历史消息）。'
                     : '它同时未声明 resume，只能使用上下文包新建会话。'}

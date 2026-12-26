@@ -47,7 +47,7 @@ async function readWidgetState(widget: Page): Promise<WidgetBridgeStateSnapshot>
 
 async function readWidgetWindowInfo(app: ElectronApplication): Promise<WidgetWindowInfo | null> {
   return app.evaluate(({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast 待办');
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTask 待办');
     if (!win) return null;
     return {
       visible: win.isVisible(),
@@ -78,7 +78,7 @@ test.describe('M3 透明待办窗', () => {
   });
 
   test('待办窗快速添加、勾选完成撤销、打开详情并与主窗口实时同步', async () => {
-    dataDir = createIsolatedDataDir('cotast-e2e-m3-widget-live');
+    dataDir = createIsolatedDataDir('cotask-e2e-m3-widget-live');
     const launched = await launchElectron(dataDir);
     app = launched.app;
     const main = launched.page;
@@ -137,7 +137,7 @@ test.describe('M3 透明待办窗', () => {
   });
 
   test('双不透明度、隐私、折叠胶囊、点击穿透恢复与设置持久化', async () => {
-    dataDir = createIsolatedDataDir('cotast-e2e-m3-widget-prefs');
+    dataDir = createIsolatedDataDir('cotask-e2e-m3-widget-prefs');
     const launched = await launchElectron(dataDir);
     app = launched.app;
     const electronApp = launched.app;

@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { AppError } from '@cotast/core';
+import { AppError } from '@cotask/core';
 import { requireDb, type AppDatabase } from '../database';
 import { settings } from '../schema';
 

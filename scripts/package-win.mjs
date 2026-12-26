@@ -13,7 +13,7 @@ const stagedDist = join(repoRoot, '.tmp', 'electron-dist');
 
 function parseVersionArg() {
   const arg = process.argv.find((value) => value.startsWith('--version='));
-  const raw = arg ? arg.slice('--version='.length) : process.env['COTAST_BUILD_VERSION'];
+  const raw = arg ? arg.slice('--version='.length) : process.env['COTASK_BUILD_VERSION'];
   if (!raw) return null;
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(raw)) {
     throw new Error(`Invalid version: ${raw}`);
@@ -70,17 +70,17 @@ async function main() {
     throw new Error(`MCP bridge runtime staging failed with exit code ${bridgeStage.status ?? 'null'}`);
   }
 
-  const previousEnv = process.env['COTAST_BUILD_VERSION'];
+  const previousEnv = process.env['COTASK_BUILD_VERSION'];
   if (versionOverride) {
     pkg.version = versionOverride;
     await writeFile(desktopPkgPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
-    process.env['COTAST_BUILD_VERSION'] = versionOverride;
+    process.env['COTASK_BUILD_VERSION'] = versionOverride;
   }
 
   try {
     const args = [
       '--filter',
-      '@cotast/desktop',
+      '@cotask/desktop',
       'exec',
       'electron-builder',
       '--win',
@@ -104,8 +104,8 @@ async function main() {
   } finally {
     if (versionOverride) {
       await writeFile(desktopPkgPath, originalPkg, 'utf8');
-      if (previousEnv === undefined) delete process.env['COTAST_BUILD_VERSION'];
-      else process.env['COTAST_BUILD_VERSION'] = previousEnv;
+      if (previousEnv === undefined) delete process.env['COTASK_BUILD_VERSION'];
+      else process.env['COTASK_BUILD_VERSION'] = previousEnv;
     }
   }
 }

@@ -8,15 +8,15 @@
 
 ## 1. 产物与本地更新源布局
 
-打包输出在仓库根 `release/`（已 gitignore），每次构建一个独立目录 `v<version>`，目录已存在或被占用时自动回退为 `v<version>-rN`。M7 后补验最近一次发布冒烟产物为 `release/v0.0.1-r8` 与 `release/v0.0.2-r7`：
+打包输出在仓库根 `release/`（已 gitignore），每次构建一个独立目录 `v<version>`，目录已存在或被占用时自动回退为 `v<version>-rN`。M7 后补验最近一次发布冒烟产物为 `release/v0.0.1-r8` 与 `release/v0.0.2-r7`，其文件仍为旧名产物（`CoTast-Setup-*.exe`、`win-unpacked/CoTast.exe`，证据见 `docs/evidence/m0/`）；应用名更正为 CoTask 后（ADR-0019），这些既有目录不重命名、不重新打包，下次打包起产物布局为：
 
 ```
 release/v0.0.1-r8/
-  CoTast-Setup-0.0.1.exe            # NSIS 一键安装包（未签名）
-  CoTast-Setup-0.0.1.exe.blockmap   # NSIS 差分更新块映射
+  CoTask-Setup-0.0.1.exe            # NSIS 一键安装包（未签名）
+  CoTask-Setup-0.0.1.exe.blockmap   # NSIS 差分更新块映射
   latest.yml                        # 更新源元数据（version / path / sha512 / size / releaseDate）
   win-unpacked/
-    CoTast.exe
+    CoTask.exe
     resources/app.asar
     resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/win32-x64.node
     resources/mcp-bridge/
@@ -27,10 +27,10 @@ release/v0.0.1-r8/
 
 - 更新源是静态文件服务：`latest.yml`、安装包 exe 与 blockmap 放在同一目录；`electron-updater` 的 generic provider 读取 `<feed>/latest.yml` 后下载对应 `path` 并校验 `sha512`。
 - 打包前先构建并暂存 bridge 运行时：`corepack pnpm build && corepack pnpm stage:bridge`（`scripts/stage-mcp-bridge-runtime.mjs` 输出到 `.tmp/mcp-bridge-runtime`，并自检 `cli.mjs` 握手；`.tmp/` 已 gitignore）。`package-win.mjs` / `release-smoke.mjs` 依赖该暂存目录。
-- 打包命令：`node scripts/package-win.mjs --version=0.0.1`（或 `corepack pnpm package:win`，版本取 `COTAST_BUILD_VERSION` / `apps/desktop/package.json`）；脚本会临时覆盖 `apps/desktop/package.json` 的版本并在 `finally` 还原，打印 `PACKAGE_WIN_OK version=... output=release\...`。
-- 冒烟命令：`node tests/smoke/release-smoke.mjs` 或 `corepack pnpm m0:smoke --only=release`（默认重新打两个版本，耗时较长）；复用已有产物时设 `COTAST_SMOKE_REUSE_RELEASE=1`，或用 `COTAST_RELEASE_DIR_V001=...` / `COTAST_RELEASE_DIR_V002=...` 指定目录。`pnpm m0:smoke` 默认复用已有产物，`--rebuild-release` 可强制重打。冒烟会重写 `docs/evidence/m0/{release-smoke,packaged-sqlite,update-up-to-date,update-downloaded}.json`，如非有意更新证据请在提交前恢复。
-- 安全约束（M6，ADR-0013）：主进程仅通过显式 CLI 开关进入 sqlite/update 冒烟路径，**不读取任何 `COTAST_SMOKE_*` / `COTAST_UPDATE_SMOKE_*` 环境变量**；更新冒烟仅接受无凭据的 loopback HTTP(S) feed，输出目录必须为绝对路径，且不提供任意 feed 写入能力。`release-smoke.mjs` 仍读取 `COTAST_SMOKE_REUSE_RELEASE` / `COTAST_RELEASE_DIR_V*` 作为测试编排参数（不会传入打包应用的冒烟触发逻辑）。
-- 打包应用内 RPC 回环冒烟（M7 后补验，ADR-0015）：`--cotast-smoke-bridge-out=<绝对路径>` 仅在 `app.isPackaged === true` 且路径为绝对路径时生效，不读取环境变量；应用在单实例锁前将 `userData` 重定向到 `<探针目录>/bridge-data`，在隔离数据库创建冒烟 Agent/任务/会话，写入仅本次进程有效的瞬态令牌探针（原子写、`0600`），退出时尽力清理。`release-smoke.mjs` 读取后立即删除探针，对返回值脱敏，且令牌不落日志与 `docs/evidence/`。
+- 打包命令：`node scripts/package-win.mjs --version=0.0.1`（或 `corepack pnpm package:win`，版本取 `COTASK_BUILD_VERSION` / `apps/desktop/package.json`）；脚本会临时覆盖 `apps/desktop/package.json` 的版本并在 `finally` 还原，打印 `PACKAGE_WIN_OK version=... output=release\...`。
+- 冒烟命令：`node tests/smoke/release-smoke.mjs` 或 `corepack pnpm m0:smoke --only=release`（默认重新打两个版本，耗时较长）；复用已有产物时设 `COTASK_SMOKE_REUSE_RELEASE=1`，或用 `COTASK_RELEASE_DIR_V001=...` / `COTASK_RELEASE_DIR_V002=...` 指定目录。`pnpm m0:smoke` 默认复用已有产物，`--rebuild-release` 可强制重打。冒烟会重写 `docs/evidence/m0/{release-smoke,packaged-sqlite,update-up-to-date,update-downloaded}.json`，如非有意更新证据请在提交前恢复。
+- 安全约束（M6，ADR-0013）：主进程仅通过显式 CLI 开关进入 sqlite/update 冒烟路径，**不读取任何 `COTASK_SMOKE_*` / `COTASK_UPDATE_SMOKE_*` 环境变量**；更新冒烟仅接受无凭据的 loopback HTTP(S) feed，输出目录必须为绝对路径，且不提供任意 feed 写入能力。`release-smoke.mjs` 仍读取 `COTASK_SMOKE_REUSE_RELEASE` / `COTASK_RELEASE_DIR_V*` 作为测试编排参数（不会传入打包应用的冒烟触发逻辑）。
+- 打包应用内 RPC 回环冒烟（M7 后补验，ADR-0015）：`--cotask-smoke-bridge-out=<绝对路径>` 仅在 `app.isPackaged === true` 且路径为绝对路径时生效，不读取环境变量；应用在单实例锁前将 `userData` 重定向到 `<探针目录>/bridge-data`，在隔离数据库创建冒烟 Agent/任务/会话，写入仅本次进程有效的瞬态令牌探针（原子写、`0600`），退出时尽力清理。`release-smoke.mjs` 读取后立即删除探针，对返回值脱敏，且令牌不落日志与 `docs/evidence/`。
 
 ### 1.1 本机构建注意事项
 
@@ -41,6 +41,8 @@ release/v0.0.1-r8/
 
 ### 1.2 M7 后补验发布冒烟结果（2026-12-26，本机 Windows 11）
 
+> 本节及 `docs/evidence/m0/` 记录的是改名 CoTask 之前的实际运行结果与旧名产物（`CoTast` / `--cotast-smoke-*` 等），按 ADR-0019 保留原样；下次打包/冒烟将按新名称重写证据。
+
 `RELEASE_SMOKE {"passed":true,"total":17,"failed":[]}`，17 项检查全部通过（重新打包 `v0.0.1-r8` / `v0.0.2-r7`；`corepack pnpm m0:smoke` 全量复跑 6/6）：
 
 - `package-win-0.0.1` / `package-win-0.0.2`（v0.0.1-r8 / v0.0.2-r7）；
@@ -48,7 +50,7 @@ release/v0.0.1-r8/
 - `electron-fuses-*`（fuse 前 8 字节与配置一致；第 9 字节未配置也不断言）；
 - `latest-yml-matches-artifact-*`（version/path/sha512/size 一致）；
 - `bundled-mcp-bridge-handshake-0.0.1`（独立运行打包内置 Node 的 `cli.mjs`，对 stub RPC URL 完成 stdio 握手与工具列表）；
-- `packaged-mcp-bridge-rpc-loopback`（启动打包应用并传入 `--cotast-smoke-bridge-out`，由打包内置 `node.exe cli.mjs` 对应用主进程 loopback RPC 完成 `initialize` + `tools/call task_list`，断言含 `auditId` 且任务数 ≥1）；
+- `packaged-mcp-bridge-rpc-loopback`（启动打包应用并传入 `--cotask-smoke-bridge-out`，由打包内置 `node.exe cli.mjs` 对应用主进程 loopback RPC 完成 `initialize` + `tools/call task_list`，断言含 `auditId` 且任务数 ≥1）；
 - `packaged-mcp-bridge-rejects-invalid-token`（对同一 loopback RPC 端点携带无效会话令牌返回 HTTP 401）；
 - `packaged-better-sqlite3-loads`（打包应用内加载 `better-sqlite3`，WAL/FTS5）；
 - `update-feed-up-to-date` 与 `update-feed-up-to-date-requests`（v0.0.1 对 v0.0.1 feed 判定无需更新，确有请求）；
@@ -60,9 +62,9 @@ release/v0.0.1-r8/
 
 1. 证书准备：OV/EV 代码签名证书的 `.pfx`（或 Azure Trusted Signing / 云 HSM 方案），**不要**把证书、密码、`CSC_LINK`、`CSC_KEY_PASSWORD` 写入仓库或提交历史；由用户本机环境变量或 CI secrets 注入。
 2. 在 `electron-builder.yml` 增加 `win.certificateFile`（推荐读取环境变量）或依赖 `CSC_LINK` / `CSC_KEY_PASSWORD`；配置 RFC 3161 时间戳服务（如 `http://timestamp.digicert.com`）。
-3. 签名覆盖：`win-unpacked/CoTast.exe`、`elevate.exe`、NSIS 卸载器、`CoTast-Setup-<ver>.exe`。electron-builder 在打包流程内完成；若手工二次签名安装包，必须重新生成 `latest.yml` 的 `sha512` 与 `size`，否则更新校验失败。启用 Fuses/asar 完整性校验后，仍需确认签名与 `EnableEmbeddedAsarIntegrityValidation` 的构建顺序兼容（以真实签名产物复验为准）。
+3. 签名覆盖：`win-unpacked/CoTask.exe`、`elevate.exe`、NSIS 卸载器、`CoTask-Setup-<ver>.exe`。electron-builder 在打包流程内完成；若手工二次签名安装包，必须重新生成 `latest.yml` 的 `sha512` 与 `size`，否则更新校验失败。启用 Fuses/asar 完整性校验后，仍需确认签名与 `EnableEmbeddedAsarIntegrityValidation` 的构建顺序兼容（以真实签名产物复验为准）。
 4. 验证：
-   - `signtool verify /pa /v release/v<ver>/CoTast-Setup-<ver>.exe` 与 `win-unpacked/CoTast.exe`；
+   - `signtool verify /pa /v release/v<ver>/CoTask-Setup-<ver>.exe` 与 `win-unpacked/CoTask.exe`；
    - PowerShell `Get-AuthenticodeSignature` 应显示 `Valid` 且带时间戳；
    - 更新源冒烟需在签名后的产物上重跑，`release-smoke.json` 的 `signed` 字段应改为 `true` 并记录证书主题（不记录私钥信息）。
 5. 记录：签名后的 `latest.yml` 摘要、签名验证输出路径（证据放 `docs/evidence/`，不要放证书文件）。
@@ -79,19 +81,19 @@ release/v0.0.1-r8/
 ## 4. 更新冒烟协议（M6 CLI 开关，含 M7 后补验 bridge 开关）
 
 - 主进程 `apps/desktop/src/main/smoke-hooks.ts` 仅从 `process.argv` 解析显式开关；普通启动不会因环境变量进入冒烟路径：
-  - `--cotast-smoke-sqlite-out=<file>`：运行打包 SQLite 冒烟并写出结果后退出（`release-smoke.mjs` 使用）；
-  - `--cotast-smoke-db-out=<file>`：运行 DB 冒烟并写出结果后退出（`scripts/test-db.mjs` 通过 Electron 传参使用）；
-  - `--cotast-smoke-update-feed=<loopback http(s) URL>` + `--cotast-smoke-update-out=<absolute dir>`：启用更新冒烟；
-  - `--cotast-smoke-update-exit`：写完后退出；`--cotast-smoke-update-install`：下载后请求 `quitAndInstall(true, true)`；
-  - `--cotast-smoke-bridge-out=<absolute file>`：仅打包态生效；重定向 `userData` 到探针目录旁的 `bridge-data` 并写出含 loopback RPC URL 与瞬态令牌的探针，供 `release-smoke.mjs` 完成打包应用内 bridge→主进程 RPC 回环验证后立即删除（ADR-0015）。
-- 仅当 `--cotast-smoke-update-feed` 与 `--cotast-smoke-update-out` 同时提供、feed 为无凭据的 `127.0.0.1` / `localhost` / `::1` HTTP(S)、输出目录为绝对路径时才启用更新冒烟；否则忽略更新开关。`apps/desktop/src/main/update-smoke.ts` 把结果（含 `appVersion`、`feedUrl`、`status`、`events`、`newVersion`、`downloadedFile`、`error`）写入输出目录的 `update-smoke.json`（同时写 `update-events.jsonl`）。
-- `electron-updater` 会把下载缓存与元数据放在 `%LOCALAPPDATA%\@cotastdesktop-updater\`（`pending/`、`installer.exe`、`current.blockmap`、`update-info.json`）。**重复冒烟前必须清掉这些文件**，否则可能复用旧缓存而不向本地 feed 请求 exe；`tests/smoke/release-smoke.mjs` 已在下载前清理并检查 `updater-cache-cleared-before-download`。
+  - `--cotask-smoke-sqlite-out=<file>`：运行打包 SQLite 冒烟并写出结果后退出（`release-smoke.mjs` 使用）；
+  - `--cotask-smoke-db-out=<file>`：运行 DB 冒烟并写出结果后退出（`scripts/test-db.mjs` 通过 Electron 传参使用）；
+  - `--cotask-smoke-update-feed=<loopback http(s) URL>` + `--cotask-smoke-update-out=<absolute dir>`：启用更新冒烟；
+  - `--cotask-smoke-update-exit`：写完后退出；`--cotask-smoke-update-install`：下载后请求 `quitAndInstall(true, true)`；
+  - `--cotask-smoke-bridge-out=<absolute file>`：仅打包态生效；重定向 `userData` 到探针目录旁的 `bridge-data` 并写出含 loopback RPC URL 与瞬态令牌的探针，供 `release-smoke.mjs` 完成打包应用内 bridge→主进程 RPC 回环验证后立即删除（ADR-0015）。
+- 仅当 `--cotask-smoke-update-feed` 与 `--cotask-smoke-update-out` 同时提供、feed 为无凭据的 `127.0.0.1` / `localhost` / `::1` HTTP(S)、输出目录为绝对路径时才启用更新冒烟；否则忽略更新开关。`apps/desktop/src/main/update-smoke.ts` 把结果（含 `appVersion`、`feedUrl`、`status`、`events`、`newVersion`、`downloadedFile`、`error`）写入输出目录的 `update-smoke.json`（同时写 `update-events.jsonl`）。
+- `electron-updater` 会把下载缓存与元数据放在 `%LOCALAPPDATA%\@cotaskdesktop-updater\`（`pending/`、`installer.exe`、`current.blockmap`、`update-info.json`）。**重复冒烟前必须清掉这些文件**，否则可能复用旧缓存而不向本地 feed 请求 exe；`tests/smoke/release-smoke.mjs` 已在下载前清理并检查 `updater-cache-cleared-before-download`。
 - M7 后补验已验证：打包应用内 MCP bridge → 主进程 loopback RPC 回环（`task_list`、`auditId`、无效令牌 401），见 ADR-0015 与 `packaged-mcp-bridge-rpc-loopback` / `packaged-mcp-bridge-rejects-invalid-token`。
 - 已知未验证项（`release-smoke.json` 的 `unverifiedGaps`）：
   - Windows Authenticode 签名未验证（未签名，需用户证书）；
   - Apple Developer ID 签名 + 公证 + stapling 未验证（缺 macOS 13+ 机器/Apple 证书）；
   - `quitAndInstall(true, true)` 在本环境本地尝试时进程退出但未完成安装（原因未定位，可能与本机安装位置/权限/卸载器行为有关）；
-  - 手动静默安装 `/S` 曾成功安装到 `%LOCALAPPDATA%\Programs\@cotastdesktop`，但卸载器 `Un_A.exe` 挂起，需手动清理；
+  - 手动静默安装 `/S` 曾成功安装到 `%LOCALAPPDATA%\Programs\@cotastdesktop`（旧名时期记录；改名后预期安装目录为 `@cotaskdesktop`，尚未重新打包验证），但卸载器 `Un_A.exe` 挂起，需手动清理；
   - NSIS 差分（blockmap）更新与真实 CDN/对象存储 staging 未验证；本地 feed 仅验证了版本检测与下载校验。
 - 正式发布前（M7/补验）在干净的 Windows 11 虚拟机依次验证：未安装 → 安装 v0.0.1 → 通过本地/测试更新源升级到 v0.0.2 → 重启后版本为 0.0.2 → 卸载干净。
 

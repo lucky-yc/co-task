@@ -68,7 +68,7 @@ class WorkerClient {
   constructor(moduleName: string, options: { allowLoopbackForTests?: boolean } = {}) {
     this.allowLoopbackForTests = options.allowLoopbackForTests === true;
     this.child = utilityProcess.fork(join(__dirname, 'workers', moduleName), [], {
-      env: this.allowLoopbackForTests ? { ...cleanEnv(), COTAST_PLUGIN_HOST_TEST_MODE: '1' } : cleanEnv(),
+      env: this.allowLoopbackForTests ? { ...cleanEnv(), COTASK_PLUGIN_HOST_TEST_MODE: '1' } : cleanEnv(),
       stdio: 'pipe'
     });
     this.child.on('message', (message: unknown) => {
@@ -138,9 +138,9 @@ async function run(): Promise<void> {
   if (app.isPackaged) {
     throw new Error('smoke-plugin-host is only available in an unpackaged development build');
   }
-  const evidenceDir = process.env['COTAST_EVIDENCE_DIR'] ?? join(process.cwd(), 'docs', 'evidence', 'm0');
-  const mockUrl = process.env['COTAST_MOCK_SERVICES_URL'];
-  if (!mockUrl) throw new Error('COTAST_MOCK_SERVICES_URL is required');
+  const evidenceDir = process.env['COTASK_EVIDENCE_DIR'] ?? join(process.cwd(), 'docs', 'evidence', 'm0');
+  const mockUrl = process.env['COTASK_MOCK_SERVICES_URL'];
+  if (!mockUrl) throw new Error('COTASK_MOCK_SERVICES_URL is required');
   const checks: CheckRecord[] = [];
   const record = (name: string, passed: boolean, detail?: unknown, error?: string): void => {
     checks.push({ name, passed, ...(detail !== undefined ? { detail } : {}), ...(error !== undefined ? { error } : {}) });
@@ -298,7 +298,7 @@ void app.whenReady().then(async () => {
     await run();
     app.exit(0);
   } catch (error) {
-    const evidenceDir = process.env['COTAST_EVIDENCE_DIR'] ?? join(process.cwd(), 'docs', 'evidence', 'm0');
+    const evidenceDir = process.env['COTASK_EVIDENCE_DIR'] ?? join(process.cwd(), 'docs', 'evidence', 'm0');
     try {
       mkdirSync(evidenceDir, { recursive: true });
       writeFileSync(join(evidenceDir, 'plugin-smoke-error.log'), `${error instanceof Error ? error.stack ?? error.message : String(error)}\n`, 'utf8');

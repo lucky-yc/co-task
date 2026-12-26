@@ -11,10 +11,10 @@ import {
   type SessionEventEnvelope,
   type TaskDto,
   type WorkspaceChangeScope
-} from '@cotast/core';
+} from '@cotask/core';
 import {
   SessionManager,
-  buildCotastMcpServerConfig,
+  buildCotaskMcpServerConfig,
   type SessionNotice,
   type SessionReplayCapture
 } from '../../src/main/services/collaboration/session-manager';
@@ -76,7 +76,7 @@ afterEach(async () => {
 });
 
 async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotast-runtime-'));
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotask-runtime-'));
   const workspaceRoot = path.join(tempRoot, 'agent-workspace');
   mkdirSync(workspaceRoot, { recursive: true });
   const store = new FakeRuntimeStore();
@@ -342,40 +342,40 @@ describe('MCP bridge server config', () => {
   const token = 'mcp-session-token-test';
 
   it('reuses the Electron binary with ELECTRON_RUN_AS_NODE when unpackaged', () => {
-    const config = buildCotastMcpServerConfig({
-      command: 'C:/CoTast/CoTast.exe',
+    const config = buildCotaskMcpServerConfig({
+      command: 'C:/CoTask/CoTask.exe',
       bridgeCliPath: BRIDGE_CLI_PATH,
       rpcUrl: 'http://127.0.0.1:43210/rpc',
       token
     });
     expect(config).toEqual({
-      name: 'cotast',
-      command: 'C:/CoTast/CoTast.exe',
+      name: 'cotask',
+      command: 'C:/CoTask/CoTask.exe',
       args: [BRIDGE_CLI_PATH],
       env: [
         { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
-        { name: 'COTAST_RPC_URL', value: 'http://127.0.0.1:43210/rpc' },
-        { name: 'COTAST_SESSION_TOKEN', value: token }
+        { name: 'COTASK_RPC_URL', value: 'http://127.0.0.1:43210/rpc' },
+        { name: 'COTASK_SESSION_TOKEN', value: token }
       ]
     });
     expect(config.args).not.toContain(token);
   });
 
   it('runs the bundled Node runtime with the standalone CLI when packaged', () => {
-    const config = buildCotastMcpServerConfig({
-      command: 'C:/CoTast/CoTast.exe',
-      bridgeCliPath: 'C:/CoTast/resources/mcp-bridge/cli.mjs',
-      bridgeNodePath: 'C:/CoTast/resources/mcp-bridge/node.exe',
+    const config = buildCotaskMcpServerConfig({
+      command: 'C:/CoTask/CoTask.exe',
+      bridgeCliPath: 'C:/CoTask/resources/mcp-bridge/cli.mjs',
+      bridgeNodePath: 'C:/CoTask/resources/mcp-bridge/node.exe',
       rpcUrl: 'http://127.0.0.1:43210/rpc',
       token
     });
     expect(config).toEqual({
-      name: 'cotast',
-      command: 'C:/CoTast/resources/mcp-bridge/node.exe',
-      args: ['C:/CoTast/resources/mcp-bridge/cli.mjs'],
+      name: 'cotask',
+      command: 'C:/CoTask/resources/mcp-bridge/node.exe',
+      args: ['C:/CoTask/resources/mcp-bridge/cli.mjs'],
       env: [
-        { name: 'COTAST_RPC_URL', value: 'http://127.0.0.1:43210/rpc' },
-        { name: 'COTAST_SESSION_TOKEN', value: token }
+        { name: 'COTASK_RPC_URL', value: 'http://127.0.0.1:43210/rpc' },
+        { name: 'COTASK_SESSION_TOKEN', value: token }
       ]
     });
     expect(config.env.map((entry) => entry.name)).not.toContain('ELECTRON_RUN_AS_NODE');
@@ -399,7 +399,7 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(agent?.health).toBe('connected');
     expect(agent?.capabilitiesSnapshot).toMatchObject({
       protocolVersion: 1,
-      agentInfo: { name: 'cotast-mock-acp-agent' },
+      agentInfo: { name: 'cotask-mock-acp-agent' },
       sessionCapabilities: { resume: {} }
     });
     expect(agent?.capabilitiesSnapshot).not.toHaveProperty('raw');
@@ -642,8 +642,8 @@ describe('SessionManager with the mock ACP agent', () => {
 
   it('confirms outside-workspace access, keeps allow_once one-shot and allow_session session-scoped', async () => {
     const h = await createHarness({ mode: 'ask' });
-    const readTarget = path.join(h.tempRoot, 'cotast-outside-read.txt');
-    const writeTarget = path.join(h.tempRoot, 'cotast-outside-write.txt');
+    const readTarget = path.join(h.tempRoot, 'cotask-outside-read.txt');
+    const writeTarget = path.join(h.tempRoot, 'cotask-outside-write.txt');
     writeFileSync(readTarget, 'outside-content', 'utf8');
     const session = await startSession(h);
 
@@ -716,8 +716,8 @@ describe('SessionManager with the mock ACP agent', () => {
 
   it('requires confirmation for writes under allowedRoots without flagging them as outside', async () => {
     const h = await createHarness({ mode: 'ask', allowedRoots: (tempRoot) => [tempRoot] });
-    const readTarget = path.join(h.tempRoot, 'cotast-outside-read.txt');
-    const writeTarget = path.join(h.tempRoot, 'cotast-outside-write.txt');
+    const readTarget = path.join(h.tempRoot, 'cotask-outside-read.txt');
+    const writeTarget = path.join(h.tempRoot, 'cotask-outside-write.txt');
     writeFileSync(readTarget, 'root-content', 'utf8');
     const session = await startSession(h);
     await h.manager.sendMessage(session.id, '/outside');
@@ -738,7 +738,7 @@ describe('SessionManager with the mock ACP agent', () => {
 
   it('auto-denies outside access in read_only mode without prompting', async () => {
     const h = await createHarness({ mode: 'read_only' });
-    const readTarget = path.join(h.tempRoot, 'cotast-outside-read.txt');
+    const readTarget = path.join(h.tempRoot, 'cotask-outside-read.txt');
     writeFileSync(readTarget, 'secret', 'utf8');
     const session = await startSession(h);
     await h.manager.sendMessage(session.id, '/outside');
@@ -1039,7 +1039,7 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(agent.health).toBe('connected');
     expect(agent.capabilitiesSnapshot).toMatchObject({
       protocolVersion: 1,
-      agentInfo: { name: 'cotast-mock-acp-agent' },
+      agentInfo: { name: 'cotask-mock-acp-agent' },
       sessionCapabilities: { resume: {} }
     });
     expect(agent.capabilitiesSnapshot).not.toHaveProperty('raw');

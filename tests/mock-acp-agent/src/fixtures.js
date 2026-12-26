@@ -1,8 +1,8 @@
 import path from 'node:path';
 
 export const AGENT_INFO = Object.freeze({
-  name: 'cotast-mock-acp-agent',
-  title: 'CoTast Mock ACP Agent',
+  name: 'cotask-mock-acp-agent',
+  title: 'CoTask Mock ACP Agent',
   version: '0.0.0'
 });
 

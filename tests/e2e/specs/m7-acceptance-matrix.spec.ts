@@ -31,7 +31,7 @@ test.describe('M7 §8.4 验收矩阵补充', () => {
   });
 
   test('§8.4 #2 手动创建任务在总览、看板与待办窗三处一致', async () => {
-    dataDir = createIsolatedDataDir('cotast-e2e-m7-acceptance-manual');
+    dataDir = createIsolatedDataDir('cotask-e2e-m7-acceptance-manual');
     const launched = await launchElectron(dataDir);
     app = launched.app;
     const main = launched.page;
@@ -73,7 +73,7 @@ test.describe('M7 §8.4 验收矩阵补充', () => {
 
   test('§8.4 #3 mock ACP 会话转录在应用重启后保留', async () => {
     test.setTimeout(90_000);
-    dataDir = createIsolatedDataDir('cotast-e2e-m7-acceptance-restart');
+    dataDir = createIsolatedDataDir('cotask-e2e-m7-acceptance-restart');
     const title = '验收重启转录任务';
     const first = await launchElectron(dataDir);
     app = first.app;

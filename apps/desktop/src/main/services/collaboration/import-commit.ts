@@ -8,7 +8,7 @@ import {
   type SessionEventInput,
   type SessionEventOrigin,
   type SessionProjectionState
-} from '@cotast/core';
+} from '@cotask/core';
 import { requireDb, type AppDatabase } from '../../db/database';
 import {
   permissionRequests,

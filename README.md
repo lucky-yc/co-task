@@ -1,6 +1,8 @@
-# CoTast（暂定）
+# CoTask（暂定）
 
 本地优先、以任务为轴、厂商中立的 ACP 智能体工作台桌面端。
+
+> 名称说明：应用名曾误记为 CoTast，已于 2026-12-26 全量更正为 **CoTask**（见 [ADR-0019](docs/adr/0019-app-name-cotask.md)）。历史 ADR、执行账本、mock 矩阵与 `docs/evidence/` 保留旧名及当时实际路径，不再改写。
 
 - 项目方案书：[docs/项目方案书.md](docs/项目方案书.md)（V1.2）
 - 执行状态账本：[docs/plan/status.md](docs/plan/status.md)
@@ -11,7 +13,7 @@
 ## 目录结构
 
 - `apps/desktop`：Electron 应用（主进程 / preload / renderer / workers）
-- `packages/*`：领域与协议包（`@cotast/*`）
+- `packages/*`：领域与协议包（`@cotask/*`）
 - `packages/plugins/*`：内置数据源插件（禅道 / 飞书多维表格 / GitHub Issues）
 - `tests/*`：mock 设施、契约测试、E2E / 安全 / 性能
 - `docs/`：方案书、ADR、执行计划与证据

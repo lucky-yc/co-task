@@ -1,7 +1,7 @@
-import type { AvatarTone } from '@cotast/ui';
+import type { AvatarTone } from '@cotask/ui';
 
 /**
- * Prototype fixture types. M1 replaces these with @cotast/core IPC contracts;
+ * Prototype fixture types. M1 replaces these with @cotask/core IPC contracts;
  * keep field names close to the data model in docs/项目方案书.md §5.
  */
 

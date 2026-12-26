@@ -10,7 +10,7 @@ import {
   type SessionEventEnvelope,
   type WorkspaceChangeScope,
   type WorkspaceChangedEvent
-} from '@cotast/core';
+} from '@cotask/core';
 import { createIpcRouter, type IpcHandlers } from './router';
 import { isChannelAllowedForFrame } from './trust';
 

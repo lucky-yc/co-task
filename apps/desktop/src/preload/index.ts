@@ -52,7 +52,7 @@ import type {
   UsageSummaryOutput,
   UsageUpdateSettingsInput,
   WorkspaceChangedEvent
-} from '@cotast/core';
+} from '@cotask/core';
 
 export interface WidgetBridgeState {
   x?: number;

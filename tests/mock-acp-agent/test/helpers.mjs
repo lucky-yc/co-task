@@ -10,7 +10,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const CLI_PATH = path.resolve(here, '../src/index.js');
 
 /** Deterministic workspace path handed to the mock as cwd (never touched on disk). */
-export const TEST_CWD = path.join(os.tmpdir(), 'cotast-mock-acp-workspace');
+export const TEST_CWD = path.join(os.tmpdir(), 'cotask-mock-acp-workspace');
 
 /**
  * Default handler for reverse client requests issued by the mock agent.
@@ -244,7 +244,7 @@ export class AgentProcess extends EventEmitter {
     return this.request('initialize', {
       protocolVersion,
       clientCapabilities,
-      clientInfo: clientInfo ?? { name: 'cotast-mock-test-client', version: '0.0.0' }
+      clientInfo: clientInfo ?? { name: 'cotask-mock-test-client', version: '0.0.0' }
     });
   }
 

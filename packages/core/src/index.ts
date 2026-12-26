@@ -1,4 +1,4 @@
-export const APP_NAME = 'CoTast' as const;
+export const APP_NAME = 'CoTask' as const;
 
 export {
   AppError,

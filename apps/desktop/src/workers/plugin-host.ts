@@ -5,10 +5,10 @@ import {
   type DataSourcePlugin,
   type TestConnectionResult,
   type RunPluginSyncResult
-} from '@cotast/plugin-sdk';
-import { PLUGIN_ID as ZENTAO_ID, plugin as zentaoPlugin } from '@cotast/plugin-zentao';
-import { PLUGIN_ID as FEISHU_ID, plugin as feishuPlugin } from '@cotast/plugin-feishu-bitable';
-import { PLUGIN_ID as GITHUB_ID, plugin as githubPlugin } from '@cotast/plugin-github-issues';
+} from '@cotask/plugin-sdk';
+import { PLUGIN_ID as ZENTAO_ID, plugin as zentaoPlugin } from '@cotask/plugin-zentao';
+import { PLUGIN_ID as FEISHU_ID, plugin as feishuPlugin } from '@cotask/plugin-feishu-bitable';
+import { PLUGIN_ID as GITHUB_ID, plugin as githubPlugin } from '@cotask/plugin-github-issues';
 
 const parentPort = process.parentPort;
 
@@ -51,7 +51,7 @@ interface TestConnectionRequest extends BaseRequest {
   type: 'test-connection';
 }
 
-const TEST_MODE_ENABLED = process.env['COTAST_PLUGIN_HOST_TEST_MODE'] === '1';
+const TEST_MODE_ENABLED = process.env['COTASK_PLUGIN_HOST_TEST_MODE'] === '1';
 
 function workerHostOptions(request: BaseRequest) {
   const extra = request.hostOptions ?? {};

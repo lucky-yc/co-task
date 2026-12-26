@@ -2,7 +2,7 @@ import { useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ModalContent } from './ModalContent';
 import { X } from 'lucide-react';
-import { Button, cn } from '@cotast/ui';
+import { Button, cn } from '@cotask/ui';
 import { usePrototypeStore } from '../store';
 import { TodoWidget } from '../widget/TodoWidget';
 

@@ -58,13 +58,13 @@ export function createBackup(
   mkdirSync(backupsDir, { recursive: true });
   let destination: string;
   if (kind === 'daily') {
-    destination = join(backupsDir, `cotast-${dayStamp(now)}-daily.db`);
+    destination = join(backupsDir, `cotask-${dayStamp(now)}-daily.db`);
     if (existsSync(destination)) {
       pruneBackups(backupsDir);
       return destination;
     }
   } else {
-    const base = `cotast-${timestampStamp(now)}-${kind}`;
+    const base = `cotask-${timestampStamp(now)}-${kind}`;
     destination = join(backupsDir, `${base}.db`);
     let counter = 1;
     while (existsSync(destination)) {
@@ -82,7 +82,7 @@ export function ensureDailyBackup(
   backupsDir: string,
   now: Date = new Date()
 ): string | null {
-  const destination = join(backupsDir, `cotast-${dayStamp(now)}-daily.db`);
+  const destination = join(backupsDir, `cotask-${dayStamp(now)}-daily.db`);
   if (existsSync(destination)) {
     return null;
   }

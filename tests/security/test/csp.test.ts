@@ -5,7 +5,7 @@ import {
   resolveAppAssetPath
 } from '../../../apps/desktop/src/main/security-core.js';
 
-const root = path.resolve(path.parse(process.cwd()).root, 'cotast-renderer');
+const root = path.resolve(path.parse(process.cwd()).root, 'cotask-renderer');
 
 describe('security: content security policy', () => {
   it('keeps production policy self-only with no unsafe scripts or remote origins', () => {
@@ -49,9 +49,9 @@ describe('security: content security policy', () => {
 
     const httpsCsp = buildContentSecurityPolicy({
       isDev: true,
-      rendererUrl: 'https://dev.cotast.test:8443/'
+      rendererUrl: 'https://dev.cotask.test:8443/'
     });
-    expect(httpsCsp).toContain("connect-src 'self' https://dev.cotast.test:8443 wss://dev.cotast.test:8443");
+    expect(httpsCsp).toContain("connect-src 'self' https://dev.cotask.test:8443 wss://dev.cotask.test:8443");
     expect(httpsCsp).not.toContain('ws://');
   });
 });
@@ -70,8 +70,8 @@ describe('security: custom protocol asset resolution', () => {
     expect(resolveAppAssetPath(root, '/%2e%2e/secret.txt')).toBeNull();
     expect(resolveAppAssetPath(root, '/%2E%2E%2Fsecret.txt')).toBeNull();
     expect(resolveAppAssetPath(root, '/..%2f..%2fsecret.txt')).toBeNull();
-    expect(resolveAppAssetPath(root, '/../cotast-renderer-evil/secret.txt')).toBeNull();
-    expect(resolveAppAssetPath(root, '/%2e%2e/cotast-renderer-evil/secret.txt')).toBeNull();
+    expect(resolveAppAssetPath(root, '/../cotask-renderer-evil/secret.txt')).toBeNull();
+    expect(resolveAppAssetPath(root, '/%2e%2e/cotask-renderer-evil/secret.txt')).toBeNull();
     expect(resolveAppAssetPath(root, '/index.html%00.png')).toBeNull();
     expect(resolveAppAssetPath(root, '/%E0%A4%A')).toBeNull();
   });

@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 export const repoRoot = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 export const desktopDir = join(repoRoot, 'apps', 'desktop');
-export const evidenceDir = process.env['COTAST_EVIDENCE_DIR']
-  ? resolve(process.env['COTAST_EVIDENCE_DIR'])
+export const evidenceDir = process.env['COTASK_EVIDENCE_DIR']
+  ? resolve(process.env['COTASK_EVIDENCE_DIR'])
   : join(repoRoot, 'docs', 'evidence', 'm0');
 
 const desktopRequire = createRequire(join(desktopDir, 'package.json'));

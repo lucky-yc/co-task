@@ -3,7 +3,7 @@ import { parseLinkHeader, request, startServices, stopAllServices } from './help
 
 afterAll(stopAllServices);
 
-const issuesUrl = (base, owner = 'acme', repo = 'cotast') =>
+const issuesUrl = (base, owner = 'acme', repo = 'cotask') =>
   `${base}/github/repos/${owner}/${repo}/issues`;
 
 const authHeaders = (token = 'ghp_mocktoken', extra = {}) => ({
@@ -30,7 +30,7 @@ describe('GitHub issues list', () => {
       number: 1,
       title: '修复登录页偶发白屏',
       state: 'open',
-      html_url: 'https://github.com/acme/cotast/issues/1',
+      html_url: 'https://github.com/acme/cotask/issues/1',
       updated_at: '2026-12-01T08:00:00Z',
       assignee: { login: 'dev1' },
       labels: [{ name: 'bug' }, { name: 'p1' }]
@@ -46,11 +46,11 @@ describe('GitHub issues list', () => {
       number: 5,
       title: 'chore: 升级依赖版本',
       state: 'open',
-      html_url: 'https://github.com/acme/cotast/pull/5',
+      html_url: 'https://github.com/acme/cotask/pull/5',
       updated_at: '2026-12-03T10:00:00Z',
       assignee: { login: 'dev1' },
       labels: [{ name: 'deps' }],
-      pull_request: { url: 'https://api.github.com/repos/acme/cotast/pulls/5' }
+      pull_request: { url: 'https://api.github.com/repos/acme/cotask/pulls/5' }
     });
     expect(body.filter((item) => 'pull_request' in item)).toHaveLength(1);
   });
@@ -65,10 +65,10 @@ describe('GitHub issues list', () => {
     const links1 = parseLinkHeader(first.headers.get('link'));
     expect(Object.keys(links1).sort()).toEqual(['last', 'next']);
     expect(links1.next).toBe(
-      `${base}/github/repos/acme/cotast/issues?state=open&per_page=2&page=2`
+      `${base}/github/repos/acme/cotask/issues?state=open&per_page=2&page=2`
     );
     expect(links1.last).toBe(
-      `${base}/github/repos/acme/cotast/issues?state=open&per_page=2&page=3`
+      `${base}/github/repos/acme/cotask/issues?state=open&per_page=2&page=3`
     );
 
     const second = await request(links1.next, { headers: authHeaders() });
@@ -272,7 +272,7 @@ describe('GitHub incremental fetch via control mutate', () => {
       number: 7,
       title: '增量 Issue #1',
       state: 'open',
-      html_url: 'https://github.com/acme/cotast/issues/7',
+      html_url: 'https://github.com/acme/cotask/issues/7',
       updated_at: '2026-12-10T12:00:00Z',
       assignee: { login: 'dev1' },
       labels: [{ name: 'incremental' }]

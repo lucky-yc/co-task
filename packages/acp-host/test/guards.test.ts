@@ -7,7 +7,7 @@ import { isPathInside, PathGuard, sliceLines } from '../src/index.js';
 const tempDirs: string[] = [];
 
 async function makeWorkspace(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'cotast-acp-guard-'));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'cotask-acp-guard-'));
   tempDirs.push(dir);
   return dir;
 }

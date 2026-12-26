@@ -15,7 +15,7 @@ import {
   Sparkles,
   StickyNote
 } from 'lucide-react';
-import { Avatar, Badge, Button, EmptyState, Segmented } from '@cotast/ui';
+import { Avatar, Badge, Button, EmptyState, Segmented } from '@cotask/ui';
 import type { NeedItem, NeedType, Priority } from '../fixtures/types';
 import {
   buildFallbackDraft,
@@ -23,7 +23,7 @@ import {
   type DraftContext,
   type LlmStatus,
   type TaskDraft
-} from '@cotast/core';
+} from '@cotask/core';
 import { PROJECTS, TODAY_GREETING, TODAY_LABEL, TODAY_WEEKDAY } from '../fixtures/data';
 import { selectNeeds, selectTaskMetrics, usePrototypeStore } from '../store';
 import { PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
@@ -230,13 +230,13 @@ function QuickCapture() {
 
   const llmStatusText = (() => {
     if (!llmStatus) {
-      return '未配置模型：使用本地规则草稿，无需网络；配置 COTAST_LLM_* 后自动启用模型解析。';
+      return '未配置模型：使用本地规则草稿，无需网络；配置 COTASK_LLM_* 后自动启用模型解析。';
     }
     if (llmStatus.configured) {
       const host = llmStatus.endpointHost ?? llmStatus.provider ?? '已配置端点';
       return `模型已配置：${llmStatus.model}（${host}）· 仅发送原文、时间/时区、项目与智能体最小上下文；${llmStatus.timeoutMs}ms 超时自动本地降级。`;
     }
-    return '未配置模型：使用本地规则草稿，功能始终可用；配置 COTAST_LLM_* 后自动启用模型解析。';
+    return '未配置模型：使用本地规则草稿，功能始终可用；配置 COTASK_LLM_* 后自动启用模型解析。';
   })();
 
   const draftMessage = draft && draft.llm.message && !draft.hints.includes(draft.llm.message) ? draft.llm.message : '';

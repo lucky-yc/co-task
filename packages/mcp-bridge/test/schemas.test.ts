@@ -25,7 +25,7 @@ const VALID_CONFIG: BridgeConfig = {
 
 describe('MCP bridge constants', () => {
   it('exposes the six M0 tools and never schedule_create', () => {
-    expect(MCP_SERVER_NAME).toBe('cotast');
+    expect(MCP_SERVER_NAME).toBe('cotask');
     expect([...MCP_TOOL_NAMES]).toEqual([
       'task_create',
       'task_update',
@@ -76,7 +76,7 @@ describe('RPC config validation', () => {
     ['credentials', 'http://user:pass@127.0.0.1:43123'],
     ['query string', 'http://127.0.0.1:43123/?x=1'],
     ['fragment', 'http://127.0.0.1:43123/#frag']
-  ])('rejects invalid COTAST_RPC_URL (%s)', (_label, rawUrl) => {
+  ])('rejects invalid COTASK_RPC_URL (%s)', (_label, rawUrl) => {
     expect(() => normalizeRpcUrl(rawUrl)).toThrow(BridgeConfigError);
   });
 
@@ -85,7 +85,7 @@ describe('RPC config validation', () => {
     ['whitespace only', '   '],
     ['line break', 'token\nvalue'],
     ['carriage return', 'token\rvalue']
-  ])('rejects invalid COTAST_SESSION_TOKEN (%s)', (_label, rawToken) => {
+  ])('rejects invalid COTASK_SESSION_TOKEN (%s)', (_label, rawToken) => {
     expect(() => normalizeSessionToken(rawToken)).toThrow(BridgeConfigError);
   });
 

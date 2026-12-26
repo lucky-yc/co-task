@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { SessionEventInput } from '@cotast/core';
+import type { SessionEventInput } from '@cotask/core';
 import { ProactiveService, ToolCallError, type ToolScope } from '../../src/main/services/collaboration/proactive';
 import { FakeProactiveStore, makeAgent } from './fake-store';
 

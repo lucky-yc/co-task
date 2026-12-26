@@ -18,7 +18,7 @@ import {
   type SessionImportSelection,
   type SessionManualImportInput,
   type WorkspaceChangeScope
-} from '@cotast/core';
+} from '@cotask/core';
 import {
   AcpHostError,
   createSessionSync,
@@ -29,7 +29,7 @@ import {
   type AcpAgentCapabilitySnapshot,
   type AcpClientHandlers,
   type AcpHostSession
-} from '@cotast/acp-host';
+} from '@cotask/acp-host';
 import {
   IMPORT_CONCURRENCY,
   ImportInProgressError,
@@ -45,7 +45,7 @@ import {
   type ImportLockLease,
   type ReplayCollectorSummary,
   type ReplayConflict
-} from '@cotast/session-import';
+} from '@cotask/session-import';
 import { requireDb, type AppDatabase } from '../../db/database';
 import {
   permissionRequests,

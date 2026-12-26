@@ -36,14 +36,14 @@ describe('McpRpcServer', () => {
 
     const badToken = await fetch(`${url}/rpc`, {
       method: 'POST',
-      headers: { 'x-cotast-session-token': 'wrong' },
+      headers: { 'x-cotask-session-token': 'wrong' },
       body: JSON.stringify({ tool: 'task_list', arguments: {} })
     });
     expect(badToken.status).toBe(401);
 
     const bodyToken = await fetch(`${url}/rpc`, {
       method: 'POST',
-      headers: { 'x-cotast-session-token': 'token-1', 'content-type': 'application/json' },
+      headers: { 'x-cotask-session-token': 'token-1', 'content-type': 'application/json' },
       body: JSON.stringify({ tool: 'task_list', arguments: { session_token: 'token-1' } })
     });
     expect(bodyToken.status).toBe(400);
@@ -55,7 +55,7 @@ describe('McpRpcServer', () => {
     servers.push(server);
     const response = await fetch(`${url}/rpc`, {
       method: 'POST',
-      headers: { 'x-cotast-session-token': 'token-1', 'content-type': 'application/json' },
+      headers: { 'x-cotask-session-token': 'token-1', 'content-type': 'application/json' },
       body: JSON.stringify({ tool: 'task_create', arguments: { title: '测试' } })
     });
     expect(response.status).toBe(200);
@@ -72,7 +72,7 @@ describe('McpRpcServer', () => {
     servers.push(server);
     const toolError = await fetch(`${url}/rpc`, {
       method: 'POST',
-      headers: { 'x-cotast-session-token': 'token-1' },
+      headers: { 'x-cotask-session-token': 'token-1' },
       body: JSON.stringify({ tool: 'task_create', arguments: { title: 'x' } })
     });
     expect(toolError.status).toBe(200);
@@ -84,7 +84,7 @@ describe('McpRpcServer', () => {
     expect(wrongMethod.status).toBe(405);
     const huge = await fetch(`${url}/rpc`, {
       method: 'POST',
-      headers: { 'x-cotast-session-token': 'token-1' },
+      headers: { 'x-cotask-session-token': 'token-1' },
       body: 'x'.repeat(MCP_RPC_MAX_BODY_BYTES + 10)
     });
     expect(huge.status).toBe(413);

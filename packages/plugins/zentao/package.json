@@ -1,5 +1,5 @@
 {
-  "name": "@cotast/plugin-zentao",
+  "name": "@cotask/plugin-zentao",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -17,7 +17,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@cotast/plugin-sdk": "workspace:*",
+    "@cotask/plugin-sdk": "workspace:*",
     "zod": "4.6.7"
   }
 }

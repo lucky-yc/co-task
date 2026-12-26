@@ -1,4 +1,4 @@
-# CoTast 安装与构建指南（M7 内测版）
+# CoTask 安装与构建指南（M7 内测版）
 
 > 当前仅验证 Windows 11 x64 源码运行与**未签名** NSIS 本地冒烟产物；未验证签名安装包、macOS 构建、真实 staging 自动更新。发布前检查见 `docs/release/release-checklist.md`，签名/公证/更新细节见 `docs/release/signing-runbook.md`。
 
@@ -14,16 +14,16 @@
 ```bash
 corepack pnpm install
 corepack pnpm build
-corepack pnpm --filter @cotast/desktop dev
+corepack pnpm --filter @cotask/desktop dev
 ```
 
 仅运行已构建产物：
 
 ```bash
-corepack pnpm --filter @cotast/desktop preview
+corepack pnpm --filter @cotask/desktop preview
 ```
 
-开发/隔离测试可使用环境变量 `COTAST_DATA_DIR=<绝对路径>` 指定数据目录（仅未打包构建生效，打包应用忽略）。
+开发/隔离测试可使用环境变量 `COTASK_DATA_DIR=<绝对路径>` 指定数据目录（仅未打包构建生效，打包应用忽略）。
 
 ## 3. 常用质量与验证命令
 
@@ -40,7 +40,7 @@ corepack pnpm --filter @cotast/desktop preview
 
 ## 4. 打包与本地更新（当前能力）
 
-- 构建产物：`release/v<version>-rN/CoTast-Setup-<version>.exe`、`latest.yml`、blockmap 等；`release/` 在根目录被 gitignore。
+- 构建产物：`release/v<version>-rN/CoTask-Setup-<version>.exe`、`latest.yml`、blockmap 等；`release/` 在根目录被 gitignore。
 - 打包配置：`asar` + `asarUnpack` `better-sqlite3`；Electron Fuses 禁用 `RunAsNode`/`NODE_OPTIONS`/`--inspect`，启用 `EnableEmbeddedAsarIntegrityValidation` 与 `OnlyLoadAppFromAsar`（第 9 字节未配置/未断言，详见 ADR-0013）。
 - 更新源：`electron-builder.yml` 当前配置为本地回环 generic feed `http://127.0.0.1:8787/updates`，仅用于发布冒烟；**尚未配置真实 staging 更新源**。
 - 本地发布冒烟：`node tests/smoke/release-smoke.mjs`（或 `corepack pnpm m0:smoke -- --only=release`）验证未签名 NSIS 产物、Fuses、打包 SQLite、打包内置 bridge 独立握手、打包应用内 bridge→主进程 RPC 回环（含无效 token 401）、本地 feed 版本检测与下载校验；最近一次 17/17 通过（`v0.0.1-r8`/`v0.0.2-r7`，ADR-0015），证据在 `docs/evidence/m0/`。
@@ -55,8 +55,8 @@ corepack pnpm --filter @cotast/desktop preview
 
 ## 6. 数据、升级与卸载
 
-- 数据目录：Windows 默认 `%APPDATA%\CoTast`（数据库、`backups/`、日志/状态）；卸载器配置 `deleteAppDataOnUninstall: false`，卸载不删除用户数据，如需清除请手动删除数据目录。
-- 本地更新缓存：`%LOCALAPPDATA%\@cotastdesktop-updater\`；重复冒烟前需清理（发布冒烟脚本会自动清理并校验）。
+- 数据目录：Windows 默认 `%APPDATA%\CoTask`（数据库、`backups/`、日志/状态）；卸载器配置 `deleteAppDataOnUninstall: false`，卸载不删除用户数据，如需清除请手动删除数据目录。
+- 本地更新缓存：`%LOCALAPPDATA%\@cotaskdesktop-updater\`；重复冒烟前需清理（发布冒烟脚本会自动清理并校验）。
 - 卸载：使用安装目录下的卸载器或 Windows「应用和功能」；已知当前未签名版本在本地冒烟中出现过卸载器挂起（见 signing-runbook），正式发布前需在干净环境复验。
 
 ## 7. 故障排查
@@ -64,8 +64,8 @@ corepack pnpm --filter @cotast/desktop preview
 | 现象 | 处理 |
 |---|---|
 | 主窗口只读/数据库不可用 | 检查数据目录权限与磁盘空间；应用会进入只读并提示，不会覆盖数据 |
-| 模型未生效 | 同时设置 `COTAST_LLM_BASE_URL`、`COTAST_LLM_API_KEY`、`COTAST_LLM_MODEL` 并重启；未配置时使用本地降级草稿 |
+| 模型未生效 | 同时设置 `COTASK_LLM_BASE_URL`、`COTASK_LLM_API_KEY`、`COTASK_LLM_MODEL` 并重启；未配置时使用本地降级草稿 |
 | Agent 无法添加/探测失败 | 使用绝对路径或当前工作目录可解析的命令；不要使用 shell 管道/`&&`；查看智能体页错误信息（已脱敏） |
 | 数据源同步失败 | 检查地址是否在插件出网白名单与配置 URL 之内；私网/链路本地/云元数据始终被阻止；回环需显式允许（仅测试/本地 mock 场景） |
 | 待办窗点击穿透后点不到 | 使用全局快捷键（`Ctrl/Cmd+Shift+Space`，回退 `Alt+Shift+Space` 等）或托盘菜单恢复 |
-| 打包应用不识别 `COTAST_DATA_DIR` | 设计如此：该变量仅在未打包构建生效 |
+| 打包应用不识别 `COTASK_DATA_DIR` | 设计如此：该变量仅在未打包构建生效 |

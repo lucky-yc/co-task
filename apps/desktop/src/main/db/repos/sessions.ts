@@ -1,5 +1,5 @@
 import { and, asc, desc, eq } from 'drizzle-orm';
-import { AppError, uuidv7 } from '@cotast/core';
+import { AppError, uuidv7 } from '@cotask/core';
 import { requireDb, type AppDatabase } from '../database';
 import { sessions } from '../schema';
 

@@ -29,7 +29,7 @@ function median(values: number[]): number {
 
 describe('perf: 100k usage_records 30-day aggregation', () => {
   it('benchmarks UsageService.getSummary({ range: month }) over 100,000 records', () => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotast-perf-usage-'));
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotask-perf-usage-'));
     const dataDir = path.join(tempRoot, 'data');
     mkdirSync(dataDir, { recursive: true });
     const now = new Date();

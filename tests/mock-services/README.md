@@ -1,4 +1,4 @@
-# @cotast/mock-services
+# @cotask/mock-services
 
 内置于一个 Node `http` 进程的 mock HTTP 服务集合：ZenTao、飞书多维表格（Feishu Bitable）、GitHub Issues、
 OpenAI 兼容 LLM，以及测试控制端点（reset / mutate）。仅使用 Node 24 内置模块（纯 ESM `.js/.mjs`），
@@ -295,7 +295,7 @@ await service.close(); // 关闭监听并销毁 keep-alive 连接
 # 仓库根目录
 corepack pnpm exec vitest run tests/mock-services
 # 或在包目录下
-corepack pnpm --filter @cotast/mock-services test
+corepack pnpm --filter @cotask/mock-services test
 ```
 
 测试位于 `test/*.test.mjs`，使用 `startMockServices()` + 全局 `fetch`（以及 CLI 测试启动子进程）：

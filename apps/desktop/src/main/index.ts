@@ -10,7 +10,7 @@ import {
   safeStorage,
   session
 } from 'electron';
-import { IPC_CHANNELS, type AppearancePatch, type OnboardingState, type SystemStatus } from '@cotast/core';
+import { IPC_CHANNELS, type AppearancePatch, type OnboardingState, type SystemStatus } from '@cotask/core';
 import { createSettingsRepo, openAppDatabase, type AppDatabase } from './db';
 import { broadcastAppearance, broadcastSessionEvent, broadcastWorkspaceChanged, registerIpcHandlers } from './ipc/register';
 import type { IpcHandlers } from './ipc/router';
@@ -51,9 +51,9 @@ let mainWindow: BrowserWindow | null = null;
 let quitDisposing = false;
 let appQuitting = false;
 
-app.setName('CoTast');
+app.setName('CoTask');
 if (!app.isPackaged) {
-  const isolatedDataDir = process.env['COTAST_DATA_DIR']?.trim();
+  const isolatedDataDir = process.env['COTASK_DATA_DIR']?.trim();
   if (isolatedDataDir) {
     const resolved = resolve(isolatedDataDir);
     mkdirSync(resolved, { recursive: true });
@@ -66,7 +66,7 @@ if (smokeHooks.bridge) {
   app.setPath('userData', smokeHooks.bridge.dataDir);
 }
 if (process.platform === 'win32') {
-  app.setAppUserModelId('com.cotast.app');
+  app.setAppUserModelId('com.cotask.app');
 }
 
 installNavigationGuards(isDev ? rendererUrl : undefined);
@@ -110,7 +110,7 @@ function showSystemNotification(payload: SystemNotificationPayload): void {
     });
     notification.show();
   } catch (error) {
-    console.warn(`[cotast] system notification failed: ${error instanceof Error ? error.name : 'unknown error'}`);
+    console.warn(`[cotask] system notification failed: ${error instanceof Error ? error.name : 'unknown error'}`);
   }
 }
 
@@ -174,11 +174,11 @@ function startDesktopIntegrations(): void {
       handlers: {
         'quick-capture': () => navigateMain('/overview?capture=1')
       },
-      log: (message) => console.warn(`[cotast] ${message}`)
+      log: (message) => console.warn(`[cotask] ${message}`)
     });
   } catch (error) {
     console.error(
-      `[cotast] app shortcuts failed to start: ${error instanceof Error ? error.name : 'unknown error'}`
+      `[cotask] app shortcuts failed to start: ${error instanceof Error ? error.name : 'unknown error'}`
     );
   }
   try {
@@ -187,7 +187,7 @@ function startDesktopIntegrations(): void {
       onAction: handleTrayAction
     });
   } catch (error) {
-    console.error(`[cotast] tray failed to start: ${error instanceof Error ? error.name : 'unknown error'}`);
+    console.error(`[cotask] tray failed to start: ${error instanceof Error ? error.name : 'unknown error'}`);
   }
 }
 
@@ -221,7 +221,7 @@ function createAppQuitGuard(): QuitGuard {
         cancelId: 0,
         title: '仍有智能体在运行',
         message: '仍有智能体正在运行',
-        detail: '退出将中断正在运行的会话，确定要退出 CoTast 吗？'
+        detail: '退出将中断正在运行的会话，确定要退出 CoTask 吗？'
       };
       const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
       const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
@@ -238,12 +238,12 @@ async function startDesktopServices(): Promise<void> {
   const dataDir = resolveDataDir({
     isPackaged: app.isPackaged,
     userDataDir: app.getPath('userData'),
-    ...(process.env['COTAST_DATA_DIR'] !== undefined ? { envDataDir: process.env['COTAST_DATA_DIR'] } : {})
+    ...(process.env['COTASK_DATA_DIR'] !== undefined ? { envDataDir: process.env['COTASK_DATA_DIR'] } : {})
   });
   const database = openAppDatabase({
     dataDir,
     migrationsFolder,
-    logger: { warn: (message) => console.warn(`[cotast] ${message}`) }
+    logger: { warn: (message) => console.warn(`[cotask] ${message}`) }
   });
   appDb = database;
   const settingsRepo = createSettingsRepo(database);
@@ -261,7 +261,7 @@ async function startDesktopServices(): Promise<void> {
   notificationService = createNotificationService({
     store: createDbNotificationStore(database),
     showSystem: showSystemNotification,
-    log: (message) => console.warn(`[cotast] ${message}`)
+    log: (message) => console.warn(`[cotask] ${message}`)
   });
   let runtime: CollaborationRuntime | null = null;
   try {
@@ -277,12 +277,12 @@ async function startDesktopServices(): Promise<void> {
         notificationService?.notify(input);
       },
       secretCipher: createSafeStorageCipher(safeStorage),
-      log: (message) => console.warn(`[cotast] ${message}`)
+      log: (message) => console.warn(`[cotask] ${message}`)
     });
     collaborationRuntime = runtime;
   } catch (error) {
     console.error(
-      `[cotast] collaboration runtime failed to start: ${error instanceof Error ? error.name : 'unknown error'}`
+      `[cotask] collaboration runtime failed to start: ${error instanceof Error ? error.name : 'unknown error'}`
     );
   }
   const handlers: IpcHandlers = {
@@ -305,7 +305,7 @@ async function startDesktopServices(): Promise<void> {
     ...(isDev && rendererUrl ? { devRendererUrl: rendererUrl } : {}),
     handlers,
     onInternalError: ({ channel, error }) => {
-      console.error(`[cotast] ipc ${channel} failed: ${error instanceof Error ? error.name : 'unknown error'}`);
+      console.error(`[cotask] ipc ${channel} failed: ${error instanceof Error ? error.name : 'unknown error'}`);
     }
   });
 }
@@ -338,7 +338,7 @@ function resolveWidgetUrl(): string {
     const base = rendererUrl.endsWith('/') ? rendererUrl : `${rendererUrl}/`;
     return new URL('widget.html', base).toString();
   }
-  return 'cotast://app/widget.html';
+  return 'cotask://app/widget.html';
 }
 
 async function applyWidgetPreference(enabled: boolean): Promise<void> {
@@ -373,7 +373,7 @@ async function startWidgetRuntime(): Promise<void> {
           trayService?.refresh();
         },
         isAppQuitting: () => appQuitting,
-        log: (message) => console.warn(`[cotast] ${message}`)
+        log: (message) => console.warn(`[cotask] ${message}`)
       });
       if (appQuitting) {
         runtime.destroy();
@@ -381,7 +381,7 @@ async function startWidgetRuntime(): Promise<void> {
       }
       widgetRuntime = runtime;
     } catch (error) {
-      console.error(`[cotast] widget runtime failed to start: ${error instanceof Error ? error.name : 'unknown error'}`);
+      console.error(`[cotask] widget runtime failed to start: ${error instanceof Error ? error.name : 'unknown error'}`);
     }
   })().finally(() => {
     widgetRuntimePromise = null;

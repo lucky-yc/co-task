@@ -25,7 +25,7 @@ function parseJson(filePath) {
   }
 }
 
-const tempDir = mkdtempSync(join(tmpdir(), 'cotast-test-db-'));
+const tempDir = mkdtempSync(join(tmpdir(), 'cotask-test-db-'));
 const sqliteOutPath = join(tempDir, 'sqlite-smoke.json');
 const dbOutPath = join(tempDir, 'db-smoke.json');
 
@@ -36,7 +36,7 @@ let dbPayload;
 try {
   sqliteResult = await launchAppSmoke({
     command: resolveElectronBinary(),
-    args: [entry, `--cotast-smoke-sqlite-out=${sqliteOutPath}`],
+    args: [entry, `--cotask-smoke-sqlite-out=${sqliteOutPath}`],
     cwd: desktopDir,
     sentinelPath: sqliteOutPath,
     timeoutMs: 60000
@@ -45,7 +45,7 @@ try {
 
   dbResult = await launchAppSmoke({
     command: resolveElectronBinary(),
-    args: [entry, `--cotast-smoke-db-out=${dbOutPath}`],
+    args: [entry, `--cotask-smoke-db-out=${dbOutPath}`],
     cwd: desktopDir,
     sentinelPath: dbOutPath,
     timeoutMs: 120000

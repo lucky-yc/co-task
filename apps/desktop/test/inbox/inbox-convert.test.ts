@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AppError, uuidv7 } from '@cotast/core';
+import { AppError, uuidv7 } from '@cotask/core';
 import { openAppDatabase, requireDb, type AppDatabase } from '../../src/main/db/database';
 import { projects } from '../../src/main/db/schema';
 import { createWorkspace } from '../../src/main/db/repos/workspaces';
@@ -62,7 +62,7 @@ describe('inbox convert to task', () => {
   };
 
   beforeEach(() => {
-    tempDir = mkdtempSync(join(tmpdir(), 'cotast-inbox-convert-'));
+    tempDir = mkdtempSync(join(tmpdir(), 'cotask-inbox-convert-'));
     appDb = openAppDatabase({ dataDir: tempDir, migrationsFolder });
     const seed = ensureCollaborationSeed(appDb, {
       mockAgent: { id: 'agent_mock', name: 'Mock Agent', command: 'node', args: ['agent.js'] },

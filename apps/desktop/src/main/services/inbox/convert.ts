@@ -5,7 +5,7 @@ import {
   type InboxConvertInput,
   type TaskDto,
   type TaskPriority
-} from '@cotast/core';
+} from '@cotask/core';
 import { getAgentDto, getProjectRecord } from '../../db/repos/agents';
 import { getInboxItemWithSource, updateInboxItemRecord } from '../../db/repos/inbox';
 import { requireDb, type AppDatabase } from '../../db/database';

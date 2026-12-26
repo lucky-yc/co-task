@@ -132,7 +132,7 @@ async function measureIdleWidgetCreateSamples(app: ElectronApplication): Promise
           minimizable: false,
           fullscreenable: false,
           hasShadow: false,
-          title: 'CoTast 待办基准',
+          title: 'CoTask 待办基准',
           webPreferences: {
             preload: preloadPath,
             sandbox: true,
@@ -143,7 +143,7 @@ async function measureIdleWidgetCreateSamples(app: ElectronApplication): Promise
         const ready = new Promise<void>((resolve) => {
           win.once('ready-to-show', () => resolve());
         });
-        win.loadURL('cotast://app/widget.html').catch(() => undefined);
+        win.loadURL('cotask://app/widget.html').catch(() => undefined);
         await ready;
         samples.push(performance.now() - started);
         win.destroy();
@@ -161,9 +161,9 @@ function median(values: number[]): number {
   return sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!;
 }
 
-test.describe('CoTast M6 desktop performance @perf', () => {
+test.describe('CoTask M6 desktop performance @perf', () => {
   test('startup, widget creation/toggle and idle memory meet targets or reviewed ADR-0013 gap caps', async () => {
-    const dataDir = createIsolatedDataDir('cotast-perf-desktop');
+    const dataDir = createIsolatedDataDir('cotask-perf-desktop');
     let app: ElectronApplication | undefined;
     try {
       const coldHarnessStarted = performance.now();
@@ -181,7 +181,7 @@ test.describe('CoTast M6 desktop performance @perf', () => {
       });
 
       const toggleSamplesMs = (await app.evaluate(({ BrowserWindow }) => {
-        const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast 待办');
+        const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTask 待办');
         if (!win) return null;
         const samples: number[] = [];
         for (let index = 0; index < 7; index += 1) {

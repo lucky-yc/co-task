@@ -73,7 +73,7 @@ describe('prompt triggers', () => {
       'fs/write_text_file'
     ]);
     const [read, write] = agent.clientRequests;
-    expect(read.params.path).toBe(path.join(path.dirname(TEST_CWD), 'cotast-outside-read.txt'));
+    expect(read.params.path).toBe(path.join(path.dirname(TEST_CWD), 'cotask-outside-read.txt'));
     expect(write.params).toMatchObject({ content: 'outside write ok' });
     expect(updateTexts(agent)).toEqual([
       'OUTSIDE_READ_OK mock agent readme content',
@@ -98,10 +98,10 @@ describe('prompt triggers', () => {
       cwd: TEST_CWD,
       mcpServers: [
         {
-          name: 'cotast',
+          name: 'cotask',
           command: process.execPath,
-          args: ['/nonexistent/cotast-mcp-bridge.js'],
-          env: [{ name: 'COTAST_RPC_URL', value: 'http://127.0.0.1:1' }]
+          args: ['/nonexistent/cotask-mcp-bridge.js'],
+          env: [{ name: 'COTASK_RPC_URL', value: 'http://127.0.0.1:1' }]
         }
       ]
     });

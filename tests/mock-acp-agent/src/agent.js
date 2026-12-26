@@ -377,7 +377,7 @@ export class MockAcpAgent {
       protocolVersion: 1,
       agentCapabilities: capabilitiesFor(this.profile),
       agentInfo: { ...AGENT_INFO },
-      _meta: { cotastMock: { profile: this.profile } }
+      _meta: { cotaskMock: { profile: this.profile } }
     };
   }
 
@@ -649,7 +649,7 @@ export class MockAcpAgent {
   async runMcpToolTurn(turn, session, tool, argsText) {
     const summaryMessageId = `mock-turn-${turn.id}-mcp`;
     const servers = Array.isArray(session.mcpServers) ? session.mcpServers : [];
-    const server = servers.find((item) => item && item.name === 'cotast') ?? servers[0] ?? null;
+    const server = servers.find((item) => item && item.name === 'cotask') ?? servers[0] ?? null;
     if (!server || !Array.isArray(server.args) || typeof server.args[0] !== 'string') {
       return this.sendMcpSummary(session, summaryMessageId, 'error', { code: 'mcp_not_configured', tool });
     }
@@ -683,7 +683,7 @@ export class MockAcpAgent {
         env,
         tool,
         args,
-        clientInfo: { name: 'cotast-mock-acp-agent', version: '0.0.0' }
+        clientInfo: { name: 'cotask-mock-acp-agent', version: '0.0.0' }
       });
       this.log(`mcp tool ${tool} -> isError=${result.isError}`);
       if (result.isError) {
@@ -701,8 +701,8 @@ export class MockAcpAgent {
 
   async runOutsideTurn(turn, session) {
     const parent = path.dirname(session.cwd);
-    const readTarget = path.join(parent, 'cotast-outside-read.txt');
-    const writeTarget = path.join(parent, 'cotast-outside-write.txt');
+    const readTarget = path.join(parent, 'cotask-outside-read.txt');
+    const writeTarget = path.join(parent, 'cotask-outside-write.txt');
     const send = (label, text) => {
       this.sendSessionUpdate(session.sessionId, {
         sessionUpdate: 'agent_message_chunk',

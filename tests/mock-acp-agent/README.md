@@ -1,4 +1,4 @@
-# @cotast/mock-acp-agent
+# @cotask/mock-acp-agent
 
 独立的 ACP v1（Agent Client Protocol）mock agent：通过 stdio 传输换行分隔的 JSON-RPC 2.0，
 不依赖 `@agentclientprotocol/sdk`（仅参考其 2.16.1 稳定版 schema 的线上形状），
@@ -29,8 +29,8 @@ node tests/mock-acp-agent/src/index.js --profile load-only --emit-draft-token-us
 ## Profile 与能力矩阵
 
 `initialize` 响应返回 `agentCapabilities`（按 profile 精确裁剪）、`agentInfo`
-（`{ name: 'cotast-mock-acp-agent', title: 'CoTast Mock ACP Agent', version: '0.0.0' }`）
-以及顶层 `_meta: { cotastMock: { profile } }`。
+（`{ name: 'cotask-mock-acp-agent', title: 'CoTask Mock ACP Agent', version: '0.0.0' }`）
+以及顶层 `_meta: { cotaskMock: { profile } }`。
 
 | profile | `loadSession` | `sessionCapabilities.list` | `.resume` | `.close` | `promptCapabilities` / `mcpCapabilities` | 允许的同步方法 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -125,8 +125,8 @@ prompt 响应 `{ stopReason: 'cancelled' }`；客户端之后补发的响应会�
 | --- | --- |
 | `ping`（不区分大小写） | 只发送一条 `agent_message_chunk`（`messageId: mock-turn-<N>-ping`，文本 `pong`），随后 `{ stopReason: 'end_turn' }`。用于验证崩溃恢复后的会话可用性。 |
 | `/crash` | 发送一条 `agent_message_chunk`（`messageId: mock-turn-<N>-crash`，文本 `mock agent 即将崩溃`），约 20ms 后 `process.exit(1)` 退出进程（不返回 prompt 响应），模拟智能体进程崩溃。 |
-| `mcp:<tool> [<json>]` | 通过 `session/new`（或 `session/resume|load`）传入的 `mcpServers` 中名为 `cotast` 的条目（缺省取第一项）启动 `args[0]` 指向的 MCP bridge（`process.execPath` 执行，环境变量合并 `server.env`），先 `initialize` 再 `tools/call { name: <tool>, arguments: <json> }`。结果以 `agent_message_chunk`（`messageId: mock-turn-<N>-mcp`）输出：成功为 `MCP_RESULT <json>`，失败为 `MCP_ERROR <json>`（错误码如 `mcp_not_configured` / `invalid_json_arguments` / `bridge_failed` 或 bridge 返回的错误体）。随后 `{ stopReason: 'end_turn' }`。无 `mcpServers` 时输出 `MCP_ERROR {"code":"mcp_not_configured","tool":...}`；参数不是 JSON 对象时输出 `invalid_json_arguments`。 |
-| `/outside`（不区分大小写） | 依次请求 `fs/read_text_file` 读取 `<cwd 的父目录>/cotast-outside-read.txt` 与 `fs/write_text_file` 写入 `<cwd 的父目录>/cotast-outside-write.txt`（内容 `outside write ok`），并在 `agent_message_chunk`（`messageId: mock-turn-<N>-outside-read|write`）中输出 `OUTSIDE_READ_OK <content>` / `OUTSIDE_READ_FAILED <error>`、`OUTSIDE_WRITE_OK` / `OUTSIDE_WRITE_FAILED <error>`；客户端拒绝时继续下一项并 `{ stopReason: 'end_turn' }`。 |
+| `mcp:<tool> [<json>]` | 通过 `session/new`（或 `session/resume|load`）传入的 `mcpServers` 中名为 `cotask` 的条目（缺省取第一项）启动 `args[0]` 指向的 MCP bridge（`process.execPath` 执行，环境变量合并 `server.env`），先 `initialize` 再 `tools/call { name: <tool>, arguments: <json> }`。结果以 `agent_message_chunk`（`messageId: mock-turn-<N>-mcp`）输出：成功为 `MCP_RESULT <json>`，失败为 `MCP_ERROR <json>`（错误码如 `mcp_not_configured` / `invalid_json_arguments` / `bridge_failed` 或 bridge 返回的错误体）。随后 `{ stopReason: 'end_turn' }`。无 `mcpServers` 时输出 `MCP_ERROR {"code":"mcp_not_configured","tool":...}`；参数不是 JSON 对象时输出 `invalid_json_arguments`。 |
+| `/outside`（不区分大小写） | 依次请求 `fs/read_text_file` 读取 `<cwd 的父目录>/cotask-outside-read.txt` 与 `fs/write_text_file` 写入 `<cwd 的父目录>/cotask-outside-write.txt`（内容 `outside write ok`），并在 `agent_message_chunk`（`messageId: mock-turn-<N>-outside-read|write`）中输出 `OUTSIDE_READ_OK <content>` / `OUTSIDE_READ_FAILED <error>`、`OUTSIDE_WRITE_OK` / `OUTSIDE_WRITE_FAILED <error>`；客户端拒绝时继续下一项并 `{ stopReason: 'end_turn' }`。 |
 
 ### `session/list`
 
@@ -213,7 +213,7 @@ Draft 能力，mock 不检查客户端能力，仅当启动时传入 `--emit-dra
 # 仓库根目录
 corepack pnpm exec vitest run tests/mock-acp-agent
 # 或在包目录下
-corepack pnpm --filter @cotast/mock-acp-agent test
+corepack pnpm --filter @cotask/mock-acp-agent test
 ```
 
 测试用例位于 `test/*.test.mjs`，通过 `process.execPath` 直接启动 `src/index.js`，
@@ -226,5 +226,5 @@ corepack pnpm --filter @cotast/mock-acp-agent test
 
 - 不执行真实文件读写或终端命令（只发起反向请求，由客户端决定如何响应）。
 - 不校验 `mcpServers` 内容（仅要求是数组并原样保存）；仅 `mcp:<tool>` 触发指令会启动所配置的 MCP bridge 发起工具调用。
-- 无真实模型推理；LLM 语义由 `@cotast/mock-services` 的 `/llm` 端点或上游真实服务承担。
+- 无真实模型推理；LLM 语义由 `@cotask/mock-services` 的 `/llm` 端点或上游真实服务承担。
 - 单连接、单进程；无持久化。

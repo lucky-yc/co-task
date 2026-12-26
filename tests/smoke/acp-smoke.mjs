@@ -7,7 +7,7 @@ import { makeChecker, repoRoot, sleep, writeEvidence } from './lib/common.mjs';
 const mockAgent = join(repoRoot, 'tests', 'mock-acp-agent', 'src', 'index.js');
 const checker = makeChecker();
 const { check } = checker;
-const workspace = mkdtempSync(join(tmpdir(), 'cotast-acp-smoke-'));
+const workspace = mkdtempSync(join(tmpdir(), 'cotask-acp-smoke-'));
 writeFileSync(join(workspace, 'mock-agent-readme.txt'), 'line one\nline two\nline three\n', 'utf8');
 
 function spawnMock(profile, { extraArgs = [], handlers, onStderr } = {}) {
@@ -53,7 +53,7 @@ async function testDefaultHandlersAndStreaming() {
         snapshot.sessionCapabilities.close === true &&
         snapshot.promptCapabilities.image === true &&
         snapshot.mcpCapabilities.http === true &&
-        snapshot.agentInfo.name === 'cotast-mock-acp-agent',
+        snapshot.agentInfo.name === 'cotask-mock-acp-agent',
       {
         loadSession: snapshot.loadSession,
         sessionCapabilities: snapshot.sessionCapabilities,
@@ -371,7 +371,7 @@ async function testCrashAndDispose() {
 
   // PathGuard direct checks (M0 lexical + realpath confinement)
   const guard = new PathGuard({ workspaceRoot: workspace });
-  const outside = join(tmpdir(), 'cotast-acp-smoke-outside.txt');
+  const outside = join(tmpdir(), 'cotask-acp-smoke-outside.txt');
   try {
     await guard.readTextFile({ sessionId: 's', path: outside });
     check('pathguard-read-outside-denied', false, { rejected: false });
@@ -379,7 +379,7 @@ async function testCrashAndDispose() {
     check('pathguard-read-outside-denied', errorCode(error) === 'fs_denied', { code: errorCode(error) });
   }
   try {
-    await guard.writeTextFile({ sessionId: 's', path: join(workspace, '..', 'cotast-acp-smoke-escape.txt'), content: 'x' });
+    await guard.writeTextFile({ sessionId: 's', path: join(workspace, '..', 'cotask-acp-smoke-escape.txt'), content: 'x' });
     check('pathguard-write-escape-denied', false, { rejected: false });
   } catch (error) {
     check('pathguard-write-escape-denied', errorCode(error) === 'fs_denied', { code: errorCode(error) });
