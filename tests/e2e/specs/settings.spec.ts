@@ -79,10 +79,10 @@ test.describe('CoTask 设置页独立工作区', () => {
       const settingsNav = page.getByRole('navigation', { name: '设置导航' });
       await expect(settingsNav.locator('.settings-group__label')).toHaveText(['界面', '智能体', '工作区']);
       await expect(page.getByTestId('settings-nav-appearance')).toHaveAttribute('aria-current', 'page');
-      for (const id of ['agents', 'models', 'workspace']) {
+      for (const id of ['widget', 'agents', 'models', 'workspace']) {
         await expect(page.getByTestId(`settings-nav-${id}`)).toBeVisible();
       }
-      await expect(page.getByPlaceholder('搜索设置')).toBeVisible();
+      await expect(page.getByPlaceholder('搜索设置...')).toBeVisible();
 
       const statusbar = page.getByTestId('settings-statusbar');
       await expect(statusbar).toBeVisible();
@@ -94,11 +94,11 @@ test.describe('CoTask 设置页独立工作区', () => {
       const themeLabel = resolvedTheme === 'dark' ? '深色' : '浅色';
       const appearanceIndicator = page.getByTestId('settings-appearance-indicator');
       await expect(appearanceIndicator).toContainText(`${themeLabel} · 松绿`);
-      await expect(appearanceIndicator.locator('.settings-statusbar__swatch')).toHaveAttribute(
+      await expect(appearanceIndicator.locator('.app-statusbar__swatch')).toHaveAttribute(
         'data-theme',
         resolvedTheme ?? ''
       );
-      await expect(appearanceIndicator.locator('.settings-statusbar__swatch')).toHaveAttribute(
+      await expect(appearanceIndicator.locator('.app-statusbar__swatch')).toHaveAttribute(
         'data-accent',
         'jade'
       );
@@ -117,11 +117,62 @@ test.describe('CoTask 设置页独立工作区', () => {
       const statusBox = await statusbar.boundingBox();
       expect(statusBox).not.toBeNull();
       expect(statusBox!.y + statusBox!.height).toBeGreaterThanOrEqual(mainBox!.y + mainBox!.height - 1);
+      const normalizeText = (value: string) => value.replace(/\s+/g, ' ').trim();
+      const settingsStatusText = normalizeText(await statusbar.innerText());
+
+      // 待办窗入口融入设置左侧导航，点击即打开预览弹窗
+      await page.getByTestId('settings-nav-widget').click();
+      const widgetDialog = page.getByTestId('widget-preview-dialog');
+      await expect(widgetDialog).toBeVisible();
+      await expect(widgetDialog.getByRole('heading', { name: '待办窗预览', exact: true })).toBeVisible();
+      await widgetDialog.getByRole('button', { name: '关闭', exact: true }).click();
+      await expect(widgetDialog).toBeHidden();
+      await expect(page.getByTestId('settings-nav-widget')).toHaveAttribute('aria-current', 'page');
+      await expect(page.getByTestId('settings-panel-widget')).toBeVisible();
+      await expect(page.getByTestId('settings-widget-pending-badge')).toHaveText(/^未完成待办 \d+$/);
+      await expect(page.getByTestId('settings-open-widget')).toBeVisible();
+      await page.getByTestId('settings-open-widget').click();
+      await expect(widgetDialog).toBeVisible();
+      await expect(widgetDialog.getByRole('heading', { name: '待办窗预览', exact: true })).toBeVisible();
+      await widgetDialog.getByRole('button', { name: '关闭', exact: true }).click();
+      await expect(widgetDialog).toBeHidden();
 
       await page.getByTestId('settings-back').click();
       await expect.poll(() => currentHash(page)).toBe('#/overview');
       await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
       await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
+
+      // 首页底部状态栏与设置页 footer 同步；侧栏底部仅保留设置入口
+      const homeStatusbar = page.getByTestId('app-statusbar');
+      await expect(homeStatusbar).toBeVisible();
+      await expect(page.getByTestId('app-db-indicator')).toContainText('数据库正常');
+      await expect(homeStatusbar).toContainText('本地工作区 · 无云端同步');
+      await expect(homeStatusbar).toContainText('M0 原型 · 本地演示数据');
+      const homeAppearance = page.getByTestId('app-appearance-indicator');
+      await expect(homeAppearance).toContainText(`${themeLabel} · 松绿`);
+      await expect(homeAppearance.locator('.app-statusbar__swatch')).toHaveAttribute(
+        'data-theme',
+        resolvedTheme ?? ''
+      );
+      await expect(homeAppearance.locator('.app-statusbar__swatch')).toHaveAttribute('data-accent', 'jade');
+      const homeStatusBox = await homeStatusbar.boundingBox();
+      expect(homeStatusBox).not.toBeNull();
+      expect(homeStatusBox!.width).toBe(statusBox!.width);
+      expect(homeStatusBox!.height).toBe(statusBox!.height);
+      expect(normalizeText(await homeStatusbar.innerText())).toBe(settingsStatusText);
+      const homeFoot = page.locator('.sidebar__foot');
+      await expect(homeFoot.getByRole('link')).toHaveCount(1);
+      await expect(homeFoot.getByRole('link', { name: '设置', exact: true })).toBeVisible();
+      await expect(homeFoot).toHaveText('设置');
+      await expect(page.locator('.sidebar')).not.toContainText('桌面与偏好');
+      const sidebarItems = page.locator('.sidebar__nav-list > *');
+      await expect(sidebarItems).toHaveCount(6);
+      for (const [index, label] of ['总览', '任务', '收件箱', '智能体'].entries()) {
+        await expect(sidebarItems.nth(index)).toHaveAttribute('aria-label', label);
+      }
+      await expect(sidebarItems.nth(4)).toHaveClass(/sidebar__section-label/);
+      await expect(sidebarItems.nth(4)).toHaveText('工作区');
+      await expect(sidebarItems.nth(5)).toHaveAttribute('aria-label', '会话');
     } finally {
       await app.close().catch(() => {});
       cleanupDataDir(dataDir);
@@ -137,7 +188,7 @@ test.describe('CoTask 设置页独立工作区', () => {
       await waitForDbReady(page);
       const html = page.locator('html');
       const indicator = page.getByTestId('settings-appearance-indicator');
-      const swatch = indicator.locator('.settings-statusbar__swatch');
+      const swatch = indicator.locator('.app-statusbar__swatch');
       const meta = page.locator('.settings-view__meta');
 
       const compareToggle = page.getByTestId('compare-default-toggle');
@@ -184,6 +235,14 @@ test.describe('CoTask 设置页独立工作区', () => {
           page.evaluate(() => (globalThis as unknown as RendererSurface).api.appearance.get())
         )
         .toEqual({ mode: 'dark', accent: 'amber' });
+
+      // 外观变更同步到首页底部 footer
+      await page.getByTestId('settings-back').click();
+      await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
+      const homeAppearance = page.getByTestId('app-appearance-indicator');
+      await expect(homeAppearance).toContainText('深色 · 琥珀');
+      await expect(homeAppearance.locator('.app-statusbar__swatch')).toHaveAttribute('data-theme', 'dark');
+      await expect(homeAppearance.locator('.app-statusbar__swatch')).toHaveAttribute('data-accent', 'amber');
     } finally {
       await app.close().catch(() => {});
       cleanupDataDir(dataDir);
@@ -199,7 +258,19 @@ test.describe('CoTask 设置页独立工作区', () => {
       const search = page.getByLabel('搜索设置');
       const nav = page.getByRole('navigation', { name: '设置导航' });
       const searchStatus = page.locator('.settings-sidebar').getByRole('status');
-      await expect(nav.getByRole('button')).toHaveCount(4);
+      await expect(nav.getByRole('button')).toHaveCount(5);
+
+      await search.fill('待办窗');
+      await expect(nav.getByRole('button')).toHaveCount(1);
+      await expect(page.getByTestId('settings-nav-widget')).toBeVisible();
+      await expect(page.getByTestId('settings-panel-widget')).toBeVisible();
+      await expect(searchStatus).toHaveText('找到 1 项设置');
+      // 搜索回车只定位面板，不触发待办窗预览弹窗
+      await search.press('Enter');
+      await expect(search).toBeFocused();
+      await expect(page.getByTestId('settings-nav-widget')).toHaveAttribute('aria-current', 'page');
+      await expect(page.getByTestId('settings-panel-widget')).toBeVisible();
+      await expect(page.getByTestId('widget-preview-dialog')).toBeHidden();
 
       await search.fill('模型');
       await expect(nav.getByRole('button')).toHaveCount(1);
@@ -223,7 +294,7 @@ test.describe('CoTask 设置页独立工作区', () => {
 
       await page.getByTestId('settings-search-reset').click();
       await expect(search).toHaveValue('');
-      await expect(nav.getByRole('button')).toHaveCount(4);
+      await expect(nav.getByRole('button')).toHaveCount(5);
       await expect(page.getByTestId('settings-panel-workspace')).toBeVisible();
 
       // 当前停留在工作区；「同步」同时命中外观与工作区，回车定位到第一项外观
@@ -237,7 +308,7 @@ test.describe('CoTask 设置页独立工作区', () => {
       await search.press('Escape');
       await expect(search).toHaveValue('');
       await expect(search).toBeFocused();
-      await expect(nav.getByRole('button')).toHaveCount(4);
+      await expect(nav.getByRole('button')).toHaveCount(5);
       await expect(page.getByTestId('settings-search-clear')).toHaveCount(0);
 
       await search.fill('模型');
@@ -245,7 +316,7 @@ test.describe('CoTask 设置页独立工作区', () => {
       await page.getByTestId('settings-search-clear').click();
       await expect(search).toHaveValue('');
       await expect(search).toBeFocused();
-      await expect(nav.getByRole('button')).toHaveCount(4);
+      await expect(nav.getByRole('button')).toHaveCount(5);
       await expect(page.getByTestId('settings-panel-models')).toBeVisible();
     } finally {
       await app.close().catch(() => {});

@@ -39,6 +39,7 @@ async function showStats(app: ElectronApplication, page: Page, mode: 'light' | '
   await page.waitForLoadState('domcontentloaded');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', mode);
+  await expect(page.locator('[data-testid$="-db-indicator"]')).toContainText('数据库正常');
   await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
   await expect(page.locator('.stats-view')).toBeVisible();
   await page.mouse.move(0, 0);
