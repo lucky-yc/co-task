@@ -68,7 +68,8 @@
   - 数据库冒烟：隔离 `COTASK_DATA_DIR` 下 `pnpm --filter @cotask/desktop test:db` 通过（`passed:true`）。
   - 视觉：`playwright test --project=visual --update-snapshots` 刷新 12 张首页侧栏基线并人工检查，随后 `--project=visual` 校验 15/15 通过（33.0s）；设置 2 张因 footer 刷新、待办窗预览 1 张不变。
   - 全量 E2E：`pnpm --filter @cotask/e2e test` 通过（44/44，3.8m；含 `settings.spec.ts` 5 项：两栏/状态栏/返回、首页 footer 同步与侧栏“工作区”位于“智能体”与“会话”之间、外观同步、搜索回车不弹窗、最小窗口无溢出）。
-- 日志（未入库）：`/tmp/cotask-unit-full-w1.log`、`/tmp/cotask-branch-fast.log`、`/tmp/cotask-branch-build-security.log`、`/tmp/cotask-branch-db.log`、`/tmp/cotask-visual-update.log`、`/tmp/cotask-visual-verify.log`、`/tmp/cotask-branch-e2e.log`。
+- 主线合并（`75e7370`，`--no-ff` 合入 `b03a43e`）复跑：类型检查 / lint 通过；对比度 79 enforced / 4 waived / 0 failure；Vitest 串行 89 文件 715 项通过（152.56s）；契约 2 文件 8 项通过；递归构建通过；安全 13 文件 87 项通过；DB 冒烟通过；视觉 15/15 通过（33.5s，无基线变化）；全量 E2E 44/44 通过（3.9m）。
+- 日志（未入库）：`/tmp/cotask-unit-full-w1.log`、`/tmp/cotask-branch-fast.log`、`/tmp/cotask-branch-build-security.log`、`/tmp/cotask-branch-db.log`、`/tmp/cotask-visual-update.log`、`/tmp/cotask-visual-verify.log`、`/tmp/cotask-branch-e2e.log`；主线复跑：`/tmp/cotask-main-fast.log`、`/tmp/cotask-main-unit-w1.log`、`/tmp/cotask-main-db.log`、`/tmp/cotask-main-visual.log`、`/tmp/cotask-main-e2e.log`。
 
 ## 影响与权衡
 
