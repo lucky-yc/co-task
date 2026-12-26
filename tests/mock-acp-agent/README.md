@@ -17,7 +17,7 @@ node tests/mock-acp-agent/src/index.js --profile load-only --emit-draft-token-us
 | --- | --- |
 | `--profile <name>` | `full`（默认） / `list-only` / `load-only` / `resume-only` / `unsupported` |
 | `MOCK_ACP_PROFILE` | 未传 `--profile` 时的默认 profile；`--profile` 优先于环境变量 |
-| `--emit-draft-token-usage` / `MOCK_ACP_DRAFT_TOKEN_USAGE=1` | 在 `session/load` 回放中追加 Draft/实验性的 `token_usage` 更新 |
+| `--emit-draft-token-usage` / `MOCK_ACP_EMIT_DRAFT=1`（或别名 `MOCK_ACP_DRAFT_TOKEN_USAGE=1`） | 在回合与 `session/load` 回放中追加 Draft/实验性的 `token_usage` 更新；宿主按名称脱敏含 `TOKEN` 的环境变量，经宿主启动时请用 `MOCK_ACP_EMIT_DRAFT` |
 | `MOCK_ACP_DEFAULT_CWD` | `session/list` 在从未指定 `cwd` 时使用的工作目录（默认进程 cwd） |
 
 - **stdout**：只输出换行分隔的 JSON-RPC 2.0 帧（单行、无内嵌换行、无其它内容）。
@@ -152,8 +152,8 @@ prompt 响应 `{ stopReason: 'cancelled' }`；客户端之后补发的响应会�
 回放后返回 `{}`；会话被置为 active。未知 `sessionId` → `-32002`。
 
 **Draft / 实验性 `token_usage` 门控**：对应 unstable schema 中 `clientCapabilities.session.tokenUsage` 的
-Draft 能力，mock **不检查**客户端能力，仅当启动时传入 `--emit-draft-token-usage` 或
-`MOCK_ACP_DRAFT_TOKEN_USAGE=1` 才在 `session/load` 回放中发送；默认不发送。
+Draft 能力，mock 不检查客户端能力，仅当启动时传入 `--emit-draft-token-usage` 或
+`MOCK_ACP_EMIT_DRAFT=1` / `MOCK_ACP_DRAFT_TOKEN_USAGE=1` 时才发送；默认不发送。
 `usage_update` 始终为快照（不随 `token_usage` 累加）。
 
 ### `session/resume`

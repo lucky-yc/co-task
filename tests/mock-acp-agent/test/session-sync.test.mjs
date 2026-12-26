@@ -261,12 +261,17 @@ describe('session/load replay payload', () => {
     expect(agent.stdoutNoise).toEqual([]);
   });
 
-  it('emits Draft token_usage only with --emit-draft-token-usage or MOCK_ACP_DRAFT_TOKEN_USAGE=1', async () => {
+  it('emits Draft token_usage only with --emit-draft-token-usage, MOCK_ACP_EMIT_DRAFT=1 or MOCK_ACP_DRAFT_TOKEN_USAGE=1', async () => {
     const variants = [
       { name: 'cli flag', options: { profile: 'full', args: ['--emit-draft-token-usage'] }, expectDraft: true },
       {
         name: 'env flag',
         options: { profile: 'full', env: { MOCK_ACP_DRAFT_TOKEN_USAGE: '1' } },
+        expectDraft: true
+      },
+      {
+        name: 'sanitization-safe env flag',
+        options: { profile: 'full', env: { MOCK_ACP_EMIT_DRAFT: '1' } },
         expectDraft: true
       },
       { name: 'default', options: { profile: 'full' }, expectDraft: false }
