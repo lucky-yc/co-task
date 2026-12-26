@@ -1,0 +1,41 @@
+# ADR-0021：Qoder CN 真实 ACP 接入、权限映射与兼容边界
+
+- 状态：已接受（2026-12-26；M8 紧急任务；仅 Qoder CN）
+- 相关：ADR-0020、`docs/plan/status.md`、`docs/plan/m8-verification-matrix.md`
+
+## 背景
+
+CoTask 已具备 ACP v1 宿主（`packages/acp-host`）与会话管理器（`apps/desktop/src/main/services/collaboration/session-manager.ts`），支持握手、能力快照、流式更新、权限经纪、取消、崩溃恢复、会话同步与用量采集。需要将 Qoder CN 检测得到的真实启动器接入该宿主，保持默认登录态、不注入危险参数、并对认证失败给出可操作提示。
+
+## 决策
+
+### 1. 启动器映射与进程安全
+- 检测器产出的 launcher 转换为固定 spawn 规格：
+  - 原生/手动可执行文件：`{ command: exe, args: ['--acp'] }`；
+  - npm shim：`{ command: nodeAbs, args: [entryJs, '--acp'] }`；若使用 Electron 可执行文件作为 Node，会话启动器保留 `ELECTRON_RUN_AS_NODE=1`（沿用现有机制）。
+- 始终 `shell: false`，argv 固定以 `--acp` 结尾；**不注入 `--yolo`、`--dangerously-skip-permissions` 或任何默认放行参数**。
+- 保留用户默认的 `QODERCN_CONFIG_DIR` / `~/.qoder-cn` 登录态；不读取、不复制、不注入 `.auth/` 凭据；不自动拉起浏览器登录。
+- 启动器写入 `agents.command/args`，现有 `SessionManager.spawnHostFor` 与 `probeAgent` 直接复用，避免第二套会话实现；会话创建/探测前 preflight 检查外部 Agent 行存在、enabled、可执行文件/入口仍存在，失败给出中文可操作提示并指向「智能体 → 外部智能体」。
+- 进程退出/取消/超时沿用 `@cotask/acp-host` 的进程树终止（Windows `taskkill /T /F`，POSIX 进程组信号）。
+
+### 2. 权限映射与诚实降级
+- CoTask 权限模式与 Qoder 语义：
+  - 默认 `ask` 对应 Qoder ACP 默认权限请求流（`default`）；所有工具调用继续经 CoTask 权限经纪与用户确认。
+  - `auto_edit` / `full_access` 仅在用户显式选择且真机/协议确认支持时才可能映射；本次不静默启用更宽松模式。
+  - Qoder ACP 不提供原生只读沙箱；`read_only` 在 Qoder CN 场景**不伪称只读**：UI/文档显式提示该限制，必要时提示降级/禁用（由 CoTask 侧权限策略尽量拒绝写操作，但不作为 OS 沙箱保证）。
+- 不默认、不静默使用 `yolo`。
+
+### 3. 握手、事件与动态能力
+- `probeAgent` 使用解析后的启动器执行 `initialize` 握手，按现有 `persistableCapabilities` 保存能力快照并更新 `health`，不发起 prompt、不安装/更新。
+- 仅展示握手能力快照中声明的能力；`availableModels/configOptions` 动态读取允许空模型列表（免费账号可能为空）并快速返回。
+- 事件流容错：`session/update` 未知类型归一化记录脱敏摘要；`session/request_permission` 走现有权限经纪；`elicitation/create`（AskUserQuestion）映射为等待用户输入；`session/cancel`、`session/resume`、MCP 服务器注入沿用现有 ACP 宿主。
+- 认证/登录失败（HTTP 401/authRequired/未登录错误）映射为中文提示“请先在终端运行 `qodercn login` 后重新验证”，不展示/记录敏感错误体。
+
+### 4. 测试与证据口径
+- 单测覆盖 launcher 两种形态的 spawn 参数、无 shell、不传 `--yolo`、权限映射、认证错误映射、status 解析降级。
+- mock ACP fixture 覆盖握手、新会话、流式、权限允许/拒绝、elicitation、取消、恢复、未知 update、空模型列表。
+- 真机矩阵（本机 `qodercn 1.2.6`）结果脱敏记录到 `docs/evidence/m8/real/qodercn.md`；未执行或受账号/套餐限制的项如实登记，**不据此宣称 §8.4 #3（2 个真实 ACP Agent）达标**。
+
+## 影响与限制
+- 仅新增 1 个真实外部智能体，RC 的“2 个真实 ACP Agent”缺口仍存在；WorkBuddy/CodeBuddy 未实现。
+- 不保证 Qoder 所有动态字段/实验特性；以握手与真机结果为准。
