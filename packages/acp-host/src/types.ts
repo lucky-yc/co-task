@@ -3,6 +3,8 @@ import type {
   ClientCapabilities,
   ClientSessionCapabilities,
   ContentBlock,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   CreateTerminalRequest,
   CreateTerminalResponse,
   InitializeResponse,
@@ -52,11 +54,17 @@ export interface AcpClientHandlerContext {
 
 export type AcpPermissionDecision = RequestPermissionResponse | RequestPermissionOutcome;
 
+export type AcpElicitationDecision = CreateElicitationResponse;
+
 /**
  * Overrideable client-side handlers. Each method gets the validated Agent
  * request params plus a context with the SDK method name and abort signal.
  */
 export interface AcpClientHandlers {
+  createElicitation(
+    request: CreateElicitationRequest,
+    context: AcpClientHandlerContext
+  ): MaybePromise<AcpElicitationDecision>;
   requestPermission(
     request: RequestPermissionRequest,
     context: AcpClientHandlerContext
@@ -290,8 +298,23 @@ export interface AcpNewSessionParams extends AcpRequestOptions {
   mcpServers?: unknown[];
 }
 
+export interface AcpSessionModelInfo {
+  modelId: string;
+  name: string;
+  description: string | null;
+}
+
+export interface AcpSessionModelsState {
+  availableModels: AcpSessionModelInfo[];
+  currentModelId: string | null;
+}
+
 export interface AcpNewSessionResult {
   sessionId: string;
+  /** Dynamic model list from `models.availableModels` (or top-level `availableModels`), may be empty. */
+  models: AcpSessionModelsState | null;
+  /** Dynamic session config options; an empty array is preserved. */
+  configOptions: Array<Record<string, unknown>> | null;
   raw: NewSessionResponse;
 }
 
@@ -339,6 +362,8 @@ export interface AcpResumeSessionParams extends AcpRequestOptions {
 /** Re-exported SDK shapes used by client handlers. */
 export type {
   ContentBlock,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   CreateTerminalRequest,
   CreateTerminalResponse,
   InitializeResponse,

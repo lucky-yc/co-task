@@ -15,13 +15,14 @@ import {
 } from './http.js';
 import { handleLlmChatCompletions } from './llm.js';
 import { MUTATION_SOURCES, createInitialState, mutateState, resetState } from './state.js';
-import { handleZentaoMyTasks } from './zentao.js';
+import { handleZentaoTasks, handleZentaoTokens } from './zentao.js';
 
 const HOST = '127.0.0.1';
 
 const FEISHU_SEARCH_PATTERN =
   /^\/feishu\/bitable\/v1\/apps\/([^/]+)\/tables\/([^/]+)\/records\/search$/;
 const GITHUB_ISSUES_PATTERN = /^\/github\/repos\/([^/]+)\/([^/]+)\/issues$/;
+const ZENTAO_TASKS_PATTERN = /^\/zentao\/api.php\/v1\/executions\/([^/]+)\/tasks$/;
 
 function logLine(message) {
   process.stderr.write(`[mock-services] ${message}\n`);
@@ -85,8 +86,23 @@ async function handleRequest(req, res, state, { log }) {
   if (pathname === '/__control/mutate') {
     return handleControlMutate(req, res, state);
   }
-  if (pathname === '/zentao/api.php/v1/my-tasks') {
-    return handleZentaoMyTasks(req, res, url, state);
+  if (pathname === '/__control/zentao-audit') {
+    if (method !== 'GET') return methodNotAllowed(res, 'GET');
+    return sendJson(res, 200, { requests: state.zentaoAudit });
+  }
+  if (pathname.startsWith('/zentao/')) {
+    state.zentaoAudit.push({ method, path: pathname });
+  }
+  if (pathname === '/zentao/api.php/v1/tokens') {
+    return handleZentaoTokens(req, res);
+  }
+  const zentaoMatch = ZENTAO_TASKS_PATTERN.exec(pathname);
+  if (zentaoMatch) {
+    return handleZentaoTasks(req, res, url, state, safeDecode(zentaoMatch[1]));
+  }
+  if (pathname.startsWith('/zentao/api.php/v1/')) {
+    if (method !== 'GET') return methodNotAllowed(res, 'GET');
+    return sendJson(res, 404, { error: 'not_found', method, path: pathname });
   }
   if (pathname === '/feishu/auth/v3/tenant_access_token/internal') {
     return handleFeishuTenantToken(req, res);

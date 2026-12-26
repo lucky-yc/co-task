@@ -260,3 +260,76 @@ export function getProjectRecord(appDb: AppDatabase, projectId: string, workspac
     .get();
   return row ? mapProjectRow(row) : null;
 }
+
+export function syncExternalAgentAgentRecord(
+  appDb: AppDatabase,
+  input: {
+    id: string;
+    workspaceId: string;
+    name: string;
+    command: string;
+    args: string[];
+    enabled: boolean;
+  },
+  now: Date = new Date()
+): AgentDto | null {
+  const db = requireDb(appDb);
+  const existing = db.select().from(agents).where(eq(agents.id, input.id)).get();
+  if (!existing) {
+    if (!input.enabled || input.command.trim() === '') return null;
+    if (!appDb.db) return null;
+    appDb.assertWritable();
+    const isoTimestamp = now.toISOString();
+    db.transaction((txDb) => {
+      txDb
+        .insert(agents)
+        .values({
+          id: input.id,
+          workspaceId: input.workspaceId,
+          name: input.name,
+          avatarSeed: null,
+          command: input.command,
+          argsJson: input.args,
+          envRefsJson: [],
+          capabilitiesJson: null,
+          health: 'stopped',
+          enabled: input.enabled,
+          createdAt: isoTimestamp,
+          updatedAt: isoTimestamp
+        })
+        .run();
+      txDb
+        .insert(agentPermissions)
+        .values({
+          agentId: input.id,
+          mode: DEFAULT_AGENT_PERMISSION_MODE,
+          canCreateTasks: false,
+          allowedRootsJson: [],
+          proactiveDailyLimit: DEFAULT_PROACTIVE_DAILY_LIMIT,
+          updatedAt: isoTimestamp
+        })
+        .run();
+    });
+    return getAgentDto(appDb, input.id);
+  }
+  if (existing.workspaceId !== input.workspaceId) return null;
+  appDb.assertWritable();
+  const changed =
+    existing.command !== input.command ||
+    JSON.stringify(existing.argsJson) !== JSON.stringify(input.args) ||
+    existing.enabled !== input.enabled ||
+    existing.name !== input.name;
+  if (!changed) return getAgentDto(appDb, input.id);
+  db.update(agents)
+    .set({
+      name: input.name,
+      command: input.command,
+      argsJson: input.args,
+      enabled: input.enabled,
+      ...(input.enabled ? {} : { health: 'stopped' }),
+      updatedAt: now.toISOString()
+    })
+    .where(eq(agents.id, input.id))
+    .run();
+  return getAgentDto(appDb, input.id);
+}

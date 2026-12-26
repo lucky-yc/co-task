@@ -98,7 +98,7 @@ describe('inbox convert to task', () => {
   async function seedSyncedItem(overrides: Record<string, unknown> = {}) {
     await service.upsertSource({
       sourceId: 'zentao',
-      config: { baseUrl: 'https://zentao.example.com' },
+      config: { baseUrl: 'https://zentao.example.com', executionId: '1' },
       secrets: { token: 'zt-secret-token' }
     });
     host.sync.mockResolvedValueOnce({

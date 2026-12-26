@@ -16,6 +16,7 @@ export interface CreateSourceRecordInput {
   pollInterval: number;
   fieldMapping?: Record<string, string> | null;
   allowLoopback?: boolean;
+  allowPrivateNetwork?: boolean;
 }
 
 
@@ -38,6 +39,7 @@ export function createSourceRecord(appDb: AppDatabase, input: CreateSourceRecord
     lastSyncedAt: null,
     fieldMappingJson: input.fieldMapping ?? null,
     allowLoopback: input.allowLoopback ?? false,
+    allowPrivateNetwork: input.allowPrivateNetwork ?? false,
     failureCount: 0,
     nextRetryAt: null,
     pausedFromError: false,

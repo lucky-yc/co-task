@@ -48,6 +48,16 @@ export interface EgressGuardOptions {
    * and metadata ranges remain blocked.
    */
   allowLoopback?: boolean;
+  /**
+   * Explicit host/user opt-in for trusted RFC1918 private endpoints (10/8,
+   * 172.16/12, 192.168/16). Loopback remains controlled by `allowLoopback`.
+   * Link-local/metadata, CGNAT, ULA, multicast and reserved ranges stay blocked.
+   */
+  allowPrivateNetwork?: boolean;
+  /** Forces every request (including redirect hops) to HTTP GET only. */
+  readOnlyOnly?: boolean;
+  /** Rejects any redirect response instead of following it. */
+  rejectRedirects?: boolean;
   /** Per-request timeout in milliseconds (default 15 000). */
   timeoutMs?: number;
   /** Outbound request budget per second (token bucket, default 20). */
@@ -286,7 +296,41 @@ function blockedAddressMessage(host: string, reason: IpBlockReason, address: str
   return `Egress guard: "${host}" resolves to blocked ${reason} address ${address}`;
 }
 
-function validateUrlStatic(rawUrl: string, rules: AllowRule[], allowLoopback: boolean): URL {
+function isRfc1918Ipv4(address: string): boolean {
+  const parts = address.split('.');
+  if (parts.length !== 4) return false;
+  const a = Number(parts[0]);
+  const b = Number(parts[1]);
+  if (!Number.isInteger(a) || !Number.isInteger(b)) return false;
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
+}
+
+/**
+ * Whether a resolved IP literal may be contacted under the explicit opt-ins.
+ * Public addresses are allowed; explicit RFC1918 opt-in allows IPv4 private
+ * ranges only (IPv6 ULA and IPv4-mapped private forms stay blocked); loopback
+ * is never implied by `allowPrivateNetwork`.
+ */
+export function isAddressAllowed(
+  address: string,
+  allowLoopback: boolean,
+  allowPrivateNetwork: boolean
+): boolean {
+  const reason = classifyIp(address);
+  if (reason === undefined) return true;
+  if (reason === 'loopback' && allowLoopback) return true;
+  return reason === 'private' && allowPrivateNetwork && isRfc1918Ipv4(address);
+}
+
+function validateUrlStatic(
+  rawUrl: string,
+  rules: AllowRule[],
+  allowLoopback: boolean,
+  allowPrivateNetwork: boolean
+): URL {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -308,7 +352,7 @@ function validateUrlStatic(rawUrl: string, rules: AllowRule[], allowLoopback: bo
   }
   if (isIP(host) !== 0) {
     const reason = classifyIp(host);
-    if (reason !== undefined && !(reason === 'loopback' && allowLoopback)) {
+    if (reason !== undefined && !isAddressAllowed(host, allowLoopback, allowPrivateNetwork)) {
       throw new PluginError('network', `Egress guard: blocked ${reason} address ${host}`);
     }
   } else if (isLoopbackHostname(host)) {
@@ -334,6 +378,7 @@ function normalizeResolvedFamily(entry: { address: string; family: number }): Re
 async function resolveAndValidateHost(
   url: URL,
   allowLoopback: boolean,
+  allowPrivateNetwork: boolean,
   resolver?: HostResolver
 ): Promise<ResolvedAddress> {
   const host = normalizeHostname(url.hostname);
@@ -357,9 +402,8 @@ async function resolveAndValidateHost(
     throw new PluginError('network', `Egress guard: DNS lookup returned no addresses for "${host}"`);
   }
   for (const entry of addresses) {
-    const reason = classifyIp(entry.address);
-    if (reason === undefined) continue;
-    if (reason === 'loopback' && allowLoopback) continue;
+    if (isAddressAllowed(entry.address, allowLoopback, allowPrivateNetwork)) continue;
+    const reason = classifyIp(entry.address) ?? 'reserved';
     throw new PluginError('network', blockedAddressMessage(host, reason, entry.address));
   }
   const normalized = addresses.map(normalizeResolvedFamily);
@@ -575,9 +619,21 @@ function sanitizeResponseHeaders(headers: Headers): Headers {
 interface GuardRuntime {
   rules: AllowRule[];
   allowLoopback: boolean;
+  allowPrivateNetwork: boolean;
+  readOnlyOnly: boolean;
+  rejectRedirects: boolean;
   timeoutMs: number;
   maxResponseBytes: number;
   resolveHost?: HostResolver;
+}
+
+const AUTH_HEADER_NAMES = ['authorization', 'proxy-authorization', 'cookie', 'token'] as const;
+
+function hasCrossOriginAuthHeaders(headers: Headers): boolean {
+  return AUTH_HEADER_NAMES.some((name) => {
+    const value = headers.get(name);
+    return value !== null && value.trim() !== '';
+  });
 }
 
 function resolveRequestUrl(input: string | URL | Request): string {
@@ -595,11 +651,19 @@ async function guardedFetch(input: string | URL | Request, init: RequestInit | u
   const signal = AbortSignal.any(signals);
 
   let method = (baseInit.method ?? 'GET').toUpperCase();
+  if (runtime.readOnlyOnly && method !== 'GET') {
+    throw new PluginError('read_only_violation', `Egress guard: read-only plugin blocked ${method} request`);
+  }
   let body: RequestInit['body'] = baseInit.body;
   let headers = new Headers(baseInit.headers ?? undefined);
 
-  let currentUrl = validateUrlStatic(rawUrl, runtime.rules, runtime.allowLoopback);
-  let pin = await resolveAndValidateHost(currentUrl, runtime.allowLoopback, runtime.resolveHost);
+  let currentUrl = validateUrlStatic(rawUrl, runtime.rules, runtime.allowLoopback, runtime.allowPrivateNetwork);
+  let pin = await resolveAndValidateHost(
+    currentUrl,
+    runtime.allowLoopback,
+    runtime.allowPrivateNetwork,
+    runtime.resolveHost
+  );
 
   let redirects = 0;
   for (;;) {
@@ -624,6 +688,11 @@ async function guardedFetch(input: string | URL | Request, init: RequestInit | u
     const response = new Response(raw.body, { status: raw.status, statusText: raw.statusText, headers: headersSanitized });
 
     if (isRedirectStatus(response.status)) {
+      if (runtime.rejectRedirects) {
+        throw new PluginError('network', 'Egress guard: redirects are not allowed for this request', {
+          status: response.status
+        });
+      }
       const location = response.headers.get('location');
       if (location !== null && location !== '') {
         if (redirects >= MAX_REDIRECTS) {
@@ -642,9 +711,26 @@ async function guardedFetch(input: string | URL | Request, init: RequestInit | u
           });
         }
         // Every redirect hop is re-validated against the allowlist and IP rules, then re-pinned.
-        const validated = validateUrlStatic(nextUrl.href, runtime.rules, runtime.allowLoopback);
-        pin = await resolveAndValidateHost(validated, runtime.allowLoopback, runtime.resolveHost);
+        const validated = validateUrlStatic(
+          nextUrl.href,
+          runtime.rules,
+          runtime.allowLoopback,
+          runtime.allowPrivateNetwork
+        );
+        pin = await resolveAndValidateHost(
+          validated,
+          runtime.allowLoopback,
+          runtime.allowPrivateNetwork,
+          runtime.resolveHost
+        );
         if (validated.origin !== currentUrl.origin) {
+          if (hasCrossOriginAuthHeaders(headers)) {
+            throw new PluginError(
+              'network',
+              'Egress guard: blocked cross-origin redirect with authorization headers',
+              { status: response.status }
+            );
+          }
           headers = stripCrossOriginHeaders(headers);
         }
         if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) {
@@ -652,6 +738,12 @@ async function guardedFetch(input: string | URL | Request, init: RequestInit | u
           body = undefined;
           headers.delete('content-type');
           headers.delete('content-length');
+        }
+        if (runtime.readOnlyOnly && method !== 'GET') {
+          throw new PluginError(
+            'read_only_violation',
+            `Egress guard: read-only plugin blocked ${method} redirect request`
+          );
         }
         currentUrl = validated;
         continue;
@@ -732,6 +824,9 @@ export function createEgressGuard(options: EgressGuardOptions): EgressGuard {
     .map(parseAllowRule)
     .filter((rule): rule is AllowRule => rule !== undefined);
   const allowLoopback = options.allowLoopbackForTests === true || options.allowLoopback === true;
+  const allowPrivateNetwork = options.allowPrivateNetwork === true;
+  const readOnlyOnly = options.readOnlyOnly === true;
+  const rejectRedirects = options.rejectRedirects === true;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxRequestsPerSecond = options.maxRequestsPerSecond ?? DEFAULT_MAX_REQUESTS_PER_SECOND;
   if (!Number.isFinite(maxRequestsPerSecond) || maxRequestsPerSecond <= 0) {
@@ -748,6 +843,9 @@ export function createEgressGuard(options: EgressGuardOptions): EgressGuard {
   const runtime: GuardRuntime = {
     rules,
     allowLoopback,
+    allowPrivateNetwork,
+    readOnlyOnly,
+    rejectRedirects,
     timeoutMs,
     maxResponseBytes,
     ...(options.resolveHostForTests ? { resolveHost: options.resolveHostForTests } : {})
@@ -764,7 +862,8 @@ export function createEgressGuard(options: EgressGuardOptions): EgressGuard {
 
   return {
     fetch: guardFetch,
-    assertUrl: (url: string): URL => validateUrlStatic(url, rules, allowLoopback)
+    assertUrl: (url: string): URL =>
+      validateUrlStatic(url, rules, allowLoopback, allowPrivateNetwork)
   };
 }
 
@@ -785,6 +884,12 @@ export interface PluginHostOptions {
   allowLoopbackForTests?: boolean;
   /** Explicit opt-in for trusted local endpoints (mock / self-hosted). */
   allowLoopback?: boolean;
+  /** Explicit opt-in for trusted RFC1918 private endpoints. */
+  allowPrivateNetwork?: boolean;
+  /** Forces HTTP GET only for read-only manifests (set by the plugin worker). */
+  readOnlyOnly?: boolean;
+  /** Rejects redirects instead of following them. */
+  rejectRedirects?: boolean;
   timeoutMs?: number;
   maxResponseBytes?: number;
   maxRequestsPerSecond?: number;
@@ -858,6 +963,9 @@ export async function runPluginSync(plugin: DataSourcePlugin, options: RunPlugin
     config: options.config,
     allowLoopbackForTests: options.hostOptions?.allowLoopbackForTests,
     allowLoopback: options.hostOptions?.allowLoopback,
+    allowPrivateNetwork: options.hostOptions?.allowPrivateNetwork,
+    readOnlyOnly: options.hostOptions?.readOnlyOnly,
+    rejectRedirects: options.hostOptions?.rejectRedirects,
     timeoutMs: options.hostOptions?.timeoutMs,
     maxResponseBytes: options.hostOptions?.maxResponseBytes,
     maxRequestsPerSecond: options.hostOptions?.maxRequestsPerSecond
@@ -988,6 +1096,9 @@ export async function runPluginTestConnection(
     config: options.config,
     allowLoopbackForTests: options.hostOptions?.allowLoopbackForTests,
     allowLoopback: options.hostOptions?.allowLoopback,
+    allowPrivateNetwork: options.hostOptions?.allowPrivateNetwork,
+    readOnlyOnly: options.hostOptions?.readOnlyOnly,
+    rejectRedirects: options.hostOptions?.rejectRedirects,
     timeoutMs: options.hostOptions?.timeoutMs,
     maxResponseBytes: options.hostOptions?.maxResponseBytes,
     maxRequestsPerSecond: options.hostOptions?.maxRequestsPerSecond

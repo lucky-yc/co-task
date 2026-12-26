@@ -6,6 +6,7 @@ export const INBOX_ERROR_CODES = [
   'rate_limited',
   'network',
   'schema_mismatch',
+  'read_only_violation',
   'unknown'
 ] as const;
 

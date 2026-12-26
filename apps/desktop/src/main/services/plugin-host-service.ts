@@ -49,6 +49,7 @@ export interface PluginHostTransport {
 export interface PluginHostFrameOptions {
   allowLoopbackForTests?: boolean;
   allowLoopback?: boolean;
+  allowPrivateNetwork?: boolean;
   timeoutMs?: number;
   maxResponseBytes?: number;
   maxRequestsPerSecond?: number;
@@ -146,6 +147,7 @@ function isInboxErrorCode(value: unknown): value is InboxErrorCode {
     value === 'rate_limited' ||
     value === 'network' ||
     value === 'schema_mismatch' ||
+    value === 'read_only_violation' ||
     value === 'unknown'
   );
 }

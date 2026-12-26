@@ -3,53 +3,100 @@ import { request, startServices, stopAllServices } from './helpers.mjs';
 
 afterAll(stopAllServices);
 
-const TASKS_URL = (base) => `${base}/zentao/api.php/v1/my-tasks`;
+const API = (base) => `${base}/zentao/api.php/v1`;
+const TOKENS_URL = (base) => `${API(base)}/tokens`;
+const TASKS_URL = (base, executionId = '1') => `${API(base)}/executions/${executionId}/tasks`;
+const AUDIT_URL = (base) => `${base}/__control/zentao-audit`;
 
-describe('ZenTao /zentao/api.php/v1/my-tasks', () => {
-  it('returns 7 deterministic tasks with pager metadata for the valid token', async () => {
+describe('ZenTao v1 POST /zentao/api.php/v1/tokens', () => {
+  it('exchanges mock credentials for a token and rejects invalid credentials', async () => {
+    const { url } = await startServices();
+    const ok = await request(TOKENS_URL(url), {
+      method: 'POST',
+      body: { account: 'mock-user', password: 'mock-pass' }
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ token: 'zt-valid-token' });
+
+    const bad = await request(TOKENS_URL(url), {
+      method: 'POST',
+      body: { account: 'mock-user', password: 'wrong' }
+    });
+    expect(bad.status).toBe(401);
+    expect(bad.body).toEqual({ error: 'invalid_credentials' });
+    expect(bad.text).not.toContain('wrong');
+    expect(bad.text).not.toContain('mock-pass');
+
+    const wrongMethod = await request(TOKENS_URL(url));
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.headers.get('allow')).toBe('POST');
+  });
+
+  it('records only method and path in the audit log (no headers/body/token)', async () => {
+    const { url } = await startServices();
+    await request(TOKENS_URL(url), {
+      method: 'POST',
+      body: { account: 'mock-user', password: 'mock-pass' }
+    });
+    const audit = await request(AUDIT_URL(url));
+    expect(audit.status).toBe(200);
+    expect(audit.body.requests).toEqual([{ method: 'POST', path: '/zentao/api.php/v1/tokens' }]);
+    expect(audit.text).not.toContain('mock-pass');
+    expect(audit.text).not.toContain('zt-valid-token');
+  });
+});
+
+describe('ZenTao v1 GET /zentao/api.php/v1/executions/:id/tasks', () => {
+  it('returns 7 deterministic v1 tasks with object assignees and ISO dates', async () => {
     const { url } = await startServices();
     const { status, body } = await request(TASKS_URL(url), {
       headers: { Token: 'zt-valid-token' }
     });
 
     expect(status).toBe(200);
-    expect(body.pager).toEqual({ total: 7, page: 1, limit: 20, pageCount: 1 });
+    expect(body.page).toBe(1);
+    expect(body.total).toBe(7);
+    expect(body.limit).toBe(20);
     expect(body.tasks).toHaveLength(7);
     expect(body.tasks.map((task) => task.id)).toEqual([101, 102, 103, 104, 105, 106, 107]);
 
     for (const task of body.tasks) {
       expect(typeof task.name).toBe('string');
       expect(typeof task.status).toBe('string');
-      expect(typeof task.url).toBe('string');
       expect(typeof task.lastEditedDate).toBe('string');
+      expect(task.lastEditedDate).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      expect(task.url).toBeUndefined();
       if (task.assignedTo !== null) {
         expect(Object.keys(task.assignedTo).sort()).toEqual(['account', 'realname']);
+        expect(task.assignedToRealName).toBe(task.assignedTo.realname);
+      } else {
+        expect(task.assignedToRealName).toBeNull();
       }
     }
 
-    expect(body.tasks[0]).toEqual({
+    expect(body.tasks[0]).toMatchObject({
       id: 101,
       name: '整理本周评审待办',
       status: 'wait',
+      type: 'task',
+      execution: 1,
       assignedTo: { account: 'dev1', realname: '张三' },
-      url: 'http://zentao.local/task/101',
-      lastEditedDate: '2026-12-01 10:00:00'
+      assignedToRealName: '张三',
+      lastEditedDate: '2026-12-01T10:00:00.000Z'
     });
-    expect(body.tasks[4]).toEqual({
+    expect(body.tasks[4]).toMatchObject({
       id: 105,
       name: '清理旧版接口文档',
       status: 'closed',
       assignedTo: null,
-      url: 'http://zentao.local/task/105',
-      lastEditedDate: '2026-12-03 08:45:00'
+      assignedToRealName: null
     });
-    // `since` is accepted but ignored (not required by this mock).
+    // `since` is ignored by the mock (client filters incrementally).
     const withSince = await request(`${TASKS_URL(url)}?since=2099-01-01`, {
       headers: { Token: 'zt-valid-token' }
     });
     expect(withSince.status).toBe(200);
     expect(withSince.body.tasks).toHaveLength(7);
-    expect(withSince.body.pager).toEqual({ total: 7, page: 1, limit: 20, pageCount: 1 });
   });
 
   it('paginates with page/limit (7 tasks, limit=3 -> 3 pages)', async () => {
@@ -60,7 +107,9 @@ describe('ZenTao /zentao/api.php/v1/my-tasks', () => {
     for (let page = 1; page <= 3; page += 1) {
       const { status, body } = await request(`${TASKS_URL(url)}?page=${page}&limit=3`, { headers });
       expect(status).toBe(200);
-      expect(body.pager).toEqual({ total: 7, page, limit: 3, pageCount: 3 });
+      expect(body.page).toBe(page);
+      expect(body.total).toBe(7);
+      expect(body.limit).toBe(3);
       pages.push(body.tasks);
     }
     expect(pages.map((tasks) => tasks.map((task) => task.id))).toEqual([
@@ -69,13 +118,10 @@ describe('ZenTao /zentao/api.php/v1/my-tasks', () => {
       [107]
     ]);
 
-    const allIds = pages.flat().map((task) => task.id);
-    expect(new Set(allIds).size).toBe(7);
-
     const beyond = await request(`${TASKS_URL(url)}?page=4&limit=3`, { headers });
     expect(beyond.status).toBe(200);
     expect(beyond.body.tasks).toEqual([]);
-    expect(beyond.body.pager).toEqual({ total: 7, page: 4, limit: 3, pageCount: 3 });
+    expect(beyond.body.total).toBe(7);
   });
 
   it('returns 401 for missing or invalid tokens', async () => {
@@ -105,19 +151,36 @@ describe('ZenTao /zentao/api.php/v1/my-tasks', () => {
       headers: { Token: 'schema-error-token' }
     });
     expect(status).toBe(200);
-    expect(body).toEqual({ tasks: 'not-an-array', pager: null });
+    expect(body).toEqual({ tasks: 'not-an-array' });
   });
 
-  it('rejects non-GET methods with JSON 405', async () => {
+  it('rejects non-GET business requests with 405, records them, and leaves state untouched', async () => {
     const { url } = await startServices();
-    const { status, body, headers } = await request(TASKS_URL(url), {
-      method: 'POST',
-      headers: { Token: 'zt-valid-token' },
-      body: {}
-    });
-    expect(status).toBe(405);
-    expect(headers.get('allow')).toBe('GET');
-    expect(body).toEqual({ error: 'method_not_allowed', allow: 'GET' });
+    // Reset audit before asserting.
+    await request(`${url}/__control/reset`, { method: 'POST' });
+
+    const before = await request(TASKS_URL(url), { headers: { Token: 'zt-valid-token' } });
+    expect(before.body.total).toBe(7);
+
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      const reply = await request(`${TASKS_URL(url)}/101`, {
+        method,
+        headers: { Token: 'zt-valid-token' },
+        body: { name: 'must-not-write' }
+      });
+      expect(reply.status).toBe(405);
+      expect(reply.headers.get('allow')).toBe('GET');
+      expect(reply.body).toEqual({ error: 'method_not_allowed', allow: 'GET' });
+    }
+
+    const after = await request(TASKS_URL(url), { headers: { Token: 'zt-valid-token' } });
+    expect(after.body.total).toBe(7);
+    expect(after.body.tasks[0].name).toBe('整理本周评审待办');
+
+    const audit = await request(AUDIT_URL(url));
+    const writes = audit.body.requests.filter((entry) => entry.method !== 'GET' && entry.path !== '/zentao/api.php/v1/tokens');
+    expect(writes).toHaveLength(4);
+    expect(writes.every((entry) => entry.method !== 'GET')).toBe(true);
   });
 });
 
@@ -134,26 +197,26 @@ describe('ZenTao incremental fetch via control mutate', () => {
     expect(firstMutate.body.mutated.zentao).toEqual({
       addedIds: [108],
       updatedIds: [102],
-      timestamp: '2026-12-10 12:00:00'
+      timestamp: '2026-12-10T12:00:00.000Z'
     });
 
     const afterFirst = await request(TASKS_URL(url), { headers });
-    expect(afterFirst.body.pager.total).toBe(8);
+    expect(afterFirst.body.total).toBe(8);
     expect(afterFirst.body.tasks.map((task) => task.id)).toEqual([
       101, 102, 103, 104, 105, 106, 107, 108
     ]);
     const added = afterFirst.body.tasks.find((task) => task.id === 108);
-    expect(added).toEqual({
+    expect(added).toMatchObject({
       id: 108,
       name: '增量任务 #1',
       status: 'wait',
       assignedTo: { account: 'dev1', realname: '张三' },
-      url: 'http://zentao.local/task/108',
-      lastEditedDate: '2026-12-10 12:00:00'
+      assignedToRealName: '张三',
+      lastEditedDate: '2026-12-10T12:00:00.000Z'
     });
     const updated = afterFirst.body.tasks.find((task) => task.id === 102);
     expect(updated.name).toBe('修复登录页偶发白屏（已更新 #1）');
-    expect(updated.lastEditedDate).toBe('2026-12-10 12:00:00');
+    expect(updated.lastEditedDate).toBe('2026-12-10T12:00:00.000Z');
 
     const secondMutate = await request(`${url}/__control/mutate`, {
       method: 'POST',
@@ -163,13 +226,13 @@ describe('ZenTao incremental fetch via control mutate', () => {
     expect(secondMutate.body.mutated.zentao).toEqual({
       addedIds: [109],
       updatedIds: [102],
-      timestamp: '2026-12-10 12:01:00'
+      timestamp: '2026-12-10T12:01:00.000Z'
     });
 
     const afterSecond = await request(`${TASKS_URL(url)}?page=3&limit=3`, { headers });
-    expect(afterSecond.body.pager).toEqual({ total: 9, page: 3, limit: 3, pageCount: 3 });
+    expect(afterSecond.body.total).toBe(9);
     expect(afterSecond.body.tasks.map((task) => task.id)).toEqual([107, 108, 109]);
     expect(afterSecond.body.tasks[2].name).toBe('增量任务 #2');
-    expect(afterSecond.body.tasks[2].lastEditedDate).toBe('2026-12-10 12:01:00');
+    expect(afterSecond.body.tasks[2].lastEditedDate).toBe('2026-12-10T12:01:00.000Z');
   });
 });

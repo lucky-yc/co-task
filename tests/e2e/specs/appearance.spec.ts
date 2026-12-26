@@ -99,6 +99,7 @@ test.describe('CoTask M1 外观持久化与安全基线', () => {
         'agents',
         'appearance',
         'drafts',
+        'externalAgents',
         'inbox',
         'llm',
         'onboarding',

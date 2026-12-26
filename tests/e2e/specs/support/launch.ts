@@ -41,6 +41,7 @@ export function buildElectronEnv(
     }
   }
   env.COTASK_DATA_DIR = dataDir;
+  env.COTASK_DISABLE_EXTERNAL_AGENTS_STARTUP = '1';
   Object.assign(env, extraEnv);
   return env;
 }
