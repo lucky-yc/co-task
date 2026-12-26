@@ -14,17 +14,26 @@ import type {
   InboxItemDto,
   LlmStatus,
   McpAuditRecord,
+  ModelPriceDto,
+  ModelPriceInput,
   PermissionDecision,
   ProjectDto,
   SessionCancelImportInput,
+  SessionContextPackDto,
+  SessionContextPackInput,
+  SessionContinueInput,
+  SessionContinueOutput,
   SessionDiscoverInput,
   SessionDiscoverOutput,
   SessionDto,
   SessionEventEnvelope,
   SessionImportInput,
   SessionImportOutput,
+  SessionStartWithContextPackInput,
+  SessionImportResultDto,
   SessionImportRunsInput,
   SessionImportRunsOutput,
+  SessionManualImportInput,
   SourceDto,
   SourceSyncMode,
   SourceSyncOutput,
@@ -34,6 +43,10 @@ import type {
   TaskEventDto,
   TaskListFilter,
   TaskTransitionInput,
+  UsageQueryInput,
+  UsageSettingsDto,
+  UsageSummaryOutput,
+  UsageUpdateSettingsInput,
   WorkspaceChangedEvent
 } from '@cotast/core';
 
@@ -116,6 +129,10 @@ declare global {
     importRuns(input?: SessionImportRunsInput): Promise<SessionImportRunsOutput>;
     cancelImport(input: SessionCancelImportInput): Promise<{ cancelled: boolean }>;
     removeImported(input: { sessionId: string }): Promise<{ removed: boolean; sessionId: string }>;
+    continueSession(input: SessionContinueInput): Promise<SessionContinueOutput>;
+    manualImportSession(input: SessionManualImportInput): Promise<{ result: SessionImportResultDto }>;
+    generateContextPack(input: SessionContextPackInput): Promise<{ pack: SessionContextPackDto }>;
+    startWithContextPack(input: SessionStartWithContextPackInput): Promise<{ session: SessionDto }>;
     onEvent(listener: (envelope: SessionEventEnvelope) => void): () => void;
   }
 
@@ -133,6 +150,20 @@ declare global {
 
   interface CotastLlmBridge {
     getStatus(): Promise<LlmStatus>;
+  }
+
+  interface CotastUsageBridge {
+    getSummary(input: UsageQueryInput): Promise<UsageSummaryOutput>;
+    exportCsv(input: UsageQueryInput): Promise<{ filename: string; csv: string; notice: string; rowCount: number }>;
+    pricesList(): Promise<{ prices: ModelPriceDto[] }>;
+    pricesUpsert(input: ModelPriceInput): Promise<{ price: ModelPriceDto; prices: ModelPriceDto[] }>;
+    pricesRemove(input: { id: string }): Promise<{ removed: boolean; prices: ModelPriceDto[] }>;
+    pricesAddSamples(): Promise<{ added: number; prices: ModelPriceDto[] }>;
+    pricesExport(): Promise<{ filename: string; json: string; notice: string }>;
+    pricesImport(input: { json: string }): Promise<{ imported: number; skipped: number; prices: ModelPriceDto[] }>;
+    clear(input: { confirm: true }): Promise<{ deleted: number; remaining: number }>;
+    getSettings(): Promise<{ settings: UsageSettingsDto }>;
+    updateSettings(input: UsageUpdateSettingsInput): Promise<{ settings: UsageSettingsDto; pruned: number }>;
   }
 
   interface CotastSourcesBridge {
@@ -175,6 +206,7 @@ declare global {
     proactive: CotastProactiveBridge;
     drafts: CotastDraftsBridge;
     llm: CotastLlmBridge;
+    usage: CotastUsageBridge;
     sources: CotastSourcesBridge;
     inbox: CotastInboxBridge;
     workspace: CotastWorkspaceBridge;

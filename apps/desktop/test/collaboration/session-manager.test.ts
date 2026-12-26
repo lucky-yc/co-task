@@ -4,13 +4,25 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  defaultSessionImportState,
   reduceSessionEvents,
   type AgentPermissionMode,
+  type SessionDto,
   type SessionEventEnvelope,
   type TaskDto,
   type WorkspaceChangeScope
 } from '@cotast/core';
-import { SessionManager, type SessionNotice } from '../../src/main/services/collaboration/session-manager';
+import {
+  SessionManager,
+  type SessionNotice,
+  type SessionReplayCapture
+} from '../../src/main/services/collaboration/session-manager';
+import type {
+  RecordSnapshotUsageInput,
+  RecordTokenUsageInput,
+  RecordTurnUsageInput,
+  SessionUsageRecorder
+} from '../../src/main/services/usage/usage-service';
 import { McpRpcServer, SessionTokenRegistry } from '../../src/main/services/collaboration/mcp-rpc';
 import { ProactiveService, type ProactivePendingInfo } from '../../src/main/services/collaboration/proactive';
 import { makeAgent } from './fake-store';
@@ -28,6 +40,9 @@ interface HarnessOptions {
   dailyLimit?: number;
   allowedRoots?: (tempRoot: string) => string[];
   cancelGraceMs?: number;
+  agentArgs?: string[];
+  usageRecorder?: SessionUsageRecorder;
+  onReplayCaptured?: (input: SessionReplayCapture) => void;
 }
 
 interface Harness {
@@ -78,7 +93,7 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
     makeAgent({
       id: agentId,
       command: process.execPath,
-      args: [MOCK_AGENT_PATH],
+      args: [MOCK_AGENT_PATH, ...(options.agentArgs ?? [])],
       permission: {
         mode: options.mode ?? 'ask',
         canCreateTasks: options.canCreateTasks ?? false,
@@ -96,7 +111,8 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
   const proactive = new ProactiveService({
     store: store.proactive,
     emitEvent: (sessionId, input) => manager.appendExternalEvent(sessionId, input),
-    onPendingConfirmation: (info) => pendingConfirmations.push(info)
+    onPendingConfirmation: (info) => pendingConfirmations.push(info),
+    now: () => new Date('2026-12-25T10:00:00.000Z')
   });
   const rpc = new McpRpcServer({
     registry,
@@ -116,6 +132,8 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
     onSessionEvent: (envelope) => events.push(envelope),
     onWorkspaceChanged: (scopes) => changes.push(scopes),
     onNotice: (notice) => notices.push(notice),
+    ...(options.usageRecorder ? { usageRecorder: options.usageRecorder } : {}),
+    ...(options.onReplayCaptured ? { onReplayCaptured: options.onReplayCaptured } : {}),
     ...(options.cancelGraceMs !== undefined ? { cancelGraceMs: options.cancelGraceMs } : {})
   });
   cleanups.push(() => {
@@ -232,6 +250,91 @@ function parseMcpResult(h: Harness, sessionId: string): unknown {
     throw new Error(`No MCP_RESULT chunk found in deltas: ${deltaText(h, sessionId)}`);
   }
   return JSON.parse(chunk.slice(prefix.length));
+}
+
+interface UsageLog {
+  enabled: boolean;
+  turns: RecordTurnUsageInput[];
+  snapshots: RecordSnapshotUsageInput[];
+  tokenUsages: RecordTokenUsageInput[];
+}
+
+function createUsageLog(enabled = false): { log: UsageLog; recorder: SessionUsageRecorder } {
+  const log: UsageLog = { enabled, turns: [], snapshots: [], tokenUsages: [] };
+  const recorder: SessionUsageRecorder = {
+    isTokenUsageDraftEnabled: () => log.enabled,
+    recordTurn: (input) => {
+      log.turns.push(input);
+    },
+    recordSnapshot: (input) => {
+      log.snapshots.push(input);
+    },
+    recordTokenUsage: (input) => {
+      log.tokenUsages.push(input);
+    }
+  };
+  return { log, recorder };
+}
+
+let importedSessionSeq = 0;
+
+function addImportedSession(h: Harness, overrides: Partial<SessionDto> = {}): SessionDto {
+  importedSessionSeq += 1;
+  const iso = '2026-12-25T10:00:00.000Z';
+  const session: SessionDto = {
+    id: `sess-imported-${importedSessionSeq}`,
+    workspaceId: WORKSPACE_ID,
+    projectId: PROJECT_ID,
+    agentId: h.agentId,
+    taskId: null,
+    title: '导入会话',
+    cwd: h.workspaceRoot,
+    acpSessionId: 'mock-session-1',
+    origin: 'acp_imported',
+    resumeMode: null,
+    lastImportedAt: iso,
+    lastReplayAt: iso,
+    sourceUpdatedAt: iso,
+    importState: defaultSessionImportState(),
+    status: 'closed',
+    permissionMode: 'full_access',
+    summary: null,
+    createdAt: iso,
+    updatedAt: iso,
+    usage: {
+      contextUsed: null,
+      contextSize: null,
+      costAmount: null,
+      costCurrency: null,
+      model: null,
+      lastTurn: null,
+      updatedAt: null,
+      tokens: null,
+      tokensModel: null,
+      tokensReportedAt: null
+    },
+    ...overrides
+  };
+  h.store.sessions.set(session.id, session);
+  h.store.events.set(session.id, []);
+  return session;
+}
+
+function addProfileAgent(h: Harness, id: string, profile: string): void {
+  h.store.proactive.addAgent(
+    makeAgent({
+      id,
+      workspaceId: WORKSPACE_ID,
+      command: process.execPath,
+      args: [MOCK_AGENT_PATH, '--profile', profile],
+      permission: {
+        mode: 'full_access',
+        canCreateTasks: false,
+        allowedRoots: [],
+        proactiveDailyLimit: 50
+      }
+    })
+  );
 }
 
 describe('SessionManager with the mock ACP agent', () => {
@@ -872,6 +975,18 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(taskOf(h)?.status).toBe('waiting_acceptance');
   }, 20000);
 
+  it('releases a single live session host and unregisters its resources', async () => {
+    const h = await createHarness();
+    const session = await startSession(h);
+    expect(h.manager.hasLiveSession(session.id)).toBe(true);
+    expect(h.registry.size()).toBe(1);
+    expect(h.manager.releaseLiveSession(session.id)).toBe(true);
+    expect(h.manager.releaseLiveSession(session.id)).toBe(false);
+    expect(h.manager.hasLiveSession(session.id)).toBe(false);
+    expect(h.registry.size()).toBe(0);
+    expect(h.manager.hasRunningAgents()).toBe(false);
+  }, 20000);
+
   it('probes agents and validates session start preconditions', async () => {
     const h = await createHarness({ mode: 'full_access' });
     const agent = await h.manager.probeAgent(h.agentId);
@@ -965,4 +1080,271 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(h.registry.size()).toBe(0);
     await expect(h.manager.sendMessage(session.id, 'ping')).rejects.toMatchObject({ code: 'NOT_FOUND' });
   }, 20000);
+
+  it('records usage snapshots and exactly one turn record per completed turn', async () => {
+    const { log, recorder } = createUsageLog(false);
+    const h = await createHarness({ mode: 'full_access', usageRecorder: recorder });
+    const session = await startSession(h);
+    await h.manager.sendMessage(session.id, '请记录本轮用量');
+    const turn1 = await waitForTurn(h, session.id, 0);
+    await waitFor(() => log.turns.length === 1, 'usage turn 1');
+    const firstPayload = turn1.payload as { turnId?: string };
+    expect(log.turns).toHaveLength(1);
+    expect(log.turns[0]).toMatchObject({
+      sessionId: session.id,
+      agentId: h.agentId,
+      projectId: PROJECT_ID,
+      taskId: h.taskId,
+      turnId: firstPayload.turnId,
+      status: 'ok',
+      stopReason: 'end_turn',
+      contextObserved: true,
+      model: null
+    });
+    expect(log.turns[0].toolCallCount).toBeGreaterThanOrEqual(1);
+    expect(log.turns[0].durationMs).toBeGreaterThanOrEqual(0);
+    expect(log.turns[0].ttftMs).not.toBeNull();
+    expect(log.snapshots).toHaveLength(1);
+    expect(log.snapshots[0]).toMatchObject({
+      sessionId: session.id,
+      agentId: h.agentId,
+      projectId: PROJECT_ID,
+      taskId: h.taskId,
+      used: 420,
+      size: 128000,
+      costAmount: 0.0042,
+      costCurrency: 'USD',
+      model: null
+    });
+    expect(log.tokenUsages).toHaveLength(0);
+
+    await h.manager.sendMessage(session.id, '第二轮');
+    await waitForTurn(h, session.id, 1);
+    await waitFor(() => log.turns.length === 2, 'usage turn 2');
+    expect(log.turns[1].turnId).not.toBe(log.turns[0].turnId);
+    expect(new Set(log.turns.map((turn) => turn.turnId)).size).toBe(2);
+    expect(log.snapshots).toHaveLength(2);
+    expect(log.tokenUsages).toHaveLength(0);
+  }, 20000);
+
+  it('records draft token usage only when the setting is enabled and advertised', async () => {
+    const enabled = createUsageLog(true);
+    const hEnabled = await createHarness({
+      mode: 'full_access',
+      agentArgs: ['--emit-draft-token-usage'],
+      usageRecorder: enabled.recorder
+    });
+    const sessionEnabled = await startSession(hEnabled);
+    await hEnabled.manager.sendMessage(sessionEnabled.id, '草案开启');
+    const turnEnabled = await waitForTurn(hEnabled, sessionEnabled.id, 0);
+    await waitFor(() => enabled.log.turns.length === 1, 'draft enabled turn');
+    expect(enabled.log.snapshots).toHaveLength(1);
+    expect(enabled.log.tokenUsages).toHaveLength(1);
+    expect(enabled.log.tokenUsages[0]).toMatchObject({
+      sessionId: sessionEnabled.id,
+      agentId: hEnabled.agentId,
+      projectId: PROJECT_ID,
+      taskId: hEnabled.taskId,
+      turnId: (turnEnabled.payload as { turnId?: string }).turnId,
+      seq: 1,
+      model: 'mock-model',
+      tokens: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, thought: 0, total: 150 }
+    });
+    expect(enabled.log.turns[0]).toMatchObject({ model: 'mock-model', contextObserved: true });
+
+    const disabled = createUsageLog(false);
+    const hDisabled = await createHarness({
+      mode: 'full_access',
+      agentArgs: ['--emit-draft-token-usage'],
+      usageRecorder: disabled.recorder
+    });
+    const sessionDisabled = await startSession(hDisabled);
+    await hDisabled.manager.sendMessage(sessionDisabled.id, '草案关闭');
+    await waitForTurn(hDisabled, sessionDisabled.id, 0);
+    await waitFor(() => disabled.log.turns.length === 1, 'draft disabled turn');
+    expect(disabled.log.snapshots).toHaveLength(1);
+    expect(disabled.log.tokenUsages).toHaveLength(0);
+    expect(disabled.log.turns[0].model).toBeNull();
+  }, 20000);
+
+  it('continues imported sessions via resume or load replay without counting replay usage', async () => {
+    const { log, recorder } = createUsageLog(false);
+    const captures: SessionReplayCapture[] = [];
+    const h = await createHarness({
+      mode: 'full_access',
+      usageRecorder: recorder,
+      onReplayCaptured: (input) => captures.push(input)
+    });
+    addProfileAgent(h, 'agent-load-only', 'load-only');
+    addProfileAgent(h, 'agent-resume-only', 'resume-only');
+    addProfileAgent(h, 'agent-unsupported', 'unsupported');
+
+    const resumed = addImportedSession(h, { id: 'sess-continue-resume' });
+    await expect(h.manager.recoverSession(resumed.id)).rejects.toMatchObject({
+      code: 'CONFLICT',
+      details: { hint: 'continue' }
+    });
+    const resumeResult = await h.manager.continueSession(resumed.id);
+    expect(resumeResult).toMatchObject({
+      ready: true,
+      requiresAuthorization: false,
+      method: 'resume',
+      historyReplayed: false,
+      cwd: h.workspaceRoot
+    });
+    expect(resumeResult.session).toMatchObject({
+      id: resumed.id,
+      status: 'idle',
+      resumeMode: 'resume'
+    });
+    expect(h.manager.hasLiveSession(resumed.id)).toBe(true);
+    expect(await h.manager.continueSession(resumed.id)).toMatchObject({
+      ready: true,
+      method: null,
+      historyReplayed: false
+    });
+
+    const resumeOnly = addImportedSession(h, {
+      id: 'sess-continue-resume-only',
+      agentId: 'agent-resume-only',
+      acpSessionId: 'mock-session-2'
+    });
+    expect(await h.manager.continueSession(resumeOnly.id)).toMatchObject({
+      ready: true,
+      method: 'resume',
+      historyReplayed: false
+    });
+
+    const loaded = addImportedSession(h, {
+      id: 'sess-continue-load',
+      agentId: 'agent-load-only'
+    });
+    const loadResult = await h.manager.continueSession(loaded.id);
+    expect(loadResult).toMatchObject({
+      ready: true,
+      requiresAuthorization: false,
+      method: 'load',
+      historyReplayed: true,
+      cwd: h.workspaceRoot
+    });
+    expect(loadResult.session).toMatchObject({ status: 'idle', resumeMode: 'load' });
+    expect(captures).toHaveLength(1);
+    expect(captures[0]).toMatchObject({
+      existing: expect.objectContaining({ id: loaded.id }),
+      agentId: 'agent-load-only',
+      acpSessionId: 'mock-session-1',
+      cwd: h.workspaceRoot,
+      supportResume: false,
+      outsideWorkspaceRoot: false
+    });
+    expect(captures[0].collected.length).toBeGreaterThan(0);
+    expect(
+      h.events.some(
+        (event) =>
+          event.sessionId === loaded.id &&
+          event.type === 'session.resumed' &&
+          event.origin === 'acp_live'
+      )
+    ).toBe(true);
+    expect(log.turns).toHaveLength(0);
+    expect(log.snapshots).toHaveLength(0);
+    expect(log.tokenUsages).toHaveLength(0);
+
+    const unsupported = addImportedSession(h, {
+      id: 'sess-continue-unsupported',
+      agentId: 'agent-unsupported'
+    });
+    await expect(h.manager.continueSession(unsupported.id)).rejects.toMatchObject({
+      code: 'CONFLICT',
+      details: { hint: expect.stringContaining('上下文包') }
+    });
+    expect(h.manager.hasLiveSession(unsupported.id)).toBe(false);
+    expect(h.store.getSession(unsupported.id)?.status).toBe('closed');
+    expect(captures).toHaveLength(1);
+  }, 30000);
+
+  it('records load resume mode when session/resume fails and falls back to session/load', async () => {
+    const captures: SessionReplayCapture[] = [];
+    const h = await createHarness({
+      mode: 'full_access',
+      agentArgs: ['--profile', 'full', '--fail-resume'],
+      onReplayCaptured: (input) => captures.push(input)
+    });
+    const imported = addImportedSession(h, { id: 'sess-resume-fallback' });
+    const result = await h.manager.continueSession(imported.id);
+    expect(result).toMatchObject({
+      ready: true,
+      method: 'load',
+      historyReplayed: true
+    });
+    expect(result.session).toMatchObject({ status: 'idle', resumeMode: 'load' });
+    expect(captures).toHaveLength(1);
+    expect(captures[0]).toMatchObject({
+      supportResume: false,
+      collected: expect.any(Array)
+    });
+    expect(captures[0].collected.length).toBeGreaterThan(0);
+  }, 30000);
+
+  it('requires explicit authorization before continuing an imported session outside allowed roots', async () => {
+    const { log, recorder } = createUsageLog(false);
+    const captures: SessionReplayCapture[] = [];
+    const h = await createHarness({
+      usageRecorder: recorder,
+      onReplayCaptured: (input) => captures.push(input)
+    });
+    addProfileAgent(h, 'agent-load-only', 'load-only');
+    const outsideDir = path.join(h.tempRoot, 'outside-cwd');
+    mkdirSync(outsideDir, { recursive: true });
+    const outside = addImportedSession(h, {
+      id: 'sess-continue-outside',
+      agentId: 'agent-load-only',
+      cwd: outsideDir
+    });
+    const blocked = await h.manager.continueSession(outside.id);
+    expect(blocked).toMatchObject({
+      ready: false,
+      requiresAuthorization: true,
+      method: null,
+      historyReplayed: false,
+      cwd: outsideDir
+    });
+    expect(h.manager.hasRunningAgents()).toBe(false);
+    expect(h.store.getSession(outside.id)?.status).toBe('closed');
+    expect(captures).toHaveLength(0);
+
+    const allowed = await h.manager.continueSession(outside.id, true);
+    expect(allowed).toMatchObject({
+      ready: true,
+      requiresAuthorization: false,
+      method: 'load',
+      historyReplayed: true,
+      cwd: outsideDir
+    });
+    expect(captures).toHaveLength(1);
+    expect(captures[0]).toMatchObject({
+      outsideWorkspaceRoot: true,
+      cwd: outsideDir,
+      supportResume: false
+    });
+    expect(log.turns).toHaveLength(0);
+
+    const missingCwd = addImportedSession(h, {
+      id: 'sess-continue-missing-cwd',
+      agentId: 'agent-load-only',
+      cwd: path.join(h.tempRoot, 'not-created-yet')
+    });
+    await expect(h.manager.continueSession(missingCwd.id)).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: { field: 'cwd' }
+    });
+    const missingAcp = addImportedSession(h, {
+      id: 'sess-continue-missing-acp',
+      agentId: 'agent-load-only',
+      acpSessionId: null
+    });
+    await expect(h.manager.continueSession(missingAcp.id)).rejects.toMatchObject({
+      code: 'CONFLICT'
+    });
+  }, 30000);
 });

@@ -140,7 +140,24 @@ export class AcpEventMapper {
     }
   }
 
-  completeTurn(stopReason: string | null, durationMs: number | null): SessionEventInput[] {
+  completeTurn(
+    stopReason: string | null,
+    durationMs: number | null,
+    options: {
+      turnId?: string | null;
+      tokenSummary?:
+        | {
+            input: number;
+            output: number;
+            cacheRead: number;
+            cacheWrite: number;
+            thought: number;
+            total: number;
+            model: string | null;
+          }
+        | null;
+    } = {}
+  ): SessionEventInput[] {
     const events: SessionEventInput[] = [];
     for (const messageId of this.messageIds) {
       events.push({
@@ -156,8 +173,10 @@ export class AcpEventMapper {
       origin: this.origin,
       type: 'turn.completed',
       payload: defined({
+        turnId: options.turnId ?? undefined,
         stopReason: stopReason ?? undefined,
-        durationMs: durationMs === null ? undefined : Math.max(0, durationMs)
+        durationMs: durationMs === null ? undefined : Math.max(0, durationMs),
+        tokenSummary: options.tokenSummary ?? undefined
       })
     });
     this.messageIds.clear();

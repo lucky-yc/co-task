@@ -14,19 +14,28 @@ import type {
   InboxItemDto,
   LlmStatus,
   McpAuditRecord,
+  ModelPriceDto,
+  ModelPriceInput,
   PermissionDecision,
   ProjectDto,
   SessionCancelImportInput,
+  SessionContextPackDto,
+  SessionContextPackInput,
+  SessionContinueInput,
+  SessionContinueOutput,
   SessionDiscoverInput,
   SessionDiscoverOutput,
   SessionDto,
   SessionEventEnvelope,
   SessionImportInput,
   SessionImportOutput,
+  SessionImportResultDto,
   SessionImportRunsInput,
   SessionImportRunsOutput,
+  SessionManualImportInput,
   SessionSendInput,
   SessionStartInput,
+  SessionStartWithContextPackInput,
   SourceDto,
   SourceSyncMode,
   SourceSyncOutput,
@@ -35,6 +44,10 @@ import type {
   TaskEventDto,
   TaskListFilter,
   TaskTransitionInput,
+  UsageQueryInput,
+  UsageSettingsDto,
+  UsageSummaryOutput,
+  UsageUpdateSettingsInput,
   WorkspaceChangedEvent
 } from '@cotast/core';
 
@@ -111,6 +124,10 @@ const CHANNELS = {
   sessionsImportRuns: 'sessions:import-runs',
   sessionsCancelImport: 'sessions:cancel-import',
   sessionsRemoveImported: 'sessions:remove-imported',
+  sessionsContinue: 'sessions:continue',
+  sessionsManualImport: 'sessions:manual-import',
+  sessionsGenerateContextPack: 'sessions:generate-context-pack',
+  sessionsStartWithContextPack: 'sessions:start-with-context-pack',
   proactiveList: 'proactive:list',
   proactiveConfirm: 'proactive:confirm',
   proactiveReject: 'proactive:reject',
@@ -118,6 +135,17 @@ const CHANNELS = {
   draftParse: 'draft:parse',
   draftCreateTask: 'draft:create-task',
   llmGetStatus: 'llm:get-status',
+  usageGetSummary: 'usage:get-summary',
+  usageExportCsv: 'usage:export-csv',
+  usagePricesList: 'usage:prices-list',
+  usagePricesUpsert: 'usage:prices-upsert',
+  usagePricesRemove: 'usage:prices-remove',
+  usagePricesAddSamples: 'usage:prices-add-samples',
+  usagePricesExport: 'usage:prices-export',
+  usagePricesImport: 'usage:prices-import',
+  usageClear: 'usage:clear',
+  usageGetSettings: 'usage:get-settings',
+  usageUpdateSettings: 'usage:update-settings',
   sourcesList: 'sources:list',
   sourcesUpsert: 'sources:upsert',
   sourcesTest: 'sources:test',
@@ -134,10 +162,15 @@ const CHANNELS = {
   appNavigate: 'app:navigate'
 } as const;
 
+type IpcBridgeError = Error & { code?: string; details?: Record<string, unknown> };
+
 async function invoke<T>(channel: string, input?: unknown): Promise<T> {
   const result = (await ipcRenderer.invoke(channel, input)) as IpcResult<T>;
   if (!result.ok) {
-    throw new Error(result.error.message);
+    const error = new Error(result.error.message) as IpcBridgeError;
+    error.code = result.error.code;
+    if (result.error.details !== undefined) error.details = result.error.details;
+    throw error;
   }
   return result.data;
 }
@@ -223,6 +256,14 @@ const sessions = Object.freeze({
     invoke<{ cancelled: boolean }>(CHANNELS.sessionsCancelImport, input),
   removeImported: (input: { sessionId: string }): Promise<{ removed: boolean; sessionId: string }> =>
     invoke<{ removed: boolean; sessionId: string }>(CHANNELS.sessionsRemoveImported, input),
+  continueSession: (input: SessionContinueInput): Promise<SessionContinueOutput> =>
+    invoke<SessionContinueOutput>(CHANNELS.sessionsContinue, input),
+  manualImportSession: (input: SessionManualImportInput): Promise<{ result: SessionImportResultDto }> =>
+    invoke<{ result: SessionImportResultDto }>(CHANNELS.sessionsManualImport, input),
+  generateContextPack: (input: SessionContextPackInput): Promise<{ pack: SessionContextPackDto }> =>
+    invoke<{ pack: SessionContextPackDto }>(CHANNELS.sessionsGenerateContextPack, input),
+  startWithContextPack: (input: SessionStartWithContextPackInput): Promise<{ session: SessionDto }> =>
+    invoke<{ session: SessionDto }>(CHANNELS.sessionsStartWithContextPack, input),
   onEvent: (listener: (envelope: SessionEventEnvelope) => void): (() => void) =>
     subscribe<SessionEventEnvelope>(CHANNELS.sessionEvent, listener)
 });
@@ -247,6 +288,31 @@ const drafts = Object.freeze({
 
 const llm = Object.freeze({
   getStatus: (): Promise<LlmStatus> => invoke<LlmStatus>(CHANNELS.llmGetStatus, undefined)
+});
+
+const usage = Object.freeze({
+  getSummary: (input: UsageQueryInput): Promise<UsageSummaryOutput> =>
+    invoke<UsageSummaryOutput>(CHANNELS.usageGetSummary, input),
+  exportCsv: (input: UsageQueryInput): Promise<{ filename: string; csv: string; notice: string; rowCount: number }> =>
+    invoke<{ filename: string; csv: string; notice: string; rowCount: number }>(CHANNELS.usageExportCsv, input),
+  pricesList: (): Promise<{ prices: ModelPriceDto[] }> =>
+    invoke<{ prices: ModelPriceDto[] }>(CHANNELS.usagePricesList, undefined),
+  pricesUpsert: (input: ModelPriceInput): Promise<{ price: ModelPriceDto; prices: ModelPriceDto[] }> =>
+    invoke<{ price: ModelPriceDto; prices: ModelPriceDto[] }>(CHANNELS.usagePricesUpsert, input),
+  pricesRemove: (input: { id: string }): Promise<{ removed: boolean; prices: ModelPriceDto[] }> =>
+    invoke<{ removed: boolean; prices: ModelPriceDto[] }>(CHANNELS.usagePricesRemove, input),
+  pricesAddSamples: (): Promise<{ added: number; prices: ModelPriceDto[] }> =>
+    invoke<{ added: number; prices: ModelPriceDto[] }>(CHANNELS.usagePricesAddSamples, undefined),
+  pricesExport: (): Promise<{ filename: string; json: string; notice: string }> =>
+    invoke<{ filename: string; json: string; notice: string }>(CHANNELS.usagePricesExport, undefined),
+  pricesImport: (input: { json: string }): Promise<{ imported: number; skipped: number; prices: ModelPriceDto[] }> =>
+    invoke<{ imported: number; skipped: number; prices: ModelPriceDto[] }>(CHANNELS.usagePricesImport, input),
+  clear: (input: { confirm: true }): Promise<{ deleted: number; remaining: number }> =>
+    invoke<{ deleted: number; remaining: number }>(CHANNELS.usageClear, input),
+  getSettings: (): Promise<{ settings: UsageSettingsDto }> =>
+    invoke<{ settings: UsageSettingsDto }>(CHANNELS.usageGetSettings, undefined),
+  updateSettings: (input: UsageUpdateSettingsInput): Promise<{ settings: UsageSettingsDto; pruned: number }> =>
+    invoke<{ settings: UsageSettingsDto; pruned: number }>(CHANNELS.usageUpdateSettings, input)
 });
 
 const sources = Object.freeze({
@@ -337,6 +403,7 @@ const api = Object.freeze({
   proactive,
   drafts,
   llm,
+  usage,
   sources,
   inbox,
   workspace

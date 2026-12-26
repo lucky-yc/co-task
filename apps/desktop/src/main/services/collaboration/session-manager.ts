@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {
   AppError,
@@ -10,24 +10,29 @@ import {
   type AgentPermissionMode,
   type PermissionDecision,
   type PermissionOption,
+  type SessionContinueOutput,
   type SessionDto,
   type SessionEventEnvelope,
   type SessionEventInput,
+  type SessionResumeMode,
   type SessionStatus,
   type TaskAction,
   type TaskDto,
   type TaskTransitionOptions,
+  type TokenCountsDto,
   type WorkspaceChangeScope
 } from '@cotast/core';
 import {
   AcpHostError,
   AcpTerminalManager,
   PathGuard,
+  createSessionSync,
   isPathInside,
   spawnAcpAgent,
   type AcpAgentCapabilitySnapshot,
   type AcpClientHandlers,
   type AcpHostSession,
+  type AcpDraftTokenUsageUpdate,
   type AcpNormalizedUpdate,
   type AcpPermissionDecision,
   type CreateTerminalRequest,
@@ -43,6 +48,13 @@ import {
   type WaitForTerminalExitResponse,
   type WriteTextFileRequest
 } from '@cotast/acp-host';
+import {
+  REPLAY_TIMEOUT_MS,
+  ReplayCollector,
+  type ReplayCollectorSummary,
+  type ReplayConflict
+} from '@cotast/session-import';
+import type { SessionUsageRecorder } from '../usage/usage-service';
 import { AcpEventMapper } from './acp-event-mapper';
 import { SessionTokenRegistry } from './mcp-rpc';
 import {
@@ -68,9 +80,18 @@ export interface CreateCollabSessionInput {
 
 export interface SessionStatusPatch {
   status?: SessionStatus;
+  title?: string;
   acpSessionId?: string | null;
   summary?: string | null;
   permissionMode?: AgentPermissionMode | null;
+  projectId?: string | null;
+  taskId?: string | null;
+  cwd?: string | null;
+  resumeMode?: SessionResumeMode | null;
+  importStateJson?: Record<string, unknown> | null;
+  sourceUpdatedAt?: string | null;
+  lastImportedAt?: string | null;
+  lastReplayAt?: string | null;
 }
 
 export interface SessionTaskPatch extends ProactiveTaskPatch {
@@ -108,6 +129,19 @@ export interface SessionManagerStore {
   appendEvents(sessionId: string, inputs: readonly SessionEventInput[]): SessionEventEnvelope[];
 }
 
+export interface SessionReplayCapture {
+  existing: SessionDto;
+  agentId: string;
+  acpSessionId: string;
+  cwd: string;
+  supportResume: boolean;
+  outsideWorkspaceRoot: boolean;
+  collected: ReturnType<ReplayCollector['events']>;
+  summary: ReplayCollectorSummary;
+  conflicts: ReplayConflict[];
+  now: Date;
+}
+
 export interface SessionManagerOptions {
   store: SessionManagerStore;
   workspaceId: string;
@@ -115,12 +149,15 @@ export interface SessionManagerOptions {
   bridgeCliPath: string;
   registry: SessionTokenRegistry;
   workspaceRootForAgent: (agentId: string) => string;
+  usageRecorder?: SessionUsageRecorder;
+  onReplayCaptured?: (input: SessionReplayCapture) => void;
   onSessionEvent?: (envelope: SessionEventEnvelope) => void;
   onWorkspaceChanged?: (scopes: WorkspaceChangeScope[]) => void;
   onNotice?: (notice: SessionNotice) => void;
   onLog?: (message: string) => void;
   permissionTimeoutMs?: number;
   cancelGraceMs?: number;
+  replayTimeoutMs?: number;
   now?: () => Date;
 }
 
@@ -139,10 +176,50 @@ interface LiveSession {
   rpcToken: string | null;
   busy: boolean;
   turnStartMs: number;
+  turnId: string | null;
+  turnFirstContentAt: number | null;
+  turnToolCalls: Set<string>;
+  turnPermissionCount: number;
+  turnContextObserved: boolean;
+  turnTokens: TokenCountsDto | null;
+  turnTokenModel: string | null;
+  turnTokenSeq: number;
+  usageRecordedForTurn: boolean;
   crashed: boolean;
   closing: boolean;
   sessionApprovedRoots: string[];
   terminalManagers: Map<string, AcpTerminalManager>;
+}
+
+function draftTokenCounts(usage: AcpDraftTokenUsageUpdate['usage']): TokenCountsDto | null {
+  if (!usage) return null;
+  const n = (value: number | null): number =>
+    value !== null && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+  const input = n(usage.inputTokens);
+  const output = n(usage.outputTokens);
+  const cacheRead = n(usage.cachedReadTokens);
+  const cacheWrite = n(usage.cachedWriteTokens);
+  const thought = n(usage.thoughtTokens);
+  let total = n(usage.totalTokens);
+  if (total === 0) total = input + output + cacheRead + cacheWrite + thought;
+  if (total === 0) return null;
+  return { input, output, cacheRead, cacheWrite, thought, total };
+}
+
+function statusForStopReason(stopReason: string | null): 'ok' | 'failed' | 'cancelled' {
+  if (!stopReason) return 'ok';
+  const normalized = stopReason.toLowerCase();
+  if (normalized === 'cancelled' || normalized === 'cancel_forced') return 'cancelled';
+  if (normalized === 'refusal' || normalized === 'error' || normalized === 'crashed') return 'failed';
+  return 'ok';
+}
+
+function existingDirectory(raw: string): boolean {
+  try {
+    return statSync(raw).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 function describeError(error: unknown): string {
@@ -221,8 +298,11 @@ export class SessionManager {
   private readonly onWorkspaceChanged: ((scopes: WorkspaceChangeScope[]) => void) | undefined;
   private readonly onNotice: ((notice: SessionNotice) => void) | undefined;
   private readonly onLog: ((message: string) => void) | undefined;
+  private readonly usageRecorder: SessionUsageRecorder | undefined;
+  private readonly onReplayCaptured: ((input: SessionReplayCapture) => void) | undefined;
   private readonly now: () => Date;
   private readonly cancelGraceMs: number;
+  private readonly replayTimeoutMs: number;
   private readonly live = new Map<string, LiveSession>();
   private readonly startingTasks = new Set<string>();
   private readonly recovering = new Set<string>();
@@ -239,8 +319,14 @@ export class SessionManager {
     this.onWorkspaceChanged = options.onWorkspaceChanged;
     this.onNotice = options.onNotice;
     this.onLog = options.onLog;
+    this.usageRecorder = options.usageRecorder;
+    this.onReplayCaptured = options.onReplayCaptured;
     this.now = options.now ?? ((): Date => new Date());
     this.cancelGraceMs = options.cancelGraceMs ?? 2000;
+    this.replayTimeoutMs =
+      options.replayTimeoutMs !== undefined && options.replayTimeoutMs > 0
+        ? options.replayTimeoutMs
+        : REPLAY_TIMEOUT_MS;
     this.broker = new PermissionBroker({
       emit: (input, sessionId) => this.handleBrokerEmit(sessionId, input),
       ...(options.permissionTimeoutMs !== undefined
@@ -252,6 +338,36 @@ export class SessionManager {
   hasLiveSession(sessionId: string): boolean {
     const live = this.live.get(sessionId);
     return Boolean(live && !live.crashed);
+  }
+
+  isSessionRecovering(sessionId: string): boolean {
+    return this.recovering.has(sessionId);
+  }
+
+  releaseLiveSession(sessionId: string): boolean {
+    const live = this.live.get(sessionId);
+    if (!live) return false;
+    this.live.delete(sessionId);
+    live.closing = true;
+    live.crashed = true;
+    live.busy = false;
+    live.unsubUpdate();
+    live.unsubExit();
+    this.broker.clearSession(sessionId);
+    if (live.rpcToken) {
+      this.registry.unregister(live.rpcToken);
+      live.rpcToken = null;
+    }
+    for (const manager of live.terminalManagers.values()) {
+      void manager.releaseSession(live.acpSessionId ?? '').catch(() => undefined);
+    }
+    live.terminalManagers.clear();
+    const host = live.host;
+    live.host = null;
+    if (host) {
+      void host.dispose().catch(() => undefined);
+    }
+    return true;
   }
 
   hasRunningAgents(): boolean {
@@ -423,6 +539,9 @@ export class SessionManager {
 
   async recoverSession(sessionId: string): Promise<SessionDto> {
     const existing = this.requireSession(sessionId);
+    if (existing.origin === 'acp_imported') {
+      throw new AppError('CONFLICT', '导入会话请使用“继续会话”', { details: { hint: 'continue' } });
+    }
     const currentLive = this.live.get(sessionId);
     if (currentLive && !currentLive.crashed && currentLive.host) {
       return existing;
@@ -526,6 +645,414 @@ export class SessionManager {
     }
   }
 
+  async continueSession(sessionId: string, authorizeCwd = false): Promise<SessionContinueOutput> {
+    const existing = this.requireSession(sessionId);
+    const currentLive = this.live.get(sessionId);
+    if (currentLive && !currentLive.crashed && currentLive.host && currentLive.acpSessionId) {
+      return {
+        session: existing,
+        ready: true,
+        requiresAuthorization: false,
+        cwd: existing.cwd,
+        method: null,
+        historyReplayed: false
+      };
+    }
+    if (existing.origin === 'local') {
+      if (existing.status === 'error' && !currentLive) {
+        throw new AppError('CONFLICT', '本地会话已断开，请使用“恢复会话”', {
+          details: { hint: 'recover' }
+        });
+      }
+      throw new AppError('CONFLICT', '会话尚未运行，无法继续');
+    }
+    if (!existing.agentId || !existing.acpSessionId) {
+      throw new AppError('CONFLICT', '会话缺少关联智能体或厂商会话标识，无法继续');
+    }
+    if (this.recovering.has(sessionId)) {
+      throw new AppError('CONFLICT', '会话正在恢复中，请稍候');
+    }
+    const agent = this.store.getAgent(existing.agentId);
+    if (!agent || agent.workspaceId !== existing.workspaceId) {
+      throw new AppError('NOT_FOUND', '智能体不存在');
+    }
+    if (!agent.enabled) {
+      throw new AppError('CONFLICT', '智能体已停用');
+    }
+    const configuredRoot = path.resolve(this.workspaceRootForAgent(agent.id));
+    mkdirSync(configuredRoot, { recursive: true });
+    const cwd =
+      existing.cwd && existing.cwd.trim().length > 0
+        ? path.resolve(existing.cwd)
+        : configuredRoot;
+    if (!existingDirectory(cwd)) {
+      throw new AppError('VALIDATION_FAILED', '会话工作目录不存在，无法继续会话', {
+        details: { field: 'cwd' }
+      });
+    }
+    const outsideWorkspaceRoot = this.isOutsideAllowedRoots(agent, configuredRoot, cwd);
+    if (outsideWorkspaceRoot && !authorizeCwd) {
+      return {
+        session: existing,
+        ready: false,
+        requiresAuthorization: true,
+        cwd,
+        method: null,
+        historyReplayed: false
+      };
+    }
+    this.recovering.add(sessionId);
+    try {
+      return await this.doContinueImported(existing, agent, currentLive, cwd, outsideWorkspaceRoot);
+    } finally {
+      this.recovering.delete(sessionId);
+    }
+  }
+
+  private async doContinueImported(
+    existing: SessionDto,
+    agent: AgentDto,
+    currentLive: LiveSession | undefined,
+    cwd: string,
+    outsideWorkspaceRoot: boolean
+  ): Promise<SessionContinueOutput> {
+    if (currentLive) this.cleanupLive(currentLive);
+    const acpSessionId = existing.acpSessionId as string;
+    const live = this.createLiveSession({
+      sessionId: existing.id,
+      workspaceId: existing.workspaceId,
+      projectId: existing.projectId,
+      agentId: agent.id,
+      taskId: existing.taskId,
+      workspaceRoot: cwd,
+      acpSessionId
+    });
+    let host: AcpHostSession;
+    try {
+      host = await this.spawnHostFor(live, agent);
+      live.host = host;
+      const snapshot = await host.initialize();
+      this.store.updateAgentRuntime(agent.id, {
+        health: 'connected',
+        capabilitiesSnapshot: persistableCapabilities(snapshot)
+      });
+      const mcpServers = this.buildMcpServers(live);
+      const supportResume = snapshot.sessionCapabilities.resume === true;
+      const supportLoad = snapshot.loadSession === true;
+      if (!supportResume && !supportLoad) {
+        throw new AppError('CONFLICT', '该智能体不支持 load/resume，无法继续会话，请使用上下文包新建会话', {
+          details: {
+            hint: '该智能体不支持 load/resume，无法继续会话，请使用上下文包新建会话'
+          }
+        });
+      }
+      let method: SessionResumeMode = 'resume';
+      let historyReplayed = false;
+      let resumed = false;
+      if (supportResume) {
+        try {
+          await this.withTimeout(
+            host.resumeSession({
+              sessionId: acpSessionId,
+              cwd,
+              mcpServers,
+              timeoutMs: this.replayTimeoutMs
+            }),
+            this.replayTimeoutMs,
+            '继续会话超时'
+          );
+          resumed = true;
+          method = 'resume';
+        } catch (error) {
+          if (!supportLoad) throw error;
+          this.onLog?.(`session/resume 失败，回退到 session/load：${describeError(error)}`);
+        }
+      }
+      if (!resumed) {
+        method = 'load';
+        historyReplayed = true;
+        await this.captureContinueReplay(
+          host,
+          existing,
+          agent,
+          acpSessionId,
+          cwd,
+          mcpServers,
+          false,
+          outsideWorkspaceRoot
+        );
+      }
+      const current = this.store.getSession(existing.id);
+      if (!current || current.workspaceId !== this.workspaceId) {
+        throw new AppError('CONFLICT', '会话已被移除，无法继续');
+      }
+      this.attachHost(live, host);
+      this.live.set(existing.id, live);
+      this.setSession(live, {
+        status: 'idle',
+        acpSessionId,
+        summary: null,
+        resumeMode: method
+      });
+      this.appendEvents(live, [{ origin: 'acp_live', type: 'session.resumed', payload: {} }]);
+      this.broadcast(['sessions', 'agents']);
+      return {
+        session: this.requireSession(existing.id),
+        ready: true,
+        requiresAuthorization: false,
+        cwd,
+        method,
+        historyReplayed
+      };
+    } catch (error) {
+      this.cleanupLive(live);
+      if (
+        error instanceof AppError &&
+        (error.code === 'CONFLICT' ||
+          error.code === 'VALIDATION_FAILED' ||
+          error.code === 'NOT_FOUND')
+      ) {
+        this.broadcast(['agents']);
+        throw error;
+      }
+      const message = `继续会话失败：${describeError(error)}`;
+      this.emitNotice('error', live, message);
+      try {
+        this.store.updateAgentRuntime(agent.id, { health: 'error' });
+      } catch {
+        // Best effort only.
+      }
+      this.broadcast(['sessions', 'agents']);
+      throw new AppError('INTERNAL', message, { cause: error });
+    }
+  }
+
+  private async captureContinueReplay(
+    host: AcpHostSession,
+    existing: SessionDto,
+    agent: AgentDto,
+    acpSessionId: string,
+    cwd: string,
+    mcpServers: unknown[],
+    supportResume: boolean,
+    outsideWorkspaceRoot: boolean
+  ): Promise<void> {
+    const collector = new ReplayCollector({ sessionId: acpSessionId });
+    let collectError: unknown = null;
+    const unsub = host.onUpdate((normalized: AcpNormalizedUpdate) => {
+      if (normalized.sessionId !== acpSessionId) return;
+      try {
+        collector.push({ sessionId: normalized.sessionId, update: normalized.raw });
+      } catch (error) {
+        collectError ??= error;
+      }
+    });
+    const sync = createSessionSync(host);
+    try {
+      await this.withTimeout(
+        sync.loadSession({
+          sessionId: acpSessionId,
+          cwd,
+          mcpServers: mcpServers as never[],
+          timeoutMs: this.replayTimeoutMs
+        }),
+        this.replayTimeoutMs,
+        '会话历史回放超时'
+      );
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    } finally {
+      unsub();
+    }
+    if (collectError !== null) throw collectError;
+    const summary = collector.summary();
+    if (this.onReplayCaptured) {
+      this.onReplayCaptured({
+        existing,
+        agentId: agent.id,
+        acpSessionId,
+        cwd,
+        supportResume,
+        outsideWorkspaceRoot,
+        collected: collector.events(),
+        summary,
+        conflicts: collector.getConflicts(),
+        now: this.now()
+      });
+    } else {
+      this.onLog?.('未配置会话回放提交回调，继续会话的回放内容不会写入本地副本');
+    }
+  }
+
+  private observeTurnUpdate(live: LiveSession, update: AcpNormalizedUpdate): void {
+    if (!live.busy) return;
+    if (
+      update.kind === 'agent_message_chunk' ||
+      update.kind === 'agent_thought_chunk' ||
+      update.kind === 'tool_call' ||
+      update.kind === 'tool_call_update' ||
+      update.kind === 'plan'
+    ) {
+      if (live.turnFirstContentAt === null) {
+        live.turnFirstContentAt = this.now().getTime();
+      }
+      if ((update.kind === 'tool_call' || update.kind === 'tool_call_update') && update.toolCallId) {
+        live.turnToolCalls.add(update.toolCallId);
+      }
+      return;
+    }
+    if (update.kind === 'usage_update') {
+      live.turnContextObserved = true;
+      this.usageRecorder?.recordSnapshot({
+        sessionId: live.sessionId,
+        agentId: live.agentId,
+        projectId: live.projectId,
+        taskId: live.taskId,
+        used: update.used,
+        size: update.size,
+        costAmount: update.cost?.amount ?? null,
+        costCurrency: update.cost?.currency ?? null,
+        model: live.turnTokenModel
+      });
+      return;
+    }
+    if (update.kind === 'draft_token_usage') {
+      if (!this.usageRecorder?.isTokenUsageDraftEnabled()) return;
+      const tokens = draftTokenCounts(update.usage);
+      if (!tokens) return;
+      live.turnTokenSeq += 1;
+      if (update.model) live.turnTokenModel = update.model;
+      if (!live.turnTokens) {
+        live.turnTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thought: 0, total: 0 };
+      }
+      live.turnTokens.input += tokens.input;
+      live.turnTokens.output += tokens.output;
+      live.turnTokens.cacheRead += tokens.cacheRead;
+      live.turnTokens.cacheWrite += tokens.cacheWrite;
+      live.turnTokens.thought += tokens.thought;
+      live.turnTokens.total += tokens.total;
+      this.usageRecorder.recordTokenUsage({
+        sessionId: live.sessionId,
+        agentId: live.agentId,
+        projectId: live.projectId,
+        taskId: live.taskId,
+        turnId: live.turnId ?? `turn_${live.turnStartMs}`,
+        seq: live.turnTokenSeq,
+        model: live.turnTokenModel,
+        tokens
+      });
+    }
+  }
+
+  private recordCompletedTurn(
+    live: LiveSession,
+    stopReason: string | null,
+    durationMs: number,
+    statusOverride?: 'ok' | 'failed' | 'cancelled'
+  ): {
+    turnId: string | null;
+    tokenSummary: (TokenCountsDto & { model: string | null }) | null;
+  } {
+    const turnId = live.turnId;
+    const tokenSummary = live.turnTokens ? { ...live.turnTokens, model: live.turnTokenModel } : null;
+    if (!live.usageRecordedForTurn) {
+      live.usageRecordedForTurn = true;
+      if (!this.usageRecorder) return { turnId, tokenSummary };
+      const session = this.store.getSession(live.sessionId);
+      const model = live.turnTokenModel ?? session?.usage.model ?? null;
+      try {
+        this.usageRecorder.recordTurn({
+          sessionId: live.sessionId,
+          agentId: live.agentId,
+          projectId: live.projectId,
+          taskId: live.taskId,
+          turnId: turnId ?? `turn_${live.turnStartMs}`,
+          status: statusOverride ?? statusForStopReason(stopReason),
+          stopReason,
+          durationMs: Math.max(0, durationMs),
+          ttftMs:
+            live.turnFirstContentAt === null
+              ? null
+              : Math.max(0, live.turnFirstContentAt - live.turnStartMs),
+          model,
+          contextObserved: live.turnContextObserved,
+          toolCallCount: live.turnToolCalls.size,
+          permissionRequestCount: live.turnPermissionCount
+        });
+      } catch (error) {
+        this.onLog?.(`record turn usage failed: ${describeError(error)}`);
+      }
+    }
+    return { turnId, tokenSummary };
+  }
+
+  private applyLiveSessionInfo(live: LiveSession, raw: unknown): void {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return;
+    const record = raw as Record<string, unknown>;
+    const current = this.store.getSession(live.sessionId);
+    const patch: SessionStatusPatch = {};
+    let changed = false;
+    if (typeof record['title'] === 'string') {
+      const title = record['title'].trim();
+      if (title.length > 0 && title !== current?.title) {
+        patch.title = title;
+        changed = true;
+      }
+    }
+    if (typeof record['updatedAt'] === 'string' && !Number.isNaN(Date.parse(record['updatedAt']))) {
+      const iso = new Date(record['updatedAt']).toISOString();
+      if (iso !== current?.sourceUpdatedAt) {
+        patch.sourceUpdatedAt = iso;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    this.setSession(live, patch);
+    this.broadcast(['sessions']);
+  }
+
+  private canonicalPath(raw: string): string {
+    try {
+      return realpathSync.native(raw);
+    } catch {
+      return path.resolve(raw);
+    }
+  }
+
+  private isOutsideAllowedRoots(agent: AgentDto, configuredRoot: string, cwd: string): boolean {
+    const roots = [
+      configuredRoot,
+      ...agent.permission.allowedRoots.map((root) => path.resolve(root))
+    ];
+    const canonicalCwd = this.canonicalPath(cwd);
+    return !roots.some((root) => isPathInside(this.canonicalPath(root), canonicalCwd));
+  }
+
+  private withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error(message));
+      }, timeoutMs);
+      timer.unref?.();
+      promise.then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (error) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(error);
+        }
+      );
+    });
+  }
+
   async probeAgent(agentId: string): Promise<AgentDto> {
     const agent = this.store.getAgent(agentId);
     if (!agent || agent.workspaceId !== this.workspaceId) {
@@ -619,6 +1146,13 @@ export class SessionManager {
 
   private forceTerminate(live: LiveSession, reason: string, message: string): void {
     if (!live.busy || live.crashed || live.closing) return;
+    const durationMs = Math.max(0, this.now().getTime() - live.turnStartMs);
+    const { turnId, tokenSummary } = this.recordCompletedTurn(
+      live,
+      'cancel_forced',
+      durationMs,
+      'cancelled'
+    );
     live.busy = false;
     live.crashed = true;
     live.unsubUpdate();
@@ -633,7 +1167,16 @@ export class SessionManager {
     }
     live.terminalManagers.clear();
     this.appendEvents(live, [
-      { origin: 'acp_live', type: 'turn.completed', payload: { stopReason: 'cancelled' } },
+      {
+        origin: 'acp_live',
+        type: 'turn.completed',
+        payload: {
+          ...(turnId ? { turnId } : {}),
+          stopReason: 'cancelled',
+          durationMs,
+          ...(tokenSummary ? { tokenSummary } : {})
+        }
+      },
       { origin: 'acp_live', type: 'session.closed', payload: { reason } }
     ]);
     this.setSession(live, { status: 'error', summary: message });
@@ -707,6 +1250,15 @@ export class SessionManager {
       rpcToken: null,
       busy: false,
       turnStartMs: 0,
+      turnId: null,
+      turnFirstContentAt: null,
+      turnToolCalls: new Set<string>(),
+      turnPermissionCount: 0,
+      turnContextObserved: false,
+      turnTokens: null,
+      turnTokenModel: null,
+      turnTokenSeq: 0,
+      usageRecordedForTurn: false,
       crashed: false,
       closing: false,
       sessionApprovedRoots: [],
@@ -745,14 +1297,21 @@ export class SessionManager {
       cwd: live.workspaceRoot,
       workspaceRoot: live.workspaceRoot,
       env,
-      handlers
+      handlers,
+      ...(this.usageRecorder?.isTokenUsageDraftEnabled()
+        ? { clientCapabilities: { session: { tokenUsage: {} } } }
+        : {})
     });
   }
 
   private attachHost(live: LiveSession, host: AcpHostSession): void {
     live.unsubUpdate = host.onUpdate((update: AcpNormalizedUpdate) => {
       try {
+        if (live.busy) this.observeTurnUpdate(live, update);
         this.appendEvents(live, live.mapper.mapUpdate(update));
+        if (update.kind === 'unknown' && update.sessionUpdate === 'session_info_update') {
+          this.applyLiveSessionInfo(live, update.raw);
+        }
       } catch (error) {
         this.onLog?.(`map update failed: ${describeError(error)}`);
       }
@@ -849,6 +1408,15 @@ export class SessionManager {
     }
     live.busy = true;
     live.turnStartMs = this.now().getTime();
+    live.turnId = `turn_${randomUUID()}`;
+    live.turnFirstContentAt = null;
+    live.turnToolCalls.clear();
+    live.turnPermissionCount = 0;
+    live.turnContextObserved = false;
+    live.turnTokens = null;
+    live.turnTokenModel = null;
+    live.turnTokenSeq = 0;
+    live.usageRecordedForTurn = false;
     live.mapper = new AcpEventMapper('acp_live');
     this.setSession(live, { status: 'active', summary: null });
     this.transitionTask(live.taskId, 'unblock');
@@ -863,9 +1431,13 @@ export class SessionManager {
     if (!acpSessionId) return;
     try {
       const result = await host.prompt({ sessionId: acpSessionId, text });
-      const duration = Math.max(0, this.now().getTime() - live.turnStartMs);
-      this.appendEvents(live, live.mapper.completeTurn(result.stopReason, duration));
       if (live.crashed || live.closing) return;
+      const duration = Math.max(0, this.now().getTime() - live.turnStartMs);
+      const { turnId, tokenSummary } = this.recordCompletedTurn(live, result.stopReason, duration);
+      this.appendEvents(
+        live,
+        live.mapper.completeTurn(result.stopReason, duration, { turnId, tokenSummary })
+      );
       if (result.stopReason === 'cancelled') {
         this.setSession(live, { status: 'idle' });
       } else if (result.stopReason === 'refusal') {
@@ -883,11 +1455,16 @@ export class SessionManager {
       this.broadcast(['tasks', 'sessions']);
     } catch (error) {
       if (live.crashed || live.closing) return;
-      if (error instanceof AcpHostError && error.code === 'agent_crashed') return;
+      const duration = Math.max(0, this.now().getTime() - live.turnStartMs);
+      if (error instanceof AcpHostError && error.code === 'agent_crashed') {
+        this.recordCompletedTurn(live, 'crashed', duration, 'failed');
+        return;
+      }
       const message = `执行失败：${describeError(error)}`;
       this.broker.cancelSession(live.sessionId);
+      const { turnId, tokenSummary } = this.recordCompletedTurn(live, 'error', duration, 'failed');
       this.appendEvents(live, [
-        ...live.mapper.completeTurn('error', Math.max(0, this.now().getTime() - live.turnStartMs)),
+        ...live.mapper.completeTurn('error', duration, { turnId, tokenSummary }),
         { origin: 'acp_live', type: 'session.closed', payload: { reason: 'prompt_failed' } }
       ]);
       this.setSession(live, { status: 'error', summary: message });
@@ -901,6 +1478,12 @@ export class SessionManager {
 
   private handleCrash(live: LiveSession, code: number | null, signal: string | null): void {
     if (live.crashed || live.closing) return;
+    const wasBusy = live.busy;
+    const durationMs = wasBusy ? Math.max(0, this.now().getTime() - live.turnStartMs) : null;
+    const completed =
+      wasBusy && durationMs !== null
+        ? { ...this.recordCompletedTurn(live, 'crashed', durationMs, 'failed'), durationMs }
+        : null;
     live.crashed = true;
     live.busy = false;
     live.unsubUpdate();
@@ -917,7 +1500,16 @@ export class SessionManager {
     const detail = signal ? `signal=${signal}` : `code=${code ?? 'null'}`;
     const message = `智能体进程意外退出（${detail}）`;
     this.appendEvents(live, [
-      { origin: 'acp_live', type: 'turn.completed', payload: { stopReason: 'crashed' } },
+      {
+        origin: 'acp_live',
+        type: 'turn.completed',
+        payload: {
+          ...(completed?.turnId ? { turnId: completed.turnId } : {}),
+          stopReason: 'crashed',
+          ...(completed ? { durationMs: completed.durationMs } : {}),
+          ...(completed?.tokenSummary ? { tokenSummary: completed.tokenSummary } : {})
+        }
+      },
       { origin: 'acp_live', type: 'session.closed', payload: { reason: 'agent_crashed' } }
     ]);
     this.setSession(live, { status: 'error', summary: message });
@@ -984,6 +1576,11 @@ export class SessionManager {
 
   private appendEvents(live: LiveSession, inputs: readonly SessionEventInput[]): SessionEventEnvelope[] {
     if (inputs.length === 0) return [];
+    if (live.busy) {
+      for (const input of inputs) {
+        if (input.type === 'permission.requested') live.turnPermissionCount += 1;
+      }
+    }
     try {
       const envelopes = this.store.appendEvents(live.sessionId, inputs);
       for (const envelope of envelopes) this.onSessionEvent?.(envelope);

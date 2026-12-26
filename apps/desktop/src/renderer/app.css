@@ -458,6 +458,16 @@ ol {
   color: var(--status-red-ink);
 }
 
+.banner--warning {
+  border-color: color-mix(in srgb, var(--status-amber) 40%, var(--border));
+  background: var(--status-amber-soft);
+  color: var(--status-amber-ink);
+}
+
+.banner--warning .banner__icon {
+  color: var(--status-amber);
+}
+
 .banner--info {
   border-color: color-mix(in srgb, var(--status-blue) 34%, var(--border));
   background: var(--status-blue-soft);
@@ -2701,6 +2711,63 @@ ol {
   max-width: 190px;
 }
 
+.stats-agent-filter {
+  position: relative;
+}
+
+.stats-agent-filter__trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 120px;
+  cursor: pointer;
+}
+
+.stats-agent-filter__menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.stats-agent-filter__option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.stats-agent-filter__option:hover {
+  background: var(--bg-inset);
+}
+
+.stats-agent-filter__clear {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
 .stats-toolbar__actions {
   display: flex;
   align-items: center;
@@ -3094,6 +3161,19 @@ ol {
   color: var(--accent-ink);
   font-weight: var(--weight-semibold);
   white-space: nowrap;
+}
+
+.price-search {
+  margin-bottom: 10px;
+}
+
+.price-search__empty {
+  padding: 18px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+  text-align: center;
 }
 
 .price-list {

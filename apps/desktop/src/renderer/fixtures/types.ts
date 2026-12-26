@@ -106,6 +106,17 @@ export interface PendingQuestion {
   quickReplies: string[];
 }
 
+export interface SessionImportState {
+  truncated: boolean;
+  truncatedLabel: string | null;
+  readOnly: boolean;
+  outsideWorkspaceRoot: boolean;
+  requiresResumeAuthorization: boolean;
+  historyNotReplayed: boolean;
+  warnings: string[];
+  error: { code: string; message: string; hint: string | null } | null;
+}
+
 export interface Session {
   id: string;
   title: string;
@@ -116,11 +127,15 @@ export interface Session {
   status: SessionStatus;
   permissionMode: PermissionMode;
   cwd: string;
+  acpSessionId?: string;
   model?: string;
   summary: string;
   updatedLabel: string;
   importedAtLabel?: string;
+  lastReplayAtLabel?: string;
+  sourceUpdatedAtLabel?: string;
   truncated?: boolean;
+  importState?: SessionImportState;
   usage: SessionUsage;
   pendingQuestion?: PendingQuestion;
 }

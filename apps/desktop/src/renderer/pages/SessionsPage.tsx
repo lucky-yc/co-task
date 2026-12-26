@@ -1,7 +1,13 @@
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import ReactMarkdown from 'react-markdown';
+import type {
+  SessionContextPackDto,
+  SessionDiscoveryBatchDto,
+  SessionImportResultDto,
+  SessionImportSelection
+} from '@cotast/core';
 import {
   Bot,
   ChartColumn,
@@ -29,6 +35,7 @@ import {
   Sparkles,
   SquareKanban,
   SquareTerminal,
+  Trash2,
   TriangleAlert,
   Wrench,
   X
@@ -117,6 +124,35 @@ const TOOL_ICON: Record<ToolName, typeof FileText> = {
   terminal_exec: SquareTerminal,
   other: Wrench
 };
+
+function errorText(error: unknown): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  if (typeof error === 'string' && error) {
+    return error;
+  }
+  return '操作失败，请稍后重试';
+}
+
+function importStatusLabel(status: SessionImportResultDto['status']): string {
+  switch (status) {
+    case 'imported':
+      return '已导入';
+    case 'idempotent':
+      return '已存在副本（幂等）';
+    case 'truncated_imported':
+      return '已导入（历史已截断）';
+    case 'unsupported':
+      return '缺少能力，未导入';
+    case 'cancelled':
+      return '已取消';
+    case 'timeout':
+      return '回放超时';
+    case 'failed':
+      return '导入失败';
+  }
+}
 
 /* ---------------------------- Permission card --------------------------- */
 
@@ -458,18 +494,27 @@ function TimelineRow({
 function SessionCenter({
   session,
   agent,
-  task
+  task,
+  onRemoved
 }: {
   session: Session;
   agent?: Agent;
   task?: Task;
+  onRemoved?: () => void;
 }) {
   const store = usePrototypeStore();
   const navigate = useNavigate();
   const [draft, setDraft] = useState('');
   const [recovering, setRecovering] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [continuing, setContinuing] = useState(false);
+  const [pendingAuthCwd, setPendingAuthCwd] = useState<string | null>(null);
+  const [continueError, setContinueError] = useState<string | null>(null);
+  const [removeConfirm, setRemoveConfirm] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
+  const sessionsApi = store.liveMode && typeof window !== 'undefined' ? window.api?.sessions : undefined;
+  const importState = session.importState;
   const timeline = store.timelines[session.id] ?? [];
   const statusMeta = SESSION_STATUS_META[session.status];
   const usage = session.usage;
@@ -515,20 +560,81 @@ function SessionCenter({
     }
   };
 
+  const runContinue = async (authorizeCwd: boolean) => {
+    if (!sessionsApi) {
+      return;
+    }
+    if (continuing) {
+      return;
+    }
+    setContinuing(true);
+    setContinueError(null);
+    try {
+      const result = await sessionsApi.continueSession({
+        sessionId: session.id,
+        ...(authorizeCwd ? { authorizeCwd: true } : {})
+      });
+      await store.refreshWorkspace(['tasks', 'sessions', 'agents']);
+      if (result.requiresAuthorization) {
+        setPendingAuthCwd(result.cwd ?? session.cwd);
+        store.pushToast('会话工作目录位于已配置工作区根之外，需要显式授权后才能继续', 'warning');
+        return;
+      }
+      setPendingAuthCwd(null);
+      store.pushToast(
+        result.method === 'resume'
+          ? '已通过 session/resume 恢复会话（无回放），可直接发送消息继续'
+          : result.method === 'load'
+            ? '已通过 session/load 回放恢复会话，可直接发送消息继续'
+            : '会话已就绪，可发送消息继续',
+        'success'
+      );
+    } catch (error) {
+      const message = errorText(error);
+      setContinueError(message);
+      store.pushToast(message, 'error');
+      await store.refreshWorkspace(['tasks', 'sessions']);
+    } finally {
+      setContinuing(false);
+    }
+  };
+
   const handleContinue = () => {
     if (session.status === 'running') {
       store.pushToast('会话正在运行中', 'info');
       return;
     }
-    if (typeof window !== 'undefined' && window.api) {
-      if (session.status === 'error') {
-        void handleRecover();
-        return;
-      }
-      store.pushToast('发送消息即可继续会话', 'info');
+    if (!sessionsApi) {
+      store.pushToast('已恢复会话运行态（原型演示）', 'info');
       return;
     }
-    store.pushToast('已恢复会话运行态（原型演示）', 'info');
+    if (session.status === 'error' && session.origin !== 'acp_imported') {
+      void handleRecover();
+      return;
+    }
+    void runContinue(false);
+  };
+
+  const handleRemoveImported = async () => {
+    if (!sessionsApi || removing) {
+      return;
+    }
+    setRemoving(true);
+    try {
+      const result = await sessionsApi.removeImported({ sessionId: session.id });
+      await store.refreshWorkspace(['tasks', 'sessions', 'agents']);
+      if (result.removed) {
+        store.pushToast('已从本工具移除导入副本，原厂商会话不受影响', 'success');
+        onRemoved?.();
+      } else {
+        store.pushToast('未找到可移除的导入副本', 'warning');
+      }
+    } catch (error) {
+      store.pushToast(errorText(error), 'error');
+    } finally {
+      setRemoving(false);
+      setRemoveConfirm(false);
+    }
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -564,8 +670,17 @@ function SessionCenter({
                 </span>
                 {session.resumeMode === 'resume' ? <Badge tone="blue">无回放续聊</Badge> : null}
                 {session.resumeMode === 'load' ? <Badge tone="neutral">历史回放</Badge> : null}
-                {session.truncated ? <Badge tone="amber">历史已截断</Badge> : null}
+                {session.truncated || importState?.truncated ? (
+                  <Badge tone="amber">{importState?.truncatedLabel ?? '历史已截断'}</Badge>
+                ) : null}
+                {importState?.historyNotReplayed ? <Badge tone="amber">未回放历史</Badge> : null}
+                {importState?.outsideWorkspaceRoot ? <Badge tone="red">工作区外目录</Badge> : null}
+                {importState?.readOnly ? <Badge tone="neutral">只读副本</Badge> : null}
                 {session.importedAtLabel ? <span className="hint">{session.importedAtLabel}</span> : null}
+                {session.lastReplayAtLabel ? <span className="hint">最近回放 {session.lastReplayAtLabel}</span> : null}
+                {session.sourceUpdatedAtLabel ? (
+                  <span className="hint">厂商更新 {session.sourceUpdatedAtLabel}</span>
+                ) : null}
                 <span className="session-head__perm">
                   <ShieldCheck size={13} aria-hidden="true" />
                   权限：{PERMISSION_MODE_LABEL[session.permissionMode]}
@@ -582,13 +697,27 @@ function SessionCenter({
               <ChartColumn size={14} aria-hidden="true" />
               使用统计
             </Button>
+            {session.origin === 'acp_imported' ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={removing}
+                title="从本工具移除导入副本，不影响原厂商会话"
+                onClick={() => setRemoveConfirm(true)}
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                从本工具移除
+              </Button>
+            ) : null}
             <Button
               variant="primary"
               size="sm"
+              data-testid="continue-session"
+              disabled={continuing}
               onClick={handleContinue}
             >
               <CirclePlay size={14} aria-hidden="true" />
-              继续会话
+              {continuing ? '正在继续…' : '继续会话'}
             </Button>
           </div>
         </div>
@@ -612,6 +741,87 @@ function SessionCenter({
           )}
         </div>
 
+        {removeConfirm ? (
+          <div className="banner banner--warning" role="alert" data-testid="remove-imported-confirm">
+            <span className="banner__icon" aria-hidden="true">
+              <TriangleAlert size={16} />
+            </span>
+            <div className="banner__body">
+              <div className="banner__title">从本工具移除该导入副本？</div>
+              <div className="banner__text">
+                仅删除 CoTast 本机保存的副本、时间线与会话引用；不会修改或删除原厂商会话，也不影响其他 Agent 的导入副本。
+              </div>
+            </div>
+            <div className="banner__actions">
+              <Button variant="ghost" size="sm" disabled={removing} onClick={() => setRemoveConfirm(false)}>
+                取消
+              </Button>
+              <Button
+                variant="outline-danger"
+                size="sm"
+                data-testid="confirm-remove-imported"
+                disabled={removing}
+                onClick={() => void handleRemoveImported()}
+              >
+                {removing ? '正在移除…' : '确认移除'}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {pendingAuthCwd ? (
+          <div className="banner banner--warning" role="alert" data-testid="continue-authorization">
+            <span className="banner__icon" aria-hidden="true">
+              <ShieldAlert size={16} />
+            </span>
+            <div className="banner__body">
+              <div className="banner__title">需要授权工作区外目录</div>
+              <div className="banner__text">
+                该会话的工作目录 <code className="ui-mono">{pendingAuthCwd}</code>{' '}
+                位于当前已配置工作区根之外。继续会话前需要你显式授权；CoTast 不会在未授权时启动 Agent 或修改该目录。
+              </div>
+            </div>
+            <div className="banner__actions">
+              <Button variant="ghost" size="sm" disabled={continuing} onClick={() => setPendingAuthCwd(null)}>
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                data-testid="authorize-continue"
+                disabled={continuing}
+                onClick={() => void runContinue(true)}
+              >
+                {continuing ? '正在继续…' : '授权并继续'}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {continueError ? (
+          <div className="banner banner--error" role="alert" data-testid="continue-error">
+            <span className="banner__icon" aria-hidden="true">
+              <CircleAlert size={16} />
+            </span>
+            <div className="banner__body">
+              <div className="banner__title">继续会话失败</div>
+              <div className="banner__text">{continueError}</div>
+            </div>
+          </div>
+        ) : null}
+
+        {importState && importState.warnings.length > 0 ? (
+          <div className="banner banner--warning" role="status" data-testid="import-warnings">
+            <span className="banner__icon" aria-hidden="true">
+              <Info size={16} />
+            </span>
+            <div className="banner__body">
+              <div className="banner__title">导入副本提示</div>
+              <div className="banner__text">{importState.warnings.join('；')}</div>
+            </div>
+          </div>
+        ) : null}
+
         {session.status === 'error' ? (
           <div className="banner banner--error" role="alert" data-testid="session-error">
             <span className="banner__icon" aria-hidden="true">
@@ -621,18 +831,20 @@ function SessionCenter({
               <div className="banner__title">会话异常</div>
               <div className="banner__text">{session.summary || '会话运行出现异常，可尝试恢复会话。'}</div>
             </div>
-            <div className="banner__actions">
-              <Button
-                variant="secondary"
-                size="sm"
-                data-testid="recover-session"
-                disabled={recovering}
-                onClick={() => void handleRecover()}
-              >
-                <RefreshCw size={14} aria-hidden="true" />
-                恢复会话
-              </Button>
-            </div>
+            {session.origin === 'acp_imported' ? null : (
+              <div className="banner__actions">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="recover-session"
+                  disabled={recovering}
+                  onClick={() => void handleRecover()}
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  恢复会话
+                </Button>
+              </div>
+            )}
           </div>
         ) : null}
 
@@ -801,6 +1013,9 @@ function SyncDialog({
   onImported: (sessionId: string) => void;
 }) {
   const store = usePrototypeStore();
+  const refreshWorkspace = usePrototypeStore((state) => state.refreshWorkspace);
+  const sessionsApi = store.liveMode && typeof window !== 'undefined' ? window.api?.sessions : undefined;
+  const live = Boolean(sessionsApi);
   const defaultAgentId =
     (initialAgentId && store.agents.some((agent) => agent.id === initialAgentId) ? initialAgentId : '') ||
     store.agents.find((agent) => agent.capabilities.includes('sessionList'))?.id ||
@@ -810,13 +1025,94 @@ function SyncDialog({
   const [selected, setSelected] = useState<string[]>([]);
   const [starting, setStarting] = useState(false);
 
+  const [batch, setBatch] = useState<SessionDiscoveryBatchDto | null>(null);
+  const [discovering, setDiscovering] = useState(false);
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
+  const [importing, setImporting] = useState(false);
+  const [cancellingImport, setCancellingImport] = useState(false);
+  const [importResults, setImportResults] = useState<SessionImportResultDto[]>([]);
+  const [importNote, setImportNote] = useState<string | null>(null);
+  const [manualId, setManualId] = useState('');
+  const [manualCwd, setManualCwd] = useState('');
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualBusy, setManualBusy] = useState(false);
+  const [manualError, setManualError] = useState<string | null>(null);
+  const [packSourceId, setPackSourceId] = useState('');
+  const [contextPack, setContextPack] = useState<SessionContextPackDto | null>(null);
+  const [packText, setPackText] = useState('');
+  const [packBusy, setPackBusy] = useState(false);
+  const [startPackBusy, setStartPackBusy] = useState(false);
+  const [packError, setPackError] = useState<string | null>(null);
+
   const agent = store.agents.find((item) => item.id === agentId);
-  const canList = Boolean(agent?.capabilities.includes('sessionList'));
-  const canLoad = Boolean(agent?.capabilities.includes('loadSession'));
-  const canResume = Boolean(agent?.capabilities.includes('resume'));
+  const capability = live ? (batch?.capability ?? null) : null;
+  const candidates = live ? (batch?.candidates ?? []) : [];
   const discovered = DISCOVERED_SESSIONS.filter((entry) => entry.agentId === agentId);
+  const fixtureCanList = Boolean(agent?.capabilities.includes('sessionList'));
+  const fixtureCanLoad = Boolean(agent?.capabilities.includes('loadSession'));
+  const fixtureCanResume = Boolean(agent?.capabilities.includes('resume'));
+  const canImport = live ? Boolean(capability?.canImport) : fixtureCanList;
   const isImported = (discoveredId: string, fixtureImported: boolean) =>
     fixtureImported || store.importedDiscoveredIds.includes(discoveredId);
+
+  useEffect(() => {
+    if (!sessionsApi || !agentId) {
+      return;
+    }
+    let cancelled = false;
+    setDiscovering(true);
+    setDiscoverError(null);
+    setBatch(null);
+    setSelected([]);
+    sessionsApi
+      .discover({ agentId })
+      .then((result) => {
+        if (cancelled) {
+          return;
+        }
+        setBatch(result.batch);
+        setDiscoverError(null);
+        void refreshWorkspace(['agents']).catch(() => undefined);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setDiscoverError(errorText(error));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setDiscovering(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionsApi, agentId, reloadToken, refreshWorkspace]);
+
+  const changeAgent = (nextAgentId: string) => {
+    setAgentId(nextAgentId);
+    setSelected([]);
+    setBatch(null);
+    setDiscoverError(null);
+    setImportResults([]);
+    setImportNote(null);
+    setManualId('');
+    setManualCwd('');
+    setManualTitle('');
+    setManualError(null);
+    setPackSourceId('');
+    setContextPack(null);
+    setPackText('');
+    setPackError(null);
+  };
+
+  const refreshDiscovery = () => {
+    setImportResults([]);
+    setImportNote(null);
+    setDiscoverError(null);
+    setReloadToken((value) => value + 1);
+  };
 
   const toggle = (discoveredId: string) => {
     setSelected((prev) =>
@@ -824,18 +1120,179 @@ function SyncDialog({
     );
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (selected.length === 0) {
       return;
     }
-    const created = store.importDiscoveredSessions(agentId, selected);
-    const first = created[0];
-    if (first) {
-      onImported(first);
+    if (!live || !sessionsApi) {
+      const created = store.importDiscoveredSessions(agentId, selected);
+      const first = created[0];
+      if (first) {
+        onImported(first);
+      }
+      return;
+    }
+    if (importing) {
+      return;
+    }
+    setImporting(true);
+    setCancellingImport(false);
+    setImportResults([]);
+    setImportNote(null);
+    setDiscoverError(null);
+    try {
+      const selections: SessionImportSelection[] = selected.map((sessionId) => {
+        const candidate = candidates.find((item) => item.sessionId === sessionId);
+        if (!candidate) {
+          return { sessionId };
+        }
+        return {
+          sessionId: candidate.sessionId,
+          ...(candidate.cwd ? { cwd: candidate.cwd } : {}),
+          ...(candidate.title ? { title: candidate.title } : {}),
+          ...(candidate.updatedAt ? { updatedAt: candidate.updatedAt } : {})
+        };
+      });
+      const response = await sessionsApi.importSelected({ agentId, selections });
+      setImportResults(response.results);
+      await refreshWorkspace(['tasks', 'sessions', 'agents']);
+      const succeeded = response.results.filter(
+        (result) =>
+          result.localSessionId !== null &&
+          (result.status === 'imported' || result.status === 'idempotent' || result.status === 'truncated_imported')
+      );
+      const failed = response.results.filter(
+        (result) => result.status === 'failed' || result.status === 'unsupported' || result.status === 'cancelled' || result.status === 'timeout'
+      );
+      store.pushToast(
+        failed.length > 0
+          ? `导入完成：成功 ${succeeded.length} 个，失败或未导入 ${failed.length} 个；详情见导入结果`
+          : `已导入 ${succeeded.length} 个会话（本地副本，不影响原厂商会话）`,
+        failed.length > 0 ? 'warning' : 'success'
+      );
+      if (failed.length === 0 && succeeded[0]?.localSessionId) {
+        onImported(succeeded[0].localSessionId);
+        return;
+      }
+      setSelected([]);
+      setReloadToken((value) => value + 1);
+    } catch (error) {
+      setDiscoverError(errorText(error));
+      store.pushToast(errorText(error), 'error');
+    } finally {
+      setImporting(false);
+      setCancellingImport(false);
     }
   };
 
-  const handleContextPack = async () => {
+  const handleCancelImport = async () => {
+    if (!sessionsApi || cancellingImport) {
+      return;
+    }
+    setCancellingImport(true);
+    try {
+      await Promise.all(
+        selected.map((sessionId) =>
+          sessionsApi.cancelImport({ agentId, sessionId }).catch(() => ({ cancelled: false }))
+        )
+      );
+      setImportNote('已请求取消进行中的导入；已中止的会话将显示为「已取消」，不会留下不完整副本。');
+    } catch (error) {
+      setImportNote(`取消导入失败：${errorText(error)}`);
+    }
+  };
+
+  const handleManualImport = async () => {
+    if (!sessionsApi || manualBusy || importing) {
+      return;
+    }
+    const sessionId = manualId.trim();
+    if (!sessionId) {
+      setManualError('请填写厂商会话 ID');
+      return;
+    }
+    setManualBusy(true);
+    setManualError(null);
+    setImportResults([]);
+    setImportNote(null);
+    try {
+      const response = await sessionsApi.manualImportSession({
+        agentId,
+        sessionId,
+        ...(manualCwd.trim() ? { cwd: manualCwd.trim() } : {}),
+        ...(manualTitle.trim() ? { title: manualTitle.trim() } : {})
+      });
+      setImportResults([response.result]);
+      await refreshWorkspace(['tasks', 'sessions', 'agents']);
+      const result = response.result;
+      const ok =
+        result.localSessionId !== null &&
+        (result.status === 'imported' || result.status === 'idempotent' || result.status === 'truncated_imported');
+      if (ok && result.localSessionId) {
+        store.pushToast(
+          result.status === 'idempotent'
+            ? '该会话已有本地副本，未重复导入'
+            : '已导入会话（本地副本，不影响原厂商会话）',
+          'success'
+        );
+        onImported(result.localSessionId);
+        return;
+      }
+      store.pushToast(
+        result.error ? `导入未完成：${result.error.message}` : `导入未完成：${importStatusLabel(result.status)}`,
+        'warning'
+      );
+    } catch (error) {
+      setManualError(errorText(error));
+      store.pushToast(errorText(error), 'error');
+    } finally {
+      setManualBusy(false);
+    }
+  };
+
+  const handleGeneratePack = async () => {
+    if (!sessionsApi || packBusy) {
+      return;
+    }
+    setPackBusy(true);
+    setPackError(null);
+    try {
+      const response = await sessionsApi.generateContextPack({
+        targetAgentId: agentId,
+        ...(packSourceId ? { sourceSessionId: packSourceId } : {})
+      });
+      setContextPack(response.pack);
+      setPackText(response.pack.text);
+    } catch (error) {
+      setPackError(errorText(error));
+    } finally {
+      setPackBusy(false);
+    }
+  };
+
+  const handleStartWithPack = async () => {
+    if (!sessionsApi || !contextPack || startPackBusy || packText.trim().length === 0) {
+      return;
+    }
+    setStartPackBusy(true);
+    setPackError(null);
+    try {
+      const response = await sessionsApi.startWithContextPack({
+        agentId,
+        text: packText
+      });
+      await refreshWorkspace(['tasks', 'sessions', 'agents']);
+      store.pushToast('已用上下文包新建会话，并自动关联任务', 'success');
+      onImported(response.session.id);
+    } catch (error) {
+      setPackError(errorText(error));
+      store.pushToast(errorText(error), 'error');
+    } finally {
+      setStartPackBusy(false);
+    }
+  };
+
+  const handleFixtureContextPack = async () => {
     if (starting) {
       return;
     }
@@ -873,10 +1330,7 @@ function SyncDialog({
           <select
             className="ui-select"
             value={agentId}
-            onChange={(event) => {
-              setAgentId(event.target.value);
-              setSelected([]);
-            }}
+            onChange={(event) => changeAgent(event.target.value)}
             aria-label="选择要同步的智能体"
           >
             {store.agents.map((item) => (
@@ -888,51 +1342,335 @@ function SyncDialog({
           </select>
         </label>
 
-        {!canList ? (
+        {live ? (
           <>
-            <div className="callout callout--amber">
-              <TriangleAlert size={16} aria-hidden="true" className="callout__icon" />
-              <div className="callout__body">
-                <div className="callout__title">该智能体未声明「会话列表」能力</div>
-                <div className="callout__text">
-                  缺少能力：<code>sessionCapabilities.list</code>。CoTast 不会读取它的本地历史文件，也不会为它编写本地适配器；
-                  {canResume
-                    ? '若你已知厂商会话 ID，可手动提供后通过 session/resume 续聊（不导入历史消息）。'
-                    : '它同时未声明 resume，只能使用上下文包新建会话。'}
+            {discovering ? (
+              <div className="callout callout--info" data-testid="sync-discovering">
+                <RefreshCw size={16} aria-hidden="true" className="callout__icon spin" />
+                <div className="callout__body">
+                  <div className="callout__title">正在发现厂商会话…</div>
+                  <div className="callout__text">
+                    仅在你打开此窗口或点击刷新时调用 session/list；没有后台轮询。
+                  </div>
                 </div>
               </div>
-            </div>
-            <div className="sync-fallback">
-              <div className="sync-fallback__text">
-                <div className="sync-fallback__title">替代方式：用上下文包新建会话</div>
-                <div className="hint">
-                  把最近任务、收件箱摘要与待办整理成上下文包放入新会话，不会导入厂商会话历史。
+            ) : null}
+
+            {discoverError ? (
+              <div className="callout callout--amber" role="alert" data-testid="sync-error">
+                <TriangleAlert size={16} aria-hidden="true" className="callout__icon" />
+                <div className="callout__body">
+                  <div className="callout__title">{batch ? '操作失败' : '发现会话失败'}</div>
+                  <div className="callout__text">{discoverError}</div>
+                  <div className="modal-actions">
+                    <Button variant="secondary" size="sm" disabled={discovering} onClick={refreshDiscovery}>
+                      <RefreshCw size={14} aria-hidden="true" />
+                      重试
+                    </Button>
+                  </div>
                 </div>
               </div>
-              <Button variant="secondary" disabled={starting} onClick={() => void handleContextPack()}>
-                <Sparkles size={14} aria-hidden="true" />
-                用上下文包新建会话
-              </Button>
-            </div>
-            {agent && agent.capabilities.length === 0 ? (
-              <p className="hint">该智能体尚未完成握手；请先在智能体页点击「测试连接」协商能力。</p>
+            ) : null}
+
+            {batch && capability ? (
+              <>
+                <p className="hint" data-testid="sync-capability">
+                  能力：{capability.label} · 会话列表 {capability.support.list ? '支持' : '缺失'} · 历史加载{' '}
+                  {capability.support.load ? '支持' : '缺失'} · 续聊 {capability.support.resume ? '支持' : '缺失'}
+                </p>
+
+                {capability.state === 'unsupported' ? (
+                  <div className="callout callout--amber" data-testid="sync-unsupported">
+                    <TriangleAlert size={16} aria-hidden="true" className="callout__icon" />
+                    <div className="callout__body">
+                      <div className="callout__title">该智能体不支持会话列表、历史加载与续聊</div>
+                      <div className="callout__text">
+                        缺少能力：{capability.missing.map((item) => `sessionCapabilities.${item}`).join('、')}。
+                        CoTast 不会读取它的本地历史文件，也不会为它编写本地适配器；请使用下方「用上下文包新建会话」。
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+
+                {capability.state === 'metadata_only' ? (
+                  <div className="callout callout--amber" data-testid="sync-unsupported">
+                    <TriangleAlert size={16} aria-hidden="true" className="callout__icon" />
+                    <div className="callout__body">
+                      <div className="callout__title">仅支持会话列表，缺少历史加载与续聊</div>
+                      <div className="callout__text">
+                        缺少能力：{capability.missing.map((item) => `sessionCapabilities.${item}`).join('、')}。
+                        只能查看厂商元数据，无法导入历史或继续会话；请使用下方上下文包新建会话。
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+
+                {capability.state === 'resume_only' ? (
+                  <div className="callout callout--info" data-testid="sync-resume-only">
+                    <Info size={16} aria-hidden="true" className="callout__icon" />
+                    <div className="callout__body">
+                      <div className="callout__title">仅声明 session/resume（缺少 list / load）</div>
+                      <div className="callout__text">
+                        若你已知厂商会话 ID，可在下方手动导入会话引用，后续通过 session/resume 还原上下文继续对话；不会回放历史消息，也不会读取厂商本地文件。
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+
+                {capability.state === 'import_resume' && !capability.support.list ? (
+                  <div className="callout callout--info">
+                    <Info size={16} aria-hidden="true" className="callout__icon" />
+                    <div className="callout__body">
+                      <div className="callout__text">
+                        该智能体声明了历史加载，但未声明会话列表；可在下方手动输入厂商会话 ID 进行导入。
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+
+                {capability.canDiscover ? (
+                  <>
+                    <div className="modal-actions">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-testid="sync-refresh"
+                        disabled={discovering || importing}
+                        onClick={refreshDiscovery}
+                      >
+                        <RefreshCw size={14} aria-hidden="true" />
+                        刷新列表
+                      </Button>
+                      <span className="hint">
+                        共发现 {batch.total} 个会话{batch.skippedCount > 0 ? `，忽略 ${batch.skippedCount} 条无效/重复项` : ''}
+                        {batch.truncated ? '（结果已按上限截断）' : ''}
+                      </span>
+                    </div>
+
+                    {candidates.length === 0 ? (
+                      <EmptyState
+                        icon={<CircleAlert size={20} aria-hidden="true" />}
+                        title="该智能体没有可发现的厂商会话"
+                        description="点击「刷新列表」重新发现；若该智能体没有 session/list 或你不想导入历史，可使用下方手动会话 ID 或上下文包入口。"
+                      />
+                    ) : (
+                      <ul className="sync-list">
+                        {candidates.map((entry) => {
+                          const imported = entry.imported;
+                          const selectable = capability.canImport && !imported;
+                          const capabilityNote = capability.canImport
+                            ? capability.canResume
+                              ? '可回放导入，并可通过 resume 续聊'
+                              : '可回放导入；无 resume，后续仅 load 继续'
+                            : capability.canResume
+                              ? '仅声明 resume：不导入历史，可还原上下文后继续'
+                              : '仅元数据，不可导入';
+                          return (
+                            <li key={entry.sessionId}>
+                              <label className={cn('sync-row', !selectable && 'is-disabled')}>
+                                <input
+                                  type="checkbox"
+                                  checked={selected.includes(entry.sessionId)}
+                                  disabled={!selectable || importing}
+                                  onChange={() => toggle(entry.sessionId)}
+                                  aria-label={`选择会话：${entry.title || entry.sessionId}`}
+                                />
+                                <span className="sync-row__main">
+                                  <span className="sync-row__title">
+                                    {entry.title || entry.sessionId}
+                                    {imported ? <Badge tone="green">已导入</Badge> : null}
+                                  </span>
+                                  <span className="sync-row__meta">
+                                    <span className="ui-mono">{entry.sessionId}</span> ·{' '}
+                                    <span className="ui-mono">{entry.cwd ?? '未提供工作目录'}</span> · 更新{' '}
+                                    {entry.updatedAt ?? '未知'}
+                                  </span>
+                                  <span className="sync-row__cap">{capabilityNote}</span>
+                                </span>
+                                <Badge tone={selectable ? (capability.canResume ? 'accent' : 'blue') : 'neutral'}>
+                                  {imported ? '已导入' : selectable ? '可导入' : '不可导入'}
+                                </Badge>
+                              </label>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                    <p className="hint">
+                      默认不勾选任何会话；只有你多选并确认后才导入。导入过程按能力调用 session/load 回放，不读取厂商私有文件、不后台轮询；重复刷新不会重复导入。
+                    </p>
+                  </>
+                ) : null}
+
+                {capability.manualSessionId ? (
+                  <div className="callout callout--info" data-testid="sync-manual-section">
+                    <Info size={16} aria-hidden="true" className="callout__icon" />
+                    <div className="callout__body form-stack">
+                      <div>
+                        <div className="callout__title">按厂商会话 ID 手动导入</div>
+                        <div className="callout__text">
+                          适用于未声明会话列表的 Agent；不会读取厂商本地历史文件。
+                          {capability.canImport
+                            ? '若声明了历史加载，会通过 session/load 回放历史。'
+                            : '仅创建会话引用，后续通过 session/resume 续聊（不回放历史）。'}
+                        </div>
+                      </div>
+                      <label className="field">
+                        <span className="field__label">厂商会话 ID</span>
+                        <input
+                          className="ui-input"
+                          value={manualId}
+                          onChange={(event) => setManualId(event.target.value)}
+                          placeholder="例如厂商提供的 session_id"
+                          aria-label="厂商会话 ID"
+                        />
+                      </label>
+                      <div className="form-row">
+                        <label className="field">
+                          <span className="field__label">工作目录（可选）</span>
+                          <input
+                            className="ui-input"
+                            value={manualCwd}
+                            onChange={(event) => setManualCwd(event.target.value)}
+                            placeholder="绝对路径；留空使用 Agent 工作区根"
+                            aria-label="手动导入工作目录"
+                          />
+                        </label>
+                        <label className="field">
+                          <span className="field__label">标题（可选）</span>
+                          <input
+                            className="ui-input"
+                            value={manualTitle}
+                            onChange={(event) => setManualTitle(event.target.value)}
+                            placeholder="留空使用「厂商会话 ID」"
+                            aria-label="手动导入标题"
+                          />
+                        </label>
+                      </div>
+                      {manualError ? (
+                        <div className="callout__text" role="alert">
+                          {manualError}
+                        </div>
+                      ) : null}
+                      <div className="modal-actions">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          data-testid="manual-import-button"
+                          disabled={manualBusy || importing || manualId.trim().length === 0}
+                          onClick={() => void handleManualImport()}
+                        >
+                          <CloudDownload size={14} aria-hidden="true" />
+                          {manualBusy ? '正在导入…' : '导入会话引用'}
+                        </Button>
+                        <span className="hint">工作目录位于已配置工作区根之外时，首次续聊会要求显式授权。</span>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="sync-fallback" data-testid="sync-context-pack">
+                  <div className="sync-fallback__text">
+                    <div className="sync-fallback__title">替代方式：用上下文包新建会话</div>
+                    <div className="hint">
+                      把 CoTast 中已有会话与任务摘录成带不可信内容标注的上下文包，放入该 Agent 的新会话；不会读取或导入厂商历史文件。
+                    </div>
+                    {store.sessions.length > 0 ? (
+                      <label className="field">
+                        <span className="field__label">来源会话（可选）</span>
+                        <select
+                          className="ui-select"
+                          value={packSourceId}
+                          onChange={(event) => {
+                            setPackSourceId(event.target.value);
+                            setContextPack(null);
+                            setPackText('');
+                            setPackError(null);
+                          }}
+                          aria-label="上下文包来源会话"
+                        >
+                          <option value="">不指定来源会话（仅任务上下文）</option>
+                          {store.sessions.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.title}
+                              {item.origin === 'acp_imported' ? '（导入副本）' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : null}
+                  </div>
+                  <Button
+                    variant="secondary"
+                    data-testid="generate-context-pack"
+                    disabled={packBusy || startPackBusy}
+                    onClick={() => void handleGeneratePack()}
+                  >
+                    <Sparkles size={14} aria-hidden="true" />
+                    {packBusy ? '正在生成…' : '生成上下文包预览'}
+                  </Button>
+                </div>
+
+                {packError ? (
+                  <div className="callout callout--amber" role="alert" data-testid="context-pack-error">
+                    <TriangleAlert size={16} aria-hidden="true" className="callout__icon" />
+                    <div className="callout__body">
+                      <div className="callout__text">{packError}</div>
+                    </div>
+                  </div>
+                ) : null}
+
+                {contextPack ? (
+                  <div className="callout callout--info" data-testid="context-pack-preview">
+                    <Info size={16} aria-hidden="true" className="callout__icon" />
+                    <div className="callout__body form-stack">
+                      <div className="callout__text">
+                        已生成上下文包：对话消息 {contextPack.messageCount} 条 · 关联任务 {contextPack.taskCount} 条
+                        {contextPack.truncated ? ' · 内容已按上限截断' : ''}
+                        {contextPack.warnings.length > 0 ? ` · ${contextPack.warnings.join('；')}` : ''}
+                      </div>
+                      <textarea
+                        className="ui-textarea"
+                        rows={8}
+                        value={packText}
+                        onChange={(event) => setPackText(event.target.value)}
+                        aria-label="上下文包预览"
+                        data-testid="context-pack-editor"
+                      />
+                      <div className="modal-actions">
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          data-testid="start-with-context-pack"
+                          disabled={startPackBusy || packText.trim().length === 0}
+                          onClick={() => void handleStartWithPack()}
+                        >
+                          <Sparkles size={14} aria-hidden="true" />
+                          {startPackBusy ? '正在新建…' : '用上下文包新建会话'}
+                        </Button>
+                        <span className="hint">可在此编辑或删除敏感片段后再发送；内容已脱敏并按不可信引用处理。</span>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+              </>
             ) : null}
           </>
-        ) : (
+        ) : fixtureCanList ? (
           <>
-            {!canLoad ? (
+            {!fixtureCanLoad ? (
               <div className="callout callout--info">
                 <Info size={16} aria-hidden="true" className="callout__icon" />
                 <div className="callout__body">
                   <div className="callout__text">
                     该智能体声明了会话列表，但未声明 <code>sessionCapabilities.loadSession</code>，因此无法回放导入历史；
-                    {canResume ? '可用 resume 续聊或改用上下文包新建会话。' : '可改用上下文包新建会话。'}
+                    {fixtureCanResume ? '可用 resume 续聊或改用上下文包新建会话。' : '可改用上下文包新建会话。'}
                   </div>
                 </div>
               </div>
             ) : (
               <p className="hint">
-                能力：session/list + {canResume ? 'session/resume（无回放续聊）' : '仅 session/load（历史回放）'}。
+                能力：session/list + {fixtureCanResume ? 'session/resume（无回放续聊）' : '仅 session/load（历史回放）'}。
                 已导入的会话会标记为「已导入」，不会重复。
               </p>
             )}
@@ -947,7 +1685,7 @@ function SyncDialog({
               <ul className="sync-list">
                 {discovered.map((entry) => {
                   const imported = isImported(entry.id, entry.imported);
-                  const selectable = canLoad && entry.supportsLoad && !imported;
+                  const selectable = fixtureCanLoad && entry.supportsLoad && !imported;
                   const capabilityNote = entry.supportsLoad
                     ? entry.supportsResume
                       ? '可回放导入，并可通过 resume 续聊'
@@ -989,18 +1727,94 @@ function SyncDialog({
               默认不勾选任何会话；只有你多选并确认后才导入。导入过程按能力调用 session/load（必要时补 load 继续），不读取厂商私有文件、不后台轮询。
             </p>
           </>
+        ) : (
+          <>
+            <div className="callout callout--amber">
+              <TriangleAlert size={16} aria-hidden="true" className="callout__icon" />
+              <div className="callout__body">
+                <div className="callout__title">该智能体未声明「会话列表」能力</div>
+                <div className="callout__text">
+                  缺少能力：<code>sessionCapabilities.list</code>。CoTast 不会读取它的本地历史文件，也不会为它编写本地适配器；
+                  {fixtureCanResume
+                    ? '若你已知厂商会话 ID，可手动提供后通过 session/resume 续聊（不导入历史消息）。'
+                    : '它同时未声明 resume，只能使用上下文包新建会话。'}
+                </div>
+              </div>
+            </div>
+            <div className="sync-fallback">
+              <div className="sync-fallback__text">
+                <div className="sync-fallback__title">替代方式：用上下文包新建会话</div>
+                <div className="hint">
+                  把最近任务、收件箱摘要与待办整理成上下文包放入新会话，不会导入厂商会话历史。
+                </div>
+              </div>
+              <Button variant="secondary" disabled={starting} onClick={() => void handleFixtureContextPack()}>
+                <Sparkles size={14} aria-hidden="true" />
+                用上下文包新建会话
+              </Button>
+            </div>
+            {agent && agent.capabilities.length === 0 ? (
+              <p className="hint">该智能体尚未完成握手；请先在智能体页点击「测试连接」协商能力。</p>
+            ) : null}
+          </>
         )}
+
+        {live && importResults.length > 0 ? (
+          <div className="callout callout--info" role="status" data-testid="sync-results">
+            <Info size={16} aria-hidden="true" className="callout__icon" />
+            <div className="callout__body">
+              <div className="callout__title">最近一次导入结果</div>
+              {importResults.map((result) => (
+                <div className="callout__text" key={result.sessionId} data-status={result.status}>
+                  <span className="ui-mono">{result.sessionId}</span>：{importStatusLabel(result.status)}
+                  {result.replayedEvents > 0 ? ` · 回放事件 ${result.replayedEvents} 条` : ''}
+                  {result.storedItems > 0 ? ` · 存储 ${result.storedItems} 条` : ''}
+                  {result.truncated ? ' · 历史已截断' : ''}
+                  {result.warnings.length > 0 ? ` · ${result.warnings.join('；')}` : ''}
+                  {result.error ? ` · ${result.error.message}${result.error.hint ? `（${result.error.hint}）` : ''}` : ''}
+                </div>
+              ))}
+              <div className="callout__text">只在本机创建独立副本，不修改或删除原厂商会话。</div>
+            </div>
+          </div>
+        ) : null}
+
+        {live && importNote ? (
+          <p className="hint" role="status">
+            {importNote}
+          </p>
+        ) : null}
       </div>
 
       <div className="ui-modal__footer">
-        <span className="hint">导入副本仅在本机、仅该 Agent 分组内可见。</span>
+        <span className="hint">
+          导入副本仅在本机、仅该 Agent 分组内可见{live ? '；仅在打开窗口或点击刷新时发现会话' : ''}。
+        </span>
         <div className="modal-actions">
           <Dialog.Close asChild>
-            <Button variant="ghost">取消</Button>
+            <Button variant="ghost" disabled={importing}>
+              取消
+            </Button>
           </Dialog.Close>
-          {canList ? (
-            <Button variant="primary" disabled={selected.length === 0} onClick={handleConfirm}>
-              导入所选{selected.length > 0 ? `（${selected.length}）` : ''}
+          {live && importing ? (
+            <Button
+              variant="outline-danger"
+              disabled={cancellingImport}
+              onClick={() => void handleCancelImport()}
+            >
+              {cancellingImport ? '正在取消…' : '取消导入'}
+            </Button>
+          ) : null}
+          {canImport ? (
+            <Button
+              variant="primary"
+              data-testid="sync-import-button"
+              disabled={selected.length === 0 || importing || discovering}
+              onClick={() => void handleConfirm()}
+            >
+              {importing
+                ? `正在导入${selected.length > 0 ? `（${selected.length}）` : ''}…`
+                : `导入所选${selected.length > 0 ? `（${selected.length}）` : ''}`}
             </Button>
           ) : null}
         </div>
@@ -1211,6 +2025,7 @@ export function SessionsPage() {
               session={selected}
               agent={selectedAgent}
               task={selectedTask}
+              onRemoved={() => updateParams({ session: null })}
             />
           ) : (
             <div className="session-center-empty">
