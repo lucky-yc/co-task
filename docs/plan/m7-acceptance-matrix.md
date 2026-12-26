@@ -1,8 +1,8 @@
-# M7 §8.4 验收矩阵与证据（2026-12-26；M7 后补验更新：ADR-0015 打包回环、ADR-0016 键盘无障碍、ADR-0017 性能基准补测）
+# M7 §8.4 验收矩阵与证据（2026-12-26；M7 后补验更新：ADR-0015 打包回环、ADR-0016 键盘无障碍、ADR-0017 性能基准补测、ADR-0018 回放导入性能）
 
-- 依据：`docs/项目方案书.md` §8.4 / §7.2、ADR-0006（mock 口径）、ADR-0013（M6 差距）、ADR-0015（打包回环）、ADR-0016（键盘无障碍）、ADR-0017（性能基准补测）。
+- 依据：`docs/项目方案书.md` §8.4 / §7.2、ADR-0006（mock 口径）、ADR-0013（M6 差距）、ADR-0015（打包回环）、ADR-0016（键盘无障碍）、ADR-0017（性能基准补测）、ADR-0018（回放导入性能）。
 - 环境：Windows 11（本机桌面会话），Electron 45.8.2，Node 24.16.0，pnpm 12.30.1；未在 macOS / macOS 13+ 运行。
-- 结论：**mock 主线功能验收 11 条均有证据；§8.4 #3（真实 2 个 ACP Agent）与 #11（签名安装包 / 公证 / macOS / staging 自动更新）未通过，按计划不得打 `v1.0.0-rc.1`**。本里程碑为「带缺口里程碑」，不构成可发布结论。键盘无障碍自动化已由 ADR-0016 补齐；ACP 上屏延迟与 10k 滚动基准已由 ADR-0017 补齐（均为本机自动化范围，限制见 §2），不改变上述 RC 结论。
+- 结论：**mock 主线功能验收 11 条均有证据；§8.4 #3（真实 2 个 ACP Agent）与 #11（签名安装包 / 公证 / macOS / staging 自动更新）未通过，按计划不得打 `v1.0.0-rc.1`**。本里程碑为「带缺口里程碑」，不构成可发布结论。键盘无障碍自动化已由 ADR-0016 补齐；ACP 上屏延迟与 10k 滚动基准已由 ADR-0017 补齐；2,000 条回放导入端到端时长与导入期间 UI 可交互已由 ADR-0018 补齐（均为本机自动化范围，限制见 §2），不改变上述 RC 结论。
 - 状态口径：
   - **通过（本机/mock）**：本机自动化测试或已提交冒烟证据覆盖条款全部要点，但外部依赖为 mock 或仅单测/算法验证。
   - **部分**：条款内部分要点通过，存在未覆盖子项或仅单测/算法验证。
@@ -26,7 +26,7 @@
 
 ## 2. 非功能验收
 
-| 项目 | 目标 | 最终实测（2026-12-26 分支审查修复后 `corepack pnpm perf`；main 合并后复跑见 §4） | 判定 |
+| 项目 | 目标 | 最终实测（2026-12-26 分支最终 `corepack pnpm perf`；回放导入见下与 ADR-0018；main 合并后复跑见 §4） | 判定 |
 |---|---|---|---|
 | 冷启动 | ≤3.0s | 冷启动 1707ms；harness 到可交互 2238ms（历史 M7 1826ms，M6 1032ms） | 达标（本机波动记录） |
 | 热启动 | ≤1.5s | 热启动 1387ms；harness 2015ms（历史 M7 1043ms，M6 1005ms） | 达标 |
@@ -36,7 +36,7 @@
 | 10k 事件滚动 | ≥55fps | 10,000 行用户消息、151 帧/2516.2ms、60.01fps，p95 16.9ms、最大 21.1ms、无 >25ms 长帧，`scrollCoverage` 1.05%（ADR-0017）；`SessionsPage` 未虚拟化 | **通过（本机自动化范围，形态受限）**：仅 10,000 条轻量 `message.completed` 用户消息、已挂载后的程序化滚动（约 1.05% 内容；FPS 仅主线程 rAF 节拍，不证明合成器 present/掉帧）；未覆盖 Markdown/工具卡/混合事件、首屏挂载耗时与真实输入设备 |
 | 空闲内存 | ≤350MB | privateBytes 口径 209.4MB（辅助）；严格 workingSetSize 作用域 682.81MB / 全进程 1548.11MB（全进程 privateBytes 406.85MB；历史 M7 682.28/1548.46MB） | **差距未关闭**：严格 RSS 口径超目标，不宣称达标 |
 | 单批写 10 事件 | ≤10ms | 中位数 2.48ms | 达标 |
-| 2,000 条回放导入 | ≤5s、原子投影重建 ≤300ms、不阻塞 UI | ingest 267.27ms、rebuild 60.36ms、事务 commit 297.65ms（数据库达标）；UI 交互性无 E2E 计时（主进程同步事务约 0.28s 阻塞 IPC） | **部分**：DB 达标，UI 不阻塞未验证 |
+| 2,000 条回放导入 | ≤5s、原子投影重建 ≤300ms、不阻塞 UI | DB：ingest 228.75ms、rebuild 62.11ms、事务 commit 277.22ms（后端 `@perf`，达标）；E2E（ADR-0018，mock Agent 回放 2,000 条单块 agent 文本 + 10 条基线更新）：导入 **1,045ms**（≤5,000ms），`replayedEvents` 2,010、`storedItems` 2,009、`transcriptItems` 2,006、`truncated: false`；导入期间 Playwright 切页「任务」并打开/关闭新建任务弹窗，三次 `pending` 均为 true，交互耗时 163ms；rAF 帧间隔 61 帧、p95 **16.8ms**（阈值 ≤33.33ms）、最大 **49.9ms**（阈值 ≤150ms）、>100ms 长帧 0；导入后打开副本 269ms、时间线 2,002 行 | **通过（本机自动化范围，边界受限）**：RPC 直接触发同一导入链路而非点击同步弹窗按钮（弹窗遮挡导航）；2,000 条单块文本消息不等同真实厂商混合/流式/富内容会话；rAF 帧间隔为交互性代理，不证明合成器 present/输入延迟；交互阈值（p95 ≤33.33ms、最大 ≤150ms）为用例自定义；2k 导入后打开渲染耗时未纳入 5s 判定；未覆盖真实 Agent 与 20,000 上限截断 |
 | 100k 用量 30 天聚合 | ≤300ms | 中位数 252.5ms（样本 200.1–291.4ms；历史曾出现单次 335ms，波动披露） | 达标（中位数；单次波动披露） |
 | 崩溃自由会话 | Beta ≥99.5% | 无真实遥测/上报，未采集 | 未验证 |
 | 无 P0/P1 安全问题 | 无 | 安全套件 12 文件 80 项通过；M7 新增面审计：onboarding 通道仅主窗口、widget 拒绝 onboarding/agentsCreate、Agent 命令解析无 shell 且限长限 token、zod 严格校验、Agent 数量上限 50、IPC senderFrame + 输出校验；M7 后补验 bridge 冒烟钩子仅打包态 CLI 绝对路径、用户目录隔离、瞬态令牌不落日志/证据 | 自动测试与审计范围内无 P0/P1（无外部渗透/真实 Agent 攻击测试） |
@@ -47,7 +47,7 @@
 - **阻塞 `v1.0.0-rc.1` 的缺口**
   1. §8.4 #3：未提供/未联调 **2 个真实 ACP Agent**（能力矩阵、工具卡、重启/崩溃、`session/list|load|resume|close`、`usage_update` 实测）。
   2. §8.4 #11：**Windows 代码签名证书**、**Apple Developer ID + 公证**、**macOS 13+ 机器**、真实 staging 更新源与升级安装/卸载未验证（打包应用内 bridge→主进程 RPC 回环已由 ADR-0015 补验通过，不阻塞）。
-  3. Beta 崩溃自由会话 ≥99.5% 无遥测样本；§7.2 待办窗空闲创建（529ms > 500ms）、严格 RSS 内存（682.81MB/1548.11MB > 350MB）、回放 UI 不阻塞等差距未关闭（核心页面键盘可达性自动化已由 ADR-0016 补齐；ACP 更新上屏与 10k 滚动基准已由 ADR-0017 补齐——均为本机自动化范围，限制见 §2，不再列为未验证缺口）。
+  3. Beta 崩溃自由会话 ≥99.5% 无遥测样本；§7.2 待办窗空闲创建（529ms > 500ms）、严格 RSS 内存（682.81MB/1548.11MB > 350MB）等差距未关闭（核心页面键盘可达性自动化已由 ADR-0016 补齐；ACP 更新上屏与 10k 滚动基准已由 ADR-0017 补齐；2,000 条回放导入端到端时长与 UI 可交互已由 ADR-0018 补齐——均为本机自动化范围，限制见 §2，不再列为未验证缺口）。
   4. 真实三源账号（禅道/飞书/GitHub）兼容性待补验（§8.4 #6 条款允许 mock，但生产可用性需真实账号）。
 - **不阻塞但待确认**：`@cotast/plugin-sdk` 许可证与仓库归属（暂按 Apache-2.0、V1 留 monorepo）。
 - **决策**：按批准计划 M7 门槛「8.4 #3 真实 2 Agent 与 #11 签名安装包未过不得打 RC」，本阶段**只打带缺口里程碑标签 `milestone-m7`，不打 `v1.0.0-rc.1`**，由用户决定提供外部输入补验或明确接受缺口。发布检查表见 `docs/release/release-checklist.md`。
@@ -65,4 +65,5 @@
 - M7 后补验之二（ADR-0016，`feat/m7-keyboard-a11y`）：`keyboard-a11y.spec.ts` 4 项 + `ModalContent` 修复 13 处外部状态弹窗焦点归还 + `widget.tsx` 导入 `@cotast/ui/tokens.css` 修复独立待办窗 token；`corepack pnpm verify`（typecheck/lint；contrast 79 enforced pairs / 4 waived / 0 failure；vitest 81 文件 648 项；契约 2 文件 8 项；递归构建）、安全 12 文件 80 项、视觉 11/11、全量 E2E 33/33（3.8m）、定向复跑键盘 spec 4/4（13.1s）通过。合并 `main`（`d2327f6`）后主线复跑 `verify`、安全 12 文件 80 项、视觉 11/11、全量 E2E 33/33（3.9m）通过。未重跑 `test:db`/`perf`/`m0:smoke`（改动仅渲染层弹窗包装、待办窗入口样式导入、E2E 与文档，未触及主进程/DB 迁移/性能路径；未重新打包验证）。未移动 `milestone-m7` tag，不改变 RC 缺口结论。
 - M7 后补验之三（ADR-0017，`feat/m7-perf-baselines`）：新增 `tests/e2e/specs/perf-latency-scroll.spec.ts`（`@perf`）；初审 2 项 P2（帧预算 16.67ms、共享窗口聚焦）与 3 项 P3（边界措辞、日志引用、滚动断言/覆盖）已在 `93db33d` 与文档修复；修复后 `corepack pnpm verify` 通过（typecheck/lint；contrast 79 enforced/4 waived/0 failure；vitest 81 文件 648 项；契约 2 文件 8 项；递归构建）；全量 `corepack pnpm perf` 7 项通过（后端 4 + 桌面 3：ACP 延迟中位数 8.5ms/最大 21ms；10k 滚动 60.01fps、p95 16.9ms、最大 21.1ms、长帧 0、finalScrollTop 9060、scrollCoverage 1.05%；既有待办窗空闲创建 529ms、严格 workingSetSize 682.81/1548.11MB 等差距保留）。未改动生产代码；未重跑 `test:security`/`test:db`/`test:visual`/全量 `test:e2e`/`m0:smoke`（新用例仅在 `@perf` 项目运行，不进入常规 E2E 33 项）。复审（`软件开发专家团 · 代码审查员`，基于 `095d6d9..HEAD` 静态审查与日志核对）同意合并、无 P0/P1/P2/P3，初审 2 P2/3 P3 全部核实关闭；已以 `--no-ff` 合并 `main`（`a8669fb`）。未移动 `milestone-m7` tag，不改变 RC 缺口结论。
 - M7 后补验之三主线复跑（ADR-0017，`main` 合并提交 `a8669fb`）：`corepack pnpm verify` 通过（typecheck/lint；contrast 79 enforced/4 waived/0 failure；vitest 81 文件 648 项；契约 2 文件 8 项；递归构建）；全量 `corepack pnpm perf` 首次运行新增 2 项通过（ACP 中位数 14.5ms/最大 20ms、滚动 60.07fps），但既有桌面启动项热启动 1519.9ms > 1500ms 失败（超出 19.9ms）；单独重跑 `perf.spec.ts` 通过（热启动 1099ms、空闲创建 528ms），随后全量 `corepack pnpm perf` 重跑 **7 项通过**：ACP 延迟中位数 11.5ms/最大 19ms（样本 9/8/19/14/17/19/8/5，帧预算 16.67ms）；10k 滚动 151 帧/2515.8ms、60.02fps、p95 16.8ms、最大 17.6ms、长帧 0、finalScrollTop 9060、scrollCoverage 1.05%；后端单批 1.65ms、回放 ingest 243.24ms/rebuild 61.01ms/commit 277.26ms、100k 聚合中位数 232.5ms（205.4–266.2ms）；桌面冷启动 2119ms、热启动 1063ms、待办窗启动 37ms（页面加载 609ms）、空闲创建中位数 520ms（552/546/487/520/515ms，仍 >500ms）、缓存切换 1.32ms、privateBytes 204.05MB、严格 workingSetSize 678.43/1547.61MB（仍 >350MB）、空闲 acp-host 0。日志（未入库）：`.tmp/verify-perf-baselines-main.log`、`.tmp/perf-baselines-main.log`、`.tmp/perf-desktop-main-rerun.log`、`.tmp/perf-baselines-main-rerun.log`。未重跑 `test:security`/`test:db`/`test:visual`/全量 `test:e2e`/`m0:smoke`（分支仅新增 `@perf` 用例与文档，无生产代码/契约/迁移改动，未重新打包）。未移动 `milestone-m7` tag，不改变 RC 缺口结论。
+- M7 后补验之四（ADR-0018，`feat/m7-replay-import-perf`，待审查合并）：mock ACP Agent 新增 `MOCK_ACP_REPLAY_EXTRA_MESSAGES` 大回放夹具及单测；新增 `tests/e2e/specs/perf-replay-import.spec.ts`（`@perf`）：导入 2,000 条回放事件并在导入 pending 期间执行真实切页与弹窗操作。分支最终 `corepack pnpm verify` 通过（typecheck/lint；contrast 79 enforced/4 waived/0 failure；vitest 81 文件 649 项；契约 2 文件 8 项；递归构建）；mock ACP Agent 5 文件 46 项通过；全量 `corepack pnpm perf` **8 项通过**（后端 4 + 桌面 4）：新增回放导入 1,045ms、p95 16.8ms、最大 49.9ms、>100ms 长帧 0、pending 三次均为 true、时间线 2,002 行；既有项 ACP 延迟中位数 8.5ms/最大 20ms、10k 滚动 60.02fps/p95 16.8ms/最大 19.6ms/长帧 0/coverage 1.05%、冷启动 1719ms/热启动 1033ms、待办窗空闲创建中位数 514ms（508/514/510/531/520ms，仍 >500ms）、严格 workingSetSize 678.34/1545.53MB（仍 >350MB）、100k 聚合中位数 225.7ms（182.5–242.8ms）。日志（未入库）：`.tmp/verify-m7-replay-import.log`、`.tmp/mock-acp-replay-import-test.log`、`.tmp/perf-replay-import-full-branch-final.log` 及 6 次单测/迭代日志。未重跑 `test:security`/`test:db`/`test:visual`/全量 `test:e2e`/`m0:smoke`（仅 mock 测试夹具、`@perf` 用例与文档改动，无生产代码/契约/迁移改动，未重新打包）。未移动 `milestone-m7` tag，不改变 RC 缺口结论。
 - M7 审查：无 P0/P1，P2 5 项关闭（详见 ADR-0014）；审查修复后 `verify`/安全/DB/视觉/E2E/冒烟复跑结果记录在 `docs/plan/status.md`「M7 验证记录」。
