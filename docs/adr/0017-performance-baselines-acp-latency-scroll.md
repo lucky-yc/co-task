@@ -43,6 +43,7 @@ M6/M7 验收矩阵 §2 将「ACP 更新 → 界面 ≤100ms + 1 frame」与「10
   - 既有桌面项复跑：冷启动 1707ms（≤3.0s）、热启动 1387ms（≤1.5s；harness 到可交互 2238/2015ms）、待办窗启动首次显示 32ms（页面加载 480ms）、空闲未创建中位数 **529ms**（样本 515/552/529/501/533；目标 ≤500ms 仍未达标，低于评审差距上限 800ms）、缓存切换 0.97ms（≤150ms）；空闲 privateBytes 209.4MB（辅助口径），严格 workingSetSize 作用域 682.81MB / 全进程 1548.11MB（全进程 privateBytes 406.85MB；仍超 350MB），空闲 acp-host 0。
   - 既有后端项复跑：单批 10 事件中位数 2.48ms（≤10ms）；2,000 条回放 ingest 267.27ms、重建 60.36ms、原子提交 297.65ms；100k 用量 30 天聚合中位数 252.5ms（样本 200.1–291.4ms，≤300ms）。
 - 日志（未入库）：`.tmp/perf-fix-run1.log`、`.tmp/verify-perf-baselines-fix.log`。
+- 合并 `main`（`a8669fb`）后主线复跑：`corepack pnpm verify` 通过；全量 `corepack pnpm perf` 首次运行新增 2 项通过（ACP 中位数 14.5ms/最大 20ms、滚动 60.07fps），但既有桌面启动项因热启动 1519.9ms > 1500ms 失败（超出 19.9ms；同次冷启动 2125ms、严格 workingSetSize 685.47/1551.11MB 等其余差距仍在）；单独重跑 `perf.spec.ts` 通过（热启动 1099ms、空闲创建 528ms、严格 workingSetSize 683.3/1548.78MB），随后全量 `perf` 重跑 **7 项通过**：ACP 延迟中位数 11.5ms、最大 19ms、最小 5ms（样本 `[9, 8, 19, 14, 17, 19, 8, 5]`）；10k 滚动 151 帧/2515.8ms、60.02fps、p95 16.8ms、最大 17.6ms、长帧 0、`finalScrollTop` 9060、`scrollCoverage` 0.0105；后端单批 1.65ms、回放 ingest 243.24ms/rebuild 61.01ms/commit 277.26ms、100k 聚合中位数 232.5ms（205.4–266.2ms）；桌面冷启动 2119ms、热启动 1063ms（harness 可达交互 2943/1629ms）、待办窗启动首次显示 37ms（页面加载 609ms）、空闲创建中位数 520ms（552/546/487/520/515ms；仍 >500ms）、缓存切换 1.32ms；空闲 privateBytes 204.05MB、严格 workingSetSize 678.43MB / 全进程 1547.61MB（全进程 privateBytes 393.05MB；仍超 350MB）、空闲 acp-host 0。日志（未入库）：`.tmp/verify-perf-baselines-main.log`、`.tmp/perf-baselines-main.log`、`.tmp/perf-desktop-main-rerun.log`、`.tmp/perf-baselines-main-rerun.log`。首次热启动超阈值为本机近阈波动（分支 1387ms、既有记录 1065ms 等），未修改阈值或测试条件，如实记录。
 
 ## 后果
 
@@ -68,4 +69,5 @@ M6/M7 验收矩阵 §2 将「ACP 更新 → 界面 ≤100ms + 1 frame」与「10
 
 - 初审（软件开发专家团 · 代码审查员，2026-12-26，基于静态检查与日志核对，未复跑测试）：**同意合并**，无 P0/P1。P2：① `FRAME_BUDGET_MS` 33ms 约等于 60Hz 下 2 帧，117–133ms 会被误判满足「100ms + 1 frame」；② ACP 用例未像滚动用例一样显示/聚焦主窗口，失焦或被遮挡时 rAF 节流可能使标记延迟/超时。P3：① ADR 中「不含…映射之前耗时」措辞易误解为包含映射耗时；② 应引用最终验证日志；③ 滚动 FPS 仅为主线程 rAF 节拍，程序化 `scrollTop` 可能由合成器处理，不能证明实际 present/掉帧，且 2.5s 仅滚动约 1% 内容、`finalScrollTop > 2000` 断言偏弱。非阻断建议：60Hz 下 55fps 余量窄可预热、`earlyRows` 仅记录未断言。
 - 已修复（提交 `93db33d` 与本轮文档更新）：帧预算改为 `1000/60 ≈ 16.67ms`；新增共享 `focusMainWindow` 并在 ACP 与滚动两项测量前调用；滚动断言收紧为 `finalScrollTop > 7000` 并记录 `scrollCoverage`（实测 0.0105）；修正 ACP 计时边界措辞（明确排除 Agent 传输、SDK 解析、`AcpEventMapper` 映射及之前耗时与合成器 present）、补充滚动 rAF/present 与 1.05% 覆盖边界、更新日志引用；修复后 `verify` 与全量 `perf` 复跑通过（数值见上）。
-- 复审：待复审确认；合并 main 与主线复跑记录待补录。
+- 复审（软件开发专家团 · 代码审查员，2026-12-26，基于 `095d6d9..HEAD` 静态审查与日志核对，未复跑测试）：**同意以 `--no-ff` 合并 main**，无 P0/P1/P2/P3；核实初审 2 项 P2（`1000/60` 帧预算与断言上限约 116.67ms；共享 `focusMainWindow` 在两项测量前调用）与 3 项 P3（计时边界明确排除 Agent 传输/SDK 解析/`AcpEventMapper` 映射及之前耗时与合成器 present；4 份文档日志引用与实际值一致；滚动记录 `scrollCoverage` 且断言 `finalScrollTop > 7000`）全部关闭；文档无过度声明，RC 结论仍为不可发布，`milestone-m7` 未移动，工作树仅 5 个既有用户图标改动。非阻断建议：合并后更新“待复审/待补录”措辞（本次已更新）。
+- 已合并 `main`（`a8669fb`，`--no-ff`）；主线 `verify` 与全量 `perf` 重跑结果见上。`milestone-m7` 保持原位，未创建 `v1.0.0-rc.1`。
