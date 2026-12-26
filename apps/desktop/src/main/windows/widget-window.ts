@@ -437,7 +437,9 @@ export function createWidgetWindow(options: WidgetWindowOptions): Promise<Widget
 
   const isTrustedWidgetSender = (event: IpcMainEvent | IpcMainInvokeEvent): boolean => {
     if (event.sender !== win.webContents) return false;
-    const url = event.senderFrame?.url ?? '';
+    const frame = event.senderFrame;
+    if (!frame || frame !== win.webContents.mainFrame) return false;
+    const url = frame.url ?? '';
     return url === options.widgetUrl || url.startsWith(`${options.widgetUrl}#`) || url.startsWith(`${options.widgetUrl}?`);
   };
   const readBoolean = (value: unknown): boolean | null => {

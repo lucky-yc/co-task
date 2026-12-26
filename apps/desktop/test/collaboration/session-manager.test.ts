@@ -14,6 +14,7 @@ import {
 } from '@cotast/core';
 import {
   SessionManager,
+  buildCotastMcpServerConfig,
   type SessionNotice,
   type SessionReplayCapture
 } from '../../src/main/services/collaboration/session-manager';
@@ -336,6 +337,51 @@ function addProfileAgent(h: Harness, id: string, profile: string): void {
     })
   );
 }
+
+describe('MCP bridge server config', () => {
+  const token = 'mcp-session-token-test';
+
+  it('reuses the Electron binary with ELECTRON_RUN_AS_NODE when unpackaged', () => {
+    const config = buildCotastMcpServerConfig({
+      command: 'C:/CoTast/CoTast.exe',
+      bridgeCliPath: BRIDGE_CLI_PATH,
+      rpcUrl: 'http://127.0.0.1:43210/rpc',
+      token
+    });
+    expect(config).toEqual({
+      name: 'cotast',
+      command: 'C:/CoTast/CoTast.exe',
+      args: [BRIDGE_CLI_PATH],
+      env: [
+        { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+        { name: 'COTAST_RPC_URL', value: 'http://127.0.0.1:43210/rpc' },
+        { name: 'COTAST_SESSION_TOKEN', value: token }
+      ]
+    });
+    expect(config.args).not.toContain(token);
+  });
+
+  it('runs the bundled Node runtime with the standalone CLI when packaged', () => {
+    const config = buildCotastMcpServerConfig({
+      command: 'C:/CoTast/CoTast.exe',
+      bridgeCliPath: 'C:/CoTast/resources/mcp-bridge/cli.mjs',
+      bridgeNodePath: 'C:/CoTast/resources/mcp-bridge/node.exe',
+      rpcUrl: 'http://127.0.0.1:43210/rpc',
+      token
+    });
+    expect(config).toEqual({
+      name: 'cotast',
+      command: 'C:/CoTast/resources/mcp-bridge/node.exe',
+      args: ['C:/CoTast/resources/mcp-bridge/cli.mjs'],
+      env: [
+        { name: 'COTAST_RPC_URL', value: 'http://127.0.0.1:43210/rpc' },
+        { name: 'COTAST_SESSION_TOKEN', value: token }
+      ]
+    });
+    expect(config.env.map((entry) => entry.name)).not.toContain('ELECTRON_RUN_AS_NODE');
+    expect(config.args.join(' ')).not.toContain(token);
+  });
+});
 
 describe('SessionManager with the mock ACP agent', () => {
   it('runs a full-access turn through permission, fs and terminal then submits for acceptance', async () => {

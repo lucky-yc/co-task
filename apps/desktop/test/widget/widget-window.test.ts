@@ -40,6 +40,7 @@ const harness = vi.hoisted(() => {
   class FakeWebContents extends Emitter {
     send = vi.fn();
     setWindowOpenHandler = vi.fn();
+    mainFrame: { url: string; parent: null } = { url: 'app://widget/index.html', parent: null };
   }
 
   class FakeBrowserWindow extends Emitter {
@@ -77,6 +78,7 @@ const harness = vi.hoisted(() => {
     setAlwaysOnTop = vi.fn();
     setVisibleOnAllWorkspaces = vi.fn();
     setIgnoreMouseEvents = vi.fn();
+    setResizable = vi.fn();
     getBounds() {
       return { ...this.bounds };
     }
@@ -219,5 +221,41 @@ describe('desktop: widget window lifecycle', () => {
     controller.destroy();
     expect(win?.destroyed).toBe(true);
     expectResourcesCleaned();
+  });
+
+  it('accepts widget IPC only from the trusted top-level widget frame', async () => {
+    const options = createOptions();
+    const promise = createWidgetWindow(options);
+    const win = harness.FakeBrowserWindow.instances[0]!;
+    win.emit('ready-to-show');
+    const controller = await promise;
+    const webContents = win.webContents;
+    webContents.mainFrame.url = `${options.widgetUrl}?transparent=1`;
+    const handler = harness.ipcHandlers.get('widget:get-state') as (event: unknown) => unknown;
+
+    expect(handler({ sender: webContents, senderFrame: webContents.mainFrame })).toMatchObject({
+      folded: false
+    });
+    expect(() => handler({ sender: webContents, senderFrame: { url: options.widgetUrl } })).toThrow(
+      /untrusted sender/
+    );
+    expect(() => handler({ sender: {}, senderFrame: webContents.mainFrame })).toThrow(
+      /untrusted sender/
+    );
+    expect(() =>
+      handler({ sender: webContents, senderFrame: { url: `${options.widgetUrl}.evil` } })
+    ).toThrow(/untrusted sender/);
+
+    const setFolded = [...(harness.ipcListeners.get('widget:set-folded') ?? [])][0]!;
+    const savesBefore = options.stateStore.save.mock.calls.length;
+    setFolded({ sender: webContents, senderFrame: { url: options.widgetUrl } }, true);
+    expect(controller.getState().folded).toBe(false);
+    expect(options.stateStore.save).toHaveBeenCalledTimes(savesBefore);
+
+    setFolded({ sender: webContents, senderFrame: webContents.mainFrame }, true);
+    expect(controller.getState().folded).toBe(true);
+    expect(options.stateStore.save).toHaveBeenCalledTimes(savesBefore + 1);
+
+    controller.destroy();
   });
 });

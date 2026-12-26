@@ -11,7 +11,7 @@
 ## 决策
 
 1. 渲染进程：`sandbox: true`、`contextIsolation: true`、`nodeIntegration: false`；严格 CSP；不加载远程页面、不使用 `file://`（改自定义协议）；限制导航与新窗口；preload 仅经 `contextBridge` 暴露窄 `window.api`，不暴露 `ipcRenderer`/`fs`/`child_process`；主进程校验 `event.senderFrame` 来源并用 zod 校验入参。
-2. 凭据：模型 Key、插件 Token、Agent 环境密钥全部用 `safeStorage` **异步 API** 加密（Windows DPAPI / macOS Keychain / Linux libsecret）；Electron 46 起移除同步 API，从第一天只用异步；永不下发渲染进程；日志自动脱敏；错误横幅与诊断包二次清洗。
+2. 凭据：模型 Key、插件 Token、Agent 环境密钥全部用 `safeStorage` **异步 API** 加密（Windows DPAPI / macOS Keychain / Linux libsecret）；Electron 46 起移除同步 API，从第一天只用异步；Linux 上 `basic_text`/`unknown`/无法探测后端时 fail-closed 拒绝加解密（ADR-0013）；永不下发渲染进程；日志自动脱敏；错误横幅与诊断包二次清洗。
 3. Agent 权限四档：只读 / 询问（默认）/ 自动接受编辑 / 全部放行（警示色）；「本会话始终允许」仅作用于当前会话；所有 `fs/*` 与 `terminal/*` 经 `acp-host` 的 PathGuard：`realpath` 解析、拦截 `..` 与符号链接逃逸、仅允许工作区根与显式授权根、写入默认上限 5 MB/文件；终端限制 cwd、清洗环境变量（不注入应用密钥）、限制输出尾部、取消时杀进程树（Windows job/`taskkill /T`，POSIX 进程组）；默认不重定向 HOME/USERPROFILE。
 4. 诚实边界：ACP 权限与路径守卫只约束「经客户端代理的操作」；Agent 子进程仍以当前用户权限运行，不是 OS 沙箱；强隔离（容器/WSL/独立用户）放 P2；不宣称「只读模式 = 绝对只读」。
 5. 不可信外部内容：收件箱、导入历史与 Agent 输出进入上下文时标注来源与「不可信」边界；Markdown 净化；导入历史不自动执行工具调用；有副作用工具（外部写回、`schedule_create`、工作区外写）必须确认；MVP 不提供外部系统写回。

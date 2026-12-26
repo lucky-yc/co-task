@@ -34,6 +34,20 @@ const MAIN_WINDOW_ONLY_CHANNELS = new Set<string>([
   IPC_CHANNELS.usageUpdateSettings
 ]);
 
+const WIDGET_ALLOWED_CHANNELS = new Set<string>([
+  IPC_CHANNELS.appearanceGet,
+  IPC_CHANNELS.appearanceSet,
+  IPC_CHANNELS.tasksList,
+  IPC_CHANNELS.tasksTransition,
+  IPC_CHANNELS.agentsList,
+  IPC_CHANNELS.draftParse,
+  IPC_CHANNELS.draftCreateTask
+]);
+
+export function isWidgetAllowedChannel(channel: string): boolean {
+  return WIDGET_ALLOWED_CHANNELS.has(channel);
+}
+
 export function isMainWindowOnlyChannel(channel: string): boolean {
   return MAIN_WINDOW_ONLY_CHANNELS.has(channel);
 }
@@ -86,6 +100,12 @@ function normalizedPath(pathname: string): string {
   return trimmed.length === 0 ? '/' : trimmed;
 }
 
+function devWidgetPathname(base: URL): string {
+  const mainPath = normalizedPath(base.pathname);
+  const basePath = mainPath === '/' ? '/' : `${mainPath}/`;
+  return normalizedPath(new URL('widget.html', `${base.origin}${basePath}`).pathname);
+}
+
 export function isMainWindowSenderUrl(rawUrl: string, options: TrustedSenderOptions = {}): boolean {
   if (!isTrustedSenderUrl(rawUrl, options)) {
     return false;
@@ -106,7 +126,7 @@ export function isMainWindowSenderUrl(rawUrl: string, options: TrustedSenderOpti
   try {
     const base = new URL(options.devRendererUrl);
     const mainPath = normalizedPath(base.pathname);
-    const widgetPath = normalizedPath(new URL('widget.html', `${base.origin}${mainPath}/`).pathname);
+    const widgetPath = devWidgetPathname(base);
     const actual = normalizedPath(url.pathname);
     return actual === mainPath && actual !== widgetPath;
   } catch {
@@ -124,6 +144,42 @@ export function isMainWindowSenderFrame(
   return isMainWindowSenderUrl(frame.url, options);
 }
 
+export function isWidgetSenderUrl(rawUrl: string, options: TrustedSenderOptions = {}): boolean {
+  if (!isTrustedSenderUrl(rawUrl, options)) {
+    return false;
+  }
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (url.protocol === 'cotast:') {
+    return url.host === 'app' && url.pathname === '/widget.html';
+  }
+  const devOrigin = devOriginFromRendererUrl(options.devRendererUrl);
+  if (devOrigin === null || url.origin !== devOrigin || !options.devRendererUrl) {
+    return false;
+  }
+  try {
+    const base = new URL(options.devRendererUrl);
+    const widgetPath = devWidgetPathname(base);
+    return normalizedPath(url.pathname) === widgetPath;
+  } catch {
+    return false;
+  }
+}
+
+export function isWidgetSenderFrame(
+  frame: TrustedFrameLike | null | undefined,
+  options: TrustedSenderOptions = {}
+): boolean {
+  if (!frame || !isTrustedSenderFrame(frame, options)) {
+    return false;
+  }
+  return isWidgetSenderUrl(frame.url, options);
+}
+
 export function isChannelAllowedForFrame(
   channel: string,
   frame: TrustedFrameLike | null | undefined,
@@ -132,8 +188,8 @@ export function isChannelAllowedForFrame(
   if (!isTrustedSenderFrame(frame, options)) {
     return false;
   }
-  if (!isMainWindowOnlyChannel(channel)) {
-    return true;
+  if (isWidgetSenderFrame(frame, options)) {
+    return isWidgetAllowedChannel(channel);
   }
   return isMainWindowSenderFrame(frame, options);
 }

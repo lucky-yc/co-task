@@ -190,7 +190,13 @@ describe('security: cross-origin redirects never forward credentials', () => {
         JSON.stringify({
           authorization: request.headers.authorization ?? null,
           cookie: request.headers.cookie ?? null,
-          proxyAuthorization: request.headers['proxy-authorization'] ?? null
+          proxyAuthorization: request.headers['proxy-authorization'] ?? null,
+          token: request.headers.token ?? null,
+          apiKey: request.headers['x-api-key'] ?? null,
+          custom: request.headers['x-custom'] ?? null,
+          requestId: request.headers['x-request-id'] ?? null,
+          accept: request.headers.accept ?? null,
+          contentType: request.headers['content-type'] ?? null
         })
       );
     });
@@ -202,7 +208,13 @@ describe('security: cross-origin redirects never forward credentials', () => {
       }
       if (request.url === '/ok') {
         response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ authorization: request.headers.authorization ?? null }));
+        response.end(
+          JSON.stringify({
+            authorization: request.headers.authorization ?? null,
+            token: request.headers.token ?? null,
+            custom: request.headers['x-custom'] ?? null
+          })
+        );
         return;
       }
       if (request.url === '/cross') {
@@ -221,18 +233,33 @@ describe('security: cross-origin redirects never forward credentials', () => {
     const credentials = {
       authorization: 'Bearer secret-token',
       cookie: 'sid=secret-cookie',
-      'proxy-authorization': 'Basic secret-proxy'
+      'proxy-authorization': 'Basic secret-proxy',
+      token: 'custom-token-secret',
+      'x-api-key': 'api-key-secret',
+      'x-custom': 'custom-secret',
+      'x-request-id': 'request-123',
+      accept: 'application/json'
     };
     const same = await guard.fetch(`${origin.baseUrl}/same`, { headers: credentials });
     expect(same.status).toBe(200);
-    expect(await same.json()).toEqual({ authorization: 'Bearer secret-token' });
+    expect(await same.json()).toEqual({
+      authorization: 'Bearer secret-token',
+      token: 'custom-token-secret',
+      custom: 'custom-secret'
+    });
 
     const cross = await guard.fetch(`${origin.baseUrl}/cross`, { headers: credentials });
     expect(cross.status).toBe(200);
     expect(await cross.json()).toEqual({
       authorization: null,
       cookie: null,
-      proxyAuthorization: null
+      proxyAuthorization: null,
+      token: null,
+      apiKey: null,
+      custom: null,
+      requestId: null,
+      accept: 'application/json',
+      contentType: null
     });
   });
 });

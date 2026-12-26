@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Check, Ellipsis, EyeOff, Maximize2, Minus, MousePointerClick, Plus, X } from 'lucide-react';
 import { cn } from '@cotast/ui';
 import type { TodoItem } from '../fixtures/types';
@@ -91,6 +91,67 @@ export function TodoWidget({
 }: TodoWidgetProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [draft, setDraft] = useState('');
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+    const menu = menuRef.current;
+    const firstControl = menu?.querySelector<HTMLElement>('button, input');
+    firstControl?.focus();
+
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) {
+        return;
+      }
+      if (menuRef.current?.contains(target) || menuButtonRef.current?.contains(target)) {
+        return;
+      }
+      setMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setMenuOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
+  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const menu = menuRef.current;
+    if (!menu) {
+      return;
+    }
+    const controls = Array.from(menu.querySelectorAll<HTMLElement>('button, input'));
+    if (controls.length === 0) {
+      return;
+    }
+    const currentIndex = controls.indexOf(document.activeElement as HTMLElement);
+    let nextIndex: number;
+    if (event.key === 'ArrowDown') {
+      nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % controls.length;
+    } else if (event.key === 'ArrowUp') {
+      nextIndex = currentIndex < 0 ? controls.length - 1 : (currentIndex - 1 + controls.length) % controls.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = controls.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    controls[nextIndex]?.focus();
+  };
 
   const clampedOpacity = clampOpacity(opacity);
   const opacityPercent = Math.round(clampedOpacity * 100);
@@ -173,11 +234,13 @@ export function TodoWidget({
           {privacy ? <EyeOff size={13} aria-hidden="true" className="widget-privacy-ico" /> : null}
           <span className="widget-head__spacer" />
           <button
+            ref={menuButtonRef}
             type="button"
             className="widget-icon-btn"
             aria-label="更多选项"
             aria-haspopup="true"
             aria-expanded={menuOpen}
+            aria-controls="widget-options-menu"
             title="更多选项"
             onClick={() => setMenuOpen((prev) => !prev)}
           >
@@ -207,7 +270,14 @@ export function TodoWidget({
         </header>
 
         {menuOpen ? (
-          <div className="widget-menu" role="menu" aria-label="待办窗选项">
+          <div
+            ref={menuRef}
+            id="widget-options-menu"
+            className="widget-menu"
+            role="menu"
+            aria-label="待办窗选项"
+            onKeyDown={handleMenuKeyDown}
+          >
             <div className="widget-menu__row">
               <span className="widget-menu__label">隐私模式</span>
               <WidgetSwitch

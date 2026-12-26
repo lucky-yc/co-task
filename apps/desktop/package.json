@@ -10,7 +10,8 @@
     "preview": "electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
     "test:db": "node ../../scripts/test-db.mjs",
-    "package:win": "node ../../scripts/package-win.mjs"
+    "package:win": "node ../../scripts/package-win.mjs",
+    "rebuild:native": "electron-builder install-app-deps"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.16.1",

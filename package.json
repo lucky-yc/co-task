@@ -18,13 +18,17 @@
     "test:security": "corepack pnpm --filter @cotast/security-tests test",
     "test:visual": "corepack pnpm --filter @cotast/e2e test:visual",
     "package:win": "corepack pnpm --filter @cotast/desktop package:win",
+    "stage:bridge": "node scripts/stage-mcp-bridge-runtime.mjs",
+    "rebuild:native": "corepack pnpm --filter @cotast/desktop rebuild:native",
+    "check:contrast": "node scripts/check-contrast.mjs",
     "m0:smoke": "node tests/smoke/m0-smoke.mjs",
-    "verify": "corepack pnpm typecheck && corepack pnpm lint && corepack pnpm test && corepack pnpm test:contract && corepack pnpm build",
-    "perf": "corepack pnpm --filter @cotast/perf-tests perf"
+    "verify": "corepack pnpm typecheck && corepack pnpm lint && corepack pnpm check:contrast && corepack pnpm test && corepack pnpm test:contract && corepack pnpm build",
+    "perf": "corepack pnpm --filter @cotast/perf-tests perf && corepack pnpm --filter @cotast/e2e test:perf"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.15.1",

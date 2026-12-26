@@ -13,7 +13,7 @@
 | 3 | MCP 建任务与作用域 | `mcp-bridge` stdio JSON-RPC；工具清单 6 工具；默认关闭 → pending/deny；开启 → `task_create` 在 `ws-b` 创建；`session_token` 仅经环境变量、仅放 header 不入 RPC body 且不写日志；工具参数伪造 token/workspace 字段被 zod 拒绝且不触发 RPC；401/500 映射；未知工具 JSON-RPC error；token→session/workspace 注册表隔离 | 本地 HTTP RPC stub（`tests/smoke/mcp-smoke.mjs` 内置）+ 真实 `packages/mcp-bridge` CLI + `tests/mock-acp-agent/src/mcp-client.js`（mock Agent MCP stdio 客户端） | 20/20；`mcp-smoke.json` | RPC stub 模拟主进程接口，token 注册表由 stub 维护；未接真实 Agent；`@modelcontextprotocol/server` 2.6.0 协议 `2025-11-25` | 真实 Agent 调 MCP 的兼容性（stdio 启动/参数/认证）；真实主进程 RPC 与审计联动（M2） |
 | 4 | 插件宿主 + 三源 | utilityProcess 托管；出网白名单（`$config.baseUrl`）；回环/链路本地默认拦截，仅未打包冒烟宿主按请求字段 `allowLoopbackForTests` 放行本地 mock（`app.isPackaged` 直接拒绝、worker 不读 loopback 环境变量、worker 环境变量白名单）；DNS 钉选与每跳重定向重校验；禅道/飞书多维表格/GitHub Issues 首次、增量、分页、去重、401/429（含 retryAfterMs）、结构异常 → `schema_mismatch`；飞书 tenant token 跨运行缓存并过期重取；GitHub 默认排除 PR | `tests/mock-services` 本地 mock + `apps/desktop/src/workers/plugin-host.ts`（真实 utilityProcess，Electron 45.8.2 / Node 24.24.0） | 17/17 + `plugin-worker-smoke.json` 3/3；`plugin-smoke.json`；安全测试 22 项 | mock 按官方 API 形状编写并记录假设；无真实限流速率/分页令牌过期；GitHub ETag/304 已处理但未持久化 | 真实禅道/飞书/GitHub 账号与端点；禅道目标版本 REST 与鉴权；飞书多维表格字段映射；真实限流；ETag 持久化随 M4 同步引擎补 |
 | 5 | 会话回放导入 | mock Agent `session/list` → 选择 → `load` 回放（11 条 update，含重复 eventId、未知类型、工具历史、plan、usage_update、Draft token_usage）；临时 SQLite 暂存表 + `BEGIN IMMEDIATE` 原子替换；幂等刷新不覆盖元数据；重复 id 保留首条；未知类型计数；`maxEvents`/`maxBytes` 截断；单飞锁冲突；提交前故障注入回滚 | `tests/mock-acp-agent` + `packages/session-import` + `node:sqlite` 临时数据库文件 | 34/34；`session-smoke.json` | 回放数据为固定 11 条 update；未测超长会话回放耗时与内存；`node:sqlite` 与打包 `better-sqlite3` 是两套驱动（M1 统一 schema/仓储时对齐） | 真实 Agent 回放时长/上限/续聊；超大会话截断体验；导入后事件投影 |
-| 6 | 未签名 NSIS + 本地更新源 | v0.0.1/v0.0.2 未签名 NSIS 产物与 `latest.yml` sha512/size 校验；打包后 `better-sqlite3` 从 `app.asar.unpacked` 加载（WAL 日志模式、FTS5 可查询）；v0.0.1 对 v0.0.1 feed 判定 up-to-date；v0.0.1 从本地 feed 检测并下载 v0.0.2，sha512 与 `latest.yml` 一致；下载前清理 updater 缓存 | `scripts/package-win.mjs` + electron-builder 26.18.0 + `electron-updater` 6.8.11 + 本地静态服务器（127.0.0.1）；r5 产物 | 12/12；`release-smoke.json`、`packaged-sqlite.json`、`update-up-to-date.json`、`update-downloaded.json` | **未签名**；generic provider 本地静态源；未执行 `quitAndInstall` 安装升级；仅 win32-x64 | Windows 代码签名证书；Apple Developer ID + 公证 + stapling；macOS 13+ 构建与透明窗；`quitAndInstall` 升级安装/卸载（本机卸载器曾挂起）；NSIS 差分更新；真实 staging/CDN |
+| 6 | 未签名 NSIS + 本地更新源 | v0.0.1/v0.0.2 未签名 NSIS 产物与 `latest.yml` sha512/size 校验；Electron Fuses 前 8 字节与配置一致；打包内置 Node `mcp-bridge`（`node.exe`/`cli.mjs`/许可证）独立握手；打包后 `better-sqlite3` 从 `app.asar.unpacked` 加载（WAL 日志模式、FTS5 可查询）；v0.0.1 对 v0.0.1 feed 判定 up-to-date；v0.0.1 从本地 feed 检测并下载 v0.0.2，sha512 与 `latest.yml` 一致；下载前清理 updater 缓存 | `scripts/package-win.mjs` + electron-builder 26.18.0 + `electron-updater` 6.8.11 + 本地静态服务器（127.0.0.1）；v0.0.1-r7 / v0.0.2-r6 | 15/15（M6 复验）；`release-smoke.json`、`packaged-sqlite.json`、`update-up-to-date.json`、`update-downloaded.json` | **未签名**；generic provider 本地静态源；未执行 `quitAndInstall` 安装升级；内置 bridge 握手未连打包应用主进程 RPC；仅 win32-x64 | Windows 代码签名证书；Apple Developer ID + 公证 + stapling；macOS 13+ 构建与透明窗；`quitAndInstall` 升级安装/卸载（本机卸载器曾挂起）；NSIS 差分更新；真实 staging/CDN；打包应用内 bridge → 主进程 RPC 回环联动 |
 
 ### 1.1 ACP mock 能力 profile
 
@@ -33,8 +33,8 @@
 | 飞书多维表格 | 内部应用 `tenant_access_token` 接口、`records/search` 分页与 `last_modified_time` 毫秒时间戳 | 字段类型/视图筛选/限流与真实租户差异 | 真实账号联调；字段映射在收件箱页可配置（M4） |
 | GitHub Issues | `Link` 分页、`since` 查询、默认排除 PR、ETag/304 | 未持久化 ETag，刷新会重复拉取；GitHub Enterprise 基址需配置 | 持久化 ETag 留给同步引擎（M4）；真实 token 联调 |
 | ACP | 基于官方 SDK 类型与协议版本 1；mock 独立实现服务端；固定 3 个 fixture 会话 | 真实 Agent 能力差异、进度/权限/终端变体、流式取消时机 | 真实 2 Agent 能力矩阵为 M6/M7 硬门槛（8.4 #3） |
-| MCP | 协议 `2025-11-25`；RPC 为本地 stub，按 `x-cotast-session-token` 查 session/workspace 注册表；工具 `task_create/task_update/task_list/todo_add/inbox_list/inbox_link_task`；mock Agent 通过 `mcp-client.js` 走 stdio | 真实 Agent 的 MCP 客户端配置方式各异；真实主进程的鉴权/审计/默认关闭状态机尚未接入 | M2 接入真实主进程 RPC 与审计并补验；真实 Agent 兼容性补验 |
-| 更新 | generic provider + 本地 127.0.0.1 静态源；缓存清理后可稳定复现下载 | 真实 CDN/staging 的 HTTPS、重定向、鉴权与差分更新未验证 | M6 在测试 staging 验证；签名后重跑 |
+| MCP | 协议 `2025-11-25`；RPC 为本地 stub，按 `x-cotast-session-token` 查 session/workspace 注册表；工具 `task_create/task_update/task_list/todo_add/inbox_list/inbox_link_task`；mock Agent 通过 `mcp-client.js` 走 stdio | 真实 Agent 的 MCP 客户端配置方式各异；主进程 RPC 已接入并有单测，但打包应用内 bridge → 主进程 RPC 回环联动尚未端到端验证 | 真实 Agent 兼容性补验；打包态 RPC 回环联动列入 M6 已知未验证项，M7 补验 |
+| 更新 | generic provider + 本地 127.0.0.1 静态源；缓存清理后可稳定复现下载 | 真实 CDN/staging 的 HTTPS、重定向、鉴权与差分更新未验证（M6 仅本地 feed） | 真实 staging 待补验；签名后重跑 |
 
 ## 3. 风险与待补清单
 
@@ -50,7 +50,7 @@
 | `better-sqlite3` 依赖预编译 ABI 150（`npmRebuild: false`） | 升级 Electron 或换平台可能加载失败 | 每次工具链升级 / 打包 | 升级时核对 prebuild ABI 并跑 `packaged-sqlite` 冒烟；必要时引入可重建环境 |
 | 打包 renderer 包体较大（`TodoWidget` 635 kB / `index` 981 kB） | 冷启动与内存开销待测 | M6 性能基准 | 全栈 B/A 分析 shiki 等重依赖按需加载；纳入 M5/M6 性能基准 |
 | 性能指标与崩溃自由会话 ≥ 99.5% 未测量 | M6/M7 退出条件未满足 | M6/M7 | 测试工程师建 `tests/perf` 基准与崩溃统计口径，样本不足如实标注；`pnpm perf` 脚本延期至 M5/M6 建立 |
-| 打包应用保留 smoke 环境变量钩子（`COTAST_SMOKE_SQLITE_OUT` / `COTAST_UPDATE_SMOKE_FEED`） | 理论上外部环境变量可让打包应用执行冒烟路径并提前退出 | M3/M6 加固 | 全栈 A 评估改为仅未打包或命令行显式开关；当前为打包冒烟所需并登记为残余风险 |
+| 打包应用保留 smoke 环境变量钩子（`COTAST_SMOKE_SQLITE_OUT` / `COTAST_UPDATE_SMOKE_FEED`） | 理论上外部环境变量可让打包应用执行冒烟路径并提前退出 | M3/M6 加固 | 已关闭（M6 安全加固）：移除全部 smoke/update 环境变量入口，改为显式 CLI 开关（`--cotast-smoke-*`）；更新冒烟仅接受回环 feed + 绝对输出目录，见 ADR-0013 |
 | 真实会话回放规模未测（超长、内存、耗时） | 导入大历史可能卡顿/超限截断体验 | M5 会话同步 | 用大 fixture 压测回放与暂存替换；记录上限提示 |
 
 ## 4. 复现命令

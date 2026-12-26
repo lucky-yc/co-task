@@ -1,14 +1,14 @@
 {
   "appVersion": "0.0.1",
-  "feedUrl": "http://127.0.0.1:57114/",
+  "feedUrl": "http://127.0.0.1:58085/",
   "events": [
     {
       "type": "checking-for-update",
-      "at": "2026-12-25T05:12:19.325Z"
+      "at": "2026-12-26T03:50:53.868Z"
     },
     {
       "type": "update-not-available",
-      "at": "2026-12-25T05:12:19.832Z",
+      "at": "2026-12-26T03:50:54.340Z",
       "detail": {
         "version": "0.0.1"
       }

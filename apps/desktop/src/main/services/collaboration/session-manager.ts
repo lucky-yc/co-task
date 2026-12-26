@@ -147,6 +147,7 @@ export interface SessionManagerOptions {
   workspaceId: string;
   rpcUrl: string;
   bridgeCliPath: string;
+  bridgeNodePath?: string;
   registry: SessionTokenRegistry;
   workspaceRootForAgent: (agentId: string) => string;
   usageRecorder?: SessionUsageRecorder;
@@ -283,6 +284,40 @@ function firstLocationPath(locations: unknown): string | null {
   return null;
 }
 
+export interface CotastMcpServerConfigInput {
+  command: string;
+  bridgeCliPath: string;
+  bridgeNodePath?: string;
+  rpcUrl: string;
+  token: string;
+}
+
+export function buildCotastMcpServerConfig(input: CotastMcpServerConfigInput): {
+  name: 'cotast';
+  command: string;
+  args: string[];
+  env: Array<{ name: string; value: string }>;
+} {
+  const baseEnv = [
+    { name: 'COTAST_RPC_URL', value: input.rpcUrl },
+    { name: 'COTAST_SESSION_TOKEN', value: input.token }
+  ];
+  if (input.bridgeNodePath) {
+    return {
+      name: 'cotast',
+      command: input.bridgeNodePath,
+      args: [input.bridgeCliPath],
+      env: baseEnv
+    };
+  }
+  return {
+    name: 'cotast',
+    command: input.command,
+    args: [input.bridgeCliPath],
+    env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }, ...baseEnv]
+  };
+}
+
 /**
  * Owns live ACP agent processes, their MCP RPC tokens, permission prompts,
  * client-side fs/terminal handlers and task/session state transitions.
@@ -292,6 +327,7 @@ export class SessionManager {
   private readonly workspaceId: string;
   private readonly rpcUrl: string;
   private readonly bridgeCliPath: string;
+  private readonly bridgeNodePath: string | undefined;
   private readonly registry: SessionTokenRegistry;
   private readonly workspaceRootForAgent: (agentId: string) => string;
   private readonly onSessionEvent: ((envelope: SessionEventEnvelope) => void) | undefined;
@@ -313,6 +349,7 @@ export class SessionManager {
     this.workspaceId = options.workspaceId;
     this.rpcUrl = options.rpcUrl;
     this.bridgeCliPath = options.bridgeCliPath;
+    this.bridgeNodePath = options.bridgeNodePath;
     this.registry = options.registry;
     this.workspaceRootForAgent = options.workspaceRootForAgent;
     this.onSessionEvent = options.onSessionEvent;
@@ -1331,16 +1368,13 @@ export class SessionManager {
     });
     live.rpcToken = token;
     return [
-      {
-        name: 'cotast',
+      buildCotastMcpServerConfig({
         command: process.execPath,
-        args: [this.bridgeCliPath],
-        env: [
-          { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
-          { name: 'COTAST_RPC_URL', value: this.rpcUrl },
-          { name: 'COTAST_SESSION_TOKEN', value: token }
-        ]
-      }
+        bridgeCliPath: this.bridgeCliPath,
+        ...(this.bridgeNodePath ? { bridgeNodePath: this.bridgeNodePath } : {}),
+        rpcUrl: this.rpcUrl,
+        token
+      })
     ];
   }
 

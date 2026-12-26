@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 const jsonText = <T>(name: string) => text(name, { mode: 'json' }).$type<T>();
@@ -273,7 +274,80 @@ export const usageRecords = sqliteTable(
     index('usage_records_agent_recorded_idx').on(table.agentId, table.recordedAt),
     index('usage_records_session_idx').on(table.sessionId),
     index('usage_records_model_idx').on(table.model),
-    index('usage_records_turn_idx').on(table.turnId)
+    index('usage_records_turn_idx').on(table.turnId),
+    index('usage_records_turn_summary_idx')
+      .on(
+        table.workspaceId,
+        table.recordedAt,
+        table.agentId,
+        table.sessionId,
+        table.projectId,
+        table.model,
+        table.status,
+        table.durationMs,
+        table.ttftMs,
+        table.turnId,
+        table.purpose,
+        table.source,
+        table.rawJson
+      )
+      .where(sql`kind = 'turn_meta'`),
+    index('usage_records_token_summary_idx')
+      .on(
+        table.workspaceId,
+        table.source,
+        table.recordedAt,
+        table.turnId,
+        table.id,
+        table.model,
+        table.inputTokens,
+        table.outputTokens,
+        table.cacheReadTokens,
+        table.cacheWriteTokens,
+        table.thoughtTokens,
+        table.totalTokens,
+        table.agentId,
+        table.sessionId,
+        table.projectId,
+        table.status,
+        table.purpose,
+        table.durationMs,
+        table.ttftMs
+      )
+      .where(sql`kind = 'llm_call' AND source IN ('acp_token_usage_draft', 'agent_extension')`),
+    index('usage_records_appllm_summary_idx')
+      .on(
+        table.workspaceId,
+        table.recordedAt,
+        table.status,
+        table.model,
+        table.purpose,
+        table.durationMs,
+        table.inputTokens,
+        table.outputTokens,
+        table.cacheReadTokens,
+        table.cacheWriteTokens,
+        table.thoughtTokens,
+        table.totalTokens,
+        table.projectId,
+        table.sessionId,
+        table.ttftMs,
+        table.rawJson
+      )
+      .where(sql`kind = 'llm_call' AND source = 'app_llm'`),
+    index('usage_records_snapshot_summary_idx')
+      .on(table.workspaceId, table.recordedAt, table.id)
+      .where(sql`kind = 'session_snapshot'`),
+    index('usage_records_workspace_model_idx').on(table.workspaceId, table.model),
+    index('usage_records_workspace_currency_idx').on(table.workspaceId, table.currency),
+    index('usage_records_workspace_session_recorded_idx').on(
+      table.workspaceId,
+      table.sessionId,
+      table.recordedAt,
+      table.id,
+      table.model,
+      table.kind
+    )
   ]
 );
 

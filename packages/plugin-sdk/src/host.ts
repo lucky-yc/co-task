@@ -552,6 +552,17 @@ function isRedirectStatus(status: number): boolean {
   return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
 }
 
+const CROSS_ORIGIN_SAFE_HEADERS = ['accept', 'accept-language', 'user-agent', 'content-type'] as const;
+
+function stripCrossOriginHeaders(headers: Headers): Headers {
+  const next = new Headers();
+  for (const name of CROSS_ORIGIN_SAFE_HEADERS) {
+    const value = headers.get(name);
+    if (value !== null) next.set(name, value);
+  }
+  return next;
+}
+
 function sanitizeResponseHeaders(headers: Headers): Headers {
   const copy = new Headers(headers);
   // The body is re-materialized after decompression/limit checks, so stale framing headers are dropped.
@@ -585,7 +596,7 @@ async function guardedFetch(input: string | URL | Request, init: RequestInit | u
 
   let method = (baseInit.method ?? 'GET').toUpperCase();
   let body: RequestInit['body'] = baseInit.body;
-  const headers = new Headers(baseInit.headers ?? undefined);
+  let headers = new Headers(baseInit.headers ?? undefined);
 
   let currentUrl = validateUrlStatic(rawUrl, runtime.rules, runtime.allowLoopback);
   let pin = await resolveAndValidateHost(currentUrl, runtime.allowLoopback, runtime.resolveHost);
@@ -634,10 +645,7 @@ async function guardedFetch(input: string | URL | Request, init: RequestInit | u
         const validated = validateUrlStatic(nextUrl.href, runtime.rules, runtime.allowLoopback);
         pin = await resolveAndValidateHost(validated, runtime.allowLoopback, runtime.resolveHost);
         if (validated.origin !== currentUrl.origin) {
-          // Never forward credentials across origins (scheme/host/port changes).
-          headers.delete('authorization');
-          headers.delete('cookie');
-          headers.delete('proxy-authorization');
+          headers = stripCrossOriginHeaders(headers);
         }
         if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) {
           method = 'GET';

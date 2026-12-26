@@ -258,5 +258,6 @@ describe('perf: 100k usage_records 30-day aggregation', () => {
     };
     console.log(`[perf] usage-aggregation-100k ${JSON.stringify(report)}`);
     expect(last.summary.turns).toBe(79_500);
+    expect(median(samples)).toBeLessThanOrEqual(TARGET_MS);
   });
 });

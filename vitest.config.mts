@@ -6,6 +6,7 @@ const r = (p: string): string => fileURLToPath(new URL(p, import.meta.url));
 export default defineConfig({
   resolve: {
     alias: {
+      '@cotast/core/date-format': r('./packages/core/src/date-format.ts'),
       '@cotast/core': r('./packages/core/src/index.ts'),
       '@cotast/ui': r('./packages/ui/src/index.ts'),
       '@cotast/acp-host': r('./packages/acp-host/src/index.ts'),

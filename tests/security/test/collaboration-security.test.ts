@@ -1,3 +1,4 @@
+import { request as httpRequest } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { McpRpcServer, SessionTokenRegistry } from '../../../apps/desktop/src/main/services/collaboration/mcp-rpc';
 import { ProactiveService, type ToolScope } from '../../../apps/desktop/src/main/services/collaboration/proactive';
@@ -80,7 +81,98 @@ async function callTool(
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
 
+function rawRpcWithHost(baseUrl: string, hostHeader: string, token: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  const url = new URL(`${baseUrl}/rpc`);
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(
+      {
+        hostname: url.hostname,
+        port: Number(url.port),
+        path: `${url.pathname}${url.search}`,
+        method: 'POST',
+        headers: {
+          host: hostHeader,
+          'content-type': 'application/json',
+          'x-cotast-session-token': token
+        }
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => {
+          resolve({
+            status: response.statusCode ?? 0,
+            body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
+          });
+        });
+      }
+    );
+    request.on('error', reject);
+    request.end(JSON.stringify({ tool: 'task_list', arguments: {} }));
+  });
+}
+
 describe('security: collaboration MCP RPC boundary', () => {
+  it('binds loopback only and rejects forged Host headers (DNS rebinding)', async () => {
+    expect(
+      () =>
+        new McpRpcServer({
+          registry: new SessionTokenRegistry(),
+          handler: async () => null,
+          host: '0.0.0.0'
+        })
+    ).toThrowError(/loopback/);
+    expect(
+      () =>
+        new McpRpcServer({
+          registry: new SessionTokenRegistry(),
+          handler: async () => null,
+          host: '192.168.1.20'
+        })
+    ).toThrowError(/loopback/);
+
+    const ctx = setup();
+    const url = await start(ctx);
+    const port = new URL(url).port;
+    const allowedHost = new URL(url).host;
+    const ok = await rawRpcWithHost(url, allowedHost, 'token-ws1');
+    expect(ok.status).toBe(200);
+
+    const forged = await rawRpcWithHost(url, `evil.test:${port}`, 'token-ws1');
+    expect(forged.status).toBe(403);
+    expect(forged.body['error']).toMatchObject({ code: 'forbidden_host' });
+  });
+
+  it('stores hashed session tokens with timing-safe lookup and lifecycle cleanup', () => {
+    const registry = new SessionTokenRegistry();
+    const scopeA: ToolScope = { sessionId: 's1', workspaceId: 'ws-1', agentId: 'agent-1' };
+    const scopeB: ToolScope = { sessionId: 's2', workspaceId: 'ws-2', agentId: 'agent-2' };
+    expect(() => registry.register('   ', scopeA)).toThrowError(/token/);
+    expect(() => registry.register('', scopeA)).toThrowError(/token/);
+    expect(registry.resolve('token-a')).toBeNull();
+
+    registry.register('token-a', scopeA);
+    expect(registry.size()).toBe(1);
+    expect(registry.resolve('token-a')).toEqual(scopeA);
+    expect(registry.resolve('token-a ')).toBeNull();
+    expect(JSON.stringify(registry)).not.toContain('token-a');
+
+    registry.register('token-b', scopeB);
+    registry.register('token-a', scopeB);
+    expect(registry.size()).toBe(2);
+    expect(registry.resolve('token-a')).toEqual(scopeB);
+
+    registry.register('token-session-a', { ...scopeA, sessionId: 'session-a' });
+    registry.unregisterSession('session-a');
+    expect(registry.resolve('token-session-a')).toBeNull();
+    expect(registry.size()).toBe(2);
+
+    registry.unregister('token-a');
+    expect(registry.resolve('token-a')).toBeNull();
+    expect(registry.resolve('token-b')).toEqual(scopeB);
+    expect(registry.size()).toBe(1);
+  });
+
   it('rejects missing, wrong and body-carried tokens and never echoes tokens back', async () => {
     const ctx = setup();
     const url = await start(ctx);

@@ -98,10 +98,16 @@ export async function createCollaborationRuntime(
   }
 
   const bridgeCliPath = options.isPackaged
-    ? join(process.resourcesPath, 'mcp-bridge', 'cli.js')
+    ? join(process.resourcesPath, 'mcp-bridge', 'cli.mjs')
     : resolveUnpackagedPath(options.mainDir, '../../../../packages/mcp-bridge/dist/cli.js');
-  if (!existsSync(bridgeCliPath)) {
-    log(`MCP bridge CLI not found at ${bridgeCliPath}; proactive tool calls will fail`);
+  const bridgeNodePath = options.isPackaged
+    ? join(process.resourcesPath, 'mcp-bridge', process.platform === 'win32' ? 'node.exe' : 'node')
+    : undefined;
+  const bridgeMissing = !existsSync(bridgeCliPath) || (bridgeNodePath !== undefined && !existsSync(bridgeNodePath));
+  if (bridgeMissing) {
+    log(
+      `MCP bridge runtime missing (cli=${bridgeCliPath}, node=${bridgeNodePath ?? 'electron'}); proactive tool calls will fail`
+    );
   }
 
   const registry = new SessionTokenRegistry();
@@ -148,6 +154,7 @@ export async function createCollaborationRuntime(
     workspaceId,
     rpcUrl,
     bridgeCliPath,
+    ...(bridgeNodePath ? { bridgeNodePath } : {}),
     registry,
     workspaceRootForAgent,
     ...(ready ? { usageRecorder: usageService } : {}),

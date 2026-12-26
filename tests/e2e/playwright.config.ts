@@ -10,7 +10,8 @@ export default defineConfig({
     trace: 'retain-on-failure'
   },
   projects: [
-    { name: 'e2e', grepInvert: /@visual/ },
-    { name: 'visual', grep: /@visual/ }
+    { name: 'e2e', grepInvert: /@visual|@perf/ },
+    { name: 'visual', grep: /@visual/ },
+    { name: 'perf', grep: /@perf/ }
   ]
 });

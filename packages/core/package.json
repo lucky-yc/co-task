@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./date-format": {
+      "types": "./dist/date-format.d.ts",
+      "default": "./dist/date-format.js"
     }
   },
   "files": ["dist"],

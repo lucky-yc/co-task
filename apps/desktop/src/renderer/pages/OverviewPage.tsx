@@ -84,6 +84,10 @@ function QuickCapture() {
   const [draft, setDraft] = useState<TaskDraft | null>(null);
   const [draftKey, setDraftKey] = useState('');
   const [llmStatus, setLlmStatus] = useState<LlmStatus | null>(null);
+  const [llmLoadState, setLlmLoadState] = useState<'idle' | 'loading' | 'ready' | 'error'>(() =>
+    typeof window !== 'undefined' && window.api?.llm ? 'loading' : 'idle'
+  );
+  const [llmAttempt, setLlmAttempt] = useState(0);
   const [parsing, setParsing] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -115,23 +119,31 @@ function QuickCapture() {
   );
 
   useEffect(() => {
-    const api = typeof window === 'undefined' ? undefined : window.api;
-    if (!api) {
-      return;
+    const llm = typeof window === 'undefined' ? undefined : window.api?.llm;
+    if (!llm) {
+      setLlmLoadState('idle');
+      return undefined;
     }
     let active = true;
-    void api.llm
+    setLlmLoadState('loading');
+    void llm
       .getStatus()
       .then((status) => {
         if (active) {
           setLlmStatus(status);
+          setLlmLoadState('ready');
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (active) {
+          setLlmStatus(null);
+          setLlmLoadState('error');
+        }
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [llmAttempt]);
 
   const handleParse = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -237,8 +249,23 @@ function QuickCapture() {
         </span>
         <div className="quick-capture__titles">
           <div className="quick-capture__title">一句话创建</div>
-          <div className="quick-capture__sub" data-testid="llm-status">
-            {llmStatusText}
+          <div className="quick-capture__sub" data-testid="llm-status" role="status" aria-live="polite">
+            {llmLoadState === 'loading' ? (
+              '正在读取模型配置…'
+            ) : llmLoadState === 'error' ? (
+              <>
+                模型状态读取失败：暂时无法读取模型配置；本地规则草稿仍可使用。
+                <button
+                  type="button"
+                  className="quick-capture__retry"
+                  onClick={() => setLlmAttempt((count) => count + 1)}
+                >
+                  重试
+                </button>
+              </>
+            ) : (
+              llmStatusText
+            )}
           </div>
         </div>
       </div>
@@ -254,16 +281,22 @@ function QuickCapture() {
           }}
           placeholder="例如：明天跟进客户续约反馈 !高 @项目"
           aria-label="一句话描述任务"
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? 'quick-capture-error' : undefined}
           autoComplete="off"
         />
         <Button type="submit" variant="soft" disabled={parsing}>
           {parsing ? '解析中…' : '解析为草稿'}
         </Button>
       </form>
-      {error ? <div className="field__error quick-capture__error">{error}</div> : null}
+      {error ? (
+        <div className="field__error quick-capture__error" id="quick-capture-error" role="alert">
+          {error}
+        </div>
+      ) : null}
 
       {draft ? (
-        <div className="capture-draft" aria-label="草稿预览">
+        <section className="capture-draft" aria-label="草稿预览">
           <div className="capture-draft__head">
             <span className="capture-draft__label" data-testid="draft-source">
               {draft.source === 'llm' ? '模型草稿' : '本地降级草稿'} · {CONFIDENCE_LABEL[draft.confidence]}
@@ -407,7 +440,7 @@ function QuickCapture() {
               </Button>
             </div>
           </div>
-        </div>
+        </section>
       ) : null}
     </section>
   );
@@ -453,7 +486,14 @@ function OverviewNow() {
   const agentFor = (agentId?: string) => (agentId ? store.agents.find((agent) => agent.id === agentId) : undefined);
 
   const scrollToNeeds = () => {
-    document.getElementById('overview-needs')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById('overview-needs')?.scrollIntoView({
+      block: 'start',
+      behavior: reduceMotion ? 'auto' : 'smooth'
+    });
   };
 
   const handleNeedAction = (need: NeedItem) => {

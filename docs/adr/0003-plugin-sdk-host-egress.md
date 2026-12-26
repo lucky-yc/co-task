@@ -12,7 +12,7 @@
 
 1. 契约按方案书 §4.4.1：`DataSourcePlugin`（`manifest`、`testConnection`、`pull`、可选 `getItem`）；`PluginManifest`（id/name/version/apiVersion/entry/poll/permissions/configSchema）；`PluginContext` 注入已校验配置、按需解密凭据、白名单 `http` 客户端、脱敏 logger、`AbortSignal` 与限流信号。
 2. 所有数据源（含内置）运行在 `plugin-host` utilityProcess；插件不直接持有网络库、不访问 DB/任意本地文件/Agent 凭据；每次调用默认 15 秒超时 + AbortSignal；插件崩溃不影响主窗口。
-3. 出站代理：按清单 `permissions.network` 白名单（支持 `$config.baseUrl` 动态主机）；默认禁止回环、链路本地、云元数据地址（`169.254.169.254` 等）除非用户显式允许；阻止 DNS 重绑定与重定向越权；限制响应体大小。
+3. 出站代理：按清单 `permissions.network` 白名单（支持 `$config.baseUrl` 动态主机）；默认禁止回环、链路本地、云元数据地址（`169.254.169.254` 等）除非用户显式允许；阻止 DNS 重绑定与重定向越权；跨源重定向仅保留安全头白名单（`accept`、`accept-language`、`user-agent`、`content-type`），清除 authorization/cookie/proxy-authorization 及自定义 Token 头（ADR-0013）；限制响应体大小。
 4. 凭据：配置表单由 `configSchema` 渲染，密钥字段用 `safeStorage` 异步 API 加密存入 `secrets` 表，仅注入对应插件调用；日志与错误统一脱敏（token/cookie/Authorization）。
 5. 归一化 `InboxItem`：`id/sourceId/externalId/type/title/body/url/externalStatus/priority/assignees/labels/createdAt/updatedAt/fingerprint/raw`；去重键 `(sourceId, externalId, fingerprint)`；统一字段映射（标题/状态/负责人/截止时间/优先级/标签/正文/链接），未映射字段保留 `raw`；新增数据源不改 UI 或数据库结构。
 6. 错误模型：`auth_expired` / `rate_limited` / `network` / `schema_mismatch` / `unknown`；可恢复横幅（检查设置/重试/暂停）；连续失败 5 次自动暂停并通知；指数退避 1/2/4/8…最长 60 分钟。
