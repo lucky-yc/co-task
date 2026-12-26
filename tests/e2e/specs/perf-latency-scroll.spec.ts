@@ -4,7 +4,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
 
 const LATENCY_TARGET_MS = 100;
-const FRAME_BUDGET_MS = 33;
+const FRAME_BUDGET_MS = 1000 / 60;
 const LATENCY_SAMPLES = 8;
 const SCROLL_EVENT_COUNT = 10_000;
 const SCROLL_TARGET_FPS = 55;
@@ -36,6 +36,15 @@ async function resizeContent(app: ElectronApplication, width: number, height: nu
     if (!win) throw new Error('未找到主窗口');
     win.setContentSize(size.width, size.height);
   }, { width, height });
+}
+
+async function focusMainWindow(app: ElectronApplication, page: Page): Promise<void> {
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
+    win?.show();
+    win?.focus();
+  });
+  await page.bringToFront();
 }
 
 async function openNav(page: Page, label: string, heading: string): Promise<void> {
@@ -177,6 +186,7 @@ test.describe('CoTast M7 性能补测 @perf', () => {
       await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
       const title = '性能基准 ACP 延迟任务';
       await createTaskAndStartSession(page, title);
+      await focusMainWindow(app, page);
 
       await installPongBubbleMarks(page);
 
@@ -225,7 +235,7 @@ test.describe('CoTast M7 性能补测 @perf', () => {
         JSON.stringify({
           metric: 'acp-update-to-screen',
           targetMs: LATENCY_TARGET_MS,
-          frameBudgetMs: FRAME_BUDGET_MS,
+          frameBudgetMs: Math.round(FRAME_BUDGET_MS * 100) / 100,
           medianMs: Math.round(medianMs * 100) / 100,
           maxMs,
           minMs: Math.min(...samples),
@@ -265,12 +275,7 @@ test.describe('CoTast M7 性能补测 @perf', () => {
 
       const earlyRows = await page.locator('.timeline .tl-row').count();
       await expect(page.locator('.timeline .tl-row')).toHaveCount(SCROLL_EVENT_COUNT, { timeout: 60_000 });
-      await app.evaluate(({ BrowserWindow }) => {
-        const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
-        win?.show();
-        win?.focus();
-      });
-      await page.bringToFront();
+      await focusMainWindow(app, page);
 
       const measurement = await page.evaluate(async (durationMs) => {
         const surface = globalThis as unknown as {
@@ -317,7 +322,8 @@ test.describe('CoTast M7 性能补测 @perf', () => {
           longFrames: frameIntervals.filter((value) => value > 25).length,
           finalScrollTop: timeline.scrollTop,
           scrollHeight: timeline.scrollHeight,
-          clientHeight: timeline.clientHeight
+          clientHeight: timeline.clientHeight,
+          scrollCoverage: timeline.scrollTop / Math.max(1, timeline.scrollHeight)
         };
       }, SCROLL_MEASURE_MS);
 
@@ -330,11 +336,12 @@ test.describe('CoTast M7 性能补测 @perf', () => {
           ...measurement,
           fps: Math.round(measurement.fps * 100) / 100,
           p95FrameMs: Math.round(measurement.p95FrameMs * 100) / 100,
-          maxFrameMs: Math.round(measurement.maxFrameMs * 100) / 100
+          maxFrameMs: Math.round(measurement.maxFrameMs * 100) / 100,
+          scrollCoverage: Math.round(measurement.scrollCoverage * 10000) / 10000
         })
       );
       expect(measurement.scrollHeight).toBeGreaterThan(measurement.clientHeight);
-      expect(measurement.finalScrollTop).toBeGreaterThan(2_000);
+      expect(measurement.finalScrollTop).toBeGreaterThan(7_000);
       expect(measurement.fps).toBeGreaterThanOrEqual(SCROLL_TARGET_FPS);
     } finally {
       await app?.close().catch(() => {});
