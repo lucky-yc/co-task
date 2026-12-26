@@ -50,7 +50,7 @@
 | `better-sqlite3` 依赖预编译 ABI 150（`npmRebuild: false`） | 升级 Electron 或换平台可能加载失败 | 每次工具链升级 / 打包 | 升级时核对 prebuild ABI 并跑 `packaged-sqlite` 冒烟；必要时引入可重建环境 |
 | 打包 renderer 包体较大（`TodoWidget` 635 kB / `index` 981 kB） | 冷启动与内存开销待测 | M6 性能基准 | 全栈 B/A 分析 shiki 等重依赖按需加载；纳入 M5/M6 性能基准 |
 | 性能指标与崩溃自由会话 ≥ 99.5% 未测量 | M6/M7 退出条件未满足 | M6/M7 | 测试工程师建 `tests/perf` 基准与崩溃统计口径，样本不足如实标注；`pnpm perf` 脚本延期至 M5/M6 建立 |
-| 打包应用保留 smoke 环境变量钩子（`COTAST_SMOKE_SQLITE_OUT` / `COTAST_UPDATE_SMOKE_FEED`） | 理论上外部环境变量可让打包应用执行冒烟路径并提前退出 | M3/M6 加固 | 全栈 A 评估改为仅未打包或命令行显式开关；当前为打包冒烟所需并登记为残余风险 |
+| 打包应用保留 smoke 环境变量钩子（`COTAST_SMOKE_SQLITE_OUT` / `COTAST_UPDATE_SMOKE_FEED`） | 理论上外部环境变量可让打包应用执行冒烟路径并提前退出 | M3/M6 加固 | 已关闭（M6 安全加固）：移除全部 smoke/update 环境变量入口，改为显式 CLI 开关（`--cotast-smoke-*`）；更新冒烟仅接受回环 feed + 绝对输出目录，见 ADR-0013 |
 | 真实会话回放规模未测（超长、内存、耗时） | 导入大历史可能卡顿/超限截断体验 | M5 会话同步 | 用大 fixture 压测回放与暂存替换；记录上限提示 |
 
 ## 4. 复现命令

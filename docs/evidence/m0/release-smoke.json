@@ -1,17 +1,21 @@
 {
   "passed": true,
-  "startedAt": "2026-12-25T05:12:17.357Z",
-  "finishedAt": "2026-12-25T05:12:22.221Z",
+  "startedAt": "2026-12-26T03:48:08.787Z",
+  "finishedAt": "2026-12-26T03:50:56.974Z",
   "platform": "win32 (Windows 11)",
   "signed": false,
   "artifacts": {
     "0.0.1": {
-      "reused": true,
-      "dir": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.1-r5"
+      "reused": false,
+      "dir": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.1-r7",
+      "code": 0,
+      "output": "release/v0.0.1-r7"
     },
     "0.0.2": {
-      "reused": true,
-      "dir": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.2-r5"
+      "reused": false,
+      "dir": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.2-r6",
+      "code": 0,
+      "output": "release/v0.0.2-r6"
     }
   },
   "checks": [
@@ -19,16 +23,16 @@
       "name": "package-win-0.0.1",
       "passed": true,
       "detail": {
-        "reused": true,
-        "dir": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.1-r5"
+        "code": 0,
+        "output": "release/v0.0.1-r7"
       }
     },
     {
       "name": "package-win-0.0.2",
       "passed": true,
       "detail": {
-        "reused": true,
-        "dir": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.2-r5"
+        "code": 0,
+        "output": "release/v0.0.2-r6"
       }
     },
     {
@@ -40,7 +44,29 @@
         "latestYml": true,
         "unpackedExe": true,
         "asar": true,
-        "unpackedNative": true
+        "unpackedNative": true,
+        "bridgeNode": true,
+        "bridgeCli": true,
+        "bridgeLicense": true
+      }
+    },
+    {
+      "name": "electron-fuses-0.0.1",
+      "passed": true,
+      "detail": {
+        "version": 1,
+        "length": 9,
+        "states": [
+          48,
+          49,
+          48,
+          48,
+          49,
+          49,
+          48,
+          48,
+          49
+        ]
       }
     },
     {
@@ -50,8 +76,8 @@
         "latestVersion": "0.0.1",
         "latestPath": "CoTast-Setup-0.0.1.exe",
         "shaMatches": true,
-        "latestSize": 133775388,
-        "actualSize": 133775388
+        "latestSize": 158155993,
+        "actualSize": 158155993
       }
     },
     {
@@ -63,7 +89,29 @@
         "latestYml": true,
         "unpackedExe": true,
         "asar": true,
-        "unpackedNative": true
+        "unpackedNative": true,
+        "bridgeNode": true,
+        "bridgeCli": true,
+        "bridgeLicense": true
+      }
+    },
+    {
+      "name": "electron-fuses-0.0.2",
+      "passed": true,
+      "detail": {
+        "version": 1,
+        "length": 9,
+        "states": [
+          48,
+          49,
+          48,
+          48,
+          49,
+          49,
+          48,
+          48,
+          49
+        ]
       }
     },
     {
@@ -73,8 +121,19 @@
         "latestVersion": "0.0.2",
         "latestPath": "CoTast-Setup-0.0.2.exe",
         "shaMatches": true,
-        "latestSize": 133775331,
-        "actualSize": 133775331
+        "latestSize": 158156026,
+        "actualSize": 158156026
+      }
+    },
+    {
+      "name": "bundled-mcp-bridge-handshake-0.0.1",
+      "passed": true,
+      "detail": {
+        "ok": true,
+        "code": 0,
+        "initialized": true,
+        "tools": true,
+        "stderr": ""
       }
     },
     {
@@ -86,7 +145,7 @@
         "node": "24.24.0",
         "modules": "150",
         "packaged": true,
-        "executablePath": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.1-r5\\win-unpacked\\CoTast.exe",
+        "executablePath": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.1-r7\\win-unpacked\\CoTast.exe",
         "sqliteVersion": "3.54.1",
         "fts5": true,
         "journalMode": "wal",
@@ -102,15 +161,15 @@
       "passed": true,
       "detail": {
         "appVersion": "0.0.1",
-        "feedUrl": "http://127.0.0.1:57114/",
+        "feedUrl": "http://127.0.0.1:58085/",
         "events": [
           {
             "type": "checking-for-update",
-            "at": "2026-12-25T05:12:19.325Z"
+            "at": "2026-12-26T03:50:53.868Z"
           },
           {
             "type": "update-not-available",
-            "at": "2026-12-25T05:12:19.832Z",
+            "at": "2026-12-26T03:50:54.340Z",
             "detail": {
               "version": "0.0.1"
             }
@@ -169,7 +228,9 @@
     "unsigned NSIS installer artifacts for v0.0.1 and v0.0.2 with local generic update feed (127.0.0.1)",
     "v0.0.1 unpacked app detects up-to-date against v0.0.1 feed",
     "v0.0.1 unpacked app detects v0.0.2, downloads installer from feed, sha512 matches latest.yml",
-    "packaged app loads better-sqlite3 native prebuild from app.asar.unpacked"
+    "packaged app loads better-sqlite3 native prebuild from app.asar.unpacked",
+    "packaged Electron fuses: RunAsNode/NodeOptions/CLIInspect disabled; cookie encryption, ASAR integrity and load-from-ASAR enabled",
+    "packaged resources include bundled Node MCP bridge runtime (node.exe, cli.mjs, Node-LICENSE.txt) and complete MCP initialize/tools/list handshake"
   ],
   "unverifiedGaps": [
     "Windows Authenticode signing: NOT verified (unsigned; requires user code-signing certificate)",

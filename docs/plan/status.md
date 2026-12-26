@@ -1,7 +1,7 @@
 # CoTast 执行状态账本
 
 - 更新时间：2026-12-26
-- 当前阶段：M5 已关闭（带缺口；mock 主线通过、审查关闭）并合并 main（`milestone-m5`）；下一步 M6（E7 + 安全/性能/可访问性加固：打包/NSIS/更新 feed、CI、性能优化含 100k 用量聚合达标）
+- 当前阶段：M6 实现完成（待代码审查与合并/打 tag；带缺口里程碑）。已完成：安全审计修复（ADR-0013）、打包运行时/Fuses/发布冒烟 15/15、CI 配置、§7.2 性能基准与优化（100k 用量聚合 217.1ms 达标；部分指标按经评审差距说明披露）、可访问性与视觉回归；下一步：审查关闭 → 合并 main → `milestone-m6` → M7 内测与 RC 门槛
 - 计划文件：`C:\Users\JCraft\.qoder-cn\plans\tidal-stream-lark.md`
 
 ## 里程碑账本
@@ -14,7 +14,7 @@
 | M3 W8–9 | E2 完 + E4 + E3 尾 | 完成（带缺口；mock 主线通过、审查关闭并合并 main） | `milestone-m3` | `pnpm verify`（typecheck/lint；vitest 59 文件 490 项；契约 7 项；递归构建）、`pnpm test:security` 7 文件 45 项、`pnpm test:db` 39 项、`pnpm test:e2e` 19/19、`pnpm test:visual` 9/9（9 张 Windows 基线因 M3 实时空态/移除 fixture 徽标刷新，且 `sessions-light` 因等你回复任务计入待办窗数量二次刷新并人工检查）、`pnpm m0:smoke` 6/6（widget 16 项；证据文件恢复已提交版本）；审查 2 严重 + 4 次要 + 1 细节修复后完整复验 | LLM 仅用本地 mock OpenAI 兼容服务验证，未联调真实模型服务商；真实 2 个 ACP Agent（§8.4 #3）、真实三源账号（§8.4 #4）、Windows 签名/Apple 公证/macOS 13+（§8.4 #11）、崩溃率 ≥99.5% 未验证；物理全局快捷键触发/系统通知点击、真实多显示器热插拔未自动化；系统通知不随待办窗隐私模式隐藏（已知边界）；ACP 会话同步仅提供 host API 未接桌面会话中心（M5）；plugin-sdk 许可证/仓库归属待用户确认；session-import 仅冻结契约类型未接桌面导入（M4/M5）；视觉基线仅 Windows 11 |
 | M4 W10–11 | E5 主干 + E6 后端 | 完成（带缺口；mock 主线通过、审查关闭并合并 main） | `milestone-m4` | `pnpm verify`（typecheck/lint；vitest 72 文件 586 项；契约 7 项；递归构建）、`pnpm test:security` 8 文件 53 项、`pnpm test:db` 通过、`pnpm test:e2e` 20/20、`pnpm test:visual` 9/9（空收件箱实时基线刷新并人工检查）、`pnpm m0:smoke` 6/6（plugins 17/17；证据文件恢复）；审查 1 P1 + 4 P2 + 4 P3 修复后复验 | 三源仅本地 mock GitHub 回环 + 适配器单测验证，真实账号兼容性（§8.4 #4/#6）未验证：禅道/飞书真实 REST 版本、鉴权、字段、路径、多仓库范围与真实 ETag/304 待补；真实 2 个 ACP Agent（§8.4 #3）未联调；Windows 签名/Apple 公证/macOS 13+（§8.4 #11）、崩溃率 ≥99.5%、Linux keyring/Electron 46 异步 safeStorage 实机、断电/崩溃遗留 syncing 恢复端到端、性能基准未验证；会话中心 UI/续聊/上下文包/用量统计属 M5；plugin-sdk 许可证/仓库归属待用户确认；视觉基线仅 Windows 11；系统通知不随待办窗隐私模式隐藏（M3 已知边界） |
 | M5 W12–13 | E6 完 + E9 | 完成（带缺口；mock 主线通过、审查关闭并合并 main） | `milestone-m5` | `pnpm verify`（typecheck/lint；vitest 78 文件 624 项；契约 2 文件 8 项；递归构建）、`pnpm test:security` 9 文件 59 项、`pnpm test:db` 通过、`pnpm test:e2e` 25/25（含审查修复后的上下文包编辑/多选筛选/单价搜索/待办窗拦截）、`pnpm test:visual` 11/11（新增未上报/低覆盖 2 张、深色统计空态基线刷新、3 张统计基线随筛选工具栏更新并人工检查）、`pnpm perf` 1 项（100k 用量 30 天聚合复测中位数 1634.7 ms，目标 ≤300 ms 未达）、mock ACP Agent 5 文件 45 项、`pnpm m0:smoke` 6/6（证据文件恢复）；审查 3 P2 + 5 P3 全部关闭后完整复验 | 真实 2 个 ACP Agent（§8.4 #3）、真实三源账号（§8.4 #4/#6）、Windows 签名/Apple 公证/macOS 13+（§8.4 #11）、崩溃自由会话率 ≥99.5% 未验证；100k 用量 30 天聚合复测中位数 1634.7 ms（1574.1–1797.7 ms；首测 1351.4 ms）超出 §7.2 ≤300 ms 目标，列为 M6 性能优化任务；plugin-sdk 许可证/仓库归属待用户确认；视觉基线仅 Windows 11；系统通知不随待办窗隐私模式隐藏（M3 已知边界）；M5 仅「带缺口里程碑」，不构成可发布结论 |
-| M6 W13–14 | E7 + 安全/性能/可访问性加固 | 待开始 | — | — | — |
+| M6 W13–14 | E7 + 安全/性能/可访问性加固 | 实现完成，待代码审查/合并（带缺口） | 合并后 `milestone-m6` | `pnpm verify`（typecheck/lint；contrast 通过；vitest 80 文件 639 项；契约 2 文件 8 项；递归构建）、`pnpm test:security` 11 文件 71 项、`pnpm test:db` 通过、`pnpm test:e2e` 25/25、`pnpm test:visual` 11/11、`pnpm perf`（后端 2 文件 4 项 + 桌面 1 项通过：冷启动 1032ms/热启动 1005ms、缓存待办窗切换 1.46ms、空闲私有字节 176.57MB、单批 1.80ms、回放 commit 275.48ms、100k 用量聚合 217.1ms）、发布冒烟 15/15（v0.0.1-r7/v0.0.2-r6，Fuses/内置 bridge 握手/打包 sqlite/更新 feed） | 真实 2 个 ACP Agent（§8.4 #3）、真实三源账号（§8.4 #4/#6）、Windows 签名/Apple 公证/macOS 13+（§8.4 #11）、崩溃自由会话率 ≥99.5% 未验证；§7.2 经评审差距：待办窗未创建创建耗时 527–578ms（目标 ≤500ms，本机渲染进程冷启动基线约 486ms）、严格 workingSetSize 累加内存 651MB/1511MB（私有字节口径 176.57MB/全进程 340.55MB 达标）、回放导入 UI 交互性无 E2E 计时（主进程事务约 0.28s）、ACP 更新→界面与 10k 滚动无基准（现有实现无虚拟化/每事件全量映射）；CI 工作流未实际执行（macOS 为占位）；M6 仅「带缺口里程碑」，不构成可发布结论 |
 | M7 W14–15 | E8 内测与 RC | 待开始 | — | — | — |
 
 ## 当前 WIP（同一时刻每人一个未合并模块）
@@ -26,6 +26,11 @@
 | 全栈 C | mock ACP Agent 会话同步能力 profile（full/list-only/load-only/resume-only/unsupported）、usage_update/未知更新、受设置与客户端能力门控的 Draft token_usage 与回放 fixtures | E6 | feat/m5-session-center-usage（已合并 main） | 已完成 |
 | 测试工程师 | M5 契约/单测/安全（MCP 不暴露统计与会话/上下文包脱敏/渲染源码扫描/发现结果白名单）、E2E（发现→导入→幂等→续聊/未上报/实验性明细/单价/清空）、视觉（未上报/低覆盖/空态）、100k 用量聚合基准与视觉 flaky 修复 | E6/E9 | feat/m5-session-center-usage（已合并 main） | 已完成 |
 | 代码审查员 | M5 全量代码与安全基线审查 | E6/E9 | — | 见 M5 审查关闭记录 |
+| 全栈 A | M6 安全审计修复（CLI-only smoke/update 钩子、IPC widget 白名单与精确 senderFrame、safeStorage Linux fail-closed、MCP RPC Host 校验与 token 摘要）、打包运行时/Fuses、CI、性能基准与文档 | E7/§7.2/§8.4 | feat/m6-release-hardening | 实现完成，待审查/合并 |
+| 全栈 B | M6 可访问性/对比度与视觉基线、widget 包体拆包（`@cotast/core/date-format`） | E7/§7.2 | feat/m6-release-hardening | 已提交前序切片 + 待提交 widget 拆包 |
+| 全栈 C | M6 plugin-sdk 跨源重定向头白名单、安全测试扩展 | §8.4 | feat/m6-release-hardening | 实现完成，待审查/合并 |
+| 测试工程师 | M6 安全/单测、发布冒烟 15/15、后端与桌面性能基准、E2E/视觉回归 | E7/§7.2 | feat/m6-release-hardening | 验证完成，待审查/合并 |
+| 代码审查员 | M6 全量与差距说明审查 | E7/§7.2 | — | 待启动（本切片提交后） |
 
 ### M0 审查问题关闭记录（里程碑已归档）
 
@@ -134,6 +139,10 @@
 | 2026-12-26 | M5 E2E 与视觉（E6/E9） | `corepack pnpm test:e2e`；`corepack pnpm test:visual` | e2e 25/25（审查修复后完整复跑）：M0 3 + M1 3 + M2 6 + M3 7 + M4 1 无回归；M5 `m5-sessions-usage.spec.ts` 5 项（发现默认不勾选/多选导入/幂等刷新与重复导入/续聊/移除副本不影响厂商、能力缺失提示与上下文包编辑后启动、load 回放续聊与根外目录显式授权、默认未开启明细时 Token 未上报且 CSV 不含正文、开启实验性明细后 token_usage/单价搜索与增删改导入导出/估算费用/清空统计）；`appearance.spec.ts` 验证待办窗调用受限统计/会话接口被拒绝；视觉 11/11（新增 `stats-unreported-light.png`、`stats-low-coverage-light.png`、`overview-stats-dark.png` 实时空态与 2 张统计工具栏基线随多选筛选按钮更新并人工检查；`sessions-light.png` 通过截图前关闭 toast 消除时序漂移） | Playwright 输出；`tests/e2e/specs/m5-sessions-usage.spec.ts`、`visual-stats.spec.ts`、`tests/e2e/specs/visual.spec.ts-snapshots/*-win32.png` | 会话同步/续聊/用量均基于 mock ACP Agent 与本地种子数据；视觉基线仅 Windows 11 |
 | 2026-12-26 | M5 性能基准（E6/§7.2） | `corepack pnpm perf` | 1/1 执行通过：构造 100,000 条 `usage_records`（70k turn_meta + 20k token 明细 + 9.5k app_llm + 500 快照）执行 `UsageService.getSummary({range:'month'})`，5 次采样；首测 1247.5–1552.5 ms（中位数 1351.4 ms），审查修复后复测 1574.1–1797.7 ms（中位数 1634.7 ms）；聚合正确性断言通过（79,500 回合） | `tests/perf/usage-aggregation.perf.ts`、`tests/perf/vitest.config.mts` | 未达到 §7.2 ≤300 ms 目标，属已知差距，M6 性能优化任务处理；基准机为当前开发机（未固定参考机型号） |
 | 2026-12-26 | M5 冒烟回归（M0） | `corepack pnpm m0:smoke` | 通过 6/6：widget 16/16、acp 64/64、mcp 20/20、plugins 17/17、session 34/34、release 12/12；冒烟重写的 `docs/evidence/m0/*` 已恢复为已提交版本 | 终端输出（日志 `.tmp/m5-m0-smoke.log`，未入库） | 真实账号/真实 Agent/签名/公证/macOS 仍待补（同 M0 清单） |
+| 2026-12-26 | M6 安全审计修复与静态门禁（E7/§8.4） | `corepack pnpm verify`（typecheck/lint/contrast/test/contract/build）；`corepack pnpm test:security` | 通过：全工作区 typecheck；lint 0 错；对比度审计通过；vitest 80 文件 639 项（含 widget-window 精确 senderFrame/白名单、安全测试扩展）；契约 2 文件 8 项；递归构建；安全 11 文件 71 项（smoke-hooks 4、safe-storage 5、collaboration-security 7、ipc-foundation 20、sources-security 8 等） | 终端输出；`docs/adr/0013-m6-release-hardening-security.md` | 真实签名/公证/macOS、真实 Agent/账号、崩溃率未验证；CI 未执行 |
+| 2026-12-26 | M6 数据库与 E2E/视觉回归（E7） | `corepack pnpm test:db`；`corepack pnpm test:e2e`；`corepack pnpm test:visual` | DB 通过（Electron SQLite WAL/FTS5/迁移/备份/投影/只读降级，`passed:true`）；E2E 25/25；视觉 11/11（Windows 11 基线，人工检查后无变化） | 终端输出；`tests/e2e/specs/*`、`visual.spec.ts-snapshots/*-win32.png` | E2E/视觉仅 Windows 11、会话基于 mock Agent |
+| 2026-12-26 | M6 性能基准（§7.2） | `corepack pnpm perf` | 通过：后端 `tests/perf` 2 文件 4 项（单批 10 事件中位数 1.80ms ≤10ms；2,000 条回放追加 250.16ms、投影重建 67.46ms、真实 `commitReplayImport` 事务 275.48ms；100k 用量 30 天聚合中位数 217.1ms ≤300ms）；桌面 `@perf` 1 项（冷启动 1032ms/热启动 1005ms，进程启动→主窗口标题可见；含 Playwright 开销 1574/1535ms；待办窗启动首次显示 527ms、空闲新建中位数 535ms ≤经评审 800ms 差距上限（目标 500ms 未达）；缓存切换 1.46ms ≤150ms；空闲私有字节 176.57MB ≤350MB，严格 workingSetSize 累加 651.07MB/全进程 1511.13MB；空闲 acp-host 0） | 终端输出；`docs/adr/0013-m6-release-hardening-security.md` §3 | 待办窗未创建创建耗时、workingSetSize 累加内存、回放导入 UI 交互性（无 E2E 计时）、ACP 更新→界面、10k 滚动、崩溃自由会话率未达标/未验证（已披露差距说明）；基准机为当前开发机 |
+| 2026-12-26 | M6 发布冒烟与打包（E7/§8.4 #11） | `node tests/smoke/release-smoke.mjs`（v0.0.1-r7 / v0.0.2-r6，CLI-only smoke/update 开关） | 通过 15/15：两版本产物齐全（含 `mcp-bridge/{node.exe,cli.mjs,Node-LICENSE.txt}`）、fuse 状态 `[48,49,48,48,49,49,48,48,49]` 与配置一致、`latest.yml` sha512/size 一致、打包内置 bridge stdio 握手成功、打包后 better-sqlite3 WAL/FTS5 可用、v0.0.1 判定 up-to-date、清缓存后从本地回环 feed 下载 v0.0.2 校验通过 | `docs/evidence/m0/release-smoke.json`、`packaged-sqlite.json`、`update-up-to-date.json`、`update-downloaded.json` | 签名/公证/macOS 13+、`quitAndInstall` 安装/卸载、NSIS 差分、真实 staging 未验证（见 `docs/release/signing-runbook.md`） |
 
 ### M5 审查问题关闭记录（里程碑已归档）
 
@@ -153,12 +162,12 @@
 | 3 | MCP 建任务（默认关闭/开启/作用域） | 通过 20/20（mcp-bridge stdio + 本地 RPC stub：token→session/workspace 注册表、6 工具、仅 header token） | 真实 Agent 调 MCP 兼容性；真实主进程 RPC（M2） |
 | 4 | 插件宿主 + 三源（mock 服务） | 通过 17/17 + worker 3/3（utilityProcess + 出网白名单 + DNS 钉选/重定向重校验；loopback 仅未打包冒烟宿主按请求放行） | 真实账号；禅道 REST 版本与鉴权假设 |
 | 5 | 厂商会话回放导入（暂存/原子替换/幂等/截断） | 通过 34/34（mock Agent load 回放 + 真实 SQLite 文件） | 真实 Agent 回放时长/上限/续聊 |
-| 6 | 签名 / 更新（未签名 NSIS + 本地更新源） | 通过 12/12（未签名；本地 generic feed；打包后 SQLite WAL/FTS5 可用） | Windows 签名证书、Apple 公证、`quitAndInstall` 升级安装/卸载、真实 staging、macOS |
+| 6 | 签名 / 更新（未签名 NSIS + 本地更新源） | M0 12/12；M6 复验 15/15（未签名；本地回环 generic feed；Fuses；打包内置 bridge 握手；打包后 SQLite WAL/FTS5 可用） | Windows 签名证书、Apple 公证、`quitAndInstall` 升级安装/卸载、真实 staging、macOS |
 
 ## 阻塞 / 待用户确认
 
-- 插件 SDK 许可证与仓库归属（M0 汇报时确认；建议 Apache-2.0、V1 暂留 monorepo）。
-- 残余风险：打包应用仍可由 `COTAST_SMOKE_SQLITE_OUT` / `COTAST_UPDATE_SMOKE_FEED` 触发冒烟钩子（打包冒烟所需），待 M3/M6 加固评估移除或限制。
-- 性能差距：§7.2 要求 100,000 条 `usage_records` 的 30 天聚合 ≤300 ms，M5 首测中位数 1351.4 ms、审查修复后复测 1634.7 ms（1574.1–1797.7 ms；`UsageService.getSummary` 目前把范围内行载入内存聚合），M6 需做 SQL 下推/索引/分桶优化并复测达标或提交经评审的差距说明；另 7.2 其他性能目标（冷启动、2,000 条回放导入不阻塞 UI 等）在 M6 `pnpm perf` 统一覆盖。
-- 延期登记：GitHub ETag/304 透传与宿主持久化已在 M4 落地，真实 GitHub 条件请求待真实账号补验；`tests/perf` 与 `pnpm perf` 已在 M5 落地；真实三源账号兼容性（禅道/飞书真实 REST 版本、鉴权、字段、路径、多仓库范围）、真实 2 个 ACP Agent、Windows 签名/Apple 公证/macOS 13+、Linux keyring 与 Electron 46 异步 safeStorage 实机、断电/崩溃遗留 syncing 恢复端到端、真实崩溃率 ≥99.5% 待补验。
-- 真实 2 个 ACP Agent、禅道/飞书多维表格/GitHub Issues 测试账号、Windows 签名证书、Apple Developer ID + 公证、macOS 13+ 机器（不阻塞 M0–M5 的 mock 主线）。
+- 插件 SDK 许可证与仓库归属（M0 汇报时确认；建议 Apache-2.0、V1 暂留 monorepo；当前 `packages/plugin-sdk/LICENSE` 与 `package.json` 暂按 Apache-2.0 标注，最终归属/许可证待用户确认）。
+- 已关闭（M6 安全加固）：打包应用不再读取 `COTAST_SMOKE_*` / `COTAST_UPDATE_SMOKE_*`；冒烟/更新钩子仅由显式 CLI 开关触发，更新 feed 限回环且输出目录必须为绝对路径（ADR-0013）。
+- 已关闭（M6 性能）：100,000 条 `usage_records` 的 30 天聚合经部分覆盖索引/按需分桶/单价缓存优化后复测中位数 217.1ms（多轮 200–233ms），满足 §7.2 ≤300ms 硬断言；冷/热启动、待办窗缓存切换、单批写入、2,000 条回放 DB 事务、私有字节口径空闲内存达标。M6 仍保留经评审差距说明：待办窗未创建创建耗时（目标 ≤500ms，实测 527–578ms）、严格 workingSetSize 累加内存口径超 350MB、回放导入 UI 交互性无 E2E 计时、ACP 更新→界面与 10k 滚动无基准/未优化、崩溃自由会话率未验证（详见 ADR-0013 §3 与 M6 里程碑行）。
+- 延期登记：GitHub ETag/304 透传与宿主持久化已在 M4 落地，真实 GitHub 条件请求待真实账号补验；`tests/perf` 与 `pnpm perf` 已在 M5/M6 落地；真实三源账号兼容性（禅道/飞书真实 REST 版本、鉴权、字段、路径、多仓库范围）、真实 2 个 ACP Agent、Windows 签名/Apple 公证/macOS 13+、Linux keyring 与 Electron 46 异步 safeStorage 实机、断电/崩溃遗留 syncing 恢复端到端、真实崩溃率 ≥99.5% 待补验；CI 工作流 `.github/workflows/ci.yml` 未实际执行。
+- 真实 2 个 ACP Agent、禅道/飞书多维表格/GitHub Issues 测试账号、Windows 签名证书、Apple Developer ID + 公证、macOS 13+ 机器（不阻塞 M0–M6 的 mock 主线；M7/RC 前需补齐或明确接受缺口，不得打 `v1.0.0-rc.1`）。
