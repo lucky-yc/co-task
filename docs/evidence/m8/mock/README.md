@@ -41,4 +41,4 @@
 - 守卫边界：GET-only 仅作用于显式登记的禅道插件，覆盖插件 `ctx.fetch` 出网路径，不宣称对恶意插件代码构成完整 Node 沙箱（当前仅内置受信任插件）；飞书因鉴权/检索需要 POST，不在 GET-only 集合内。
 - 已接受限制：桌面不提供 `elicitation/create` 表单 UI、不注册处理器并默认安全拒绝，不声明表单能力；真实 Qoder 若依赖表单 elicitation 的流程未验证（ADR-0021）。
 - mock/自动化不证明：真实 Qoder CN 在线更新服务可用性、真实 Qoder 账号模型/elicitation 表单行为、真实禅道更多执行/分页与令牌过期行为；相关真实结果与限制见 `docs/evidence/m8/real/`。
-- 分支最终自动门禁（2026-12-26，复审修复后复跑）：`pnpm verify`（89 文件 715 项 + 契约 8 项 + 构建）、`test:db` 通过、`test:security` 13 文件 87 项、`test:e2e` 39/39（4.2m）、`test:visual` 15/15（33.2s）；主线合并复跑与日志索引见 `docs/plan/m8-verification-matrix.md` §3 与 `docs/plan/status.md`。WorkBuddy/CodeBuddy 与自定义智能体未实现。
+- 分支最终自动门禁（2026-12-26，复审修复后复跑）：`pnpm verify`（89 文件 715 项 + 契约 8 项 + 构建）、`test:db` 通过、`test:security` 13 文件 87 项、`test:e2e` 39/39（4.2m）、`test:visual` 15/15（33.2s）；主线合并 `main`（`d221aa1`）后复跑同样全部通过：`pnpm verify`（89 文件 715 项 + 契约 8 项 + 构建）、`test:db` 通过、`test:security` 13 文件 87 项、`test:e2e` 39/39（4.2m）、`test:visual` 15/15（33.1s）；日志索引见 `docs/plan/m8-verification-matrix.md` §3 与 `docs/plan/status.md`。WorkBuddy/CodeBuddy 与自定义智能体未实现。

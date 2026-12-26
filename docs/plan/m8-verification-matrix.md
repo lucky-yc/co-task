@@ -33,7 +33,7 @@
   - `pnpm test:security`：通过（13 文件 87 项）。
   - `pnpm test:e2e`：通过（39/39，4.2m；含 M8 外部智能体 4 项、禅道 2 项）。
   - `pnpm test:visual`：通过（15/15，33.2s；含 M8 4 张基线）。
-- 主线合并后复跑记录见 `docs/plan/status.md`。
+- 主线合并（`main` 合并提交 `d221aa1`，2026-12-26）后复跑（终端日志 `.tmp/m8-main-*.log` 未入库）：`pnpm verify` 通过（typecheck/lint；contrast 79 enforced / 4 waived / 0 failure；Vitest 89 文件 715 项全过；契约 2 文件 8 项全过；递归构建完成）；`pnpm test:db` 通过（`passed:true`）；`pnpm test:security` 13 文件 87 项全过；`pnpm test:e2e` 39/39 通过（4.2m）；`pnpm test:visual` 15/15 通过（33.1s）。
 - 独立复审（第二轮，只读静态审查，基于工作区 diff 与 `.tmp/m8-review-*.log` 门禁结果）：**无 P0/P1/P2、同意合并 main**；初审 P1/P2/P3 与第二轮 P2/P3 全部关闭。仅余 3 项低风险 P3 观察（不阻塞合并，登记后续优化）：① `withAgentAuthHint` 仍硬编码 `external:qoder-cn`，后续新增外部 provider 时应改走注册表 `loginCommand`；② `setExecutablePath` 写库后至探测完成前记录短暂保留旧 launcher，极端并发预检/启动可能使用旧启动器；③ `AgentsPage` 挂载调用 `detect` 由 IPC 固定 `force:true`，每次打开页签绕过 5 秒冷却（有单飞/超时保护）。
 
 ## 4. 真实与缺口记录
