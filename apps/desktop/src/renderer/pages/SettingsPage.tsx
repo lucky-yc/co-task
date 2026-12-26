@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AlertTriangle, Check, Info, Monitor, Moon, Palette, Sun } from 'lucide-react';
 import {
   ACCENTS,
   ACCENT_META,
   Avatar,
+  Button,
   Switch,
   THEME_MODES,
   THEME_MODE_META,
@@ -21,6 +22,42 @@ const MODE_ICON: Record<ThemeMode, typeof Sun> = {
   dark: Moon,
   system: Monitor
 };
+
+function handleRadiogroupKeyDown<T>(
+  event: ReactKeyboardEvent<HTMLButtonElement>,
+  values: readonly T[],
+  onSelect: (value: T) => void
+) {
+  const key = event.key;
+  if (key !== 'ArrowRight' && key !== 'ArrowDown' && key !== 'ArrowLeft' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End') {
+    return;
+  }
+  const group = event.currentTarget.parentElement;
+  if (!group) {
+    return;
+  }
+  const radios = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+  const currentIndex = radios.indexOf(event.currentTarget);
+  if (currentIndex < 0 || radios.length === 0) {
+    return;
+  }
+  event.preventDefault();
+  let nextIndex = currentIndex;
+  if (key === 'ArrowRight' || key === 'ArrowDown') {
+    nextIndex = (currentIndex + 1) % radios.length;
+  } else if (key === 'ArrowLeft' || key === 'ArrowUp') {
+    nextIndex = (currentIndex - 1 + radios.length) % radios.length;
+  } else if (key === 'Home') {
+    nextIndex = 0;
+  } else if (key === 'End') {
+    nextIndex = radios.length - 1;
+  }
+  const nextValue = values[nextIndex];
+  radios[nextIndex]?.focus();
+  if (nextValue !== undefined) {
+    onSelect(nextValue);
+  }
+}
 
 function ThemeMock({ variant }: { variant: ThemeMode }) {
   if (variant === 'system') {
@@ -110,6 +147,8 @@ export function SettingsPage() {
   const { mode, accent, resolvedTheme, setMode, setAccent, syncError } = useTheme();
   const [compareDefault, setCompareDefault] = useState(false);
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [statusAttempt, setStatusAttempt] = useState(0);
   const accentMeta = ACCENT_META[accent];
   const modeMeta = THEME_MODE_META[mode];
 
@@ -117,8 +156,10 @@ export function SettingsPage() {
     let active = true;
     const bridge = typeof window !== 'undefined' ? window.api?.system : undefined;
     if (!bridge) {
+      setStatusLoading(false);
       return undefined;
     }
+    setStatusLoading(true);
     void bridge
       .getStatus()
       .then((status) => {
@@ -128,11 +169,14 @@ export function SettingsPage() {
         if (active) {
           setSystemStatus({ status: 'unavailable', readonly: true, message: '无法获取本地数据库状态' });
         }
+      })
+      .finally(() => {
+        if (active) setStatusLoading(false);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [statusAttempt]);
 
   return (
     <div className="page">
@@ -185,9 +229,11 @@ export function SettingsPage() {
                     type="button"
                     role="radio"
                     aria-checked={selected}
+                    tabIndex={selected ? 0 : -1}
                     className={cn('theme-option', selected && 'is-selected')}
                     data-testid={`theme-option-${value}`}
                     onClick={() => setMode(value)}
+                    onKeyDown={(event) => handleRadiogroupKeyDown(event, THEME_MODES, setMode)}
                   >
                     <ThemeMock variant={value} />
                     <span className="theme-option__text">
@@ -228,16 +274,18 @@ export function SettingsPage() {
                     type="button"
                     role="radio"
                     aria-checked={selected}
+                    tabIndex={selected ? 0 : -1}
                     className={cn('accent-option', selected && 'is-selected')}
                     data-accent-preview={id}
                     data-testid={`accent-option-${id}`}
                     onClick={() => setAccent(id)}
+                    onKeyDown={(event) => handleRadiogroupKeyDown(event, ACCENTS, setAccent)}
                   >
                     <span className="accent-option__swatches" aria-hidden="true">
-                      <span className="accent-swatch accent-swatch--light">
+                      <span className="accent-swatch accent-swatch--light" data-theme="light">
                         <span className="accent-swatch__chip" />
                       </span>
-                      <span className="accent-swatch accent-swatch--dark">
+                      <span className="accent-swatch accent-swatch--dark" data-theme="dark">
                         <span className="accent-swatch__chip" />
                       </span>
                     </span>
@@ -277,7 +325,15 @@ export function SettingsPage() {
             </div>
           </section>
 
-          {systemStatus && systemStatus.status !== 'ready' ? (
+          {statusLoading ? (
+            <div className="settings-note" role="status" aria-busy="true" data-testid="system-db-loading">
+              <Info size={15} aria-hidden="true" />
+              <div>
+                <div className="settings-note__title">正在检查数据库状态</div>
+                <p>正在读取本机数据库状态…</p>
+              </div>
+            </div>
+          ) : systemStatus && systemStatus.status !== 'ready' ? (
             <div className="settings-note settings-note--warning" role="status" data-testid="system-db-status">
               <AlertTriangle size={15} aria-hidden="true" />
               <div>
@@ -288,6 +344,15 @@ export function SettingsPage() {
                   {systemStatus.message ?? '本机数据库暂时不可用'}；外观修改不会保存，并会回退为已保存的设置。
                 </p>
               </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={statusLoading}
+                data-testid="system-db-retry"
+                onClick={() => setStatusAttempt((count) => count + 1)}
+              >
+                重试
+              </Button>
             </div>
           ) : null}
 

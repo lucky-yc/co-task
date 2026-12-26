@@ -355,8 +355,13 @@ function ConvertDialog({ item, sourceName, onClose }: { item: InboxItem; sourceN
             }}
             aria-label="转任务标题"
             aria-invalid={Boolean(error)}
+            aria-describedby={error ? 'convert-task-error' : undefined}
           />
-          {error ? <span className="field__error">{error}</span> : null}
+          {error ? (
+            <span className="field__error" id="convert-task-error" role="alert">
+              {error}
+            </span>
+          ) : null}
         </label>
         <div className="form-row">
           <label className="field">
@@ -826,6 +831,24 @@ export function InboxPage() {
             icon={<CircleCheck size={20} aria-hidden="true" />}
             title="没有符合条件的事项"
             description="可以切换来源或处理状态筛选，或检查数据源同步状态。"
+            action={
+              sourceFilter !== 'all' || statusFilter !== 'all' || query.trim() ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setSourceFilter('all');
+                    changeStatusFilter('all');
+                    setQuery('');
+                  }}
+                >
+                  清除筛选
+                </Button>
+              ) : (
+                <Button variant="secondary" onClick={() => setDrawerOpen(true)}>
+                  打开数据源管理
+                </Button>
+              )
+            }
           />
         </section>
       ) : (

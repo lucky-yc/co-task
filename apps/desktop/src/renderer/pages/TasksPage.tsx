@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CircleCheck, Clock, Plus, Rows3, SquareKanban, X } from 'lucide-react';
-import { Badge, Button, Segmented, cn } from '@cotast/ui';
+import { Badge, Button, EmptyState, Segmented, cn } from '@cotast/ui';
 import type { Agent, Session, Task, TaskSourceType, TaskStatus } from '../fixtures/types';
 import { PROJECTS } from '../fixtures/data';
 import { TASK_STATUS_META, formatPercent, taskStatusLabel, taskStatusTone } from '../lib/format';
@@ -285,7 +285,20 @@ export function TasksPage() {
         </div>
       </section>
 
-      {view === 'board' ? (
+      {visibleTasks.length === 0 && hasActiveFilters ? (
+        <section className="panel" aria-label={view === 'list' ? '任务列表' : '任务看板'}>
+          <EmptyState
+            icon={<CircleCheck size={20} aria-hidden="true" />}
+            title="没有符合条件的任务"
+            description="可以调整搜索词或清除筛选后再查看，也可以直接新建任务。"
+            action={
+              <Button variant="secondary" onClick={clearFilters}>
+                清除全部筛选
+              </Button>
+            }
+          />
+        </section>
+      ) : view === 'board' ? (
         columns.length === 0 ? null : (
           <div
             className="board"

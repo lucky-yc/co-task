@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bot,
@@ -18,9 +18,10 @@ import {
   TriangleAlert,
   X
 } from 'lucide-react';
-import { Avatar, cn, useTheme } from '@cotast/ui';
+import { Avatar, Button, cn, useTheme } from '@cotast/ui';
 import { PROTOTYPE_VERSION_LABEL } from './fixtures/data';
 import { hydrateFromIpc, selectSidebarCounts, teardownIpcSubscriptions, usePrototypeStore } from './store';
+import type { ToastMessage } from './store';
 import { WIDGET_PREVIEW_EVENT } from './lib/widgetPreview';
 import { WidgetPreviewDialog } from './components/WidgetPreviewDialog';
 import { OverviewPage } from './pages/OverviewPage';
@@ -49,36 +50,86 @@ const MAIN_NAV: ReadonlyArray<{ to: string; label: string; icon: typeof LayoutDa
   { to: '/sessions', label: '会话', icon: MessagesSquare, countKey: null }
 ];
 
+const TOAST_DURATION_MS = 4200;
+
+function ToastItem({ toast, onDismiss }: { toast: ToastMessage; onDismiss: (toastId: string) => void }) {
+  const [paused, setPaused] = useState(false);
+  const remainingRef = useRef(TOAST_DURATION_MS);
+  const startedRef = useRef(0);
+
+  useEffect(() => {
+    if (paused) {
+      return;
+    }
+    startedRef.current = Date.now();
+    const timer = window.setTimeout(() => onDismiss(toast.id), remainingRef.current);
+    return () => {
+      window.clearTimeout(timer);
+      remainingRef.current = Math.max(0, remainingRef.current - (Date.now() - startedRef.current));
+    };
+  }, [onDismiss, paused, toast.id]);
+
+  const ToneIcon =
+    toast.tone === 'success'
+      ? CircleCheck
+      : toast.tone === 'warning'
+        ? TriangleAlert
+        : toast.tone === 'error'
+          ? CircleX
+          : Info;
+
+  return (
+    <div
+      className={cn('toast', `toast--${toast.tone}`)}
+      role={toast.tone === 'error' ? 'alert' : 'status'}
+      aria-atomic="true"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setPaused(false);
+        }
+      }}
+    >
+      <ToneIcon size={16} aria-hidden="true" className="toast__icon" />
+      <span className="toast__text">{toast.text}</span>
+      <button
+        type="button"
+        className="toast__close"
+        aria-label="关闭通知"
+        onClick={() => onDismiss(toast.id)}
+      >
+        <X size={14} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function countKeyLabel(key: NavCountKey): string {
+  switch (key) {
+    case 'needs':
+      return '项待处理';
+    case 'tasks':
+      return '项未完成任务';
+    case 'inbox':
+      return '条未读事项';
+    case 'agents':
+      return '个智能体';
+    default:
+      return '项';
+  }
+}
+
 function ToastViewport() {
   const toasts = usePrototypeStore((state) => state.toasts);
   const dismissToast = usePrototypeStore((state) => state.dismissToast);
 
   return (
-    <div className="toast-viewport" role="status" aria-live="polite">
-      {toasts.map((toast) => {
-        const ToneIcon =
-          toast.tone === 'success'
-            ? CircleCheck
-            : toast.tone === 'warning'
-              ? TriangleAlert
-              : toast.tone === 'error'
-                ? CircleX
-                : Info;
-        return (
-          <div key={toast.id} className={cn('toast', `toast--${toast.tone}`)}>
-            <ToneIcon size={16} aria-hidden="true" className="toast__icon" />
-            <span className="toast__text">{toast.text}</span>
-            <button
-              type="button"
-              className="toast__close"
-              aria-label="关闭通知"
-              onClick={() => dismissToast(toast.id)}
-            >
-              <X size={14} aria-hidden="true" />
-            </button>
-          </div>
-        );
-      })}
+    <div className="toast-viewport">
+      {toasts.map((toast) => (
+        <ToastItem key={toast.id} toast={toast} onDismiss={dismissToast} />
+      ))}
     </div>
   );
 }
@@ -90,6 +141,18 @@ function AppShell() {
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const [widgetOpen, setWidgetOpen] = useState(false);
+  const hydrateError = usePrototypeStore((state) => state.hydrateError);
+  const hydrating = usePrototypeStore((state) => state.hydrating);
+  const mainRef = useRef<HTMLElement>(null);
+  const hasMountedRef = useRef(false);
+
+  useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+    mainRef.current?.focus({ preventScroll: true });
+  }, [location.pathname]);
 
   useEffect(() => {
     const system = window.api?.system;
@@ -148,6 +211,16 @@ function AppShell() {
 
   return (
     <div className="app-shell">
+      <a
+        className="skip-link"
+        href="#main-content"
+        onClick={(event) => {
+          event.preventDefault();
+          mainRef.current?.focus();
+        }}
+      >
+        跳到主要内容
+      </a>
       <aside className={cn('sidebar', collapsed && 'is-collapsed')} aria-label="侧边栏">
         <div className="sidebar__head">
           <div className="brand">
@@ -166,20 +239,28 @@ function AppShell() {
           {MAIN_NAV.map((item) => {
             const Icon = item.icon;
             const count = countFor(item.countKey);
+            const countLabel = countKeyLabel(item.countKey);
+            const countId = `sidebar-count-${item.to.slice(1)}`;
             return (
               <NavLink
                 key={item.to}
                 to={item.to}
                 aria-label={item.label}
+                aria-describedby={count !== null && count > 0 ? countId : undefined}
                 title={collapsed ? item.label : undefined}
                 className={({ isActive }) => cn('nav-item', isActive && 'is-active')}
               >
                 <Icon size={18} aria-hidden="true" className="nav-item__icon" />
                 <span className="nav-item__label">{item.label}</span>
                 {count !== null && count > 0 ? (
-                  <span className="nav-item__count" aria-hidden="true">
-                    {count}
-                  </span>
+                  <>
+                    <span id={countId} className="ui-sr-only">
+                      {count} {countLabel}
+                    </span>
+                    <span className="nav-item__count" aria-hidden="true">
+                      {count}
+                    </span>
+                  </>
                 ) : null}
               </NavLink>
             );
@@ -189,15 +270,21 @@ function AppShell() {
             type="button"
             className="nav-item nav-item--button"
             aria-label="待办窗"
+            aria-describedby={counts.todos > 0 ? 'sidebar-count-todos' : undefined}
             title={collapsed ? '待办窗' : '打开桌面待办窗预览'}
             onClick={() => setWidgetOpen(true)}
           >
             <StickyNote size={18} aria-hidden="true" className="nav-item__icon" />
             <span className="nav-item__label">待办窗</span>
             {counts.todos > 0 ? (
-              <span className="nav-item__count nav-item__count--soft" aria-hidden="true">
-                {counts.todos}
-              </span>
+              <>
+                <span id="sidebar-count-todos" className="ui-sr-only">
+                  {counts.todos} 项待办
+                </span>
+                <span className="nav-item__count nav-item__count--soft" aria-hidden="true">
+                  {counts.todos}
+                </span>
+              </>
             ) : null}
           </button>
           <NavLink
@@ -259,7 +346,22 @@ function AppShell() {
           </div>
         </header>
 
-        <main className="app-content">
+        {hydrateError ? (
+          <div className="banner banner--error app-hydrate-banner" role="alert" data-testid="hydrate-error">
+            <TriangleAlert size={16} aria-hidden="true" className="banner__icon" />
+            <div className="banner__body">
+              <span className="banner__title">本地数据未加载</span>
+              <span className="banner__text">{hydrateError}</span>
+            </div>
+            <div className="banner__actions">
+              <Button variant="secondary" size="sm" disabled={hydrating} onClick={() => void hydrateFromIpc()}>
+                {hydrating ? '正在重试…' : '重试'}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        <main id="main-content" ref={mainRef} tabIndex={-1} className="app-content">
           <Outlet />
         </main>
       </div>

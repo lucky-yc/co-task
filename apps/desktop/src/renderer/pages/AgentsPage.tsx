@@ -16,7 +16,7 @@ import {
   TriangleAlert,
   X
 } from 'lucide-react';
-import { Avatar, Badge, Button, Segmented, Switch } from '@cotast/ui';
+import { Avatar, Badge, Button, EmptyState, Segmented, Switch } from '@cotast/ui';
 import type { Agent, CapabilityKey, PermissionMode } from '../fixtures/types';
 import { PERMISSION_MODE_OPTIONS } from '../fixtures/data';
 import { formatCurrencySums, formatPercent } from '../lib/format';
@@ -152,8 +152,13 @@ function AddAgentDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
                   placeholder="例如：my-agent --acp --stdio"
                   aria-label="启动命令"
                   aria-invalid={Boolean(error)}
+                  aria-describedby={error ? 'add-agent-error' : undefined}
                 />
-                {error ? <span className="field__error">{error}</span> : null}
+                {error ? (
+                  <span className="field__error" id="add-agent-error" role="alert">
+                    {error}
+                  </span>
+                ) : null}
                 <span className="hint">命令在当前用户的本地环境中运行；子进程不视为 OS 沙箱，权限模式仅约束经客户端代理的操作。</span>
               </label>
             </div>
@@ -337,6 +342,22 @@ function AgentsTab() {
           能力徽章只展示握手声明支持的能力；不支持的能力不渲染，也不会调用。
         </span>
       </div>
+
+      {store.agents.length === 0 ? (
+        <section className="panel" aria-label="尚无智能体">
+          <EmptyState
+            icon={<Server size={20} aria-hidden="true" />}
+            title="还没有配置智能体"
+            description="添加自定义 ACP 命令或启用内置模板后，可在这里管理连接、权限与主动建任务；能力以握手结果为准。"
+            action={
+              <Button variant="primary" onClick={() => setAddOpen(true)}>
+                <Plus size={15} aria-hidden="true" />
+                添加智能体
+              </Button>
+            }
+          />
+        </section>
+      ) : null}
 
       <div className="agent-grid">
         {store.agents.map((agent) => {

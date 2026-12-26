@@ -179,15 +179,17 @@ export function StatsView() {
     };
   }, [agentMenuOpen]);
 
-  const loadLiveSummary = useCallback(async (): Promise<void> => {
-    if (!usageApi) return;
+  const loadLiveSummary = useCallback(async (): Promise<boolean> => {
+    if (!usageApi) return false;
     setLiveLoading(true);
     try {
       const output = await usageApi.getSummary(liveQuery);
       setLiveOutput(output);
       setLiveError(null);
+      return true;
     } catch (error) {
       setLiveError(errorText(error));
+      return false;
     } finally {
       setLiveLoading(false);
     }
@@ -214,8 +216,8 @@ export function StatsView() {
     void usageApi
       .getSettings()
       .then((result) => setLiveSettings(result.settings))
-      .catch((error) => setLiveError(errorText(error)));
-  }, [live, usageApi, refreshLivePrices]);
+      .catch((error) => pushToast(`读取统计设置失败：${errorText(error)}`, 'error'));
+  }, [live, usageApi, refreshLivePrices, pushToast]);
 
   useEffect(() => {
     if (liveSettings) {
@@ -289,9 +291,11 @@ export function StatsView() {
 
   const handleRefresh = async (): Promise<void> => {
     if (live) {
-      await loadLiveSummary();
+      const ok = await loadLiveSummary();
       await refreshLivePrices();
-      pushToast('已刷新用量统计', 'info');
+      if (ok) {
+        pushToast('已刷新用量统计', 'info');
+      }
       return;
     }
     store.pushToast('已按当前筛选重新汇总（原型数据）', 'info');
@@ -501,7 +505,21 @@ export function StatsView() {
   }
 
   return (
-    <div className="stats-view">
+    <div className="stats-view" aria-busy={liveLoading || undefined}>
+      {live && liveError ? (
+        <div className="banner banner--error" role="alert" data-testid="stats-refresh-error">
+          <CircleAlert size={18} aria-hidden="true" className="banner__icon" />
+          <div className="banner__body">
+            <div className="banner__title">用量统计刷新失败</div>
+            <div className="banner__text">当前显示的是上次成功加载的数据（{liveError}）。可重试刷新。</div>
+          </div>
+          <div className="banner__actions">
+            <Button variant="secondary" size="sm" disabled={liveLoading} onClick={() => void loadLiveSummary()}>
+              重试
+            </Button>
+          </div>
+        </div>
+      ) : null}
       <section className="stats-toolbar" aria-label="统计筛选与操作">
         <div className="stats-toolbar__filters">
           <Segmented
@@ -606,7 +624,7 @@ export function StatsView() {
             title={live ? '重新汇总当前筛选' : '重新汇总当前筛选（原型数据）'}
             onClick={() => void handleRefresh()}
           >
-            <RefreshCw size={14} aria-hidden="true" />
+            <RefreshCw size={14} aria-hidden="true" className={liveLoading ? 'spin' : undefined} />
             刷新
           </Button>
           <Button
@@ -828,7 +846,7 @@ export function StatsView() {
                   {summary.trendStartLabel} – {summary.trendEndLabel} · 仅统计已上报的 Token 明细；没有明细的日期留空，不按 0 绘制。
                 </p>
               </div>
-              <div className="trend-legend" aria-label="图例">
+              <div className="trend-legend" role="group" aria-label="图例">
                 {TREND_SEGMENTS.map((segment) => (
                   <span key={segment.key} className="trend-legend__item">
                     <i className={`trend-legend__swatch ${segment.className}`} aria-hidden="true" />

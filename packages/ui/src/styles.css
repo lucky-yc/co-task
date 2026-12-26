@@ -201,14 +201,14 @@ ol {
 
 .ui-btn--secondary {
   background: var(--bg-surface);
-  border-color: var(--border);
+  border-color: var(--control-border);
   color: var(--text-primary);
   box-shadow: var(--shadow-xs);
 }
 
 .ui-btn--secondary:hover:not(:disabled) {
   background: var(--bg-hover);
-  border-color: var(--border-strong);
+  border-color: var(--control-border-strong);
 }
 
 .ui-btn--ghost {
@@ -231,7 +231,7 @@ ol {
 
 .ui-btn--danger {
   background: var(--status-red);
-  color: #ffffff;
+  color: var(--text-inverse);
 }
 
 .ui-btn--danger:hover:not(:disabled) {
@@ -250,7 +250,7 @@ ol {
 
 .ui-btn--warning {
   background: var(--status-amber);
-  color: #ffffff;
+  color: var(--text-inverse);
 }
 
 .ui-btn--warning:hover:not(:disabled) {
@@ -449,7 +449,7 @@ ol {
 .ui-textarea {
   width: 100%;
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   font-size: var(--text-sm);
@@ -467,7 +467,7 @@ ol {
 .ui-select {
   appearance: none;
   padding-right: 30px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235F6873' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: var(--icon-select);
   background-repeat: no-repeat;
   background-position: right 10px center;
   cursor: pointer;
@@ -495,20 +495,20 @@ ol {
 .ui-input:hover,
 .ui-select:hover,
 .ui-textarea:hover {
-  border-color: var(--border-strong);
+  border-color: var(--control-border-strong);
 }
 
 .ui-input:focus-visible,
 .ui-select:focus-visible,
 .ui-textarea:focus-visible {
-  outline: none;
+  outline: var(--focus-width, 2px) solid var(--accent);
+  outline-offset: 1px;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
 .ui-input--search {
   padding-left: 32px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238B929B' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E");
+  background-image: var(--icon-search);
   background-repeat: no-repeat;
   background-position: 10px center;
 }
@@ -540,7 +540,7 @@ ol {
   padding: 3px;
   gap: 2px;
   background: var(--bg-subtle);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   border-radius: 10px;
 }
 
@@ -601,7 +601,7 @@ ol {
   width: 38px;
   height: 22px;
   padding: 2px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-pill);
   background: var(--bg-subtle);
   transition:
@@ -637,7 +637,7 @@ ol {
 }
 
 .ui-switch--warning[aria-checked='true']::after {
-  background: #ffffff;
+  background: var(--accent-contrast);
 }
 
 .ui-switch:disabled {

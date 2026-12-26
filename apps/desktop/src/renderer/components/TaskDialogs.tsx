@@ -384,9 +384,14 @@ export function CreateTaskDialog({
                   placeholder="例如：整理 Q1 客户回访清单"
                   aria-label="任务标题"
                   aria-invalid={Boolean(error)}
+                  aria-describedby={error ? 'create-task-error' : undefined}
                   autoFocus
                 />
-                {error ? <span className="field__error">{error}</span> : null}
+                {error ? (
+                  <span className="field__error" id="create-task-error" role="alert">
+                    {error}
+                  </span>
+                ) : null}
               </label>
 
               <label className="field">

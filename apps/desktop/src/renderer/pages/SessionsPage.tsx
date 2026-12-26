@@ -191,7 +191,12 @@ function PermissionCard({ item, sessionId }: { item: PermissionItem; sessionId: 
             <span className="ui-mono">{item.tool}</span>
           </div>
         </div>
-        {pending ? <span className="perm-card__waiting">等待你的决定</span> : null}
+        {pending ? (
+          <span className="perm-card__waiting" role="status">
+            等待你的决定
+            <span className="ui-sr-only">：{title}</span>
+          </span>
+        ) : null}
       </div>
       <p className="perm-card__desc">{item.description}</p>
       <pre className="perm-card__target">{item.target}</pre>
@@ -243,6 +248,7 @@ function ProactiveTaskCard({ item }: { item: ProactiveItem }) {
       className={cn('perm-card', pending ? 'perm-card--pending' : 'perm-card--resolved')}
       data-testid={`proactive-card-${item.auditId}`}
       data-status={item.status}
+      aria-busy={busy || undefined}
     >
       <div className="perm-card__head">
         <span className="perm-card__icon" aria-hidden="true">
@@ -256,7 +262,12 @@ function ProactiveTaskCard({ item }: { item: ProactiveItem }) {
             <span className="ui-mono">{item.tool}</span>
           </div>
         </div>
-        {pending ? <span className="perm-card__waiting">待你确认</span> : null}
+        {pending ? (
+          <span className="perm-card__waiting" role="status">
+            待你确认
+            <span className="ui-sr-only">：{item.title || '智能体建议创建任务'}</span>
+          </span>
+        ) : null}
       </div>
       {item.description ? <p className="perm-card__desc">{item.description}</p> : null}
       {item.errorCode ? <p className="perm-card__desc">错误码：{item.errorCode}</p> : null}
@@ -353,7 +364,7 @@ function ToolCard({ item, onOpenDraft }: { item: ToolItem; onOpenDraft: () => vo
           </div>
         ) : null}
         {item.status === 'running' ? (
-          <div className="tool-card__running">
+          <div className="tool-card__running" role="status">
             <RefreshCw size={13} aria-hidden="true" className="spin" />
             工具调用进行中；结果返回后会更新此卡片。
           </div>
@@ -404,7 +415,7 @@ function TimelineRow({
               <span>{agent?.name ?? '智能体'}</span>
               {item.untrusted ? <Badge tone="neutral">回放内容</Badge> : null}
               {item.streaming ? (
-                <span className="tl-streaming">
+                <span className="tl-streaming" role="status">
                   <span className="stream-caret" aria-hidden="true" />
                   正在生成…
                 </span>
@@ -914,7 +925,7 @@ function SessionCenter({
         </div>
       </header>
 
-      <div className="timeline" aria-label="会话时间线">
+      <section className="timeline" role="log" aria-label="会话时间线" aria-live="polite" aria-relevant="additions">
         {timeline.length === 0 ? (
           <div className="timeline__empty">
             <EmptyState
@@ -934,12 +945,12 @@ function SessionCenter({
             />
           ))
         )}
-      </div>
+      </section>
 
       <div className="session-foot">
         {session.pendingQuestion && session.status === 'waiting_user' ? (
           <div className="question-card" data-testid="pending-question">
-            <div className="question-card__head">
+            <div className="question-card__head" role="status">
               <CircleHelp size={15} aria-hidden="true" />
               <span>智能体正在等你回复</span>
             </div>
@@ -1324,7 +1335,23 @@ function SyncDialog({
         </Dialog.Close>
       </div>
 
-      <div className="ui-modal__body form-stack">
+      <div
+        className="ui-modal__body form-stack"
+        aria-busy={discovering || importing || manualBusy || packBusy || startPackBusy || undefined}
+      >
+        {importing || manualBusy || packBusy || startPackBusy ? (
+          <p className="ui-sr-only" role="status" aria-live="polite">
+            {importing
+              ? cancellingImport
+                ? '正在取消导入…'
+                : `正在导入所选会话（${selected.length}）…`
+              : manualBusy
+                ? '正在导入手动会话引用…'
+                : packBusy
+                  ? '正在生成上下文包…'
+                  : '正在用上下文包新建会话…'}
+          </p>
+        ) : null}
         <label className="field">
           <span className="field__label">选择智能体</span>
           <select
@@ -1345,7 +1372,7 @@ function SyncDialog({
         {live ? (
           <>
             {discovering ? (
-              <div className="callout callout--info" data-testid="sync-discovering">
+              <div className="callout callout--info" role="status" aria-busy="true" data-testid="sync-discovering">
                 <RefreshCw size={16} aria-hidden="true" className="callout__icon spin" />
                 <div className="callout__body">
                   <div className="callout__title">正在发现厂商会话…</div>
@@ -1966,6 +1993,25 @@ export function SessionsPage() {
                 icon={<Search size={20} aria-hidden="true" />}
                 title="没有匹配的会话"
                 description="调整搜索关键词或智能体筛选；也可以从右上方「同步厂商会话」导入。"
+                action={
+                  query.trim() || agentFilter ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setQuery('');
+                        changeAgentFilter('');
+                      }}
+                    >
+                      清除筛选
+                    </Button>
+                  ) : (
+                    <Button variant="secondary" size="sm" onClick={() => openSync()}>
+                      <CloudDownload size={14} aria-hidden="true" />
+                      同步厂商会话
+                    </Button>
+                  )
+                }
               />
             ) : (
               groups.map((group) => (

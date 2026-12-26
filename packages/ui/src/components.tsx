@@ -1,4 +1,4 @@
-import type { ComponentPropsWithRef, ReactNode } from 'react';
+import type { ComponentPropsWithRef, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import { cn } from './cn';
 
 /* ------------------------------------------------------------------ */
@@ -129,11 +129,47 @@ export function Segmented<T extends string>({
   accent = false,
   className
 }: SegmentedProps<T>) {
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const key = event.key;
+    if (
+      key !== 'ArrowRight' &&
+      key !== 'ArrowDown' &&
+      key !== 'ArrowLeft' &&
+      key !== 'ArrowUp' &&
+      key !== 'Home' &&
+      key !== 'End'
+    ) {
+      return;
+    }
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.ui-seg__item'));
+    const currentIndex = buttons.indexOf(event.currentTarget.ownerDocument.activeElement as HTMLButtonElement);
+    if (currentIndex < 0 || buttons.length === 0) {
+      return;
+    }
+    event.preventDefault();
+    let nextIndex = currentIndex;
+    if (key === 'ArrowRight' || key === 'ArrowDown') {
+      nextIndex = (currentIndex + 1) % buttons.length;
+    } else if (key === 'ArrowLeft' || key === 'ArrowUp') {
+      nextIndex = (currentIndex - 1 + buttons.length) % buttons.length;
+    } else if (key === 'Home') {
+      nextIndex = 0;
+    } else if (key === 'End') {
+      nextIndex = buttons.length - 1;
+    }
+    buttons[nextIndex]?.focus();
+    const nextOption = options[nextIndex];
+    if (nextOption && nextOption.value !== value) {
+      onChange(nextOption.value);
+    }
+  };
+
   return (
     <div
       className={cn('ui-segmented', size === 'sm' && 'ui-segmented--sm', accent && 'ui-segmented--accent', className)}
       role="group"
       aria-label={ariaLabel}
+      onKeyDown={handleKeyDown}
     >
       {options.map((option) => (
         <button
@@ -141,6 +177,7 @@ export function Segmented<T extends string>({
           type="button"
           className="ui-seg__item"
           aria-pressed={option.value === value}
+          tabIndex={option.value === value ? 0 : -1}
           title={option.title}
           onClick={() => onChange(option.value)}
         >

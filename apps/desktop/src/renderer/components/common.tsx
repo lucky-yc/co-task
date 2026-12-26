@@ -23,7 +23,12 @@ export function SourceTag({ sourceId, compact = false }: { sourceId: InboxSource
 
 export function PriorityMark({ priority }: { priority: Priority }) {
   return (
-    <span className={`prio-mark prio-mark--${priority}`} title={`优先级：${PRIORITY_LABEL[priority]}`}>
+    <span
+      className={`prio-mark prio-mark--${priority}`}
+      role="img"
+      aria-label={`优先级：${PRIORITY_LABEL[priority]}`}
+      title={`优先级：${PRIORITY_LABEL[priority]}`}
+    >
       {PRIORITY_LABEL[priority]}
     </span>
   );

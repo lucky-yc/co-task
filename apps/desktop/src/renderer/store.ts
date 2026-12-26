@@ -96,6 +96,8 @@ export type UiPermissionDecision = 'allowed_once' | 'allowed_session' | 'rejecte
 
 export interface PrototypeState {
   liveMode: boolean;
+  hydrating: boolean;
+  hydrateError: string | null;
   tasks: Task[];
   sessions: Session[];
   timelines: Record<string, TimelineItem[]>;
@@ -206,9 +208,6 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     const id = nextId('toast');
     const toast: ToastMessage = { id, text, tone };
     set((state) => ({ toasts: [...state.toasts.slice(-3), toast] }));
-    window.setTimeout(() => {
-      get().dismissToast(id);
-    }, 4200);
   };
 
   const patchTimeline = (sessionId: string, updater: (items: TimelineItem[]) => TimelineItem[]): void => {
@@ -254,6 +253,8 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
 
   return {
     liveMode: false,
+    hydrating: false,
+    hydrateError: null,
     tasks: cloneInitial(TASKS),
     sessions: cloneInitial(SESSIONS),
     timelines: cloneInitial(TIMELINES),
@@ -1680,8 +1681,12 @@ async function hydrateAll(api: CotastApi): Promise<void> {
   for (const id of ids) {
     timelines[id] = mapSessionEvents(id, liveEvents[id] ?? []);
   }
+  const partialFailure = [tasksRes, projectsRes, agentsRes, sessionsRes, proactiveRes, sourcesRes, inboxRes].some(
+    (item) => item === null
+  );
   usePrototypeStore.setState({
     liveMode: true,
+    hydrateError: partialFailure ? '部分本地数据加载失败，当前部分内容可能为空或来自演示数据，请重试。' : null,
     tasks,
     todos: todoItemsFromTasks(taskDtos, new Date(now)),
     sessions,
@@ -1693,9 +1698,7 @@ async function hydrateAll(api: CotastApi): Promise<void> {
     drafts: proactive.drafts,
     audits: proactive.audits
   });
-  if (
-    [tasksRes, projectsRes, agentsRes, sessionsRes, proactiveRes, sourcesRes, inboxRes].some((item) => item === null)
-  ) {
+  if (partialFailure) {
     usePrototypeStore.getState().pushToast('部分本地数据加载失败，请稍后重试', 'error');
   }
 }
@@ -1709,12 +1712,17 @@ export async function hydrateFromIpc(): Promise<void> {
   if (hydratePromise) {
     return hydratePromise;
   }
+  usePrototypeStore.setState({ hydrating: true });
   hydratePromise = hydrateAll(api)
     .catch(() => {
+      usePrototypeStore.setState({
+        hydrateError: '本地数据加载失败，当前显示的是演示数据，请重试以读取本地数据。'
+      });
       usePrototypeStore.getState().pushToast('本地数据加载失败，请稍后重试', 'error');
     })
     .finally(() => {
       hydratePromise = null;
+      usePrototypeStore.setState({ hydrating: false });
     });
   return hydratePromise;
 }
