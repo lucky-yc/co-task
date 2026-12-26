@@ -1,4 +1,5 @@
 import type {
+  AgentCreateInput,
   AgentDto,
   AgentUpdateInput,
   AppearancePatch,
@@ -16,6 +17,8 @@ import type {
   McpAuditRecord,
   ModelPriceDto,
   ModelPriceInput,
+  OnboardingCompleteInput,
+  OnboardingState,
   PermissionDecision,
   ProjectDto,
   SessionCancelImportInput,
@@ -90,6 +93,11 @@ declare global {
     onChanged(listener: (state: AppearanceState) => void): () => void;
   }
 
+  interface CotastOnboardingBridge {
+    get(): Promise<OnboardingState>;
+    complete(input: OnboardingCompleteInput): Promise<OnboardingState>;
+  }
+
   interface CotastSystemBridge {
     getStatus(): Promise<SystemStatus>;
     onNavigate(listener: (path: string) => void): () => void;
@@ -108,6 +116,7 @@ declare global {
 
   interface CotastAgentsBridge {
     list(): Promise<{ agents: AgentDto[] }>;
+    create(input: AgentCreateInput): Promise<{ agent: AgentDto }>;
     update(input: AgentUpdateInput): Promise<{ agent: AgentDto }>;
     probe(input: { agentId: string }): Promise<{ agent: AgentDto }>;
   }
@@ -198,6 +207,7 @@ declare global {
     };
     widget: CotastWidgetBridge;
     appearance: CotastAppearanceBridge;
+    onboarding: CotastOnboardingBridge;
     system: CotastSystemBridge;
     tasks: CotastTasksBridge;
     projects: CotastProjectsBridge;

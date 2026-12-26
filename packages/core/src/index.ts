@@ -132,18 +132,28 @@ export {
 } from './tasks.js';
 
 export {
+  ONBOARDING_SETTINGS_KEY,
+  onboardingCompleteInputSchema,
+  onboardingStateSchema,
+  type OnboardingCompleteInput,
+  type OnboardingState
+} from './onboarding.js';
+
+export {
   AGENT_HEALTH_STATUSES,
   AGENT_PERMISSION_MODES,
   AGENT_PERMISSION_MODE_LABELS,
   DEFAULT_AGENT_PERMISSION_MODE,
   DEFAULT_PROACTIVE_DAILY_LIMIT,
   MAX_PROACTIVE_DAILY_LIMIT,
+  agentCreateInputSchema,
   agentDtoSchema,
   agentHealthSchema,
   agentPermissionDtoSchema,
   agentPermissionModeSchema,
   agentProbeInputSchema,
   agentUpdateInputSchema,
+  type AgentCreateInput,
   type AgentDto,
   type AgentHealthStatus,
   type AgentPermissionDto,

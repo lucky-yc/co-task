@@ -44,9 +44,15 @@ export function buildElectronEnv(
   return env;
 }
 
+export interface LaunchElectronOptions {
+  completeOnboarding?: boolean;
+  widgetEnabled?: boolean;
+}
+
 export async function launchElectron(
   dataDir: string,
-  extraEnv: Record<string, string> = {}
+  extraEnv: Record<string, string> = {},
+  options: LaunchElectronOptions = {}
 ): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
     executablePath: electronExecutablePath,
@@ -55,5 +61,34 @@ export async function launchElectron(
   });
   const page = await app.firstWindow();
   await page.waitForLoadState('domcontentloaded');
+  if (options.completeOnboarding !== false) {
+    await page.waitForFunction(() => {
+      const api = (globalThis as unknown as { api?: { onboarding?: unknown } }).api;
+      return Boolean(api?.onboarding);
+    });
+    const completed = await page.evaluate(
+      (widgetEnabled) => {
+        const api = (
+          globalThis as unknown as {
+            api: {
+              onboarding: {
+                get(): Promise<{ completed: boolean }>;
+                complete(input: { widgetEnabled: boolean }): Promise<unknown>;
+              };
+            };
+          }
+        ).api;
+        return api.onboarding.get().then(async (state) => {
+          if (state.completed) return true;
+          await api.onboarding.complete({ widgetEnabled });
+          return false;
+        });
+      },
+      options.widgetEnabled ?? true
+    );
+    if (!completed) {
+      await page.reload({ waitUntil: 'domcontentloaded' });
+    }
+  }
   return { app, page };
 }

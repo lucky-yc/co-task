@@ -14,7 +14,14 @@ import {
   type TaskSourceType,
   type WorkspaceChangeScope
 } from '@cotast/core';
-import { getAgentDto, listAgentDtos, listProjectDtos, updateAgentPermissionRecord } from '../db/repos/agents';
+import {
+  createAgentRecord,
+  getAgentDto,
+  listAgentDtos,
+  listProjectDtos,
+  updateAgentPermissionRecord
+} from '../db/repos/agents';
+import { parseAgentCommandLine } from './agents/command-line';
 import { createSettingsRepo } from '../db/repos/settings';
 import { insertUsageRecord } from '../db/repos/usage';
 import { listSessionEvents } from '../db/repos/session-events';
@@ -379,6 +386,21 @@ export async function createCollaborationRuntime(
     },
     [IPC_CHANNELS.projectsList]: () => ({ projects: listProjects() }),
     [IPC_CHANNELS.agentsList]: () => ({ agents: listAgentDtos(appDb, workspaceId) }),
+    [IPC_CHANNELS.agentsCreate]: (input) => {
+      const existing = listAgentDtos(appDb, workspaceId);
+      if (existing.length >= 50) {
+        throw new AppError('VALIDATION_FAILED', '智能体数量已达上限');
+      }
+      const parsed = parseAgentCommandLine(input.command);
+      const agent: AgentDto = createAgentRecord(appDb, {
+        workspaceId,
+        name: input.name,
+        command: parsed.command,
+        args: parsed.args
+      });
+      broadcast(['agents']);
+      return { agent };
+    },
     [IPC_CHANNELS.agentsUpdate]: (input) => {
       const existing = getAgentDto(appDb, input.agentId);
       if (!existing || existing.workspaceId !== workspaceId) {

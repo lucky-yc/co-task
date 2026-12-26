@@ -77,20 +77,24 @@ function AddAgentDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
   const [name, setName] = useState('');
   const [command, setCommand] = useState('');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const reset = () => {
     setName('');
     setCommand('');
     setError('');
+    setSaving(false);
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!command.trim()) {
       setError('请填写 ACP 启动命令');
       return;
     }
-    const agentId = store.addCustomAgent(name, command);
+    setSaving(true);
+    const agentId = await store.addCustomAgent(name, command);
+    setSaving(false);
     if (!agentId) {
       return;
     }
@@ -168,8 +172,8 @@ function AddAgentDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
                 <Dialog.Close asChild>
                   <Button variant="ghost">取消</Button>
                 </Dialog.Close>
-                <Button type="submit" variant="primary">
-                  添加智能体
+                <Button type="submit" variant="primary" disabled={saving}>
+                  {saving ? '正在添加…' : '添加智能体'}
                 </Button>
               </div>
             </div>

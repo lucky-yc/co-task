@@ -101,6 +101,7 @@ test.describe('CoTast M1 外观持久化与安全基线', () => {
         'drafts',
         'inbox',
         'llm',
+        'onboarding',
         'platform',
         'proactive',
         'projects',

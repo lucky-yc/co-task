@@ -71,3 +71,16 @@ export type AgentUpdateInput = z.infer<typeof agentUpdateInputSchema>;
 
 export const agentProbeInputSchema = z.object({ agentId: nonEmptyString }).strict();
 export type AgentProbeInput = z.infer<typeof agentProbeInputSchema>;
+
+export const agentCreateInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(64),
+    command: z
+      .string()
+      .trim()
+      .min(1)
+      .max(2048)
+      .refine((value) => !/[\0\r\n]/.test(value), { message: '启动命令不能包含控制字符' })
+  })
+  .strict();
+export type AgentCreateInput = z.infer<typeof agentCreateInputSchema>;

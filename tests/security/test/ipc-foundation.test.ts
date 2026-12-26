@@ -69,6 +69,9 @@ describe('security: IPC sender trust', () => {
 
   it('restricts usage and session-center writes to the main window frame', () => {
     for (const channel of [
+      IPC_CHANNELS.onboardingGet,
+      IPC_CHANNELS.onboardingComplete,
+      IPC_CHANNELS.agentsCreate,
       IPC_CHANNELS.sessionsDiscover,
       IPC_CHANNELS.sessionsImport,
       IPC_CHANNELS.sessionsRemoveImported,
@@ -189,7 +192,10 @@ describe('security: IPC sender trust', () => {
     const widgetDenied = [
       IPC_CHANNELS.tasksGet,
       IPC_CHANNELS.tasksCreate,
+      IPC_CHANNELS.agentsCreate,
       IPC_CHANNELS.agentsUpdate,
+      IPC_CHANNELS.onboardingGet,
+      IPC_CHANNELS.onboardingComplete,
       IPC_CHANNELS.sessionsList,
       IPC_CHANNELS.sessionsStart,
       IPC_CHANNELS.sessionsImport,
