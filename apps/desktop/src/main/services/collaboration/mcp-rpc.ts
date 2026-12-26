@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   FORBIDDEN_MCP_ARGUMENT_KEYS,
   mcpToolCallInputSchema,
@@ -10,34 +10,66 @@ import { ToolCallError, type ToolScope } from './proactive';
 export const MCP_RPC_MAX_BODY_BYTES = 64 * 1024;
 export const MCP_RPC_PATH = '/rpc';
 
+function digestToken(token: string): Buffer {
+  return createHash('sha256').update(token, 'utf8').digest();
+}
+
+function isLoopbackBindHost(host: string): boolean {
+  const normalized = host.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return normalized === 'localhost' || normalized === '::1' || normalized === '::ffff:127.0.0.1' || normalized.startsWith('127.');
+}
+
+function formatHostHeader(host: string, port: number): string {
+  const bare = host.replace(/^\[|\]$/g, '');
+  const formatted = bare.includes(':') ? `[${bare}]` : bare;
+  return `${formatted}:${port}`.toLowerCase();
+}
+
 export class SessionTokenRegistry {
-  private readonly tokens = new Map<string, ToolScope>();
+  private readonly tokens: Array<{ digest: Buffer; scope: ToolScope }> = [];
 
   static generateToken(): string {
     return randomBytes(32).toString('hex');
   }
 
   register(token: string, scope: ToolScope): void {
-    this.tokens.set(token, scope);
+    if (token.trim().length === 0) {
+      throw new Error('Session token must not be empty');
+    }
+    const digest = digestToken(token);
+    const existing = this.tokens.findIndex((entry) => timingSafeEqual(entry.digest, digest));
+    if (existing >= 0) {
+      this.tokens[existing] = { digest, scope };
+    } else {
+      this.tokens.push({ digest, scope });
+    }
   }
 
   unregister(token: string): void {
-    this.tokens.delete(token);
+    if (token.trim().length === 0) return;
+    const digest = digestToken(token);
+    const index = this.tokens.findIndex((entry) => timingSafeEqual(entry.digest, digest));
+    if (index >= 0) this.tokens.splice(index, 1);
   }
 
   unregisterSession(sessionId: string): void {
-    for (const [token, scope] of this.tokens) {
-      if (scope.sessionId === sessionId) this.tokens.delete(token);
+    for (let index = this.tokens.length - 1; index >= 0; index -= 1) {
+      if (this.tokens[index]?.scope.sessionId === sessionId) this.tokens.splice(index, 1);
     }
   }
 
   resolve(token: string | undefined): ToolScope | null {
     if (!token) return null;
-    return this.tokens.get(token) ?? null;
+    const digest = digestToken(token);
+    let matched: ToolScope | null = null;
+    for (const entry of this.tokens) {
+      if (timingSafeEqual(entry.digest, digest)) matched = entry.scope;
+    }
+    return matched;
   }
 
   size(): number {
-    return this.tokens.size;
+    return this.tokens.length;
   }
 }
 
@@ -118,11 +150,15 @@ export class McpRpcServer {
   private readonly onLog?: (message: string) => void;
   private server: Server | null = null;
   private urlValue: string | null = null;
+  private allowedHostHeaders = new Set<string>();
 
   constructor(options: McpRpcServerOptions) {
     this.registry = options.registry;
     this.handler = options.handler;
     this.host = options.host ?? '127.0.0.1';
+    if (!isLoopbackBindHost(this.host)) {
+      throw new Error('MCP RPC server must bind to a loopback address');
+    }
     this.port = options.port ?? 0;
     this.maxBodyBytes = options.maxBodyBytes ?? MCP_RPC_MAX_BODY_BYTES;
     if (options.onLog) this.onLog = options.onLog;
@@ -148,7 +184,14 @@ export class McpRpcServer {
       this.server = null;
       throw new Error('MCP RPC server did not bind to a TCP port');
     }
-    this.urlValue = `http://${this.host}:${address.port}`;
+    const allowedHosts = new Set<string>([formatHostHeader(address.address, address.port)]);
+    if (isLoopbackBindHost(address.address)) {
+      for (const alias of ['127.0.0.1', 'localhost', '::1']) {
+        allowedHosts.add(formatHostHeader(alias, address.port));
+      }
+    }
+    this.allowedHostHeaders = allowedHosts;
+    this.urlValue = `http://${this.host.includes(':') ? `[${this.host}]` : this.host}:${address.port}`;
     return this.urlValue;
   }
 
@@ -156,6 +199,7 @@ export class McpRpcServer {
     const server = this.server;
     this.server = null;
     this.urlValue = null;
+    this.allowedHostHeaders.clear();
     if (!server) return;
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
@@ -164,6 +208,15 @@ export class McpRpcServer {
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
+      const hostHeader = req.headers.host;
+      if (
+        !hostHeader ||
+        this.allowedHostHeaders.size === 0 ||
+        !this.allowedHostHeaders.has(hostHeader.toLowerCase())
+      ) {
+        fail(res, 403, 'forbidden_host', 'Host header is not allowed');
+        return;
+      }
       const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
       if (pathname !== MCP_RPC_PATH) {
         fail(res, 404, 'not_found', 'Unknown RPC path');
