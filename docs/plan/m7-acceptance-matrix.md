@@ -26,18 +26,18 @@
 
 ## 2. 非功能验收
 
-| 项目 | 目标 | 最终实测（2026-12-26 `corepack pnpm perf`） | 判定 |
+| 项目 | 目标 | 最终实测（2026-12-26 `corepack pnpm perf`，ADR-0017 审查修复后） | 判定 |
 |---|---|---|---|
-| 冷启动 | ≤3.0s | 冷启动 1748ms；harness 到可交互 2310ms（历史 M7 1826ms，M6 1032ms） | 达标（本机波动记录） |
-| 热启动 | ≤1.5s | 热启动 1065ms；harness 1640ms（历史 M7 1043ms，M6 1005ms） | 达标 |
-| 待办窗首次显示 | ≤500ms | 启动首次显示 34ms（页面加载 524ms）；空闲未创建中位数 533ms，样本 533/518/528/560/588ms（历史 M7 569ms） | **差距未关闭**：空闲创建超 500ms（测试上限 800ms `WIDGET_CREATE_GAP_CAP_MS`） |
-| 待办窗缓存切换 | ≤150ms | 中位数 1.19ms | 达标 |
-| ACP 更新 → 界面 | ≤100ms + 1 frame | 中位数 10ms、最大 18ms（样本 9/10/18/9/9/16/10/10；目标 100ms + 33ms 帧预算，ADR-0017） | **通过（本机/mock，范围受限）**：仅 8 个简单 `ping`/`pong` 回合；计时从主进程写入 `message.delta` 的 `createdAt` 到文本出现后的首个 rAF，不含 Agent→主进程传输/映射前耗时与合成器 present，不代表真实 Agent/重型流式 |
-| 10k 事件滚动 | ≥55fps | 10,000 行用户消息、151 帧/2515.9ms、60.02fps，p95 16.8ms、最大 19.9ms、无 >25ms 长帧（ADR-0017）；`SessionsPage` 未虚拟化 | **通过（本机自动化范围，形态受限）**：仅 10,000 条轻量 `message.completed` 用户消息、已挂载后的程序化滚动；未覆盖 Markdown/工具卡/混合事件、首屏挂载耗时与真实输入设备 |
-| 空闲内存 | ≤350MB | privateBytes 口径 207.37MB（辅助）；严格 workingSetSize 作用域 682.19MB / 全进程 1549.29MB（全进程 privateBytes 397.01MB；历史 M7 682.28/1548.46MB） | **差距未关闭**：严格 RSS 口径超目标，不宣称达标 |
-| 单批写 10 事件 | ≤10ms | 中位数 1.63ms | 达标 |
-| 2,000 条回放导入 | ≤5s、原子投影重建 ≤300ms、不阻塞 UI | ingest 255.23ms、rebuild 62.61ms、事务 commit 275.14ms（数据库达标）；UI 交互性无 E2E 计时（主进程同步事务约 0.28s 阻塞 IPC） | **部分**：DB 达标，UI 不阻塞未验证 |
-| 100k 用量 30 天聚合 | ≤300ms | 中位数 235.9ms（样本 190.1–281.2ms；历史曾出现单次 335ms，波动披露） | 达标（中位数；单次波动披露） |
+| 冷启动 | ≤3.0s | 冷启动 1707ms；harness 到可交互 2238ms（历史 M7 1826ms，M6 1032ms） | 达标（本机波动记录） |
+| 热启动 | ≤1.5s | 热启动 1387ms；harness 2015ms（历史 M7 1043ms，M6 1005ms） | 达标 |
+| 待办窗首次显示 | ≤500ms | 启动首次显示 32ms（页面加载 480ms）；空闲未创建中位数 529ms，样本 515/552/529/501/533ms（历史 533ms、569ms） | **差距未关闭**：空闲创建超 500ms（测试上限 800ms `WIDGET_CREATE_GAP_CAP_MS`） |
+| 待办窗缓存切换 | ≤150ms | 中位数 0.97ms | 达标 |
+| ACP 更新 → 界面 | ≤100ms + 1 frame | 中位数 8.5ms、最大 21ms（样本 9/9/7/21/5/8/9/6；帧预算 16.67ms ≈ `1000/60`，目标 100ms + 1 帧，ADR-0017） | **通过（本机/mock，范围受限）**：仅 8 个简单 `ping`/`pong` 回合；计时从主进程写入 `message.delta` 的 `createdAt` 到文本出现后的首个 rAF，不含 Agent 传输、SDK 解析、`AcpEventMapper` 映射及之前耗时与合成器 present，不代表真实 Agent/重型流式 |
+| 10k 事件滚动 | ≥55fps | 10,000 行用户消息、151 帧/2516.2ms、60.01fps，p95 16.9ms、最大 21.1ms、无 >25ms 长帧，`scrollCoverage` 1.05%（ADR-0017）；`SessionsPage` 未虚拟化 | **通过（本机自动化范围，形态受限）**：仅 10,000 条轻量 `message.completed` 用户消息、已挂载后的程序化滚动（约 1.05% 内容；FPS 仅主线程 rAF 节拍，不证明合成器 present/掉帧）；未覆盖 Markdown/工具卡/混合事件、首屏挂载耗时与真实输入设备 |
+| 空闲内存 | ≤350MB | privateBytes 口径 209.4MB（辅助）；严格 workingSetSize 作用域 682.81MB / 全进程 1548.11MB（全进程 privateBytes 406.85MB；历史 M7 682.28/1548.46MB） | **差距未关闭**：严格 RSS 口径超目标，不宣称达标 |
+| 单批写 10 事件 | ≤10ms | 中位数 2.48ms | 达标 |
+| 2,000 条回放导入 | ≤5s、原子投影重建 ≤300ms、不阻塞 UI | ingest 267.27ms、rebuild 60.36ms、事务 commit 297.65ms（数据库达标）；UI 交互性无 E2E 计时（主进程同步事务约 0.28s 阻塞 IPC） | **部分**：DB 达标，UI 不阻塞未验证 |
+| 100k 用量 30 天聚合 | ≤300ms | 中位数 252.5ms（样本 200.1–291.4ms；历史曾出现单次 335ms，波动披露） | 达标（中位数；单次波动披露） |
 | 崩溃自由会话 | Beta ≥99.5% | 无真实遥测/上报，未采集 | 未验证 |
 | 无 P0/P1 安全问题 | 无 | 安全套件 12 文件 80 项通过；M7 新增面审计：onboarding 通道仅主窗口、widget 拒绝 onboarding/agentsCreate、Agent 命令解析无 shell 且限长限 token、zod 严格校验、Agent 数量上限 50、IPC senderFrame + 输出校验；M7 后补验 bridge 冒烟钩子仅打包态 CLI 绝对路径、用户目录隔离、瞬态令牌不落日志/证据 | 自动测试与审计范围内无 P0/P1（无外部渗透/真实 Agent 攻击测试） |
 | 键盘可达与对比度 | 核心页面键盘可达；自动对比度通过 | `check:contrast` 通过（79 enforced pairs / 4 waived / 0 failure）；`test:e2e` `keyboard-a11y.spec.ts` 4 项（ADR-0016）：① 引导向导 radiogroup 键盘切换与 5 步 Enter 推进、首任务键盘创建；② 跳过链接、主导航、六页（任务/收件箱/智能体/会话/设置/总览）主内容区从入口逐次 Tab 遍历至离开主内容区（每停靠点可见、有名称、计算轮廓非 none 且宽度 > 0）；③ 设置页主题/配色键盘切换与 `dark:amber` 持久化、任务视图分段 `ArrowLeft/Right`、新建任务弹窗自动聚焦与 Escape 归还焦点/可见轮廓、待办窗预览弹窗 Tab 回绕焦点陷阱与 Escape 归还；④ 待办窗菜单 Tab/Arrow/Escape、Tab 遍历至快速添加输入框（每步可见轮廓）、快速添加、空格完成与撤销恢复；`ModalContent` 修复 13 处外部状态弹窗焦点丢失，`widget.tsx` 导入 `@cotast/ui/tokens.css` 修复独立待办窗缺少 token 导致焦点轮廓/主题变量未解析 | **通过（本机 Windows 11 自动化范围）**；仅初始状态逐页 Tab 遍历，13 处弹窗未逐一断言焦点归还（仅任务新建与待办窗预览强断言；其余 11 处中 `analyze-dialog`（InboxPage）与 `add-agent-dialog`（AgentsPage）无既有 E2E 覆盖，其余 9 处有既有打开/关闭引用）；未做屏幕阅读器/无障碍树、焦点语义顺序、局部对比度人工审计与 macOS 验证 |
@@ -47,7 +47,7 @@
 - **阻塞 `v1.0.0-rc.1` 的缺口**
   1. §8.4 #3：未提供/未联调 **2 个真实 ACP Agent**（能力矩阵、工具卡、重启/崩溃、`session/list|load|resume|close`、`usage_update` 实测）。
   2. §8.4 #11：**Windows 代码签名证书**、**Apple Developer ID + 公证**、**macOS 13+ 机器**、真实 staging 更新源与升级安装/卸载未验证（打包应用内 bridge→主进程 RPC 回环已由 ADR-0015 补验通过，不阻塞）。
-  3. Beta 崩溃自由会话 ≥99.5% 无遥测样本；§7.2 待办窗空闲创建（533ms > 500ms）、严格 RSS 内存（682MB/1549MB > 350MB）、回放 UI 不阻塞等差距未关闭（核心页面键盘可达性自动化已由 ADR-0016 补齐；ACP 更新上屏与 10k 滚动基准已由 ADR-0017 补齐——均为本机自动化范围，限制见 §2，不再列为未验证缺口）。
+  3. Beta 崩溃自由会话 ≥99.5% 无遥测样本；§7.2 待办窗空闲创建（529ms > 500ms）、严格 RSS 内存（682.81MB/1548.11MB > 350MB）、回放 UI 不阻塞等差距未关闭（核心页面键盘可达性自动化已由 ADR-0016 补齐；ACP 更新上屏与 10k 滚动基准已由 ADR-0017 补齐——均为本机自动化范围，限制见 §2，不再列为未验证缺口）。
   4. 真实三源账号（禅道/飞书/GitHub）兼容性待补验（§8.4 #6 条款允许 mock，但生产可用性需真实账号）。
 - **不阻塞但待确认**：`@cotast/plugin-sdk` 许可证与仓库归属（暂按 Apache-2.0、V1 留 monorepo）。
 - **决策**：按批准计划 M7 门槛「8.4 #3 真实 2 Agent 与 #11 签名安装包未过不得打 RC」，本阶段**只打带缺口里程碑标签 `milestone-m7`，不打 `v1.0.0-rc.1`**，由用户决定提供外部输入补验或明确接受缺口。发布检查表见 `docs/release/release-checklist.md`。
@@ -63,5 +63,5 @@
 - `corepack pnpm m0:smoke`：6/6 通过（release 复用 M6 产物 v0.0.1-r7 / v0.0.2-r6，打包产物不含 M7 代码；重写的 `docs/evidence/m0` 已恢复为已提交版本）。
 - M7 后补验（ADR-0015，`feat/m7-bridge-loopback`）：重新打包 `v0.0.1-r8` / `v0.0.2-r7` 后 release 冒烟 **17/17**（新增 `packaged-mcp-bridge-rpc-loopback`、`packaged-mcp-bridge-rejects-invalid-token`），全量 `m0:smoke` **6/6**（release 17/17），安全 12 文件 80 项；`docs/evidence/m0/` 已更新为本次全量证据。未移动 `milestone-m7` tag，不改变 RC 缺口结论。
 - M7 后补验之二（ADR-0016，`feat/m7-keyboard-a11y`）：`keyboard-a11y.spec.ts` 4 项 + `ModalContent` 修复 13 处外部状态弹窗焦点归还 + `widget.tsx` 导入 `@cotast/ui/tokens.css` 修复独立待办窗 token；`corepack pnpm verify`（typecheck/lint；contrast 79 enforced pairs / 4 waived / 0 failure；vitest 81 文件 648 项；契约 2 文件 8 项；递归构建）、安全 12 文件 80 项、视觉 11/11、全量 E2E 33/33（3.8m）、定向复跑键盘 spec 4/4（13.1s）通过。合并 `main`（`d2327f6`）后主线复跑 `verify`、安全 12 文件 80 项、视觉 11/11、全量 E2E 33/33（3.9m）通过。未重跑 `test:db`/`perf`/`m0:smoke`（改动仅渲染层弹窗包装、待办窗入口样式导入、E2E 与文档，未触及主进程/DB 迁移/性能路径；未重新打包验证）。未移动 `milestone-m7` tag，不改变 RC 缺口结论。
-- M7 后补验之三（ADR-0017，`feat/m7-perf-baselines`）：新增 `tests/e2e/specs/perf-latency-scroll.spec.ts`（`@perf`）；定向复跑 2/2 通过（17.2s）；`corepack pnpm verify` 通过（typecheck/lint；contrast 79 enforced/4 waived/0 failure；vitest 81 文件 648 项；契约 2 文件 8 项；递归构建）；全量 `corepack pnpm perf` 7 项通过（后端 4 + 桌面 3：ACP 延迟中位数 10ms/最大 18ms；10k 滚动 60.02fps、p95 16.8ms、最大 19.9ms、长帧 0；既有待办窗空闲创建 533ms、严格 workingSetSize 682.19/1549.29MB 等差距保留）。未改动生产代码；未重跑 `test:security`/`test:db`/`test:visual`/全量 `test:e2e`/`m0:smoke`（新用例仅在 `@perf` 项目运行，不进入常规 E2E 33 项）。未移动 `milestone-m7` tag，不改变 RC 缺口结论。
+- M7 后补验之三（ADR-0017，`feat/m7-perf-baselines`）：新增 `tests/e2e/specs/perf-latency-scroll.spec.ts`（`@perf`）；初审 2 项 P2（帧预算 16.67ms、共享窗口聚焦）与 3 项 P3（边界措辞、日志引用、滚动断言/覆盖）已在 `93db33d` 与文档修复；修复后 `corepack pnpm verify` 通过（typecheck/lint；contrast 79 enforced/4 waived/0 failure；vitest 81 文件 648 项；契约 2 文件 8 项；递归构建）；全量 `corepack pnpm perf` 7 项通过（后端 4 + 桌面 3：ACP 延迟中位数 8.5ms/最大 21ms；10k 滚动 60.01fps、p95 16.9ms、最大 21.1ms、长帧 0、finalScrollTop 9060、scrollCoverage 1.05%；既有待办窗空闲创建 529ms、严格 workingSetSize 682.81/1548.11MB 等差距保留）。未改动生产代码；未重跑 `test:security`/`test:db`/`test:visual`/全量 `test:e2e`/`m0:smoke`（新用例仅在 `@perf` 项目运行，不进入常规 E2E 33 项）。未移动 `milestone-m7` tag，不改变 RC 缺口结论。
 - M7 审查：无 P0/P1，P2 5 项关闭（详见 ADR-0014）；审查修复后 `verify`/安全/DB/视觉/E2E/冒烟复跑结果记录在 `docs/plan/status.md`「M7 验证记录」。
