@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
+import { ModalContent } from '../components/ModalContent';
 import {
   Activity,
   ChartColumn,
@@ -1103,7 +1104,7 @@ export function StatsView() {
       <Dialog.Root open={priceOpen} onOpenChange={setPriceOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="ui-overlay" />
-          <Dialog.Content className="ui-modal ui-modal--drawer" data-testid="price-drawer">
+          <ModalContent className="ui-modal ui-modal--drawer" data-testid="price-drawer">
             <div className="ui-modal__header">
               <div>
                 <div className="ui-modal__eyebrow">用量统计 · 单价配置</div>
@@ -1352,7 +1353,7 @@ export function StatsView() {
                 </Dialog.Close>
               </div>
             </div>
-          </Dialog.Content>
+          </ModalContent>
         </Dialog.Portal>
       </Dialog.Root>
 
@@ -1360,7 +1361,7 @@ export function StatsView() {
       <Dialog.Root open={clearOpen} onOpenChange={setClearOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="ui-overlay" />
-          <Dialog.Content className="ui-modal ui-modal--sm" data-testid="clear-stats-dialog">
+          <ModalContent className="ui-modal ui-modal--sm" data-testid="clear-stats-dialog">
             <div className="ui-modal__header">
               <div>
                 <div className="ui-modal__eyebrow">清空统计</div>
@@ -1386,7 +1387,7 @@ export function StatsView() {
                 </Button>
               </div>
             </div>
-          </Dialog.Content>
+          </ModalContent>
         </Dialog.Portal>
       </Dialog.Root>
 
@@ -1394,7 +1395,7 @@ export function StatsView() {
       <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="ui-overlay" />
-          <Dialog.Content className="ui-modal ui-modal--sm" data-testid="usage-settings-dialog">
+          <ModalContent className="ui-modal ui-modal--sm" data-testid="usage-settings-dialog">
             <div className="ui-modal__header">
               <div>
                 <div className="ui-modal__eyebrow">用量统计 · 设置</div>
@@ -1464,7 +1465,7 @@ export function StatsView() {
                 </Button>
               </div>
             </div>
-          </Dialog.Content>
+          </ModalContent>
         </Dialog.Portal>
       </Dialog.Root>
     </div>

@@ -1,8 +1,8 @@
-# M7 §8.4 验收矩阵与证据（2026-12-26；M7 后补验更新）
+# M7 §8.4 验收矩阵与证据（2026-12-26；M7 后补验更新：ADR-0015 打包回环、ADR-0016 键盘无障碍）
 
-- 依据：`docs/项目方案书.md` §8.4 / §7.2、ADR-0006（mock 口径）、ADR-0013（M6 差距）。
+- 依据：`docs/项目方案书.md` §8.4 / §7.2、ADR-0006（mock 口径）、ADR-0013（M6 差距）、ADR-0015（打包回环）、ADR-0016（键盘无障碍）。
 - 环境：Windows 11（本机桌面会话），Electron 45.8.2，Node 24.16.0，pnpm 12.30.1；未在 macOS / macOS 13+ 运行。
-- 结论：**mock 主线功能验收 11 条均有证据；§8.4 #3（真实 2 个 ACP Agent）与 #11（签名安装包 / 公证 / macOS / staging 自动更新）未通过，按计划不得打 `v1.0.0-rc.1`**。本里程碑为「带缺口里程碑」，不构成可发布结论。
+- 结论：**mock 主线功能验收 11 条均有证据；§8.4 #3（真实 2 个 ACP Agent）与 #11（签名安装包 / 公证 / macOS / staging 自动更新）未通过，按计划不得打 `v1.0.0-rc.1`**。本里程碑为「带缺口里程碑」，不构成可发布结论。键盘无障碍自动化已由 ADR-0016 补齐（范围见 §2），不改变上述 RC 结论。
 - 状态口径：
   - **通过（本机/mock）**：本机自动化测试或已提交冒烟证据覆盖条款全部要点，但外部依赖为 mock 或仅单测/算法验证。
   - **部分**：条款内部分要点通过，存在未覆盖子项或仅单测/算法验证。
@@ -40,14 +40,14 @@
 | 100k 用量 30 天聚合 | ≤300ms | 中位数 257.8ms（样本 225.4–335ms；M6 217.1ms） | 达标（中位数；单次最大 335ms 高于目标，波动披露） |
 | 崩溃自由会话 | Beta ≥99.5% | 无真实遥测/上报，未采集 | 未验证 |
 | 无 P0/P1 安全问题 | 无 | 安全套件 12 文件 80 项通过；M7 新增面审计：onboarding 通道仅主窗口、widget 拒绝 onboarding/agentsCreate、Agent 命令解析无 shell 且限长限 token、zod 严格校验、Agent 数量上限 50、IPC senderFrame + 输出校验；M7 后补验 bridge 冒烟钩子仅打包态 CLI 绝对路径、用户目录隔离、瞬态令牌不落日志/证据 | 自动测试与审计范围内无 P0/P1（无外部渗透/真实 Agent 攻击测试） |
-| 键盘可达与对比度 | 核心页面键盘可达；自动对比度通过 | `check:contrast` 通过；引导向导含 radiogroup 键盘/aria-live/焦点样式、reduced-motion；无 DOM 焦点遍历自动化 | **部分**：对比度达标，键盘可达性无自动化验证 |
+| 键盘可达与对比度 | 核心页面键盘可达；自动对比度通过 | `check:contrast` 通过（79 enforced pairs / 4 waived / 0 failure）；`test:e2e` `keyboard-a11y.spec.ts` 4 项（ADR-0016）：① 引导向导 radiogroup 键盘切换与 5 步 Enter 推进、首任务键盘创建；② 跳过链接、主导航、六页（任务/收件箱/智能体/会话/设置/总览）主内容区从入口逐次 Tab 遍历至离开主内容区（每停靠点可见、有名称、计算轮廓非 none 且宽度 > 0）；③ 设置页主题/配色键盘切换与 `dark:amber` 持久化、任务视图分段 `ArrowLeft/Right`、新建任务弹窗自动聚焦与 Escape 归还焦点/可见轮廓、待办窗预览弹窗 Tab 回绕焦点陷阱与 Escape 归还；④ 待办窗菜单 Tab/Arrow/Escape、Tab 遍历至快速添加输入框（每步可见轮廓）、快速添加、空格完成与撤销恢复；`ModalContent` 修复 13 处外部状态弹窗焦点丢失，`widget.tsx` 导入 `@cotast/ui/tokens.css` 修复独立待办窗缺少 token 导致焦点轮廓/主题变量未解析 | **通过（本机 Windows 11 自动化范围）**；仅初始状态逐页 Tab 遍历，13 处弹窗未逐一断言焦点归还（仅任务新建与待办窗预览强断言；其余 11 处中 `analyze-dialog`（InboxPage）与 `add-agent-dialog`（AgentsPage）无既有 E2E 覆盖，其余 9 处有既有打开/关闭引用）；未做屏幕阅读器/无障碍树、焦点语义顺序、局部对比度人工审计与 macOS 验证 |
 
 ## 3. 缺口与 RC 决策
 
 - **阻塞 `v1.0.0-rc.1` 的缺口**
   1. §8.4 #3：未提供/未联调 **2 个真实 ACP Agent**（能力矩阵、工具卡、重启/崩溃、`session/list|load|resume|close`、`usage_update` 实测）。
   2. §8.4 #11：**Windows 代码签名证书**、**Apple Developer ID + 公证**、**macOS 13+ 机器**、真实 staging 更新源与升级安装/卸载未验证（打包应用内 bridge→主进程 RPC 回环已由 ADR-0015 补验通过，不阻塞）。
-  3. Beta 崩溃自由会话 ≥99.5% 无遥测样本；§7.2 待办窗空闲创建（569ms > 500ms）、严格 RSS 内存（682MB/1548MB > 350MB）、ACP 延迟、10k 滚动、回放 UI 不阻塞、键盘可达性差距未关闭。
+  3. Beta 崩溃自由会话 ≥99.5% 无遥测样本；§7.2 待办窗空闲创建（569ms > 500ms）、严格 RSS 内存（682MB/1548MB > 350MB）、ACP 延迟、10k 滚动、回放 UI 不阻塞等差距未关闭（核心页面键盘可达性自动化已由 ADR-0016 补齐，范围与限制见 §2，不再列为缺口）。
   4. 真实三源账号（禅道/飞书/GitHub）兼容性待补验（§8.4 #6 条款允许 mock，但生产可用性需真实账号）。
 - **不阻塞但待确认**：`@cotast/plugin-sdk` 许可证与仓库归属（暂按 Apache-2.0、V1 留 monorepo）。
 - **决策**：按批准计划 M7 门槛「8.4 #3 真实 2 Agent 与 #11 签名安装包未过不得打 RC」，本阶段**只打带缺口里程碑标签 `milestone-m7`，不打 `v1.0.0-rc.1`**，由用户决定提供外部输入补验或明确接受缺口。发布检查表见 `docs/release/release-checklist.md`。
@@ -58,8 +58,9 @@
 - `corepack pnpm test:security`：12 文件 80 项通过（2026-12-26；M7 后补验新增 bridge 开关测试 1 项）。
 - `corepack pnpm test:db`：通过（Electron SQLite WAL/FTS5/迁移/备份/投影/只读降级无回归）。
 - `corepack pnpm test:visual`：11/11 通过（Windows 11 基线）。
-- `corepack pnpm test:e2e`：29/29 通过（含 `m7-onboarding.spec.ts` 2 项、`m7-acceptance-matrix.spec.ts` 2 项）。
+- `corepack pnpm test:e2e`：**33/33** 通过（3.8m；键盘无障碍补验修复后全量复跑，含新增 `keyboard-a11y.spec.ts` 4 项；此前 M7 归档 29/29）。
 - `corepack pnpm perf`：后端 2 文件 4 项 + 桌面 1 项通过（指标见第 2 节，差距保留；该次采集在审查 P2 修复前，修复仅涉及引导错误/重试分支）。
 - `corepack pnpm m0:smoke`：6/6 通过（release 复用 M6 产物 v0.0.1-r7 / v0.0.2-r6，打包产物不含 M7 代码；重写的 `docs/evidence/m0` 已恢复为已提交版本）。
 - M7 后补验（ADR-0015，`feat/m7-bridge-loopback`）：重新打包 `v0.0.1-r8` / `v0.0.2-r7` 后 release 冒烟 **17/17**（新增 `packaged-mcp-bridge-rpc-loopback`、`packaged-mcp-bridge-rejects-invalid-token`），全量 `m0:smoke` **6/6**（release 17/17），安全 12 文件 80 项；`docs/evidence/m0/` 已更新为本次全量证据。未移动 `milestone-m7` tag，不改变 RC 缺口结论。
+- M7 后补验之二（ADR-0016，`feat/m7-keyboard-a11y`）：`keyboard-a11y.spec.ts` 4 项 + `ModalContent` 修复 13 处外部状态弹窗焦点归还 + `widget.tsx` 导入 `@cotast/ui/tokens.css` 修复独立待办窗 token；`corepack pnpm verify`（typecheck/lint；contrast 79 enforced pairs / 4 waived / 0 failure；vitest 81 文件 648 项；契约 2 文件 8 项；递归构建）、安全 12 文件 80 项、视觉 11/11、全量 E2E 33/33（3.8m）、定向复跑键盘 spec 4/4（13.1s）通过。未重跑 `test:db`/`perf`/`m0:smoke`（改动仅渲染层弹窗包装、待办窗入口样式导入、E2E 与文档，未触及主进程/DB 迁移/性能路径；未重新打包验证）。未移动 `milestone-m7` tag，不改变 RC 缺口结论。
 - M7 审查：无 P0/P1，P2 5 项关闭（详见 ADR-0014）；审查修复后 `verify`/安全/DB/视觉/E2E/冒烟复跑结果记录在 `docs/plan/status.md`「M7 验证记录」。

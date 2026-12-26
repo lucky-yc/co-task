@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
+import { ModalContent } from '../components/ModalContent';
 import {
   CircleAlert,
   CircleCheck,
@@ -114,7 +115,7 @@ function AddAgentDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
     >
       <Dialog.Portal>
         <Dialog.Overlay className="ui-overlay" />
-        <Dialog.Content className="ui-modal" data-testid="add-agent-dialog">
+        <ModalContent className="ui-modal" data-testid="add-agent-dialog">
           <form onSubmit={handleSubmit}>
             <div className="ui-modal__header">
               <div>
@@ -178,7 +179,7 @@ function AddAgentDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
               </div>
             </div>
           </form>
-        </Dialog.Content>
+        </ModalContent>
       </Dialog.Portal>
     </Dialog.Root>
   );
@@ -192,7 +193,7 @@ function AuditDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (ope
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="ui-overlay" />
-        <Dialog.Content className="ui-modal ui-modal--wide" data-testid="audit-dialog">
+        <ModalContent className="ui-modal ui-modal--wide" data-testid="audit-dialog">
           <div className="ui-modal__header">
             <div>
               <div className="ui-modal__eyebrow">智能体 · 主动建任务</div>
@@ -248,7 +249,7 @@ function AuditDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (ope
               <Button variant="secondary">关闭</Button>
             </Dialog.Close>
           </div>
-        </Dialog.Content>
+        </ModalContent>
       </Dialog.Portal>
     </Dialog.Root>
   );

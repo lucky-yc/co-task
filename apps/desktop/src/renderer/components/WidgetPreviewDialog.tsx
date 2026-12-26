@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
+import { ModalContent } from './ModalContent';
 import { X } from 'lucide-react';
 import { Button, cn } from '@cotast/ui';
 import { usePrototypeStore } from '../store';
@@ -33,7 +34,7 @@ export function WidgetPreviewDialog({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="ui-overlay" />
-        <Dialog.Content className="ui-modal ui-modal--wide widget-preview-modal" data-testid="widget-preview-dialog">
+        <ModalContent className="ui-modal ui-modal--wide widget-preview-modal" data-testid="widget-preview-dialog">
           <div className="ui-modal__header">
             <div>
               <div className="ui-modal__eyebrow">桌面待办窗 · 独立透明窗口</div>
@@ -165,7 +166,7 @@ export function WidgetPreviewDialog({
               <Button variant="secondary">关闭</Button>
             </Dialog.Close>
           </div>
-        </Dialog.Content>
+        </ModalContent>
       </Dialog.Portal>
     </Dialog.Root>
   );

@@ -7,6 +7,7 @@ import type { TodoItem } from './fixtures/types';
 import { TodoWidget } from './widget/TodoWidget';
 import { mapTasksToTodoItems } from './widget/widget-live';
 import { createAppearancePersistence } from './appearance-persistence';
+import '@cotast/ui/tokens.css';
 import './widget-transparent.css';
 
 /**

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
+import { ModalContent } from './ModalContent';
 import {
   Bot,
   Check,
@@ -217,7 +218,7 @@ export function OnboardingWizard({
     <Dialog.Root open onOpenChange={() => undefined}>
       <Dialog.Portal>
         <Dialog.Overlay className="ui-overlay" />
-        <Dialog.Content
+        <ModalContent
           className="ui-modal onboarding-modal"
           data-testid="onboarding-wizard"
           onEscapeKeyDown={(event) => event.preventDefault()}
@@ -575,7 +576,7 @@ export function OnboardingWizard({
               )}
             </div>
           </div>
-        </Dialog.Content>
+        </ModalContent>
       </Dialog.Portal>
     </Dialog.Root>
   );
