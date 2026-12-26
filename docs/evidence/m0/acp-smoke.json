@@ -1,7 +1,7 @@
 {
   "passed": true,
-  "startedAt": "2026-12-25T05:12:09.522Z",
-  "finishedAt": "2026-12-25T05:12:12.702Z",
+  "startedAt": "2026-12-26T05:40:34.585Z",
+  "finishedAt": "2026-12-26T05:40:37.512Z",
   "agent": "tests/mock-acp-agent (independent mock, JSON-RPC over stdio)",
   "client": "packages/acp-host (built dist, @agentclientprotocol/sdk 2.16.1)",
   "realAgentGap": "NOT VERIFIED: requires 2 real ACP agents (proposal §8.4 #3)",
@@ -517,7 +517,7 @@
       "name": "host-pid-present",
       "passed": true,
       "detail": {
-        "pid": 25428
+        "pid": 16976
       }
     },
     {
@@ -535,7 +535,7 @@
       "passed": true,
       "detail": {
         "code": "agent_crashed",
-        "message": "ACP agent exited unexpectedly (code=1, signal=null); stderr: [mock-acp-agent] starting (profile=full, draftTokenUsage=false, cwd=C:\\Users\\JCraft\\AppData\\Local\\Temp\\cotast-acp-smoke-jD2CnO)\n[mock-acp-agent] initialized (profile=full, protocolVersion=1, client=CoTast)"
+        "message": "ACP agent exited unexpectedly (code=1, signal=null); stderr: [mock-acp-agent] starting (profile=full, draftTokenUsage=false, cwd=C:\\Users\\JCraft\\AppData\\Local\\Temp\\cotast-acp-smoke-KudMJ4)\n[mock-acp-agent] initialized (profile=full, protocolVersion=1, client=CoTast)"
       }
     },
     {

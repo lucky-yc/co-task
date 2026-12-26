@@ -1,7 +1,7 @@
 {
   "passed": true,
-  "timestamp": "2026-12-25T05:12:15.724Z",
-  "mockServicesUrl": "http://127.0.0.1:57108",
+  "timestamp": "2026-12-26T05:40:40.876Z",
+  "mockServicesUrl": "http://127.0.0.1:54293",
   "workerRuntime": {
     "electron": "45.8.2",
     "node": "24.24.0"

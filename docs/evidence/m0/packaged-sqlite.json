@@ -4,7 +4,7 @@
   "node": "24.24.0",
   "modules": "150",
   "packaged": true,
-  "executablePath": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.1-r7\\win-unpacked\\CoTast.exe",
+  "executablePath": "D:\\Code\\pinzheng\\incentive-plan\\CoTask\\release\\v0.0.1-r8\\win-unpacked\\CoTast.exe",
   "sqliteVersion": "3.54.1",
   "fts5": true,
   "journalMode": "wal",

@@ -43,8 +43,8 @@ corepack pnpm --filter @cotast/desktop preview
 - 构建产物：`release/v<version>-rN/CoTast-Setup-<version>.exe`、`latest.yml`、blockmap 等；`release/` 在根目录被 gitignore。
 - 打包配置：`asar` + `asarUnpack` `better-sqlite3`；Electron Fuses 禁用 `RunAsNode`/`NODE_OPTIONS`/`--inspect`，启用 `EnableEmbeddedAsarIntegrityValidation` 与 `OnlyLoadAppFromAsar`（第 9 字节未配置/未断言，详见 ADR-0013）。
 - 更新源：`electron-builder.yml` 当前配置为本地回环 generic feed `http://127.0.0.1:8787/updates`，仅用于发布冒烟；**尚未配置真实 staging 更新源**。
-- 本地发布冒烟：`node tests/smoke/release-smoke.mjs`（或 `corepack pnpm m0:smoke -- --only=release`）验证未签名 NSIS 产物、Fuses、打包 SQLite、打包内置 bridge 独立握手、本地 feed 版本检测与下载校验；最近一次 15/15 通过，证据在 `docs/evidence/m0/`。
-- 未验证：Authenticode 签名与时间戳、`quitAndInstall` 实际升级安装、卸载器、NSIS 差分更新、真实 CDN/staging、Apple Developer ID 签名/公证/stapling、macOS 13+、打包应用内 MCP bridge→主进程 RPC 回环联动。
+- 本地发布冒烟：`node tests/smoke/release-smoke.mjs`（或 `corepack pnpm m0:smoke -- --only=release`）验证未签名 NSIS 产物、Fuses、打包 SQLite、打包内置 bridge 独立握手、打包应用内 bridge→主进程 RPC 回环（含无效 token 401）、本地 feed 版本检测与下载校验；最近一次 17/17 通过（`v0.0.1-r8`/`v0.0.2-r7`，ADR-0015），证据在 `docs/evidence/m0/`。
+- 未验证：Authenticode 签名与时间戳、`quitAndInstall` 实际升级安装、卸载器、NSIS 差分更新、真实 CDN/staging、Apple Developer ID 签名/公证/stapling、macOS 13+。
 
 ## 5. 签名与发布步骤（待外部输入）
 

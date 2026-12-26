@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import {
   AppError,
   IPC_CHANNELS,
@@ -58,6 +58,7 @@ export interface CollaborationRuntimeOptions {
   dataDir: string;
   isPackaged: boolean;
   mainDir: string;
+  smokeBridge?: { outPath: string };
   broadcastSessionEvent: (envelope: SessionEventEnvelope) => void;
   broadcastWorkspaceChanged: (scopes: WorkspaceChangeScope[]) => void;
   notify?: (input: NotificationInput) => void;
@@ -74,6 +75,17 @@ export interface CollaborationRuntime {
 
 function resolveUnpackagedPath(mainDir: string, relative: string): string {
   return resolve(mainDir, relative);
+}
+
+function writeBridgeSmokeProbe(outPath: string, payload: Record<string, unknown>): void {
+  mkdirSync(dirname(outPath), { recursive: true });
+  const tempPath = `${outPath}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tempPath, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
+    renameSync(tempPath, outPath);
+  } finally {
+    rmSync(tempPath, { force: true });
+  }
 }
 
 export async function createCollaborationRuntime(
@@ -154,6 +166,71 @@ export async function createCollaborationRuntime(
   const rpcUrl = await rpc.start();
   const workspaceRootForAgent = (agentId: string): string =>
     join(options.dataDir, 'agents', agentId);
+  if (options.smokeBridge) {
+    const outPath = options.smokeBridge.outPath;
+    try {
+      if (!ready || workspaceId.length === 0) {
+        writeBridgeSmokeProbe(outPath, { ok: false, error: 'collaboration store unavailable' });
+      } else {
+        const smokeAgentId = 'agent_smoke_bridge';
+        const smokeAgent =
+          getAgentDto(appDb, smokeAgentId) ??
+          createAgentRecord(appDb, {
+            id: smokeAgentId,
+            workspaceId,
+            name: 'MCP Bridge Smoke Agent',
+            command: 'node',
+            args: []
+          });
+        const smokeTask = createTaskRecord(
+          appDb,
+          {
+            workspaceId,
+            title: 'MCP bridge loopback smoke',
+            sourceType: 'manual',
+            createdBy: { type: 'user' }
+          },
+          { type: 'user' }
+        );
+        const smokeWorkspaceRoot = workspaceRootForAgent(smokeAgent.id);
+        mkdirSync(smokeWorkspaceRoot, { recursive: true });
+        const smokeSession = collabStore.createSession({
+          workspaceId,
+          projectId: null,
+          agentId: smokeAgent.id,
+          taskId: smokeTask.id,
+          title: 'MCP bridge loopback smoke',
+          cwd: smokeWorkspaceRoot,
+          status: 'idle',
+          permissionMode: null
+        });
+        const sessionToken = SessionTokenRegistry.generateToken();
+        registry.register(sessionToken, {
+          sessionId: smokeSession.id,
+          workspaceId,
+          agentId: smokeAgent.id
+        });
+        writeBridgeSmokeProbe(outPath, {
+          ok: true,
+          rpcUrl,
+          sessionToken,
+          workspaceId,
+          agentId: smokeAgent.id,
+          sessionId: smokeSession.id
+        });
+      }
+    } catch (error) {
+      log(`bridge smoke probe failed: ${error instanceof Error ? error.message : String(error)}`);
+      try {
+        writeBridgeSmokeProbe(outPath, {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error)
+        });
+      } catch {
+        // probe failure is surfaced through the smoke timeout when the sentinel cannot be written
+      }
+    }
+  }
   const usageService = new UsageService({ appDb, workspaceId, onLog: log });
   let sessionSyncService: SessionSyncService | null = null;
   const sessionManager = new SessionManager({
@@ -564,6 +641,13 @@ export async function createCollaborationRuntime(
       pluginHost.dispose();
       await sessionManager.shutdown();
       await rpc.close();
+      if (options.smokeBridge) {
+        try {
+          rmSync(options.smokeBridge.outPath, { force: true });
+        } catch {
+          // probe cleanup is best-effort during quit
+        }
+      }
     }
   };
 }

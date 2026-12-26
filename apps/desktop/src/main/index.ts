@@ -60,6 +60,11 @@ if (!app.isPackaged) {
     app.setPath('userData', resolved);
   }
 }
+const smokeHooks = resolveSmokeHooks(process.argv, { packaged: app.isPackaged });
+if (smokeHooks.bridge) {
+  mkdirSync(smokeHooks.bridge.dataDir, { recursive: true });
+  app.setPath('userData', smokeHooks.bridge.dataDir);
+}
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.cotast.app');
 }
@@ -265,6 +270,7 @@ async function startDesktopServices(): Promise<void> {
       dataDir,
       isPackaged: app.isPackaged,
       mainDir: __dirname,
+      ...(smokeHooks.bridge ? { smokeBridge: { outPath: smokeHooks.bridge.outPath } } : {}),
       broadcastSessionEvent,
       broadcastWorkspaceChanged,
       notify: (input) => {
@@ -392,7 +398,6 @@ if (!gotSingleInstanceLock) {
   });
 
   void app.whenReady().then(async () => {
-    const smokeHooks = resolveSmokeHooks(process.argv);
     if (smokeHooks.dbOutPath) {
       const dbOutPath = smokeHooks.dbOutPath;
       void import('./db/db-smoke').then(({ runDbSmoke }) => runDbSmoke(dbOutPath, migrationsFolder));

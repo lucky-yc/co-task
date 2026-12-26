@@ -66,8 +66,37 @@ describe('security: production smoke/update hooks require explicit CLI switches'
     expect(isLoopbackUpdateFeed('ftp://127.0.0.1/feed')).toBe(false);
   });
 
+  it('parses the bridge smoke switch only for packaged apps and absolute paths', () => {
+    const outPath = path.join(outDir, 'bridge-probe.json');
+    expect(
+      resolveSmokeHooks(['CoTast.exe', `--cotast-smoke-bridge-out=${outPath}`], { packaged: true })
+    ).toEqual({
+      bridge: {
+        outPath,
+        dataDir: path.join(outDir, 'bridge-data')
+      }
+    });
+    expect(
+      resolveSmokeHooks(['CoTast.exe', `--cotast-smoke-bridge-out=${outPath}`])
+    ).toEqual({});
+    expect(
+      resolveSmokeHooks(['CoTast.exe', `--cotast-smoke-bridge-out=${outPath}`], { packaged: false })
+    ).toEqual({});
+    expect(
+      resolveSmokeHooks(['CoTast.exe', '--cotast-smoke-bridge-out=relative/bridge-probe.json'], {
+        packaged: true
+      })
+    ).toEqual({});
+    expect(resolveSmokeHooks(['CoTast.exe', '--cotast-smoke-bridge-out='], { packaged: true })).toEqual({});
+  });
+
   it('keeps COTAST_SMOKE_*/COTAST_UPDATE_SMOKE_* environment reads out of main sources', () => {
-    for (const file of ['index.ts', 'update-smoke.ts', 'smoke-hooks.ts']) {
+    for (const file of [
+      'index.ts',
+      'update-smoke.ts',
+      'smoke-hooks.ts',
+      path.join('services', 'collaboration-runtime.ts')
+    ]) {
       const source = readFileSync(path.join(repoRoot, 'apps', 'desktop', 'src', 'main', file), 'utf8');
       expect(source, file).not.toMatch(/COTAST_(?:SMOKE|UPDATE_SMOKE)/);
     }

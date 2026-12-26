@@ -1,9 +1,9 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { launchAppSmoke, makeChecker, repoRoot, runNodeWithTimeout, writeEvidence } from './lib/common.mjs';
+import { dirname, join } from 'node:path';
+import { launchAppSmoke, makeChecker, repoRoot, runNodeWithTimeout, sleep, writeEvidence } from './lib/common.mjs';
 import { startStaticServer } from './lib/static-server.mjs';
 
 const checker = makeChecker();
@@ -91,6 +91,225 @@ function runBundledBridgeHandshake(dir) {
       child.stdin.end();
     }, 900);
   });
+}
+
+function runBundledBridgeToolCall({ bridgeDir, rpcUrl, sessionToken }) {
+  const nodeName = process.platform === 'win32' ? 'node.exe' : 'node';
+  const nodePath = join(bridgeDir, nodeName);
+  const cliPath = join(bridgeDir, 'cli.mjs');
+  if (!existsSync(nodePath) || !existsSync(cliPath)) {
+    return Promise.resolve({ ok: false, reason: 'bridge-files-missing' });
+  }
+  const redact = (text) => String(text ?? '').split(sessionToken).join('[REDACTED]');
+  return new Promise((resolvePromise) => {
+    const child = spawn(nodePath, [cliPath], {
+      cwd: bridgeDir,
+      env: { ...process.env, COTAST_RPC_URL: rpcUrl, COTAST_SESSION_TOKEN: sessionToken },
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+    let stdoutBuffer = '';
+    let stderr = '';
+    let settled = false;
+    let initialized = false;
+    let toolCallOk = false;
+    let taskCount = null;
+    let auditIdPresent = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        child.kill();
+      } catch {
+        // already exited
+      }
+      resolvePromise({
+        ...result,
+        initialized,
+        toolCallOk,
+        taskCount,
+        auditIdPresent,
+        stderr: redact(stderr).slice(0, 1000)
+      });
+    };
+    const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), 20000);
+    const handleMessage = (rawLine) => {
+      let message;
+      try {
+        message = JSON.parse(rawLine);
+      } catch {
+        return;
+      }
+      if (message.id === 1 && !initialized) {
+        initialized = message.result?.serverInfo?.name === 'cotast';
+        if (!initialized) {
+          finish({ ok: false, reason: 'initialize-unexpected' });
+          return;
+        }
+        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+        child.stdin.write(
+          `${JSON.stringify({
+            jsonrpc: '2.0',
+            id: 2,
+            method: 'tools/call',
+            params: { name: 'task_list', arguments: { limit: 5 } }
+          })}\n`
+        );
+        return;
+      }
+      if (message.id === 2) {
+        const content = Array.isArray(message.result?.content) ? message.result.content : [];
+        const textEntry = content.find((entry) => entry && entry.type === 'text');
+        let payload;
+        try {
+          payload = typeof textEntry?.text === 'string' ? JSON.parse(textEntry.text) : null;
+        } catch {
+          payload = null;
+        }
+        auditIdPresent = typeof payload?.auditId === 'string' && payload.auditId.length > 0;
+        taskCount = Array.isArray(payload?.tasks) ? payload.tasks.length : null;
+        toolCallOk = message.result?.isError !== true && auditIdPresent && Array.isArray(payload?.tasks);
+        finish({ ok: toolCallOk, reason: toolCallOk ? undefined : 'task-list-response-invalid' });
+      }
+    };
+    child.stdout.on('data', (chunk) => {
+      stdoutBuffer += chunk.toString('utf8');
+      let newlineIndex = stdoutBuffer.indexOf('\n');
+      while (newlineIndex >= 0) {
+        const line = stdoutBuffer.slice(0, newlineIndex).trim();
+        stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
+        if (line.length > 0) handleMessage(line);
+        newlineIndex = stdoutBuffer.indexOf('\n');
+      }
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.on('error', (error) => finish({ ok: false, reason: String(error) }));
+    child.on('exit', (code) => finish({ ok: false, reason: `exited-before-tool-call-${code ?? 'null'}` }));
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'release-smoke', version: '1.0' } }
+      })}\n`
+    );
+  });
+}
+
+async function runPackagedBridgeLoopback(unpackedExe, outDir) {
+  const outPath = join(outDir, 'bridge-probe.json');
+  const bridgeDir = join(dirname(unpackedExe), 'resources', 'mcp-bridge');
+  const child = spawn(unpackedExe, [`--cotast-smoke-bridge-out=${outPath}`], {
+    cwd: dirname(unpackedExe),
+    env: { ...process.env },
+    stdio: ['ignore', 'ignore', 'pipe'],
+    windowsHide: true
+  });
+  let stderr = '';
+  child.stderr?.on('data', (chunk) => {
+    stderr += chunk.toString('utf8');
+  });
+  let exitInfo = null;
+  let killed = false;
+  const exitPromise = new Promise((resolveExit) => {
+    child.on('exit', (code, signal) => {
+      exitInfo = { code, signal };
+      resolveExit(exitInfo);
+    });
+    child.on('error', (error) => {
+      exitInfo = { code: null, signal: null, error: String(error) };
+      resolveExit(exitInfo);
+    });
+  });
+
+  let result = null;
+  try {
+    let probe = null;
+    let probeError = null;
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      if (existsSync(outPath)) {
+        try {
+          probe = JSON.parse(readFileSync(outPath, 'utf8'));
+          try {
+            rmSync(outPath, { force: true });
+          } catch {
+            // transient token file is also removed by runtime dispose and temp cleanup
+          }
+          break;
+        } catch {
+          // file may be mid-rename; retry
+        }
+      }
+      if (exitInfo) break;
+      await sleep(150);
+    }
+    if (!probe) probeError = exitInfo ? `app-exited-${exitInfo.code ?? exitInfo.error ?? 'null'}` : 'probe-timeout';
+
+    const probeOk = Boolean(probe) && probe.ok === true && typeof probe.rpcUrl === 'string' && typeof probe.sessionToken === 'string' && probe.sessionToken.length > 0;
+    let unauthorizedStatus = null;
+    let bridge = { ok: false, reason: 'probe-unavailable' };
+    if (probeOk) {
+      const endpoint = `${probe.rpcUrl.replace(/\/+$/u, '')}/rpc`;
+      try {
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-cotast-session-token': 'invalid-smoke-token' },
+          body: JSON.stringify({ tool: 'task_list', arguments: { limit: 5 } }),
+          signal: AbortSignal.timeout(5000)
+        });
+        unauthorizedStatus = response.status;
+        await response.body?.cancel().catch(() => undefined);
+      } catch (error) {
+        unauthorizedStatus = `fetch-error:${error instanceof Error ? error.name : 'unknown'}`;
+      }
+      bridge = await runBundledBridgeToolCall({ bridgeDir, rpcUrl: probe.rpcUrl, sessionToken: probe.sessionToken });
+    }
+
+    const secrets = probeOk ? [probe.sessionToken] : [];
+    const redact = (text) => secrets.reduce((value, secret) => value.split(secret).join('[REDACTED]'), String(text ?? ''));
+    result = {
+      ok: probeOk && unauthorizedStatus === 401 && bridge.ok === true,
+      probeFound: Boolean(probe),
+      probeOk,
+      probeError: probeError ? redact(probeError) : probe?.ok === true ? undefined : redact(probe?.error ?? ''),
+      unauthorizedStatus,
+      bridge,
+      killed: false,
+      appExit: exitInfo,
+      stderr: redact(stderr).slice(-800)
+    };
+  } finally {
+    if (!exitInfo) {
+      killed = true;
+      try {
+        child.kill();
+      } catch {
+        // already gone
+      }
+      await Promise.race([exitPromise, sleep(3000)]);
+      if (!exitInfo && typeof child.pid === 'number') {
+        if (process.platform === 'win32') {
+          spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+        } else {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // already gone
+          }
+        }
+        await Promise.race([exitPromise, sleep(3000)]);
+      }
+    }
+    if (result) {
+      result.killed = killed;
+      result.appExit = exitInfo;
+    }
+  }
+  return result;
 }
 
 function parseLatestYml(text) {
@@ -222,6 +441,29 @@ try {
         tools: handshake.tools,
         stderr: handshake.stderr
       });
+      const bridgeOutDir = join(tempDir, 'bridge-loopback');
+      mkdirSync(bridgeOutDir, { recursive: true });
+      const loopback = await runPackagedBridgeLoopback(a1.unpackedExe, bridgeOutDir);
+      check(
+        'packaged-mcp-bridge-rpc-loopback',
+        loopback.ok === true &&
+          loopback.bridge?.toolCallOk === true &&
+          (loopback.bridge?.taskCount ?? 0) >= 1,
+        {
+          probeFound: loopback.probeFound,
+          probeOk: loopback.probeOk,
+          probeError: loopback.probeError,
+          unauthorizedStatus: loopback.unauthorizedStatus,
+          bridge: loopback.bridge,
+          appExit: loopback.appExit,
+          stderr: loopback.stderr
+        }
+      );
+      check(
+        'packaged-mcp-bridge-rejects-invalid-token',
+        loopback.unauthorizedStatus === 401,
+        { unauthorizedStatus: loopback.unauthorizedStatus }
+      );
     }
 
     if (a1.unpackedExe && existsSync(a1.unpackedExe) && a2.latest && existsSync(a2.exe)) {
@@ -385,12 +627,12 @@ const evidence = {
     'v0.0.1 unpacked app detects v0.0.2, downloads installer from feed, sha512 matches latest.yml',
     'packaged app loads better-sqlite3 native prebuild from app.asar.unpacked',
     'packaged Electron fuses bytes 0-7 match config: RunAsNode/NodeOptions/CLIInspect disabled; cookie encryption, ASAR integrity and load-from-ASAR enabled (Electron 45 wire has 9 bytes; byte 8 is unconfigured and unasserted)',
-    'packaged resources include bundled Node MCP bridge runtime (node.exe, cli.mjs, Node-LICENSE.txt) and standalone MCP initialize/tools/list handshake with a stub RPC URL'
+    'packaged resources include bundled Node MCP bridge runtime (node.exe, cli.mjs, Node-LICENSE.txt) and standalone MCP initialize/tools/list handshake with a stub RPC URL',
+    'packaged v0.0.1 app exposes an isolated loopback main-process RPC endpoint; bundled MCP bridge calls task_list end-to-end with a transient session token and receives task data, while an invalid session token is rejected with HTTP 401'
   ],
   unverifiedGaps: [
     'Windows Authenticode signing: NOT verified (unsigned; requires user code-signing certificate)',
     'Apple Developer ID signing + notarization + stapling: NOT verified (no macOS 13+ machine / Apple certificate)',
-    'Packaged app end-to-end MCP bridge -> main-process RPC loopback: NOT verified (bundled bridge handshake runs standalone with a stub RPC URL; host RPC integration is covered by unit tests only)',
     'Installer upgrade install/restart (quitAndInstall) from packaged update feed: NOT verified in this environment (prior manual attempt exited without installing)',
     'Silent NSIS install (/S) succeeded manually once; uninstaller hung in this environment (Un_A.exe) and was cleaned up manually',
     'Real update staging/CDN and NSIS delta (blockmap) update: NOT verified (local generic feed only)'

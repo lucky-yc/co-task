@@ -1,17 +1,17 @@
-# 签名、公证与更新发布 Runbook（M6 更新，M7 复核）
+# 签名、公证与更新发布 Runbook（M6 更新，M7 复核，M7 后补验）
 
-- 状态：M7 复核（2026-12-26）：仍未完成真实签名/公证/macOS/staging 更新与打包应用内 bridge→主进程 RPC 回环验证；M7 发布检查表见 `docs/release/release-checklist.md`，当前结论为不可发布、不打 RC
+- 状态：M7 后补验（2026-12-26，ADR-0015）：打包应用内 bridge→主进程 RPC 回环已端到端验证；仍未完成真实签名/公证/macOS/staging 更新；M7 发布检查表见 `docs/release/release-checklist.md`，当前结论为不可发布、不打 RC，`milestone-m7` tag 保持原位未移动
 - 日期：2026-12-26
-- 相关：方案书 §8.4 #11、ADR-0003、ADR-0006、ADR-0007、ADR-0013、`tests/smoke/release-smoke.mjs`
+- 相关：方案书 §8.4 #11、ADR-0003、ADR-0006、ADR-0007、ADR-0013、ADR-0015、`tests/smoke/release-smoke.mjs`
 
-> 诚实口径：截至 M6，已验证 **Windows 未签名 NSIS 产物**、**Electron Fuses 状态**、**打包后 `better-sqlite3` 从 `app.asar.unpacked` 加载**、**打包内置 Node `mcp-bridge` 运行时握手**，以及**本地 generic 更新源**（`127.0.0.1`）下的版本检测（up-to-date）与下载（sha512/size 校验）。**未验证** Authenticode 签名、Apple Developer ID 签名 / 公证 / stapling、`quitAndInstall` 升级安装/卸载、NSIS 差分更新、真实 CDN/staging、macOS 13+ 构建与运行，以及**打包应用内 MCP bridge → 主进程 RPC 回环联动**（冒烟只独立运行内置 bridge 并连接 stub RPC URL，主进程 RPC 仅单测覆盖）。在这些补验完成前不得称「可发布」，不得打 `v1.0.0-rc.1`。
+> 诚实口径：截至 M7 后补验，已验证 **Windows 未签名 NSIS 产物**、**Electron Fuses 状态**、**打包后 `better-sqlite3` 从 `app.asar.unpacked` 加载**、**打包内置 Node `mcp-bridge` 运行时握手**、**打包应用内 MCP bridge → 主进程 loopback RPC 回环（只读 `task_list` 与无效 token 401，ADR-0015）**，以及**本地 generic 更新源**（`127.0.0.1`）下的版本检测（up-to-date）与下载（sha512/size 校验）。**未验证** Authenticode 签名、Apple Developer ID 签名 / 公证 / stapling、`quitAndInstall` 升级安装/卸载、NSIS 差分更新、真实 CDN/staging、macOS 13+ 构建与运行。在这些补验完成前不得称「可发布」，不得打 `v1.0.0-rc.1`。
 
 ## 1. 产物与本地更新源布局
 
-打包输出在仓库根 `release/`（已 gitignore），每次构建一个独立目录 `v<version>`，目录已存在或被占用时自动回退为 `v<version>-rN`。M6 最近一次发布冒烟产物为 `release/v0.0.1-r7` 与 `release/v0.0.2-r6`：
+打包输出在仓库根 `release/`（已 gitignore），每次构建一个独立目录 `v<version>`，目录已存在或被占用时自动回退为 `v<version>-rN`。M7 后补验最近一次发布冒烟产物为 `release/v0.0.1-r8` 与 `release/v0.0.2-r7`：
 
 ```
-release/v0.0.1-r7/
+release/v0.0.1-r8/
   CoTast-Setup-0.0.1.exe            # NSIS 一键安装包（未签名）
   CoTast-Setup-0.0.1.exe.blockmap   # NSIS 差分更新块映射
   latest.yml                        # 更新源元数据（version / path / sha512 / size / releaseDate）
@@ -30,6 +30,7 @@ release/v0.0.1-r7/
 - 打包命令：`node scripts/package-win.mjs --version=0.0.1`（或 `corepack pnpm package:win`，版本取 `COTAST_BUILD_VERSION` / `apps/desktop/package.json`）；脚本会临时覆盖 `apps/desktop/package.json` 的版本并在 `finally` 还原，打印 `PACKAGE_WIN_OK version=... output=release\...`。
 - 冒烟命令：`node tests/smoke/release-smoke.mjs` 或 `corepack pnpm m0:smoke --only=release`（默认重新打两个版本，耗时较长）；复用已有产物时设 `COTAST_SMOKE_REUSE_RELEASE=1`，或用 `COTAST_RELEASE_DIR_V001=...` / `COTAST_RELEASE_DIR_V002=...` 指定目录。`pnpm m0:smoke` 默认复用已有产物，`--rebuild-release` 可强制重打。冒烟会重写 `docs/evidence/m0/{release-smoke,packaged-sqlite,update-up-to-date,update-downloaded}.json`，如非有意更新证据请在提交前恢复。
 - 安全约束（M6，ADR-0013）：主进程仅通过显式 CLI 开关进入 sqlite/update 冒烟路径，**不读取任何 `COTAST_SMOKE_*` / `COTAST_UPDATE_SMOKE_*` 环境变量**；更新冒烟仅接受无凭据的 loopback HTTP(S) feed，输出目录必须为绝对路径，且不提供任意 feed 写入能力。`release-smoke.mjs` 仍读取 `COTAST_SMOKE_REUSE_RELEASE` / `COTAST_RELEASE_DIR_V*` 作为测试编排参数（不会传入打包应用的冒烟触发逻辑）。
+- 打包应用内 RPC 回环冒烟（M7 后补验，ADR-0015）：`--cotast-smoke-bridge-out=<绝对路径>` 仅在 `app.isPackaged === true` 且路径为绝对路径时生效，不读取环境变量；应用在单实例锁前将 `userData` 重定向到 `<探针目录>/bridge-data`，在隔离数据库创建冒烟 Agent/任务/会话，写入仅本次进程有效的瞬态令牌探针（原子写、`0600`），退出时尽力清理。`release-smoke.mjs` 读取后立即删除探针，对返回值脱敏，且令牌不落日志与 `docs/evidence/`。
 
 ### 1.1 本机构建注意事项
 
@@ -38,20 +39,22 @@ release/v0.0.1-r7/
 - `scripts/package-win.mjs` 先把 electron 发行目录复制到 `.tmp/electron-dist` 并移除 `default_app.asar`，再通过 `--config.electronDist` 指向它，以绕开本机 DLP 对新建 `.asar` 的瞬时锁定（`EBUSY`）。`.tmp/` 已 gitignore。
 - `win-unpacked` 是未签名可执行文件，测试前请关闭 Windows Defender/SmartScreen 对本地构建的误报提示；正式签名后不再有此问题。
 
-### 1.2 M6 发布冒烟结果（2026-12-26，本机 Windows 11）
+### 1.2 M7 后补验发布冒烟结果（2026-12-26，本机 Windows 11）
 
-`RELEASE_SMOKE {"passed":true,"total":15,"failed":[]}`，15 项检查全部通过：
+`RELEASE_SMOKE {"passed":true,"total":17,"failed":[]}`，17 项检查全部通过（重新打包 `v0.0.1-r8` / `v0.0.2-r7`；`corepack pnpm m0:smoke` 全量复跑 6/6）：
 
-- `package-win-0.0.1` / `package-win-0.0.2`（v0.0.1-r7 / v0.0.2-r6）；
+- `package-win-0.0.1` / `package-win-0.0.2`（v0.0.1-r8 / v0.0.2-r7）；
 - `artifacts-present-*`（exe、blockmap、latest.yml、win-unpacked exe、asar、unpacked better-sqlite3、`mcp-bridge` node/cli/license）；
 - `electron-fuses-*`（fuse 前 8 字节与配置一致；第 9 字节未配置也不断言）；
-- `latest-yml-matches-artifact-*`（version/path/sha512/size 一致，0.0.1 包 158155993 字节、0.0.2 包 158156026 字节）；
-- `bundled-mcp-bridge-handshake-0.0.1`（独立运行打包内置 Node 的 `cli.mjs`，对 stub RPC URL 完成 stdio 握手与工具列表；打包应用内 bridge → 主进程 RPC 回环联动未验证）；
+- `latest-yml-matches-artifact-*`（version/path/sha512/size 一致）；
+- `bundled-mcp-bridge-handshake-0.0.1`（独立运行打包内置 Node 的 `cli.mjs`，对 stub RPC URL 完成 stdio 握手与工具列表）；
+- `packaged-mcp-bridge-rpc-loopback`（启动打包应用并传入 `--cotast-smoke-bridge-out`，由打包内置 `node.exe cli.mjs` 对应用主进程 loopback RPC 完成 `initialize` + `tools/call task_list`，断言含 `auditId` 且任务数 ≥1）；
+- `packaged-mcp-bridge-rejects-invalid-token`（对同一 loopback RPC 端点携带无效会话令牌返回 HTTP 401）；
 - `packaged-better-sqlite3-loads`（打包应用内加载 `better-sqlite3`，WAL/FTS5）；
 - `update-feed-up-to-date` 与 `update-feed-up-to-date-requests`（v0.0.1 对 v0.0.1 feed 判定无需更新，确有请求）；
 - `updater-cache-cleared-before-download`、`update-feed-detects-and-downloads-0.0.2`、`update-feed-requests-latest-yml-and-exe`（清缓存后从本地回环 feed 下载 v0.0.2 并校验 sha512）。
 
-证据：`docs/evidence/m0/release-smoke.json`、`packaged-sqlite.json`、`update-up-to-date.json`、`update-downloaded.json`。未验证项见下文第 4 节 `unverifiedGaps`。
+证据：`docs/evidence/m0/release-smoke.json`、`packaged-sqlite.json`、`update-up-to-date.json`、`update-downloaded.json`（探针令牌未写入证据）。未验证项见下文第 4 节 `unverifiedGaps`。
 
 ## 2. Windows 代码签名（待提供证书，M6/M7 补验）
 
@@ -73,19 +76,20 @@ release/v0.0.1-r7/
 5. 透明待办窗（`transparent: true`、`alwaysOnTop`、`skipTaskbar`、点击穿透 + 全局快捷键）在 macOS 13+ 的行为、多显示器与权限提示均未验证，必须纳入后续补验。
 6. 产物布局：`latest-mac.yml`、dmg/zip 与 blockmap；发布前按 §1 的方式在真机用本地静态源完成一次更新下载验证。
 
-## 4. 更新冒烟协议（M6 CLI 开关）
+## 4. 更新冒烟协议（M6 CLI 开关，含 M7 后补验 bridge 开关）
 
 - 主进程 `apps/desktop/src/main/smoke-hooks.ts` 仅从 `process.argv` 解析显式开关；普通启动不会因环境变量进入冒烟路径：
   - `--cotast-smoke-sqlite-out=<file>`：运行打包 SQLite 冒烟并写出结果后退出（`release-smoke.mjs` 使用）；
   - `--cotast-smoke-db-out=<file>`：运行 DB 冒烟并写出结果后退出（`scripts/test-db.mjs` 通过 Electron 传参使用）；
   - `--cotast-smoke-update-feed=<loopback http(s) URL>` + `--cotast-smoke-update-out=<absolute dir>`：启用更新冒烟；
-  - `--cotast-smoke-update-exit`：写完后退出；`--cotast-smoke-update-install`：下载后请求 `quitAndInstall(true, true)`。
+  - `--cotast-smoke-update-exit`：写完后退出；`--cotast-smoke-update-install`：下载后请求 `quitAndInstall(true, true)`；
+  - `--cotast-smoke-bridge-out=<absolute file>`：仅打包态生效；重定向 `userData` 到探针目录旁的 `bridge-data` 并写出含 loopback RPC URL 与瞬态令牌的探针，供 `release-smoke.mjs` 完成打包应用内 bridge→主进程 RPC 回环验证后立即删除（ADR-0015）。
 - 仅当 `--cotast-smoke-update-feed` 与 `--cotast-smoke-update-out` 同时提供、feed 为无凭据的 `127.0.0.1` / `localhost` / `::1` HTTP(S)、输出目录为绝对路径时才启用更新冒烟；否则忽略更新开关。`apps/desktop/src/main/update-smoke.ts` 把结果（含 `appVersion`、`feedUrl`、`status`、`events`、`newVersion`、`downloadedFile`、`error`）写入输出目录的 `update-smoke.json`（同时写 `update-events.jsonl`）。
 - `electron-updater` 会把下载缓存与元数据放在 `%LOCALAPPDATA%\@cotastdesktop-updater\`（`pending/`、`installer.exe`、`current.blockmap`、`update-info.json`）。**重复冒烟前必须清掉这些文件**，否则可能复用旧缓存而不向本地 feed 请求 exe；`tests/smoke/release-smoke.mjs` 已在下载前清理并检查 `updater-cache-cleared-before-download`。
+- M7 后补验已验证：打包应用内 MCP bridge → 主进程 loopback RPC 回环（`task_list`、`auditId`、无效令牌 401），见 ADR-0015 与 `packaged-mcp-bridge-rpc-loopback` / `packaged-mcp-bridge-rejects-invalid-token`。
 - 已知未验证项（`release-smoke.json` 的 `unverifiedGaps`）：
   - Windows Authenticode 签名未验证（未签名，需用户证书）；
   - Apple Developer ID 签名 + 公证 + stapling 未验证（缺 macOS 13+ 机器/Apple 证书）；
-  - 打包应用内 MCP bridge → 主进程 RPC 回环联动未验证（内置 bridge 握手为独立运行并对 stub RPC URL；主进程 RPC 仅单测覆盖）；
   - `quitAndInstall(true, true)` 在本环境本地尝试时进程退出但未完成安装（原因未定位，可能与本机安装位置/权限/卸载器行为有关）；
   - 手动静默安装 `/S` 曾成功安装到 `%LOCALAPPDATA%\Programs\@cotastdesktop`，但卸载器 `Un_A.exe` 挂起，需手动清理；
   - NSIS 差分（blockmap）更新与真实 CDN/对象存储 staging 未验证；本地 feed 仅验证了版本检测与下载校验。
