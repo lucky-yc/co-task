@@ -17,6 +17,33 @@ export const sessionStatusSchema = z.enum(SESSION_STATUSES);
 export const sessionOriginSchema = z.enum(SESSION_ORIGINS);
 export const permissionDecisionSchema = z.enum(PERMISSION_DECISIONS);
 
+export const SESSION_RESUME_MODES = ['load', 'resume'] as const;
+export type SessionResumeMode = (typeof SESSION_RESUME_MODES)[number];
+
+export const sessionResumeModeSchema = z.enum(SESSION_RESUME_MODES);
+
+const sessionImportErrorDtoSchema = z
+  .object({
+    code: nonEmptyString,
+    message: z.string(),
+    hint: z.string().nullable()
+  })
+  .strict();
+
+export const sessionImportStateSchema = z
+  .object({
+    truncated: z.boolean(),
+    truncatedLabel: z.string().nullable(),
+    readOnly: z.boolean(),
+    outsideWorkspaceRoot: z.boolean(),
+    requiresResumeAuthorization: z.boolean(),
+    historyNotReplayed: z.boolean(),
+    warnings: z.array(z.string()),
+    error: sessionImportErrorDtoSchema.nullable()
+  })
+  .strict();
+export type SessionImportStateDto = z.infer<typeof sessionImportStateSchema>;
+
 export const sessionUsageDtoSchema = z
   .object({
     contextUsed: z.number().int().nonnegative().nullable(),
@@ -25,7 +52,20 @@ export const sessionUsageDtoSchema = z
     costCurrency: z.string().nullable(),
     model: z.string().nullable(),
     lastTurn: jsonRecordSchema.nullable(),
-    updatedAt: z.string().nullable()
+    updatedAt: z.string().nullable(),
+    tokens: z
+      .object({
+        input: z.number().int().nonnegative(),
+        output: z.number().int().nonnegative(),
+        cacheRead: z.number().int().nonnegative(),
+        cacheWrite: z.number().int().nonnegative(),
+        thought: z.number().int().nonnegative(),
+        total: z.number().int().nonnegative()
+      })
+      .strict()
+      .nullable(),
+    tokensModel: z.string().nullable(),
+    tokensReportedAt: z.string().nullable()
   })
   .strict();
 export type SessionUsageDto = z.infer<typeof sessionUsageDtoSchema>;
@@ -41,6 +81,11 @@ export const sessionDtoSchema = z
     cwd: z.string().nullable(),
     acpSessionId: z.string().nullable(),
     origin: sessionOriginSchema,
+    resumeMode: sessionResumeModeSchema.nullable(),
+    lastImportedAt: z.string().nullable(),
+    lastReplayAt: z.string().nullable(),
+    sourceUpdatedAt: z.string().nullable(),
+    importState: sessionImportStateSchema,
     status: sessionStatusSchema,
     permissionMode: agentPermissionModeSchema.nullable(),
     summary: z.string().nullable(),
@@ -50,6 +95,17 @@ export const sessionDtoSchema = z
   })
   .strict();
 export type SessionDto = z.infer<typeof sessionDtoSchema>;
+
+export const defaultSessionImportState = (): SessionImportStateDto => ({
+  truncated: false,
+  truncatedLabel: null,
+  readOnly: false,
+  outsideWorkspaceRoot: false,
+  requiresResumeAuthorization: false,
+  historyNotReplayed: false,
+  warnings: [],
+  error: null
+});
 
 export const sessionStartInputSchema = z
   .object({

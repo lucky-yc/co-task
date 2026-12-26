@@ -4,9 +4,13 @@ import {
   APP_NAME,
   DEFAULT_APPEARANCE,
   IPC_CHANNELS,
+  IPC_CONTRACTS,
   SESSION_EVENT_ORIGINS,
   SESSION_EVENT_TYPES,
-  TASK_STATUSES
+  TASK_STATUSES,
+  sessionContinueInputSchema,
+  sessionContextPackInputSchema,
+  usageClearInputSchema
 } from '@cotast/core';
 import {
   IMPORT_CONTRACT_VERSION,
@@ -80,5 +84,36 @@ describe('@cotast/core contract baseline', () => {
     expect(SESSION_EVENT_TYPES).toContain('terminal.output');
     expect(SESSION_EVENT_TYPES).toContain('terminal.exited');
     expect(SESSION_EVENT_TYPES).toContain('proactive.task');
+  });
+
+  it('freezes M5 session sync and usage IPC contracts', () => {
+    expect(IPC_CHANNELS).toMatchObject({
+      sessionsContinue: 'sessions:continue',
+      sessionsManualImport: 'sessions:manual-import',
+      sessionsGenerateContextPack: 'sessions:generate-context-pack',
+      sessionsStartWithContextPack: 'sessions:start-with-context-pack',
+      usageGetSummary: 'usage:get-summary',
+      usageExportCsv: 'usage:export-csv',
+      usagePricesList: 'usage:prices-list',
+      usagePricesUpsert: 'usage:prices-upsert',
+      usagePricesRemove: 'usage:prices-remove',
+      usagePricesAddSamples: 'usage:prices-add-samples',
+      usagePricesExport: 'usage:prices-export',
+      usagePricesImport: 'usage:prices-import',
+      usageClear: 'usage:clear',
+      usageGetSettings: 'usage:get-settings',
+      usageUpdateSettings: 'usage:update-settings'
+    });
+    expect(IPC_CONTRACTS['sessions:continue'].input).toBe(sessionContinueInputSchema);
+    expect(IPC_CONTRACTS['sessions:generate-context-pack'].input).toBe(
+      sessionContextPackInputSchema
+    );
+    expect(IPC_CONTRACTS['usage:clear'].input).toBe(usageClearInputSchema);
+    expect(IPC_CONTRACTS['usage:clear'].input.safeParse({ confirm: true }).success).toBe(true);
+    expect(IPC_CONTRACTS['usage:clear'].input.safeParse({ confirm: false }).success).toBe(false);
+    expect(IPC_CONTRACTS['sessions:continue'].input.safeParse({ sessionId: 's1' }).success).toBe(true);
+    expect(IPC_CONTRACTS['sessions:generate-context-pack'].input.safeParse({ maxTurns: 21 }).success).toBe(
+      false
+    );
   });
 });

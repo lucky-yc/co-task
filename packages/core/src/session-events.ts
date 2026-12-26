@@ -151,7 +151,20 @@ export const sessionEventPayloadSchemas = {
     .object({
       turnId: z.string().nullable().optional(),
       stopReason: z.string().nullable().optional(),
-      durationMs: z.number().nonnegative().nullable().optional()
+      durationMs: z.number().nonnegative().nullable().optional(),
+      tokenSummary: z
+        .object({
+          input: z.number().int().nonnegative(),
+          output: z.number().int().nonnegative(),
+          cacheRead: z.number().int().nonnegative(),
+          cacheWrite: z.number().int().nonnegative(),
+          thought: z.number().int().nonnegative(),
+          total: z.number().int().nonnegative(),
+          model: z.string().nullable()
+        })
+        .strict()
+        .nullable()
+        .optional()
     })
     .strict(),
   'fs.read': z
