@@ -47,6 +47,7 @@
 - 新增 `tests/e2e/specs/settings.spec.ts` 5 项：独立两栏/分组/状态栏/返回；外观即时预览、松绿时对比按钮禁用/琥珀时启用、对比默认松绿与主进程写入；搜索多关键词、自动切换、Enter/Esc、空态重置；智能体/模型服务/工作区真实概况与五个跳转入口（四个目标路由）；1080×680 布局与无横向溢出。
 - 更新 `prototype.spec.ts`、`keyboard-a11y.spec.ts`、`visual.spec.ts` 以适配主导航不再包含设置项；仅设置 2 张视觉基线（浅色松绿、浅色琥珀）相对 main 更新，其中浅色松绿在审查 P3 后因松绿时对比按钮禁用态再次刷新并人工检查；M8 4 张基线及其余基线不变。
 - 集成基线（合并主线 M8 `d79f760`，`04ba4b7`）全量门禁：`verify`（typecheck/lint、contrast 79 enforced/4 waived/0 failure、vitest 89 文件 715 项、契约 2 文件 8 项、递归构建）；安全 13 文件 87 项；DB 通过；视觉 15/15；全量 E2E 44/44（4.6m，含 `settings.spec.ts` 5 项与 M8 6 项，无回归）。
+- 主线合并（`92ffc62`，`--no-ff`）复跑：`verify` 同上；安全 13 文件 87 项；DB 通过；视觉 15/15（33.5s，无基线变化）；全量 E2E 44/44（4.4m，含 `settings.spec.ts` 5 项与 M8 6 项）。
 - 不修改 IPC/preload 契约，安全、DB、契约测试无新增面。
 
 ## 影响与权衡
@@ -62,4 +63,4 @@
 
 - 独立审查结论：修复后合并；无 P0；P1 为分支基线落后主线 M8，已通过 `merge main`（`04ba4b7`）解决，`AgentsPage.tsx` 采用主线 `?tab=agents|models|external` 实现、`docs/plan/status.md` 保留 M8 与设置双方记录，随后在集成基线上重跑全量门禁并全部通过（见 §8）。
 - P3 关闭：① 模型服务标签"相关入口"过时文案"设置页只做外观"更正为"设置页展示只读概况与入口"（`AgentsPage.tsx`）；② 工作区静态事实改为精确表述：存储引擎 `SQLite · WAL`（FTS5 仅编译/冒烟，无业务 FTS 表）、`每日启动备份 · 备份目录最多保留 7 份`（保留上限作用于备份目录内 daily/premigrate/manual 备份）；③ 用户指南/方案书"不占用主导航项"措辞更正为"进入设置后不显示主导航与主侧栏"，发布检查表与状态账本同步分支/合并状态；④ 松绿时禁用"对比默认松绿"并重置对比状态，避免出现重复 `preview-jade`；E2E 补充松绿禁用、琥珀启用断言；⑤ 常规壳与设置壳切换时 `ToastViewport`/`WidgetPreviewDialog`/`OnboardingWizard` 因所在条件分支切换会重新挂载，登记为低风险观察项，不阻塞本次合并。
-- 集成基线门禁日志（未入库）：`/tmp/settings-int-verify.log`、`/tmp/settings-int-security.log`、`/tmp/settings-int-db.log`、`/tmp/settings-int-visual2.log`、`/tmp/settings-int-e2e.log`。
+- 集成基线门禁日志（未入库）：`/tmp/settings-int-verify.log`、`/tmp/settings-int-security.log`、`/tmp/settings-int-db.log`、`/tmp/settings-int-visual2.log`、`/tmp/settings-int-e2e.log`；主线合并复跑日志（未入库）：`/tmp/settings-main-verify.log`、`/tmp/settings-main-security.log`、`/tmp/settings-main-db.log`、`/tmp/settings-main-visual.log`、`/tmp/settings-main-e2e.log`。
