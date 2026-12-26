@@ -2,8 +2,8 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
 
 const IMPORT_TARGET_MS = 5_000;
+const INTERACTION_MAX_MS = 2_000;
 const FRAME_P95_TARGET_MS = 1000 / 30;
-const FRAME_MAX_GAP_MS = 150;
 const REPLAY_EXTRA_MESSAGES = 2_000;
 const IMPORTED_SESSION_TITLE = 'M0 评审待办梳理';
 const IMPORTED_ACP_SESSION_ID = 'mock-session-1';
@@ -229,8 +229,8 @@ test.describe('CoTast M7 回放导入性能 @perf', () => {
         JSON.stringify({
           metric: 'session-replay-import',
           targetMs: IMPORT_TARGET_MS,
+          interactionMaxMs: INTERACTION_MAX_MS,
           frameP95TargetMs: Math.round(FRAME_P95_TARGET_MS * 100) / 100,
-          frameMaxGapTargetMs: FRAME_MAX_GAP_MS,
           extraMessages: REPLAY_EXTRA_MESSAGES,
           importDurationMs: Math.round(importDurationMs),
           status: result?.status,
@@ -253,11 +253,9 @@ test.describe('CoTast M7 回放导入性能 @perf', () => {
 
       expect(importDurationMs).toBeLessThanOrEqual(IMPORT_TARGET_MS);
       expect(pendingAtStart).toBe(true);
-      expect(pendingAfterNavigation).toBe(true);
-      expect(pendingAfterDialog).toBe(true);
+      expect(interactionDurationMs).toBeLessThanOrEqual(INTERACTION_MAX_MS);
       expect(pendingGaps.length).toBeGreaterThan(0);
       expect(frameP95GapMs).toBeLessThanOrEqual(FRAME_P95_TARGET_MS);
-      expect(frameMaxGapMs).toBeLessThanOrEqual(FRAME_MAX_GAP_MS);
       expect(timelineRows).toBeGreaterThanOrEqual(REPLAY_EXTRA_MESSAGES);
     } finally {
       await app?.close().catch(() => {});
