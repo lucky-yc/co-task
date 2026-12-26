@@ -58,9 +58,9 @@
 - `corepack pnpm test:security`：12 文件 80 项通过（2026-12-26；M7 后补验新增 bridge 开关测试 1 项）。
 - `corepack pnpm test:db`：通过（Electron SQLite WAL/FTS5/迁移/备份/投影/只读降级无回归）。
 - `corepack pnpm test:visual`：11/11 通过（Windows 11 基线）。
-- `corepack pnpm test:e2e`：**33/33** 通过（3.8m；键盘无障碍补验修复后全量复跑，含新增 `keyboard-a11y.spec.ts` 4 项；此前 M7 归档 29/29）。
+- `corepack pnpm test:e2e`：**33/33** 通过（分支 3.8m、合并 main 后 3.9m；含新增 `keyboard-a11y.spec.ts` 4 项；此前 M7 归档 29/29）。
 - `corepack pnpm perf`：后端 2 文件 4 项 + 桌面 1 项通过（指标见第 2 节，差距保留；该次采集在审查 P2 修复前，修复仅涉及引导错误/重试分支）。
 - `corepack pnpm m0:smoke`：6/6 通过（release 复用 M6 产物 v0.0.1-r7 / v0.0.2-r6，打包产物不含 M7 代码；重写的 `docs/evidence/m0` 已恢复为已提交版本）。
 - M7 后补验（ADR-0015，`feat/m7-bridge-loopback`）：重新打包 `v0.0.1-r8` / `v0.0.2-r7` 后 release 冒烟 **17/17**（新增 `packaged-mcp-bridge-rpc-loopback`、`packaged-mcp-bridge-rejects-invalid-token`），全量 `m0:smoke` **6/6**（release 17/17），安全 12 文件 80 项；`docs/evidence/m0/` 已更新为本次全量证据。未移动 `milestone-m7` tag，不改变 RC 缺口结论。
-- M7 后补验之二（ADR-0016，`feat/m7-keyboard-a11y`）：`keyboard-a11y.spec.ts` 4 项 + `ModalContent` 修复 13 处外部状态弹窗焦点归还 + `widget.tsx` 导入 `@cotast/ui/tokens.css` 修复独立待办窗 token；`corepack pnpm verify`（typecheck/lint；contrast 79 enforced pairs / 4 waived / 0 failure；vitest 81 文件 648 项；契约 2 文件 8 项；递归构建）、安全 12 文件 80 项、视觉 11/11、全量 E2E 33/33（3.8m）、定向复跑键盘 spec 4/4（13.1s）通过。未重跑 `test:db`/`perf`/`m0:smoke`（改动仅渲染层弹窗包装、待办窗入口样式导入、E2E 与文档，未触及主进程/DB 迁移/性能路径；未重新打包验证）。未移动 `milestone-m7` tag，不改变 RC 缺口结论。
+- M7 后补验之二（ADR-0016，`feat/m7-keyboard-a11y`）：`keyboard-a11y.spec.ts` 4 项 + `ModalContent` 修复 13 处外部状态弹窗焦点归还 + `widget.tsx` 导入 `@cotast/ui/tokens.css` 修复独立待办窗 token；`corepack pnpm verify`（typecheck/lint；contrast 79 enforced pairs / 4 waived / 0 failure；vitest 81 文件 648 项；契约 2 文件 8 项；递归构建）、安全 12 文件 80 项、视觉 11/11、全量 E2E 33/33（3.8m）、定向复跑键盘 spec 4/4（13.1s）通过。合并 `main`（`d2327f6`）后主线复跑 `verify`、安全 12 文件 80 项、视觉 11/11、全量 E2E 33/33（3.9m）通过。未重跑 `test:db`/`perf`/`m0:smoke`（改动仅渲染层弹窗包装、待办窗入口样式导入、E2E 与文档，未触及主进程/DB 迁移/性能路径；未重新打包验证）。未移动 `milestone-m7` tag，不改变 RC 缺口结论。
 - M7 审查：无 P0/P1，P2 5 项关闭（详见 ADR-0014）；审查修复后 `verify`/安全/DB/视觉/E2E/冒烟复跑结果记录在 `docs/plan/status.md`「M7 验证记录」。
