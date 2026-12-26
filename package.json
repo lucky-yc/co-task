@@ -23,7 +23,7 @@
     "check:contrast": "node scripts/check-contrast.mjs",
     "m0:smoke": "node tests/smoke/m0-smoke.mjs",
     "verify": "corepack pnpm typecheck && corepack pnpm lint && corepack pnpm check:contrast && corepack pnpm test && corepack pnpm test:contract && corepack pnpm build",
-    "perf": "corepack pnpm --filter @cotast/perf-tests perf"
+    "perf": "corepack pnpm --filter @cotast/perf-tests perf && corepack pnpm --filter @cotast/e2e test:perf"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
