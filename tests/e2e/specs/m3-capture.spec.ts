@@ -168,7 +168,7 @@ test.describe('M3 一句话创建与降级', () => {
   });
 
   test('未配置模型时用本地规则草稿创建任务并同步总览/看板', async () => {
-    dataDir = createIsolatedDataDir('cotast-e2e-m3-fallback');
+    dataDir = createIsolatedDataDir('cotask-e2e-m3-fallback');
     const launched = await launchElectron(dataDir);
     app = launched.app;
     const page = launched.page;
@@ -206,12 +206,12 @@ test.describe('M3 一句话创建与降级', () => {
 
   test('配置模型时发送最小上下文并创建 LLM 草稿任务', async () => {
     server = await startMockLlm('ok');
-    dataDir = createIsolatedDataDir('cotast-e2e-m3-llm');
+    dataDir = createIsolatedDataDir('cotask-e2e-m3-llm');
     const launched = await launchElectron(dataDir, {
-      COTAST_LLM_BASE_URL: server.baseUrl,
-      COTAST_LLM_API_KEY: 'e2e-llm-key',
-      COTAST_LLM_MODEL: 'mock-model-e2e',
-      COTAST_LLM_TIMEOUT_MS: '2000'
+      COTASK_LLM_BASE_URL: server.baseUrl,
+      COTASK_LLM_API_KEY: 'e2e-llm-key',
+      COTASK_LLM_MODEL: 'mock-model-e2e',
+      COTASK_LLM_TIMEOUT_MS: '2000'
     });
     app = launched.app;
     const page = launched.page;
@@ -271,11 +271,11 @@ test.describe('M3 一句话创建与降级', () => {
 
   test('模型失败时自动降级为本地草稿并可创建任务', async () => {
     server = await startMockLlm('fail');
-    dataDir = createIsolatedDataDir('cotast-e2e-m3-fail');
+    dataDir = createIsolatedDataDir('cotask-e2e-m3-fail');
     const launched = await launchElectron(dataDir, {
-      COTAST_LLM_BASE_URL: server.baseUrl,
-      COTAST_LLM_API_KEY: 'e2e-llm-key',
-      COTAST_LLM_MODEL: 'mock-model-e2e'
+      COTASK_LLM_BASE_URL: server.baseUrl,
+      COTASK_LLM_API_KEY: 'e2e-llm-key',
+      COTASK_LLM_MODEL: 'mock-model-e2e'
     });
     app = launched.app;
     const page = launched.page;

@@ -4,7 +4,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { cleanupDataDir, createIsolatedDataDir, launchElectron, projectRoot } from './support/launch';
 
 const preloadPath = path.resolve(projectRoot, 'apps/desktop/out/preload/index.js');
-const WIDGET_URL = 'cotast://app/widget.html';
+const WIDGET_URL = 'cotask://app/widget.html';
 
 interface AppearanceState {
   mode: 'light' | 'dark' | 'system';
@@ -32,7 +32,7 @@ interface RendererSurface {
   process?: unknown;
   module?: unknown;
   Buffer?: unknown;
-  __cotastNoReload?: string;
+  __cotaskNoReload?: string;
 }
 
 function attachErrorListeners(target: Page, errors: string[]): void {
@@ -56,9 +56,9 @@ async function openSettings(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
 }
 
-test.describe('CoTast M1 外观持久化与安全基线', () => {
+test.describe('CoTask M1 外观持久化与安全基线', () => {
   test('渲染进程隔离、窄接口与主进程数据库就绪', async () => {
-    const dataDir = createIsolatedDataDir('cotast-e2e-security');
+    const dataDir = createIsolatedDataDir('cotask-e2e-security');
     const { app, page } = await launchElectron(dataDir);
     const errors: string[] = [];
     attachErrorListeners(page, errors);
@@ -128,7 +128,7 @@ test.describe('CoTast M1 外观持久化与安全基线', () => {
       const status = await page.evaluate(() => (globalThis as unknown as RendererSurface).api.system.getStatus());
       expect(status).toEqual({ status: 'ready', readonly: false, message: null });
 
-      expect(existsSync(path.join(dataDir, 'cotast.db'))).toBe(true);
+      expect(existsSync(path.join(dataDir, 'cotask.db'))).toBe(true);
       expect(existsSync(path.join(dataDir, 'backups'))).toBe(true);
       expect(errors).toEqual([]);
     } finally {
@@ -138,7 +138,7 @@ test.describe('CoTast M1 外观持久化与安全基线', () => {
   });
 
   test('主题与配色即时切换、同步 nativeTheme 并广播到待办窗', async () => {
-    const dataDir = createIsolatedDataDir('cotast-e2e-appearance');
+    const dataDir = createIsolatedDataDir('cotask-e2e-appearance');
     const { app, page } = await launchElectron(dataDir);
     const errors: string[] = [];
     attachErrorListeners(page, errors);
@@ -148,7 +148,7 @@ test.describe('CoTast M1 外观持久化与安全基线', () => {
       const html = page.locator('html');
       await expect(html).toHaveAttribute('data-accent', 'jade');
       await page.evaluate(() => {
-        (globalThis as unknown as RendererSurface).__cotastNoReload = 'kept';
+        (globalThis as unknown as RendererSurface).__cotaskNoReload = 'kept';
       });
       await openSettings(page);
 
@@ -176,7 +176,7 @@ test.describe('CoTast M1 外观持久化与安全基线', () => {
       });
       expect(systemResolved.actual).toBe(systemResolved.expected);
       expect(
-        await page.evaluate(() => (globalThis as unknown as RendererSurface).__cotastNoReload)
+        await page.evaluate(() => (globalThis as unknown as RendererSurface).__cotaskNoReload)
       ).toBe('kept');
 
       const widgetWindowPromise = app.waitForEvent('window');
@@ -279,7 +279,7 @@ test.describe('CoTast M1 外观持久化与安全基线', () => {
   });
 
   test('设置页交互写入主进程数据库并在重启后保留', async () => {
-    const dataDir = createIsolatedDataDir('cotast-e2e-persist');
+    const dataDir = createIsolatedDataDir('cotask-e2e-persist');
     let app: ElectronApplication | null = null;
     const errors: string[] = [];
     try {
@@ -306,7 +306,7 @@ test.describe('CoTast M1 外观持久化与安全基线', () => {
 
       await first.app.close();
       app = null;
-      expect(existsSync(path.join(dataDir, 'cotast.db'))).toBe(true);
+      expect(existsSync(path.join(dataDir, 'cotask.db'))).toBe(true);
 
       const second = await launchElectron(dataDir);
       app = second.app;

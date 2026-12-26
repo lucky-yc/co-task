@@ -7,7 +7,7 @@ import {
 import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
 
 const VIEWPORT = { width: 1440, height: 900 } as const;
-const APPEARANCE_STORAGE_KEY = 'cotast.appearance.v1';
+const APPEARANCE_STORAGE_KEY = 'cotask.appearance.v1';
 
 type AppearanceMode = 'light' | 'dark';
 type AppearanceAccent = 'jade' | 'amber';
@@ -50,7 +50,7 @@ async function redactSessionPaths(dir: string): Promise<void> {
     while (node) {
       const text = node.textContent ?? '';
       if (text.includes(value)) {
-        node.textContent = text.split(value).join('C:\\Users\\demo\\cotast-data');
+        node.textContent = text.split(value).join('C:\\Users\\demo\\cotask-data');
       }
       node = walker.nextNode();
     }
@@ -64,7 +64,7 @@ async function redactDrivePaths(): Promise<void> {
     let node = walker.nextNode();
     while (node) {
       const text = node.textContent ?? '';
-      const redacted = text.replace(/[A-Za-z]:\\[^\s]*/g, 'C:\\Users\\demo\\cotast');
+      const redacted = text.replace(/[A-Za-z]:\\[^\s]*/g, 'C:\\Users\\demo\\cotask');
       if (redacted !== text) {
         node.textContent = redacted;
       }
@@ -75,7 +75,7 @@ async function redactDrivePaths(): Promise<void> {
 
 async function resizeContent(width: number, height: number): Promise<void> {
   await app.evaluate(({ BrowserWindow }, size) => {
-    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTask');
     if (!win) throw new Error('main window not found');
     if (!win) {
       throw new Error('未找到主窗口');
@@ -145,7 +145,7 @@ async function scrollTimelineToBottom(): Promise<void> {
 
 test.describe('@visual 原型页面视觉基线', () => {
   test.beforeAll(async () => {
-    dataDir = createIsolatedDataDir('cotast-e2e-visual');
+    dataDir = createIsolatedDataDir('cotask-e2e-visual');
     const launched = await launchElectron(dataDir);
     app = launched.app;
     page = launched.page;
@@ -246,7 +246,7 @@ test.describe('@visual 原型页面视觉基线', () => {
 
 test.describe('@visual 实时会话页面视觉基线', () => {
   test.beforeAll(async () => {
-    dataDir = createIsolatedDataDir('cotast-e2e-visual-session');
+    dataDir = createIsolatedDataDir('cotask-e2e-visual-session');
     const launched = await launchElectron(dataDir);
     app = launched.app;
     page = launched.page;

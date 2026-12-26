@@ -11,7 +11,7 @@ export interface ImportErrorOptions {
   cause?: unknown;
 }
 
-/** Typed failure raised by `@cotast/session-import`. */
+/** Typed failure raised by `@cotask/session-import`. */
 export class ImportError extends Error {
   readonly code: ImportErrorCode;
 

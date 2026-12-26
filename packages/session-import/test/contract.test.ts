@@ -19,7 +19,7 @@ import {
 describe('session import frozen staging contract v1', () => {
   it('exposes frozen contract constants', () => {
     expect(IMPORT_CONTRACT_VERSION).toBe(1);
-    expect(REPLAY_HASH_PREFIX).toBe('cotast:replay:v1\n');
+    expect(REPLAY_HASH_PREFIX).toBe('cotask:replay:v1\n');
     expect(REPLAY_EVENT_KINDS).toEqual(['known', 'unknown']);
     expect(DEFAULT_LOCK_TTL_MS).toBe(120_000);
     expect(IMPORT_LIMITS).toEqual({ maxEvents: 20_000, maxBytes: 20 * 1024 * 1024 });

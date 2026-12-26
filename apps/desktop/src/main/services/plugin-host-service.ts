@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { InboxErrorCode, RunPluginSyncResult, TestConnectionResult } from '@cotast/plugin-sdk';
+import type { InboxErrorCode, RunPluginSyncResult, TestConnectionResult } from '@cotask/plugin-sdk';
 import type { UtilityProcess } from 'electron';
 import { isSensitiveKey, redactText } from './collaboration/redact';
 
@@ -35,7 +35,7 @@ export function buildPluginWorkerEnv(
     const value = source[key];
     if (typeof value === 'string') env[key] = value;
   }
-  if (options.allowLoopbackForTests === true) env['COTAST_PLUGIN_HOST_TEST_MODE'] = '1';
+  if (options.allowLoopbackForTests === true) env['COTASK_PLUGIN_HOST_TEST_MODE'] = '1';
   return env;
 }
 
@@ -218,7 +218,7 @@ export class PluginHostService {
       ? async (path, env) => customFork(path, env)
       : (path, env) => defaultForkWorker(path, env);
     this.env = options.env ?? process.env;
-    this.log = options.log ?? ((message) => console.warn(`[cotast] ${message}`));
+    this.log = options.log ?? ((message) => console.warn(`[cotask] ${message}`));
     this.syncTimeoutMs = options.syncTimeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS;
     this.testTimeoutMs = options.testTimeoutMs ?? DEFAULT_TEST_TIMEOUT_MS;
     this.allowLoopbackForTests = options.allowLoopbackForTests === true;

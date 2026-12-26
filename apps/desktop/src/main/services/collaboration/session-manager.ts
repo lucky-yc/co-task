@@ -21,7 +21,7 @@ import {
   type TaskTransitionOptions,
   type TokenCountsDto,
   type WorkspaceChangeScope
-} from '@cotast/core';
+} from '@cotask/core';
 import {
   AcpHostError,
   AcpTerminalManager,
@@ -47,13 +47,13 @@ import {
   type WaitForTerminalExitRequest,
   type WaitForTerminalExitResponse,
   type WriteTextFileRequest
-} from '@cotast/acp-host';
+} from '@cotask/acp-host';
 import {
   REPLAY_TIMEOUT_MS,
   ReplayCollector,
   type ReplayCollectorSummary,
   type ReplayConflict
-} from '@cotast/session-import';
+} from '@cotask/session-import';
 import type { SessionUsageRecorder } from '../usage/usage-service';
 import { AcpEventMapper } from './acp-event-mapper';
 import { SessionTokenRegistry } from './mcp-rpc';
@@ -284,7 +284,7 @@ function firstLocationPath(locations: unknown): string | null {
   return null;
 }
 
-export interface CotastMcpServerConfigInput {
+export interface CotaskMcpServerConfigInput {
   command: string;
   bridgeCliPath: string;
   bridgeNodePath?: string;
@@ -292,26 +292,26 @@ export interface CotastMcpServerConfigInput {
   token: string;
 }
 
-export function buildCotastMcpServerConfig(input: CotastMcpServerConfigInput): {
-  name: 'cotast';
+export function buildCotaskMcpServerConfig(input: CotaskMcpServerConfigInput): {
+  name: 'cotask';
   command: string;
   args: string[];
   env: Array<{ name: string; value: string }>;
 } {
   const baseEnv = [
-    { name: 'COTAST_RPC_URL', value: input.rpcUrl },
-    { name: 'COTAST_SESSION_TOKEN', value: input.token }
+    { name: 'COTASK_RPC_URL', value: input.rpcUrl },
+    { name: 'COTASK_SESSION_TOKEN', value: input.token }
   ];
   if (input.bridgeNodePath) {
     return {
-      name: 'cotast',
+      name: 'cotask',
       command: input.bridgeNodePath,
       args: [input.bridgeCliPath],
       env: baseEnv
     };
   }
   return {
-    name: 'cotast',
+    name: 'cotask',
     command: input.command,
     args: [input.bridgeCliPath],
     env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }, ...baseEnv]
@@ -1368,7 +1368,7 @@ export class SessionManager {
     });
     live.rpcToken = token;
     return [
-      buildCotastMcpServerConfig({
+      buildCotaskMcpServerConfig({
         command: process.execPath,
         bridgeCliPath: this.bridgeCliPath,
         ...(this.bridgeNodePath ? { bridgeNodePath: this.bridgeNodePath } : {}),

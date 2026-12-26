@@ -1,4 +1,4 @@
-import { ACP_PROTOCOL_VERSION } from '@cotast/acp-host';
+import { ACP_PROTOCOL_VERSION } from '@cotask/acp-host';
 
 const parentPort = process.parentPort;
 

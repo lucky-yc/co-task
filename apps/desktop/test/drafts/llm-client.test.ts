@@ -7,7 +7,7 @@ import {
   type FetchLike,
   type LlmConfig
 } from '../../src/main/services/drafts/llm-client';
-import type { DraftContext } from '@cotast/core';
+import type { DraftContext } from '@cotask/core';
 
 const config: LlmConfig = {
   baseUrl: 'http://127.0.0.1:4310/llm/v1',
@@ -42,13 +42,13 @@ function completion(content: string, usage = { prompt_tokens: 42, completion_tok
 describe('llm-client config and payload', () => {
   it('reads configuration only when base URL, key and model are present', () => {
     expect(readLlmConfigFromEnv({})).toBeNull();
-    expect(readLlmConfigFromEnv({ COTAST_LLM_BASE_URL: 'not-a-url', COTAST_LLM_API_KEY: 'k', COTAST_LLM_MODEL: 'm' })).toBeNull();
-    expect(readLlmConfigFromEnv({ COTAST_LLM_BASE_URL: 'file:///tmp/llm', COTAST_LLM_API_KEY: 'k', COTAST_LLM_MODEL: 'm' })).toBeNull();
+    expect(readLlmConfigFromEnv({ COTASK_LLM_BASE_URL: 'not-a-url', COTASK_LLM_API_KEY: 'k', COTASK_LLM_MODEL: 'm' })).toBeNull();
+    expect(readLlmConfigFromEnv({ COTASK_LLM_BASE_URL: 'file:///tmp/llm', COTASK_LLM_API_KEY: 'k', COTASK_LLM_MODEL: 'm' })).toBeNull();
     const parsed = readLlmConfigFromEnv({
-      COTAST_LLM_BASE_URL: 'http://127.0.0.1:4310/llm/v1/',
-      COTAST_LLM_API_KEY: ' secret-key ',
-      COTAST_LLM_MODEL: 'mock-model',
-      COTAST_LLM_TIMEOUT_MS: '250'
+      COTASK_LLM_BASE_URL: 'http://127.0.0.1:4310/llm/v1/',
+      COTASK_LLM_API_KEY: ' secret-key ',
+      COTASK_LLM_MODEL: 'mock-model',
+      COTASK_LLM_TIMEOUT_MS: '250'
     });
     expect(parsed).toEqual({
       baseUrl: 'http://127.0.0.1:4310/llm/v1',
@@ -58,10 +58,10 @@ describe('llm-client config and payload', () => {
       provider: 'openai-compatible'
     });
     expect(readLlmConfigFromEnv({
-      COTAST_LLM_BASE_URL: 'http://127.0.0.1:4310/llm/v1',
-      COTAST_LLM_API_KEY: 'k',
-      COTAST_LLM_MODEL: 'm',
-      COTAST_LLM_TIMEOUT_MS: '5'
+      COTASK_LLM_BASE_URL: 'http://127.0.0.1:4310/llm/v1',
+      COTASK_LLM_API_KEY: 'k',
+      COTASK_LLM_MODEL: 'm',
+      COTASK_LLM_TIMEOUT_MS: '5'
     })?.timeoutMs).toBe(100);
   });
 

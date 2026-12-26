@@ -16,8 +16,8 @@ import {
   ArrowRight,
   X
 } from 'lucide-react';
-import { Badge, Button, EmptyState, cn } from '@cotast/ui';
-import { INBOX_FIELD_MAPPING_FIELDS, type InboxFieldMappingField } from '@cotast/core';
+import { Badge, Button, EmptyState, cn } from '@cotask/ui';
+import { INBOX_FIELD_MAPPING_FIELDS, type InboxFieldMappingField } from '@cotask/core';
 import type { InboxItem, InboxItemStatus, InboxSource, InboxSourceId, Priority } from '../fixtures/types';
 import { PROJECTS } from '../fixtures/data';
 import { PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
@@ -36,9 +36,9 @@ const TYPE_LABEL: Record<InboxItem['type'], string> = {
 };
 
 const SOURCE_CONFIG: Record<InboxSourceId, string[]> = {
-  zentao: ['地址：https://zentao.local（内网）', '范围：CoTast 项目 / 全部产品线', '令牌：已保存到系统安全存储（safeStorage）'],
+  zentao: ['地址：https://zentao.local（内网）', '范围：CoTask 项目 / 全部产品线', '令牌：已保存到系统安全存储（safeStorage）'],
   feishu: ['应用：cli_a8f…（多维表格只读）', '表格：客户跟进表 / 客户反馈汇总', '令牌：已过期，需重新授权'],
-  github: ['仓库：cotast/cotast', '范围：Issues 与标签', '令牌：已保存到系统安全存储（safeStorage）']
+  github: ['仓库：cotask/cotask', '范围：Issues 与标签', '令牌：已保存到系统安全存储（safeStorage）']
 };
 
 interface SourceFieldSpec {

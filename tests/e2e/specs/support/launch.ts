@@ -10,7 +10,7 @@ export const desktopRequire = createRequire(path.resolve(projectRoot, 'apps/desk
 export const electronExecutablePath = desktopRequire('electron') as string;
 export const mainEntry = path.resolve(projectRoot, 'apps/desktop/out/main/index.js');
 
-export function createIsolatedDataDir(prefix = 'cotast-e2e'): string {
+export function createIsolatedDataDir(prefix = 'cotask-e2e'): string {
   return mkdtempSync(path.join(tmpdir(), `${prefix}-`));
 }
 
@@ -31,16 +31,16 @@ export function buildElectronEnv(
     if (
       value !== undefined &&
       key !== 'ELECTRON_RENDERER_URL' &&
-      key !== 'COTAST_LLM_BASE_URL' &&
-      key !== 'COTAST_LLM_API_KEY' &&
-      key !== 'COTAST_LLM_MODEL' &&
-      key !== 'COTAST_LLM_TIMEOUT_MS' &&
+      key !== 'COTASK_LLM_BASE_URL' &&
+      key !== 'COTASK_LLM_API_KEY' &&
+      key !== 'COTASK_LLM_MODEL' &&
+      key !== 'COTASK_LLM_TIMEOUT_MS' &&
       key !== 'MOCK_ACP_REPLAY_EXTRA_MESSAGES'
     ) {
       env[key] = value;
     }
   }
-  env.COTAST_DATA_DIR = dataDir;
+  env.COTASK_DATA_DIR = dataDir;
   Object.assign(env, extraEnv);
   return env;
 }

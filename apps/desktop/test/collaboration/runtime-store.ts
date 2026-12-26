@@ -8,7 +8,7 @@ import {
   type SessionEventEnvelope,
   type SessionEventInput,
   type TaskDto
-} from '@cotast/core';
+} from '@cotask/core';
 import type {
   CreateCollabSessionInput,
   SessionManagerStore,

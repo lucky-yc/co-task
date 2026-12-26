@@ -20,7 +20,7 @@ import {
   type UsageSummaryDto,
   type UsageSummaryOutput,
   type UsageTrendPointDto
-} from '@cotast/core';
+} from '@cotask/core';
 import type { AppDatabase } from '../../db/database';
 import { listAgentDtos, listProjectDtos } from '../../db/repos/agents';
 import { createSettingsRepo } from '../../db/repos/settings';
@@ -1473,7 +1473,7 @@ export class UsageService implements SessionUsageRecorder {
     }
     const rowCount = lines.length - 1;
     return {
-      filename: `cotast-usage-summary-${input.range}.csv`,
+      filename: `cotask-usage-summary-${input.range}.csv`,
       csv: `${lines.join('\n')}\n`,
       notice: '仅导出所选筛选条件下的用量汇总，不含会话正文、提示词、MCP 调用参数或凭据；费用仅供参考。',
       rowCount
@@ -1561,7 +1561,7 @@ export class UsageService implements SessionUsageRecorder {
   exportPrices(): ModelPriceExportResult {
     const prices = listModelPriceRows(this.appDb).map(priceToDto);
     return {
-      filename: 'cotast-model-prices.json',
+      filename: 'cotask-model-prices.json',
       json: JSON.stringify({ version: 1, exportedAt: this.now().toISOString(), prices }, null, 2),
       notice: '导出文件仅包含模型单价配置，不包含用量记录、会话正文或凭据。'
     };

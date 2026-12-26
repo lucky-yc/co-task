@@ -7,7 +7,7 @@ import {
   fingerprintOf,
   runPluginSync,
   type PluginContext
-} from '@cotast/plugin-sdk';
+} from '@cotask/plugin-sdk';
 import { PLUGIN_ID, manifest, plugin } from '../src/index.js';
 import { clearTenantTokenCacheForTests } from '../src/adapter.js';
 

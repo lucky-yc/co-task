@@ -11,7 +11,7 @@ export interface TempStore {
 }
 
 export function createTempStore(): TempStore {
-  const dir = mkdtempSync(join(tmpdir(), 'cotast-import-'));
+  const dir = mkdtempSync(join(tmpdir(), 'cotask-import-'));
   const dbPath = join(dir, 'import.sqlite');
   return {
     dir,

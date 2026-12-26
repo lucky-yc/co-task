@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { isPathInside, PathGuard } from '@cotast/acp-host';
+import { isPathInside, PathGuard } from '@cotask/acp-host';
 
 let baseDir: string;
 let workspace: string;
@@ -11,7 +11,7 @@ let outsideSecret: string;
 let linkedDir: string;
 
 beforeAll(async () => {
-  baseDir = await mkdtemp(path.join(tmpdir(), 'cotast-security-path-'));
+  baseDir = await mkdtemp(path.join(tmpdir(), 'cotask-security-path-'));
   workspace = path.join(baseDir, 'workspace');
   outside = path.join(baseDir, 'outside');
   outsideSecret = path.join(outside, 'secret.txt');

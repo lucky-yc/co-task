@@ -22,7 +22,7 @@ function createTrayIcon(): Electron.NativeImage {
 
 export function createTrayService(options: TrayServiceOptions): TrayService {
   const tray = new Tray(createTrayIcon());
-  tray.setToolTip('CoTast');
+  tray.setToolTip('CoTask');
   let state: TrayMenuState = options.getState();
 
   const buildTemplate = (current: TrayMenuState): MenuItemConstructorOptions[] =>

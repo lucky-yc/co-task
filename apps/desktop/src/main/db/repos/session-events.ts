@@ -7,7 +7,7 @@ import {
   type SessionEventEnvelope,
   type SessionEventInput,
   type SessionEventOrigin
-} from '@cotast/core';
+} from '@cotask/core';
 import { requireDb, type AppDatabase } from '../database';
 import { sessionEvents, sessions } from '../schema';
 

@@ -18,8 +18,8 @@ import {
   TriangleAlert,
   X
 } from 'lucide-react';
-import { Avatar, Button, cn, useTheme } from '@cotast/ui';
-import type { OnboardingState } from '@cotast/core';
+import { Avatar, Button, cn, useTheme } from '@cotask/ui';
+import type { OnboardingState } from '@cotask/core';
 import { PROTOTYPE_VERSION_LABEL } from './fixtures/data';
 import { hydrateFromIpc, selectSidebarCounts, teardownIpcSubscriptions, usePrototypeStore } from './store';
 import type { ToastMessage } from './store';
@@ -250,7 +250,7 @@ function AppShell() {
               <span className="brand__mark-dot" />
             </span>
             <span className="brand__text">
-              <span className="brand__name">CoTast</span>
+              <span className="brand__name">CoTask</span>
               <span className="brand__sub">本地工作台</span>
             </span>
           </div>

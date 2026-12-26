@@ -105,7 +105,7 @@ describe('spawn failures', () => {
   it('rejects with spawn_failed for missing executables and empty commands', async () => {
     const missing = path.join(
       os.tmpdir(),
-      `cotast-missing-agent-${Date.now()}-${Math.random().toString(16).slice(2)}.exe`
+      `cotask-missing-agent-${Date.now()}-${Math.random().toString(16).slice(2)}.exe`
     );
     await expect(spawnAcpAgent({ command: missing, cwd: os.tmpdir() })).rejects.toMatchObject({
       name: 'AcpHostError',

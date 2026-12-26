@@ -54,16 +54,16 @@ function trace(step: string): void {
 }
 
 async function run(): Promise<void> {
-  const evidenceDir = resolve(process.env['COTAST_EVIDENCE_DIR'] ?? join(process.cwd(), 'docs/evidence/m0'));
+  const evidenceDir = resolve(process.env['COTASK_EVIDENCE_DIR'] ?? join(process.cwd(), 'docs/evidence/m0'));
   mkdirSync(evidenceDir, { recursive: true });
   tracePath = join(evidenceDir, 'widget-smoke-trace.log');
   writeFileSync(tracePath, '', 'utf8');
   trace('run:start');
 
-  const workDir = join(app.getPath('temp'), `cotast-widget-smoke-${process.pid}`);
+  const workDir = join(app.getPath('temp'), `cotask-widget-smoke-${process.pid}`);
   rmSync(workDir, { recursive: true, force: true });
   mkdirSync(workDir, { recursive: true });
-  const statePath = process.env['COTAST_WIDGET_STATE_PATH'] ?? join(workDir, 'widget-state.json');
+  const statePath = process.env['COTASK_WIDGET_STATE_PATH'] ?? join(workDir, 'widget-state.json');
 
   const rendererDir = join(__dirname, '../renderer');
   const preloadPath = join(__dirname, '../preload/index.js');
@@ -73,7 +73,7 @@ async function run(): Promise<void> {
   const controller = await createWidgetWindow({
     preloadPath,
     statePath,
-    widgetUrl: 'cotast://app/widget.html'
+    widgetUrl: 'cotask://app/widget.html'
   });
   const win = controller.window;
   trace('controller:created');
@@ -213,10 +213,10 @@ async function run(): Promise<void> {
     inlineBlocked = (await win.webContents.executeJavaScript(
       `(async () => {
         const el = document.createElement('script');
-        el.textContent = 'window.__cotastInlineExecuted = true;';
+        el.textContent = 'window.__cotaskInlineExecuted = true;';
         document.body.appendChild(el);
         await new Promise((r) => setTimeout(r, 50));
-        return window.__cotastInlineExecuted === undefined;
+        return window.__cotaskInlineExecuted === undefined;
       })()`
     )) as boolean;
   } catch (error) {
@@ -277,7 +277,7 @@ async function run(): Promise<void> {
   const controller2 = await createWidgetWindow({
     preloadPath,
     statePath,
-    widgetUrl: 'cotast://app/widget.html'
+    widgetUrl: 'cotask://app/widget.html'
   });
   await delay(300);
   trace('controller2:created');
@@ -334,7 +334,7 @@ app
   .whenReady()
   .then(run)
   .catch((error: unknown) => {
-    const evidenceDir = resolve(process.env['COTAST_EVIDENCE_DIR'] ?? join(process.cwd(), 'docs/evidence/m0'));
+    const evidenceDir = resolve(process.env['COTASK_EVIDENCE_DIR'] ?? join(process.cwd(), 'docs/evidence/m0'));
     try {
       mkdirSync(evidenceDir, { recursive: true });
       writeFileSync(

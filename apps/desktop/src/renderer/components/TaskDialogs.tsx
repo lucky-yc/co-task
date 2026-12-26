@@ -12,7 +12,7 @@ import {
   X,
   CirclePlay
 } from 'lucide-react';
-import { Avatar, Badge, Button } from '@cotast/ui';
+import { Avatar, Badge, Button } from '@cotask/ui';
 import type { Agent, Priority, Task } from '../fixtures/types';
 import { PROJECTS } from '../fixtures/data';
 import { PRIORITY_LABEL, formatPercent, taskStatusLabel, taskStatusTone } from '../lib/format';

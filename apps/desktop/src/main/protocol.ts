@@ -2,8 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { protocol } from 'electron';
 import { resolveAppAssetPath } from './security-core';
 
-export const APP_SCHEME = 'cotast';
-export const APP_ORIGIN = 'cotast://app';
+export const APP_SCHEME = 'cotask';
+export const APP_ORIGIN = 'cotask://app';
 
 protocol.registerSchemesAsPrivileged([
   {

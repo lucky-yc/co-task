@@ -87,7 +87,7 @@ export function startMcpBridge({ cliPath, cwd, env = {}, onMalformedLine = () =>
   };
 }
 
-export async function initializeMcpBridge(client, clientInfo = { name: 'cotast-mock-acp-agent', version: '0.0.0' }) {
+export async function initializeMcpBridge(client, clientInfo = { name: 'cotask-mock-acp-agent', version: '0.0.0' }) {
   const response = await client.send('initialize', {
     protocolVersion: MCP_PROTOCOL_VERSION,
     capabilities: {},

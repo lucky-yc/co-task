@@ -38,7 +38,7 @@ export function installNavigationGuards(devRendererUrl?: string): void {
     const guard = (event: Electron.Event, url: string): void => {
       try {
         const target = new URL(url);
-        if (target.protocol === 'cotast:' && target.host === 'app') return;
+        if (target.protocol === 'cotask:' && target.host === 'app') return;
         if (devOrigin && target.origin === devOrigin) return;
       } catch {
         // fall through to block malformed URLs

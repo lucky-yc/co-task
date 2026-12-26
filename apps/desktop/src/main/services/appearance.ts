@@ -7,7 +7,7 @@ import {
   type AppearancePatch,
   type AppearanceState,
   type ThemeMode
-} from '@cotast/core';
+} from '@cotask/core';
 
 export const APPEARANCE_SETTINGS_KEY = 'appearance';
 

@@ -24,7 +24,7 @@ const DAY_MS = 86_400_000;
  */
 export function seedUsageFixture(dataDir: string, fixture: UsageFixture): void {
   const Database = desktopRequire('better-sqlite3') as SqliteConstructor;
-  const db = new Database(path.join(dataDir, 'cotast.db'));
+  const db = new Database(path.join(dataDir, 'cotask.db'));
   try {
     const workspace = db.prepare('SELECT id FROM workspaces LIMIT 1').get() as { id: string } | undefined;
     const project = db

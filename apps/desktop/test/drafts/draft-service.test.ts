@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TaskDto, TaskDraft } from '@cotast/core';
+import type { TaskDto, TaskDraft } from '@cotask/core';
 import { DraftService, type DraftServiceDeps, type DraftTaskCreatePayload, type DraftUsageRecord } from '../../src/main/services/drafts/draft-service';
 
 function completionResponse(body: unknown, status = 200): Response {

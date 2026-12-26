@@ -10,7 +10,7 @@ import {
   type TaskPriority,
   type TaskSourceType,
   type TaskStatus
-} from '@cotast/core';
+} from '@cotask/core';
 import { requireDb, type AppDatabase } from '../database';
 import { sessions, taskEvents, tasks } from '../schema';
 

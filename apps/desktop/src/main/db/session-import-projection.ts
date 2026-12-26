@@ -6,7 +6,7 @@ import {
   type SessionProjectionState,
   type TranscriptItemKind,
   type TranscriptItemProjection
-} from '@cotast/core';
+} from '@cotask/core';
 
 export const VENDOR_SOURCE_LABEL = '厂商记录';
 export const LOCAL_SOURCE_LABEL = '本工具记录';
@@ -66,7 +66,7 @@ export function buildReplayEventPrefix(input: {
   snapshotDigest: string;
 }): string {
   const scope = sha256(
-    `cotast:import:v1\n${input.workspaceId}\n${input.agentId}\n${input.acpSessionId}\n${input.snapshotDigest}`
+    `cotask:import:v1\n${input.workspaceId}\n${input.agentId}\n${input.acpSessionId}\n${input.snapshotDigest}`
   ).slice(0, 32);
   return `replay:${scope}:`;
 }

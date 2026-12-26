@@ -1,4 +1,4 @@
-# @cotast/session-import
+# @cotask/session-import
 
 Vendor-session replay importer with a frozen v1 import/staging contract (ADR-0002, proposal §4.3.2, smoke #5).
 
@@ -138,7 +138,7 @@ import {
   type StagedReplayEvent,
   type ReplayStageSummary,
   type ImportReplayResult
-} from '@cotast/session-import';
+} from '@cotask/session-import';
 ```
 
 ### Frozen import/staging contract (v1)
@@ -149,7 +149,7 @@ hash input and result shapes consumed by later session-sync/UI work:
 - **Input (`ReplayEvent`)**: an object with `update: { sessionUpdate: string, ... }`; optional `eventId`/`id` (string), `seq` (ignored), `timestamp`, `_meta`, `raw` and extra fields preserved in `raw_json`. Duplicate `eventId`/`id` — first occurrence wins.
 - **Normalized/staged (`NormalizedReplayEvent`, `StagedReplayEvent`)**: `{ eventId: string | null, kind: 'known' | 'unknown', sessionUpdate, rawJson, bytes }`; staging adds the 1-based `seq`. `REPLAY_EVENT_KINDS = ['known', 'unknown']`.
 - **Staging summary (`ReplayStageSummary`)**: `{ storedCount, byteCount, duplicateCount, unknownCount, droppedCount, truncated, replayHash }`; `ImportReplayResult` extends it with `sessionId`, `status`, `replacedPrevious`, `runId`.
-- **Replay hash**: `REPLAY_HASH_PREFIX = "cotast:replay:v1\n"` followed by `JSON.stringify([seq, eventIdOrNull, rawJson]) + "\n"` per stored row, then `truncated=<0|1>\n` and `stored=<count>\n` (SHA-256 hex).
+- **Replay hash**: `REPLAY_HASH_PREFIX = "cotask:replay:v1\n"` followed by `JSON.stringify([seq, eventIdOrNull, rawJson]) + "\n"` per stored row, then `truncated=<0|1>\n` and `stored=<count>\n` (SHA-256 hex).
 - **Limits/lock**: `IMPORT_LIMITS = { maxEvents: 20_000, maxBytes: 20 * 1024 * 1024 }`, `DEFAULT_LOCK_TTL_MS = 120_000`.
 
 Breaking changes to any of the above require bumping `IMPORT_CONTRACT_VERSION` and `REPLAY_HASH_PREFIX` together.
@@ -276,7 +276,7 @@ boolean in all cases.
 `refreshKey`, or duplicate events):
 
 ```text
-"cotast:replay:v1\n"
+"cotask:replay:v1\n"
 for each stored row in seq order:
   JSON.stringify([seq, eventIdOrNull, rawJson]) + "\n"
 "truncated=<0|1>\n"
@@ -322,8 +322,8 @@ type ImportErrorCode =
 ## Verification
 
 ```bash
-corepack pnpm --filter @cotast/session-import typecheck
-corepack pnpm --filter @cotast/session-import build
+corepack pnpm --filter @cotask/session-import typecheck
+corepack pnpm --filter @cotask/session-import build
 corepack pnpm exec vitest run packages/session-import
 corepack pnpm exec eslint packages/session-import
 ```

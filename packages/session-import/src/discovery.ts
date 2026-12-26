@@ -9,7 +9,7 @@ import { ImportError } from './errors.js';
 
 /**
  * Candidate session returned by ACP `session/list`, structurally compatible
- * with `AcpSessionInfo` without depending on `@cotast/acp-host`.
+ * with `AcpSessionInfo` without depending on `@cotask/acp-host`.
  */
 export interface DiscoveredSessionInput {
   sessionId: string;

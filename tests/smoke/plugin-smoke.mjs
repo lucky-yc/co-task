@@ -17,8 +17,8 @@ try {
   const result = await launchElectronSmoke({
     entry: join(desktopDir, 'out', 'main', 'smoke-plugin-host.js'),
     env: {
-      COTAST_MOCK_SERVICES_URL: service.url,
-      COTAST_EVIDENCE_DIR: evidenceDir
+      COTASK_MOCK_SERVICES_URL: service.url,
+      COTASK_EVIDENCE_DIR: evidenceDir
     },
     sentinelPath,
     timeoutMs: 90000
@@ -77,7 +77,7 @@ const evidence = {
   runner: 'electron main out/main/smoke-plugin-host.js + utilityProcess workers (plugin-host, acp-host)',
   pluginWorkerResult: sentinelPath,
   notes: [
-    'allowLoopbackForTests is only honored when the unpackaged smoke harness sets COTAST_PLUGIN_HOST_TEST_MODE=1 in the test worker env and sends the per-request field (app.isPackaged is rejected); a second worker without either gate proves loopback is blocked (error code network)',
+    'allowLoopbackForTests is only honored when the unpackaged smoke harness sets COTASK_PLUGIN_HOST_TEST_MODE=1 in the test worker env and sends the per-request field (app.isPackaged is rejected); a second worker without either gate proves loopback is blocked (error code network)',
     'ZenTao lastEditedDate has no timezone in the API and is assumed +08:00 by the M0 adapter'
   ],
   checks: checker.checks

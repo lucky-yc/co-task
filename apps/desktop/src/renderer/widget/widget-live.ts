@@ -1,5 +1,5 @@
-import { describeDraftDate } from '@cotast/core/date-format';
-import type { TaskDto } from '@cotast/core';
+import { describeDraftDate } from '@cotask/core/date-format';
+import type { TaskDto } from '@cotask/core';
 import type { TodoItem } from '../fixtures/types';
 import { PRIORITY_RANK } from '../lib/format';
 

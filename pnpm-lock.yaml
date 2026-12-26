@@ -243,31 +243,31 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
-      '@cotast/acp-host':
+      '@cotask/acp-host':
         specifier: workspace:*
         version: link:../../packages/acp-host
-      '@cotast/core':
+      '@cotask/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@cotast/mcp-bridge':
+      '@cotask/mcp-bridge':
         specifier: workspace:*
         version: link:../../packages/mcp-bridge
-      '@cotast/plugin-feishu-bitable':
+      '@cotask/plugin-feishu-bitable':
         specifier: workspace:*
         version: link:../../packages/plugins/feishu-bitable
-      '@cotast/plugin-github-issues':
+      '@cotask/plugin-github-issues':
         specifier: workspace:*
         version: link:../../packages/plugins/github-issues
-      '@cotast/plugin-sdk':
+      '@cotask/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
-      '@cotast/plugin-zentao':
+      '@cotask/plugin-zentao':
         specifier: workspace:*
         version: link:../../packages/plugins/zentao
-      '@cotast/session-import':
+      '@cotask/session-import':
         specifier: workspace:*
         version: link:../../packages/session-import
-      '@cotast/ui':
+      '@cotask/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       '@radix-ui/react-dialog':
@@ -342,7 +342,7 @@ importers:
       '@agentclientprotocol/sdk':
         specifier: 2.16.1
         version: 2.16.1(@modelcontextprotocol/server@2.6.0)(zod@4.6.7)
-      '@cotast/core':
+      '@cotask/core':
         specifier: workspace:*
         version: link:../core
       '@modelcontextprotocol/server':
@@ -360,7 +360,7 @@ importers:
 
   packages/mcp-bridge:
     dependencies:
-      '@cotast/core':
+      '@cotask/core':
         specifier: workspace:*
         version: link:../core
       '@modelcontextprotocol/server':
@@ -378,7 +378,7 @@ importers:
 
   packages/plugins/feishu-bitable:
     dependencies:
-      '@cotast/plugin-sdk':
+      '@cotask/plugin-sdk':
         specifier: workspace:*
         version: link:../../plugin-sdk
       zod:
@@ -387,7 +387,7 @@ importers:
 
   packages/plugins/github-issues:
     dependencies:
-      '@cotast/plugin-sdk':
+      '@cotask/plugin-sdk':
         specifier: workspace:*
         version: link:../../plugin-sdk
       zod:
@@ -396,7 +396,7 @@ importers:
 
   packages/plugins/zentao:
     dependencies:
-      '@cotast/plugin-sdk':
+      '@cotask/plugin-sdk':
         specifier: workspace:*
         version: link:../../plugin-sdk
       zod:
@@ -405,7 +405,7 @@ importers:
 
   packages/session-import:
     dependencies:
-      '@cotast/core':
+      '@cotask/core':
         specifier: workspace:*
         version: link:../core
       zod:

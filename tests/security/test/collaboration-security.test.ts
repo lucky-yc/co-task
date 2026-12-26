@@ -72,7 +72,7 @@ async function callTool(
   args: Record<string, unknown>
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (token !== null) headers['x-cotast-session-token'] = token;
+  if (token !== null) headers['x-cotask-session-token'] = token;
   const response = await fetch(`${baseUrl}/rpc`, {
     method: 'POST',
     headers,
@@ -93,7 +93,7 @@ function rawRpcWithHost(baseUrl: string, hostHeader: string, token: string): Pro
         headers: {
           host: hostHeader,
           'content-type': 'application/json',
-          'x-cotast-session-token': token
+          'x-cotask-session-token': token
         }
       },
       (response) => {

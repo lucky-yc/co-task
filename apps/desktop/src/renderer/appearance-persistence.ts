@@ -1,4 +1,4 @@
-import type { ThemePersistence } from '@cotast/ui';
+import type { ThemePersistence } from '@cotask/ui';
 
 export function createAppearancePersistence(): ThemePersistence | undefined {
   const bridge = typeof window !== 'undefined' ? window.api?.appearance : undefined;

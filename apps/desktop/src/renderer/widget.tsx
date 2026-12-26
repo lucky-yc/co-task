@@ -1,13 +1,13 @@
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ThemeProvider } from '@cotast/ui';
-import type { TaskDto } from '@cotast/core';
+import { ThemeProvider } from '@cotask/ui';
+import type { TaskDto } from '@cotask/core';
 import { AGENTS, TODOS } from './fixtures/data';
 import type { TodoItem } from './fixtures/types';
 import { TodoWidget } from './widget/TodoWidget';
 import { mapTasksToTodoItems } from './widget/widget-live';
 import { createAppearancePersistence } from './appearance-persistence';
-import '@cotast/ui/tokens.css';
+import '@cotask/ui/tokens.css';
 import './widget-transparent.css';
 
 /**

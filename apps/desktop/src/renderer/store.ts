@@ -6,7 +6,7 @@ import {
   type TaskDraft,
   type WorkspaceChangeScope,
   type WorkspaceChangedEvent
-} from '@cotast/core';
+} from '@cotask/core';
 import type {
   Agent,
   AuditRecord,
@@ -239,7 +239,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     }));
   };
 
-  const sendLiveMessage = async (api: CotastApi, sessionId: string, text: string): Promise<boolean> => {
+  const sendLiveMessage = async (api: CotaskApi, sessionId: string, text: string): Promise<boolean> => {
     try {
       await api.sessions.send({ sessionId, text });
       await refreshScopes(api, ['tasks', 'sessions']);
@@ -1471,7 +1471,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
 /* Live IPC bridge (used only when window.api exists)                  */
 /* ------------------------------------------------------------------ */
 
-type CotastApi = NonNullable<Window['api']>;
+type CotaskApi = NonNullable<Window['api']>;
 
 const liveEvents: Record<string, SessionEventEnvelope[]> = {};
 const liveLoadedSessionIds = new Set<string>();
@@ -1492,7 +1492,7 @@ const SESSION_REFRESH_EVENTS = new Set<string>([
   'session.info_updated'
 ]);
 
-function getApi(): CotastApi | undefined {
+function getApi(): CotaskApi | undefined {
   if (typeof window === 'undefined') {
     return undefined;
   }
@@ -1528,7 +1528,7 @@ function mergeLiveEvents(sessionId: string, incoming: SessionEventEnvelope[]): S
   return merged;
 }
 
-async function loadSessionEvents(api: CotastApi, sessions: SessionDto[], force: boolean): Promise<void> {
+async function loadSessionEvents(api: CotaskApi, sessions: SessionDto[], force: boolean): Promise<void> {
   const targets = force ? sessions : sessions.filter((dto) => !liveLoadedSessionIds.has(dto.id));
   await Promise.all(
     targets.map(async (dto) => {
@@ -1543,7 +1543,7 @@ async function loadSessionEvents(api: CotastApi, sessions: SessionDto[], force: 
   );
 }
 
-async function refreshScopes(api: CotastApi, scopes: WorkspaceChangeScope[]): Promise<void> {
+async function refreshScopes(api: CotaskApi, scopes: WorkspaceChangeScope[]): Promise<void> {
   const wanted = new Set(scopes);
   const [tasksRes, sessionsRes, agentsRes, projectsRes, proactiveRes, sourcesRes, inboxRes] = await Promise.all([
     wanted.has('tasks') ? settle(api.tasks.list()) : Promise.resolve(null),
@@ -1636,7 +1636,7 @@ function handleWorkspaceChanged(event: WorkspaceChangedEvent): void {
   scheduleRefresh(event.scopes);
 }
 
-function ensureSubscriptions(api: CotastApi): void {
+function ensureSubscriptions(api: CotaskApi): void {
   if (ipcUnsubscribers) {
     return;
   }
@@ -1660,7 +1660,7 @@ export function teardownIpcSubscriptions(): void {
   pendingScopes.clear();
 }
 
-async function hydrateAll(api: CotastApi): Promise<void> {
+async function hydrateAll(api: CotaskApi): Promise<void> {
   const [tasksRes, projectsRes, agentsRes, sessionsRes, proactiveRes, sourcesRes, inboxRes] = await Promise.all([
     settle(api.tasks.list()),
     settle(api.projects.list()),

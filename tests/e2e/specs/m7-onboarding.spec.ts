@@ -57,7 +57,7 @@ test.describe('M7 首次启动引导', () => {
 
   test('5 步引导完成外观、可选配置、待办窗与第一个任务，重启后保留', async () => {
     test.setTimeout(120_000);
-    dataDir = createIsolatedDataDir('cotast-e2e-m7-onboarding');
+    dataDir = createIsolatedDataDir('cotask-e2e-m7-onboarding');
     const launched = await launchElectron(dataDir, {}, { completeOnboarding: false });
     app = launched.app;
     const page = launched.page;
@@ -141,7 +141,7 @@ test.describe('M7 首次启动引导', () => {
   });
 
   test('引导中选择关闭桌面待办后不会自动创建待办窗', async () => {
-    dataDir = createIsolatedDataDir('cotast-e2e-m7-onboarding-nowidget');
+    dataDir = createIsolatedDataDir('cotask-e2e-m7-onboarding-nowidget');
     const launched = await launchElectron(dataDir, {}, { completeOnboarding: false });
     app = launched.app;
     const page = launched.page;

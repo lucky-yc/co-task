@@ -29,7 +29,7 @@ export interface TestHostContext {
 
 export async function startTestHost(options: TestHostOptions = {}): Promise<TestHostContext> {
   const { initialize = true, createSession = true, ...overrides } = options;
-  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), 'cotast-acp-host-'));
+  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), 'cotask-acp-host-'));
   const host = await spawnAcpAgent({
     command: process.execPath,
     args: [FAKE_AGENT_PATH],

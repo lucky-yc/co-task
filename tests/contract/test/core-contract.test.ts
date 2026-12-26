@@ -11,19 +11,19 @@ import {
   sessionContinueInputSchema,
   sessionContextPackInputSchema,
   usageClearInputSchema
-} from '@cotast/core';
+} from '@cotask/core';
 import {
   IMPORT_CONTRACT_VERSION,
   IMPORT_LIMITS,
   REPLAY_EVENT_KINDS,
   REPLAY_HASH_PREFIX,
   normalizeReplayEvent
-} from '@cotast/session-import';
-import { INBOX_ERROR_CODES } from '@cotast/plugin-sdk';
+} from '@cotask/session-import';
+import { INBOX_ERROR_CODES } from '@cotask/plugin-sdk';
 
-describe('@cotast/core contract baseline', () => {
+describe('@cotask/core contract baseline', () => {
   it('exposes the product name and task status set', () => {
-    expect(APP_NAME).toBe('CoTast');
+    expect(APP_NAME).toBe('CoTask');
     expect(TASK_STATUSES).toEqual([
       'todo',
       'in_progress',
@@ -42,7 +42,7 @@ describe('@cotast/core contract baseline', () => {
 
   it('freezes the replay staging contract v1', () => {
     expect(IMPORT_CONTRACT_VERSION).toBe(1);
-    expect(REPLAY_HASH_PREFIX).toBe('cotast:replay:v1\n');
+    expect(REPLAY_HASH_PREFIX).toBe('cotask:replay:v1\n');
     expect(REPLAY_EVENT_KINDS).toEqual(['known', 'unknown']);
     const normalized = normalizeReplayEvent({ update: { sessionUpdate: 'agent_message_chunk' } });
     expect(Object.keys(normalized).sort()).toEqual(['bytes', 'eventId', 'kind', 'rawJson', 'sessionUpdate']);

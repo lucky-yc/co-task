@@ -51,7 +51,7 @@ import type {
   UsageSummaryOutput,
   UsageUpdateSettingsInput,
   WorkspaceChangedEvent
-} from '@cotast/core';
+} from '@cotask/core';
 
 export {};
 
@@ -73,7 +73,7 @@ declare global {
     sessionId?: string;
   }
 
-  interface CotastWidgetBridge {
+  interface CotaskWidgetBridge {
     getState(): Promise<WidgetBridgeState>;
     setFolded(folded: boolean): void;
     setPrivacy(privacy: boolean): void;
@@ -87,41 +87,41 @@ declare global {
     onState(listener: (state: WidgetBridgeState) => void): () => void;
   }
 
-  interface CotastAppearanceBridge {
+  interface CotaskAppearanceBridge {
     get(): Promise<AppearanceState>;
     set(patch: AppearancePatch): Promise<AppearanceState>;
     onChanged(listener: (state: AppearanceState) => void): () => void;
   }
 
-  interface CotastOnboardingBridge {
+  interface CotaskOnboardingBridge {
     get(): Promise<OnboardingState>;
     complete(input: OnboardingCompleteInput): Promise<OnboardingState>;
   }
 
-  interface CotastSystemBridge {
+  interface CotaskSystemBridge {
     getStatus(): Promise<SystemStatus>;
     onNavigate(listener: (path: string) => void): () => void;
   }
 
-  interface CotastTasksBridge {
+  interface CotaskTasksBridge {
     list(input?: TaskListFilter): Promise<{ tasks: TaskDto[] }>;
     get(input: { taskId: string }): Promise<{ task: TaskDto; events: TaskEventDto[] }>;
     create(input: CreateTaskInput): Promise<{ task: TaskDto }>;
     transition(input: TaskTransitionInput): Promise<{ task: TaskDto }>;
   }
 
-  interface CotastProjectsBridge {
+  interface CotaskProjectsBridge {
     list(): Promise<{ projects: ProjectDto[] }>;
   }
 
-  interface CotastAgentsBridge {
+  interface CotaskAgentsBridge {
     list(): Promise<{ agents: AgentDto[] }>;
     create(input: AgentCreateInput): Promise<{ agent: AgentDto }>;
     update(input: AgentUpdateInput): Promise<{ agent: AgentDto }>;
     probe(input: { agentId: string }): Promise<{ agent: AgentDto }>;
   }
 
-  interface CotastSessionsBridge {
+  interface CotaskSessionsBridge {
     list(): Promise<{ sessions: SessionDto[] }>;
     get(input: { sessionId: string }): Promise<{ session: SessionDto; events: SessionEventEnvelope[] }>;
     start(input: { taskId: string; agentId?: string; prompt?: string }): Promise<{ session: SessionDto }>;
@@ -145,23 +145,23 @@ declare global {
     onEvent(listener: (envelope: SessionEventEnvelope) => void): () => void;
   }
 
-  interface CotastProactiveBridge {
+  interface CotaskProactiveBridge {
     list(): Promise<{ records: McpAuditRecord[] }>;
     confirm(input: { auditId: string }): Promise<{ record: McpAuditRecord; task: TaskDto | null }>;
     reject(input: { auditId: string }): Promise<{ record: McpAuditRecord }>;
     undo(input: { auditId: string }): Promise<{ record: McpAuditRecord }>;
   }
 
-  interface CotastDraftsBridge {
+  interface CotaskDraftsBridge {
     parse(input: DraftParseInput): Promise<DraftParseOutput>;
     createTask(input: DraftCreateTaskInput): Promise<DraftCreateTaskOutput>;
   }
 
-  interface CotastLlmBridge {
+  interface CotaskLlmBridge {
     getStatus(): Promise<LlmStatus>;
   }
 
-  interface CotastUsageBridge {
+  interface CotaskUsageBridge {
     getSummary(input: UsageQueryInput): Promise<UsageSummaryOutput>;
     exportCsv(input: UsageQueryInput): Promise<{ filename: string; csv: string; notice: string; rowCount: number }>;
     pricesList(): Promise<{ prices: ModelPriceDto[] }>;
@@ -175,7 +175,7 @@ declare global {
     updateSettings(input: UsageUpdateSettingsInput): Promise<{ settings: UsageSettingsDto; pruned: number }>;
   }
 
-  interface CotastSourcesBridge {
+  interface CotaskSourcesBridge {
     list(): Promise<{ sources: SourceDto[] }>;
     upsert(input: SourceUpsertInput): Promise<{ source: SourceDto }>;
     test(input: { sourceId: string }): Promise<{ ok: boolean; message?: string }>;
@@ -188,41 +188,41 @@ declare global {
     }): Promise<{ source: SourceDto; remappedItems: number }>;
   }
 
-  interface CotastInboxBridge {
+  interface CotaskInboxBridge {
     list(input?: { sourceId?: string; includeIgnored?: boolean }): Promise<{ items: InboxItemDto[] }>;
     convert(input: InboxConvertInput): Promise<InboxConvertOutput>;
     ignore(input: { itemId: string }): Promise<{ item: InboxItemDto }>;
     restore(input: { itemId: string }): Promise<{ item: InboxItemDto }>;
   }
 
-  interface CotastWorkspaceBridge {
+  interface CotaskWorkspaceBridge {
     onChanged(listener: (event: WorkspaceChangedEvent) => void): () => void;
   }
 
-  interface CotastApi {
+  interface CotaskApi {
     platform: string;
     versions: {
       electron: string;
       chrome: string;
     };
-    widget: CotastWidgetBridge;
-    appearance: CotastAppearanceBridge;
-    onboarding: CotastOnboardingBridge;
-    system: CotastSystemBridge;
-    tasks: CotastTasksBridge;
-    projects: CotastProjectsBridge;
-    agents: CotastAgentsBridge;
-    sessions: CotastSessionsBridge;
-    proactive: CotastProactiveBridge;
-    drafts: CotastDraftsBridge;
-    llm: CotastLlmBridge;
-    usage: CotastUsageBridge;
-    sources: CotastSourcesBridge;
-    inbox: CotastInboxBridge;
-    workspace: CotastWorkspaceBridge;
+    widget: CotaskWidgetBridge;
+    appearance: CotaskAppearanceBridge;
+    onboarding: CotaskOnboardingBridge;
+    system: CotaskSystemBridge;
+    tasks: CotaskTasksBridge;
+    projects: CotaskProjectsBridge;
+    agents: CotaskAgentsBridge;
+    sessions: CotaskSessionsBridge;
+    proactive: CotaskProactiveBridge;
+    drafts: CotaskDraftsBridge;
+    llm: CotaskLlmBridge;
+    usage: CotaskUsageBridge;
+    sources: CotaskSourcesBridge;
+    inbox: CotaskInboxBridge;
+    workspace: CotaskWorkspaceBridge;
   }
 
   interface Window {
-    api?: CotastApi;
+    api?: CotaskApi;
   }
 }

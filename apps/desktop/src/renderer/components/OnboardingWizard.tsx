@@ -25,8 +25,8 @@ import {
   cn,
   useTheme,
   type ThemeMode
-} from '@cotast/ui';
-import type { AgentDto, LlmStatus } from '@cotast/core';
+} from '@cotask/ui';
+import type { AgentDto, LlmStatus } from '@cotask/core';
 
 const MODE_ICON: Record<ThemeMode, typeof Sun> = {
   light: Sun,
@@ -226,7 +226,7 @@ export function OnboardingWizard({
         >
           <div className="ui-modal__header">
             <div>
-              <div className="ui-modal__eyebrow">欢迎使用 CoTast · 首次引导</div>
+              <div className="ui-modal__eyebrow">欢迎使用 CoTask · 首次引导</div>
               <Dialog.Title className="ui-modal__title">{current.title}</Dialog.Title>
               <Dialog.Description className="ui-modal__desc">{current.description}</Dialog.Description>
             </div>
@@ -354,7 +354,7 @@ export function OnboardingWizard({
                       <>
                         <div className="onboarding-note__title">尚未配置模型服务（可选）</div>
                         <p>
-                          可以通过环境变量 COTAST_LLM_BASE_URL、COTAST_LLM_API_KEY、COTAST_LLM_MODEL 配置后重启。
+                          可以通过环境变量 COTASK_LLM_BASE_URL、COTASK_LLM_API_KEY、COTASK_LLM_MODEL 配置后重启。
                           未配置时，一句话建任务使用本地规则草稿，任务管理功能不受影响。
                         </p>
                       </>
@@ -531,7 +531,7 @@ export function OnboardingWizard({
               {step === 0
                 ? '第 1 步 · 共 5 步'
                 : step === 4
-                  ? '完成后即可开始使用 CoTast'
+                  ? '完成后即可开始使用 CoTask'
                   : `第 ${step + 1} 步 · 共 5 步（可直接跳过）`}
             </span>
             <div className="modal-actions">

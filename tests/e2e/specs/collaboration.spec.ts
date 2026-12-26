@@ -25,7 +25,7 @@ function attachErrorListeners(target: Page, errors: string[]): void {
 
 async function resizeContent(app: ElectronApplication, width: number, height: number): Promise<void> {
   await app.evaluate(({ BrowserWindow }, size) => {
-    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTask');
     if (!win) throw new Error('main window not found');
     if (!win) {
       throw new Error('未找到主窗口');
@@ -123,10 +123,10 @@ async function openSessionFromList(page: Page, title: string): Promise<void> {
   await expect(page.getByLabel('发送消息')).toBeVisible();
 }
 
-test.describe('CoTast M2 协作闭环（mock ACP Agent）', () => {
+test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
   test('任务 → 启动会话 → 流式回复 → 验收通过 → 已完成', async () => {
     test.setTimeout(90_000);
-    const dataDir = createIsolatedDataDir('cotast-e2e-flow');
+    const dataDir = createIsolatedDataDir('cotask-e2e-flow');
     const harness = await launchHarness(dataDir);
     try {
       const { page, errors } = harness;
@@ -156,7 +156,7 @@ test.describe('CoTast M2 协作闭环（mock ACP Agent）', () => {
 
   test('权限矩阵：ask 模式下写入与终端逐项确认，拒绝后进入等你回复', async () => {
     test.setTimeout(120_000);
-    const dataDir = createIsolatedDataDir('cotast-e2e-collab');
+    const dataDir = createIsolatedDataDir('cotask-e2e-collab');
     const harness = await launchHarness(dataDir);
     try {
       const { page, errors } = harness;
@@ -212,7 +212,7 @@ test.describe('CoTast M2 协作闭环（mock ACP Agent）', () => {
 
   test('主动建任务默认关闭：草稿确认后可撤销，忽略不创建任务', async () => {
     test.setTimeout(120_000);
-    const dataDir = createIsolatedDataDir('cotast-e2e-collab');
+    const dataDir = createIsolatedDataDir('cotask-e2e-collab');
     const harness = await launchHarness(dataDir);
     try {
       const { page, errors } = harness;
@@ -259,7 +259,7 @@ test.describe('CoTast M2 协作闭环（mock ACP Agent）', () => {
 
   test('开启主动建任务后自动创建并写入审计，可撤销', async () => {
     test.setTimeout(120_000);
-    const dataDir = createIsolatedDataDir('cotast-e2e-collab');
+    const dataDir = createIsolatedDataDir('cotask-e2e-collab');
     const harness = await launchHarness(dataDir);
     try {
       const { page, errors } = harness;
@@ -310,7 +310,7 @@ test.describe('CoTast M2 协作闭环（mock ACP Agent）', () => {
 
   test('取消慢速回合 → 崩溃恢复 → 继续对话并提交验收', async () => {
     test.setTimeout(120_000);
-    const dataDir = createIsolatedDataDir('cotast-e2e-collab');
+    const dataDir = createIsolatedDataDir('cotask-e2e-collab');
     const harness = await launchHarness(dataDir);
     try {
       const { page, errors } = harness;
@@ -352,9 +352,9 @@ test.describe('CoTast M2 协作闭环（mock ACP Agent）', () => {
 
   test('工作区外访问逐次确认：允许一次读取，拒绝写入且不落盘', async () => {
     test.setTimeout(90_000);
-    const dataDir = createIsolatedDataDir('cotast-e2e-outside');
+    const dataDir = createIsolatedDataDir('cotask-e2e-outside');
     mkdirSync(path.join(dataDir, 'agents'), { recursive: true });
-    writeFileSync(path.join(dataDir, 'agents', 'cotast-outside-read.txt'), 'outside-data', 'utf8');
+    writeFileSync(path.join(dataDir, 'agents', 'cotask-outside-read.txt'), 'outside-data', 'utf8');
     const harness = await launchHarness(dataDir);
     try {
       const { page, errors } = harness;
@@ -384,7 +384,7 @@ test.describe('CoTast M2 协作闭环（mock ACP Agent）', () => {
 
       await expect(turnFooter(page, 'end_turn')).toBeVisible({ timeout: 20_000 });
       await expect(page.locator(PENDING_PERMISSION)).toHaveCount(0);
-      expect(existsSync(path.join(dataDir, 'agents', 'cotast-outside-write.txt'))).toBe(false);
+      expect(existsSync(path.join(dataDir, 'agents', 'cotask-outside-write.txt'))).toBe(false);
       expect(errors).toEqual([]);
     } finally {
       await closeHarness(harness, dataDir);

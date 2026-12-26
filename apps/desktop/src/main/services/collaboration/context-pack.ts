@@ -4,7 +4,7 @@ import {
   type SessionContextPackDto,
   type SessionContextPackInput,
   type TaskDto
-} from '@cotast/core';
+} from '@cotask/core';
 import type { AppDatabase } from '../../db/database';
 import { requireDb } from '../../db/database';
 import { transcriptItems } from '../../db/schema';
@@ -117,7 +117,7 @@ export class ContextPackService {
     }
 
     const header: string[] = [
-      '# CoTast 上下文包',
+      '# CoTask 上下文包',
       '',
       `生成时间：${generatedAt}`,
       ...(targetAgentName ? [`目标智能体：${cleanInline(targetAgentName, 80)}`] : []),
@@ -248,7 +248,7 @@ export class ContextPackService {
 
     const assembled = lines.join('\n').trim();
     let text = assembled.slice(0, maxChars);
-    if (text.length === 0) text = '# CoTast 上下文包';
+    if (text.length === 0) text = '# CoTask 上下文包';
     return {
       text,
       sourceSessionId: session?.id ?? null,

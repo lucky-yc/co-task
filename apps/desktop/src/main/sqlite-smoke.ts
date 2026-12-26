@@ -8,7 +8,7 @@ export function runSqliteSmoke(outPath: string): void {
   let ok = false;
   let error: string | undefined;
   let detail: Record<string, unknown> = {};
-  const workDir = mkdtempSync(join(tmpdir(), 'cotast-sqlite-smoke-'));
+  const workDir = mkdtempSync(join(tmpdir(), 'cotask-sqlite-smoke-'));
   try {
     const db = new Database(join(workDir, 'smoke.db'));
     try {

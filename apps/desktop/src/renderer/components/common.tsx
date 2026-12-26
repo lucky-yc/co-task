@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Avatar } from '@cotast/ui';
+import { Avatar } from '@cotask/ui';
 import type { Agent, InboxSourceId, Priority } from '../fixtures/types';
 import { PRIORITY_LABEL } from '../lib/format';
 

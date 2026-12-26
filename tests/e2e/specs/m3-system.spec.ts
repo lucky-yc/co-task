@@ -34,7 +34,7 @@ function readNotifications(dataDir: string): NotificationRow[] {
     file: string,
     options?: { readonly?: boolean }
   ) => SqliteHandle;
-  const db = new Database(path.join(dataDir, 'cotast.db'), { readonly: true });
+  const db = new Database(path.join(dataDir, 'cotask.db'), { readonly: true });
   try {
     return db
       .prepare(
@@ -87,7 +87,7 @@ test.describe('M3 托盘、快捷键与通知', () => {
   });
 
   test('启动后注册快速捕获全局快捷键，主窗口 Ctrl+N 打开新建任务', async () => {
-    dataDir = createIsolatedDataDir('cotast-e2e-m3-system');
+    dataDir = createIsolatedDataDir('cotask-e2e-m3-system');
     const launched = await launchElectron(dataDir);
     app = launched.app;
     const main = launched.page;
@@ -120,7 +120,7 @@ test.describe('M3 托盘、快捷键与通知', () => {
 
   test('会话等待授权与等待验收时持久化通知，且不写入原始提示词', async () => {
     test.setTimeout(120_000);
-    dataDir = createIsolatedDataDir('cotast-e2e-m3-notify');
+    dataDir = createIsolatedDataDir('cotask-e2e-m3-notify');
     const launched = await launchElectron(dataDir);
     app = launched.app;
     const main = launched.page;

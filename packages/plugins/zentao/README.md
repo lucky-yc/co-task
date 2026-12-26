@@ -1,4 +1,4 @@
-# @cotast/plugin-zentao
+# @cotask/plugin-zentao
 
 Read-only ZenTao (禅道) data source plugin. M4: minimal adapter pinned to the mock contract (`tests/mock-services`); real ZenTao REST version/auth is verified later (ADR-0006).
 

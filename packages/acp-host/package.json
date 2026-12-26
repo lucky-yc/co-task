@@ -1,5 +1,5 @@
 {
-  "name": "@cotast/acp-host",
+  "name": "@cotask/acp-host",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.16.1",
-    "@cotast/core": "workspace:*",
+    "@cotask/core": "workspace:*",
     "@modelcontextprotocol/server": "2.6.0",
     "zod": "4.6.7"
   }

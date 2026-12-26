@@ -75,7 +75,7 @@ describe('initialize', () => {
 
     const received = receivedInitialize(host);
     expect(received.protocolVersion).toBe(1);
-    expect(received.clientInfo).toMatchObject({ name: 'CoTast', version: '0.0.0' });
+    expect(received.clientInfo).toMatchObject({ name: 'CoTask', version: '0.0.0' });
     expect(received.clientCapabilities).toEqual({
       fs: { readTextFile: true, writeTextFile: true },
       terminal: true

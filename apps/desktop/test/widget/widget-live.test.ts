@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TaskDto } from '@cotast/core';
+import type { TaskDto } from '@cotask/core';
 import { isTaskDueSoon, mapTasksToTodoItems, sortTodoItems, todoItemsFromTasks } from '../../src/renderer/widget/widget-live';
 
 const NOW = new Date('2026-12-25T09:00:00');

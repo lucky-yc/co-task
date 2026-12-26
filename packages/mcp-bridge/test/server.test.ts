@@ -2,8 +2,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
 import {
   BridgeConfigError,
-  createCotastMcpServer,
-  type CreateCotastMcpServerOptions
+  createCotaskMcpServer,
+  type CreateCotaskMcpServerOptions
 } from '../src/index.js';
 
 type TransportMessage = Parameters<InMemoryTransport['send']>[0];
@@ -77,9 +77,9 @@ interface ConnectedServer {
   listTools: () => Promise<RawRpcResponse>;
 }
 
-async function connectServer(overrides: Partial<CreateCotastMcpServerOptions> = {}): Promise<ConnectedServer> {
+async function connectServer(overrides: Partial<CreateCotaskMcpServerOptions> = {}): Promise<ConnectedServer> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const server = createCotastMcpServer({
+  const server = createCotaskMcpServer({
     rpcUrl: 'http://127.0.0.1:43123',
     sessionToken: 'unit-session-token',
     ...overrides
@@ -89,7 +89,7 @@ async function connectServer(overrides: Partial<CreateCotastMcpServerOptions> = 
   const init = await peer.request('initialize', {
     protocolVersion: '2025-11-25',
     capabilities: {},
-    clientInfo: { name: 'cotast-mcp-bridge-unit', version: '0.0.0' }
+    clientInfo: { name: 'cotask-mcp-bridge-unit', version: '0.0.0' }
   });
   expect(init.error).toBeUndefined();
   await peer.notify('notifications/initialized');
@@ -119,14 +119,14 @@ function readErrorPayload(payload: ToolCallPayload): { code: string; message: st
   };
 }
 
-describe('createCotastMcpServer (in-memory transport)', () => {
+describe('createCotaskMcpServer (in-memory transport)', () => {
   it('rejects invalid bridge configuration', () => {
-    expect(() => createCotastMcpServer({ rpcUrl: '', sessionToken: 'token' })).toThrow(BridgeConfigError);
+    expect(() => createCotaskMcpServer({ rpcUrl: '', sessionToken: 'token' })).toThrow(BridgeConfigError);
     expect(() =>
-      createCotastMcpServer({ rpcUrl: 'http://127.0.0.1:43123', sessionToken: '   ' })
+      createCotaskMcpServer({ rpcUrl: 'http://127.0.0.1:43123', sessionToken: '   ' })
     ).toThrow(BridgeConfigError);
     expect(() =>
-      createCotastMcpServer({ rpcUrl: 'http://127.0.0.1:43123', sessionToken: 'token', timeoutMs: 0 })
+      createCotaskMcpServer({ rpcUrl: 'http://127.0.0.1:43123', sessionToken: 'token', timeoutMs: 0 })
     ).toThrow(RangeError);
   });
 
@@ -159,7 +159,7 @@ describe('createCotastMcpServer (in-memory transport)', () => {
       expect(call.init?.method).toBe('POST');
       const headers = call.init?.headers as Record<string, string>;
       expect(headers['content-type']).toBe('application/json');
-      expect(headers['x-cotast-session-token']).toBe('unit-session-token');
+      expect(headers['x-cotask-session-token']).toBe('unit-session-token');
       expect(call.init?.signal).toBeInstanceOf(AbortSignal);
       expect(JSON.parse(String(call.init?.body))).toEqual({
         tool: 'task_create',

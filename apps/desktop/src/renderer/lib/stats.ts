@@ -1,6 +1,6 @@
 import type { Agent, CostEntry, ModelPrice, Project, TokenCounts, UsageRecord } from '../fixtures/types';
-import type { AvatarTone } from '@cotast/ui';
-import type { ModelPriceDto, UsageDimensionRowDto, UsageSummaryDto } from '@cotast/core';
+import type { AvatarTone } from '@cotask/ui';
+import type { ModelPriceDto, UsageDimensionRowDto, UsageSummaryDto } from '@cotask/core';
 import { ADOPTED_DRAFT_COUNT } from '../fixtures/data';
 import { groupCosts, type CurrencySum } from './format';
 

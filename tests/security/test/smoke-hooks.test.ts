@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { isLoopbackUpdateFeed, resolveSmokeHooks } from '../../../apps/desktop/src/main/smoke-hooks';
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
-const outDir = path.resolve('cotast-smoke-out');
+const outDir = path.resolve('cotask-smoke-out');
 
 describe('security: production smoke/update hooks require explicit CLI switches', () => {
   it('ignores ambient environment-only invocations', () => {
@@ -15,22 +15,22 @@ describe('security: production smoke/update hooks require explicit CLI switches'
 
   it('parses explicit db/sqlite smoke switches', () => {
     expect(
-      resolveSmokeHooks(['electron', 'main/index.js', `--cotast-smoke-db-out=${outDir}`])
+      resolveSmokeHooks(['electron', 'main/index.js', `--cotask-smoke-db-out=${outDir}`])
     ).toEqual({ dbOutPath: outDir });
     expect(
-      resolveSmokeHooks(['electron', 'main/index.js', `--cotast-smoke-sqlite-out=${outDir}`])
+      resolveSmokeHooks(['electron', 'main/index.js', `--cotask-smoke-sqlite-out=${outDir}`])
     ).toEqual({ sqliteOutPath: outDir });
-    expect(resolveSmokeHooks(['electron', '--cotast-smoke-sqlite-out='])).toEqual({});
+    expect(resolveSmokeHooks(['electron', '--cotask-smoke-sqlite-out='])).toEqual({});
   });
 
   it('parses explicit update smoke switches only for loopback absolute paths', () => {
     expect(
       resolveSmokeHooks([
-        'CoTast.exe',
-        '--cotast-smoke-update-feed=http://127.0.0.1:4321/',
-        `--cotast-smoke-update-out=${outDir}`,
-        '--cotast-smoke-update-exit',
-        '--cotast-smoke-update-install'
+        'CoTask.exe',
+        '--cotask-smoke-update-feed=http://127.0.0.1:4321/',
+        `--cotask-smoke-update-out=${outDir}`,
+        '--cotask-smoke-update-exit',
+        '--cotask-smoke-update-install'
       ])
     ).toEqual({
       update: {
@@ -42,23 +42,23 @@ describe('security: production smoke/update hooks require explicit CLI switches'
     });
     expect(
       resolveSmokeHooks([
-        'CoTast.exe',
-        '--cotast-smoke-update-feed=https://evil.test/feed/',
-        `--cotast-smoke-update-out=${outDir}`
+        'CoTask.exe',
+        '--cotask-smoke-update-feed=https://evil.test/feed/',
+        `--cotask-smoke-update-out=${outDir}`
       ])
     ).toEqual({});
     expect(
       resolveSmokeHooks([
-        'CoTast.exe',
-        '--cotast-smoke-update-feed=file:///tmp/feed',
-        `--cotast-smoke-update-out=${outDir}`
+        'CoTask.exe',
+        '--cotask-smoke-update-feed=file:///tmp/feed',
+        `--cotask-smoke-update-out=${outDir}`
       ])
     ).toEqual({});
     expect(
-      resolveSmokeHooks(['CoTast.exe', '--cotast-smoke-update-feed=http://127.0.0.1:1/', '--cotast-smoke-update-out=relative'])
+      resolveSmokeHooks(['CoTask.exe', '--cotask-smoke-update-feed=http://127.0.0.1:1/', '--cotask-smoke-update-out=relative'])
     ).toEqual({});
     expect(
-      resolveSmokeHooks(['CoTast.exe', '--cotast-smoke-update-feed=http://127.0.0.1:1/', '--cotast-smoke-update-exit'])
+      resolveSmokeHooks(['CoTask.exe', '--cotask-smoke-update-feed=http://127.0.0.1:1/', '--cotask-smoke-update-exit'])
     ).toEqual({});
     expect(isLoopbackUpdateFeed('http://localhost:8080/feed')).toBe(true);
     expect(isLoopbackUpdateFeed('http://[::1]:8080/feed')).toBe(true);
@@ -69,7 +69,7 @@ describe('security: production smoke/update hooks require explicit CLI switches'
   it('parses the bridge smoke switch only for packaged apps and absolute paths', () => {
     const outPath = path.join(outDir, 'bridge-probe.json');
     expect(
-      resolveSmokeHooks(['CoTast.exe', `--cotast-smoke-bridge-out=${outPath}`], { packaged: true })
+      resolveSmokeHooks(['CoTask.exe', `--cotask-smoke-bridge-out=${outPath}`], { packaged: true })
     ).toEqual({
       bridge: {
         outPath,
@@ -77,20 +77,20 @@ describe('security: production smoke/update hooks require explicit CLI switches'
       }
     });
     expect(
-      resolveSmokeHooks(['CoTast.exe', `--cotast-smoke-bridge-out=${outPath}`])
+      resolveSmokeHooks(['CoTask.exe', `--cotask-smoke-bridge-out=${outPath}`])
     ).toEqual({});
     expect(
-      resolveSmokeHooks(['CoTast.exe', `--cotast-smoke-bridge-out=${outPath}`], { packaged: false })
+      resolveSmokeHooks(['CoTask.exe', `--cotask-smoke-bridge-out=${outPath}`], { packaged: false })
     ).toEqual({});
     expect(
-      resolveSmokeHooks(['CoTast.exe', '--cotast-smoke-bridge-out=relative/bridge-probe.json'], {
+      resolveSmokeHooks(['CoTask.exe', '--cotask-smoke-bridge-out=relative/bridge-probe.json'], {
         packaged: true
       })
     ).toEqual({});
-    expect(resolveSmokeHooks(['CoTast.exe', '--cotast-smoke-bridge-out='], { packaged: true })).toEqual({});
+    expect(resolveSmokeHooks(['CoTask.exe', '--cotask-smoke-bridge-out='], { packaged: true })).toEqual({});
   });
 
-  it('keeps COTAST_SMOKE_*/COTAST_UPDATE_SMOKE_* environment reads out of main sources', () => {
+  it('keeps COTASK_SMOKE_*/COTASK_UPDATE_SMOKE_* environment reads out of main sources', () => {
     for (const file of [
       'index.ts',
       'update-smoke.ts',
@@ -98,7 +98,7 @@ describe('security: production smoke/update hooks require explicit CLI switches'
       path.join('services', 'collaboration-runtime.ts')
     ]) {
       const source = readFileSync(path.join(repoRoot, 'apps', 'desktop', 'src', 'main', file), 'utf8');
-      expect(source, file).not.toMatch(/COTAST_(?:SMOKE|UPDATE_SMOKE)/);
+      expect(source, file).not.toMatch(/COTASK_(?:SMOKE|UPDATE_SMOKE)/);
     }
   });
 });

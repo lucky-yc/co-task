@@ -69,7 +69,7 @@ describe('terminal lifecycle through the agent', () => {
 
 describe('AcpTerminalManager', () => {
   it('bounds output to a tail buffer and enforces session/terminal ownership', async () => {
-    const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), 'cotast-acp-term-'));
+    const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), 'cotask-acp-term-'));
     const manager = new AcpTerminalManager({ pathGuard: new PathGuard({ workspaceRoot }) });
     try {
       const created = await manager.create({
@@ -111,16 +111,16 @@ describe('AcpTerminalManager', () => {
   });
 
   it('sanitizes secret-looking environment variables and applies explicit env', async () => {
-    const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), 'cotast-acp-term-'));
-    const previousToken = process.env.COTAST_TEST_TOKEN;
+    const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), 'cotask-acp-term-'));
+    const previousToken = process.env.COTASK_TEST_TOKEN;
     const previousPlain = process.env.MY_PLAIN_VAR;
-    process.env.COTAST_TEST_TOKEN = 'super-secret';
+    process.env.COTASK_TEST_TOKEN = 'super-secret';
     process.env.MY_PLAIN_VAR = 'visible';
     const manager = new AcpTerminalManager({ pathGuard: new PathGuard({ workspaceRoot }) });
     try {
       const script =
         'console.log(JSON.stringify({' +
-        'token: process.env.COTAST_TEST_TOKEN ?? null,' +
+        'token: process.env.COTASK_TEST_TOKEN ?? null,' +
         'plain: process.env.MY_PLAIN_VAR ?? null,' +
         'extra: process.env.EXTRA_VAR ?? null' +
         '}))';
@@ -148,8 +148,8 @@ describe('AcpTerminalManager', () => {
       await manager.release({ sessionId: 'session-env', terminalId: created.terminalId });
     } finally {
       await manager.releaseAll();
-      if (previousToken === undefined) delete process.env.COTAST_TEST_TOKEN;
-      else process.env.COTAST_TEST_TOKEN = previousToken;
+      if (previousToken === undefined) delete process.env.COTASK_TEST_TOKEN;
+      else process.env.COTASK_TEST_TOKEN = previousToken;
       if (previousPlain === undefined) delete process.env.MY_PLAIN_VAR;
       else process.env.MY_PLAIN_VAR = previousPlain;
       await rm(workspaceRoot, { recursive: true, force: true });

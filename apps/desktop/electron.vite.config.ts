@@ -6,15 +6,15 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
 const r = (p: string): string => fileURLToPath(new URL(p, import.meta.url));
 
 const workspacePackages = [
-  '@cotast/core',
-  '@cotast/ui',
-  '@cotast/acp-host',
-  '@cotast/mcp-bridge',
-  '@cotast/plugin-sdk',
-  '@cotast/session-import',
-  '@cotast/plugin-zentao',
-  '@cotast/plugin-feishu-bitable',
-  '@cotast/plugin-github-issues'
+  '@cotask/core',
+  '@cotask/ui',
+  '@cotask/acp-host',
+  '@cotask/mcp-bridge',
+  '@cotask/plugin-sdk',
+  '@cotask/session-import',
+  '@cotask/plugin-zentao',
+  '@cotask/plugin-feishu-bitable',
+  '@cotask/plugin-github-issues'
 ];
 
 export default defineConfig({

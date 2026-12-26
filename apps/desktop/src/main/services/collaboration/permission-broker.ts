@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { PermissionDecision, PermissionOption, SessionEventInput } from '@cotast/core';
+import type { PermissionDecision, PermissionOption, SessionEventInput } from '@cotask/core';
 
 export type PermissionRisk = 'read' | 'write' | 'terminal' | 'outside';
 

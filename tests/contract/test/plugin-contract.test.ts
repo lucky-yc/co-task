@@ -4,22 +4,22 @@ import {
   assertDataSourcePlugin,
   validateDataSourceManifest,
   type DataSourcePlugin
-} from '@cotast/plugin-sdk';
-import { manifest as zentaoManifest, plugin as zentaoPlugin } from '@cotast/plugin-zentao';
+} from '@cotask/plugin-sdk';
+import { manifest as zentaoManifest, plugin as zentaoPlugin } from '@cotask/plugin-zentao';
 import {
   manifest as feishuManifest,
   plugin as feishuPlugin
-} from '@cotast/plugin-feishu-bitable';
+} from '@cotask/plugin-feishu-bitable';
 import {
   manifest as githubManifest,
   plugin as githubPlugin
-} from '@cotast/plugin-github-issues';
+} from '@cotask/plugin-github-issues';
 import {
   manifest as demoManifest,
   plugin as demoPlugin
 } from '../../../packages/plugin-sdk/example/demo-source-plugin.js';
 
-describe('@cotast/plugin-sdk frozen v1 contract', () => {
+describe('@cotask/plugin-sdk frozen v1 contract', () => {
   it('exposes the frozen api version and validation helpers', () => {
     expect(PLUGIN_API_VERSION).toBe(1);
     expect(typeof validateDataSourceManifest).toBe('function');

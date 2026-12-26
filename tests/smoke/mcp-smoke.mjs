@@ -22,7 +22,7 @@ let rpcOverride = null;
 const rpcRequests = [];
 
 function handleRpc(record) {
-  const token = record.headers['x-cotast-session-token'];
+  const token = record.headers['x-cotask-session-token'];
   const session = typeof token === 'string' ? SESSIONS.get(token) : undefined;
   if (!session) {
     return { status: 401, body: { ok: false, error: { code: 'unauthorized', message: 'invalid session token' } } };
@@ -112,7 +112,7 @@ function startBridge(env) {
   return startMcpBridge({
     cliPath: cli,
     cwd: repoRoot,
-    env: { ...process.env, COTAST_RPC_URL: rpcUrl, COTAST_SESSION_TOKEN: TOKEN, ...env },
+    env: { ...process.env, COTASK_RPC_URL: rpcUrl, COTASK_SESSION_TOKEN: TOKEN, ...env },
     onMalformedLine: (line) => check('bridge-stdout-json-only', false, { line: line.slice(0, 200) })
   });
 }
@@ -126,8 +126,8 @@ try {
   // 1) missing env -> exit 1, stdout empty, stderr non-empty
   {
     const env = { ...process.env };
-    delete env.COTAST_RPC_URL;
-    delete env.COTAST_SESSION_TOKEN;
+    delete env.COTASK_RPC_URL;
+    delete env.COTASK_SESSION_TOKEN;
     const child = spawn(process.execPath, [cli], { cwd: repoRoot, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '';
     let stderr = '';
@@ -141,7 +141,7 @@ try {
   {
     const child = spawn(process.execPath, [cli], {
       cwd: repoRoot,
-      env: { ...process.env, COTAST_RPC_URL: rpcUrl, COTAST_SESSION_TOKEN: 'bad\ntoken' },
+      env: { ...process.env, COTASK_RPC_URL: rpcUrl, COTASK_SESSION_TOKEN: 'bad\ntoken' },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
     });
@@ -153,10 +153,10 @@ try {
   }
 
   bridge = startBridge({});
-  const init = await initializeMcpBridge(bridge, { name: 'cotast-mock-agent-smoke', version: '0.0.0' });
+  const init = await initializeMcpBridge(bridge, { name: 'cotask-mock-agent-smoke', version: '0.0.0' });
   check(
     'mcp-initialize',
-    init.result?.serverInfo?.name === 'cotast' && typeof init.result?.protocolVersion === 'string' && init.result?.capabilities?.tools !== undefined,
+    init.result?.serverInfo?.name === 'cotask' && typeof init.result?.protocolVersion === 'string' && init.result?.capabilities?.tools !== undefined,
     { protocolVersion: init.result?.protocolVersion, serverInfo: init.result?.serverInfo }
   );
 
@@ -185,18 +185,18 @@ try {
     rpcRequests.length === before + 1 &&
       rpc1.method === 'POST' &&
       rpc1.url === '/rpc' &&
-      rpc1.headers['x-cotast-session-token'] === TOKEN &&
+      rpc1.headers['x-cotask-session-token'] === TOKEN &&
       rpc1.body.tool === 'task_create' &&
       rpc1.body.arguments?.title === 'M0 冒烟创建任务' &&
       !('session_token' in (rpc1.body.arguments ?? {})) &&
       !('sessionToken' in (rpc1.body.arguments ?? {})) &&
       !('workspaceId' in (rpc1.body.arguments ?? {})),
-    { method: rpc1.method, url: rpc1.url, tokenHeaderPresent: rpc1.headers['x-cotast-session-token'] === TOKEN, body: rpc1.body }
+    { method: rpc1.method, url: rpc1.url, tokenHeaderPresent: rpc1.headers['x-cotask-session-token'] === TOKEN, body: rpc1.body }
   );
 
   // 4) token maps to session-b where proactive task creation is enabled -> created in workspace ws-b
-  enabledBridge = startBridge({ COTAST_SESSION_TOKEN: ENABLED_TOKEN });
-  await initializeMcpBridge(enabledBridge, { name: 'cotast-mock-agent-enabled', version: '0.0.0' });
+  enabledBridge = startBridge({ COTASK_SESSION_TOKEN: ENABLED_TOKEN });
+  await initializeMcpBridge(enabledBridge, { name: 'cotask-mock-agent-enabled', version: '0.0.0' });
   const created = await enabledBridge.send('tools/call', { name: 'task_create', arguments: { title: '已开启自动建任务', source: 'agent' } });
   parsed = parseToolResult(created);
   const enabledTaskId = parsed.parsed?.task?.id;
@@ -284,8 +284,8 @@ try {
   );
 
   // 10) unknown token -> RPC stub returns 401 -> unauthorized
-  unknownBridge = startBridge({ COTAST_SESSION_TOKEN: UNKNOWN_TOKEN });
-  await initializeMcpBridge(unknownBridge, { name: 'cotast-mock-agent-unknown', version: '0.0.0' });
+  unknownBridge = startBridge({ COTASK_SESSION_TOKEN: UNKNOWN_TOKEN });
+  await initializeMcpBridge(unknownBridge, { name: 'cotask-mock-agent-unknown', version: '0.0.0' });
   const unknownTokenCall = await unknownBridge.send('tools/call', { name: 'task_create', arguments: { title: '未知令牌' } });
   parsed = parseToolResult(unknownTokenCall);
   const unknownRpc = rpcRequests[rpcRequests.length - 1];
@@ -293,7 +293,7 @@ try {
     'rpc-401-unauthorized',
     parsed.isError === true &&
       parsed.parsed?.error?.code === 'unauthorized' &&
-      unknownRpc.headers['x-cotast-session-token'] === UNKNOWN_TOKEN,
+      unknownRpc.headers['x-cotask-session-token'] === UNKNOWN_TOKEN,
     { parsed: parsed.parsed }
   );
 
@@ -328,7 +328,7 @@ try {
   const tokens = [TOKEN, ENABLED_TOKEN, UNKNOWN_TOKEN];
   const headerOnly = rpcRequests.every(
     (request) =>
-      typeof request.headers['x-cotast-session-token'] === 'string' &&
+      typeof request.headers['x-cotask-session-token'] === 'string' &&
       tokens.every((token) => !request.rawBody.includes(token))
   );
   check('session-token-header-only-not-in-rpc-body', headerOnly, { requests: rpcRequests.length });
@@ -352,9 +352,9 @@ const evidence = {
   finishedAt: new Date().toISOString(),
   bridge: 'packages/mcp-bridge/dist/cli.js (stdio)',
   mcpClient: 'tests/mock-acp-agent/src/mcp-client.js (mock agent MCP stdio client)',
-  rpcStub: 'local HTTP stub: validates x-cotast-session-token against session->workspace registry, enforces per-session default-off policy and workspace-scoped task updates',
+  rpcStub: 'local HTTP stub: validates x-cotask-session-token against session->workspace registry, enforces per-session default-off policy and workspace-scoped task updates',
   notes: [
-    'session_token is supplied only via COTAST_SESSION_TOKEN env and sent only as x-cotast-session-token header',
+    'session_token is supplied only via COTASK_SESSION_TOKEN env and sent only as x-cotask-session-token header',
     'default-off policy and workspace scope are enforced server-side from the token identity; explicit stub overrides are used only for business-error/500 mapping checks',
     'real main-process RPC and end-to-end agent-session linkage land in M1/M2; this verifies the mock-agent -> bridge -> RPC contract'
   ],

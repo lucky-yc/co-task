@@ -6,7 +6,7 @@ import {
   type SessionUsageProjection,
   type TranscriptItemKind,
   type TranscriptItemProjection
-} from '@cotast/core';
+} from '@cotask/core';
 import { requireDb, type AppDatabase } from '../database';
 import { permissionRequests, sessionUsage, sessions, transcriptItems } from '../schema';
 import { buildImportedSessionProjection, readReplayEventPrefix } from '../session-import-projection';

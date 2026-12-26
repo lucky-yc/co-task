@@ -28,24 +28,24 @@ describe('buildSanitizedEnv', () => {
     expect(isSensitiveEnvName('GITHUB_TOKEN')).toBe(true);
     expect(isSensitiveEnvName('APP_SECRET')).toBe(true);
     expect(isSensitiveEnvName('MY_API_KEY')).toBe(true);
-    expect(isSensitiveEnvName('COTAST_SESSION_TOKEN')).toBe(true);
+    expect(isSensitiveEnvName('COTASK_SESSION_TOKEN')).toBe(true);
     expect(isSensitiveEnvName('PATH')).toBe(false);
     expect(isSensitiveEnvName('USERPROFILE')).toBe(false);
   });
 
   it('strips sensitive host variables and applies explicit overrides', () => {
-    process.env['COTAST_TEST_SANITIZE_TOKEN'] = 'host-secret';
-    process.env['COTAST_TEST_SANITIZE_PLAIN'] = 'host-internal';
+    process.env['COTASK_TEST_SANITIZE_TOKEN'] = 'host-secret';
+    process.env['COTASK_TEST_SANITIZE_PLAIN'] = 'host-internal';
     process.env['SANITIZE_TEST_PLAIN'] = 'host-plain';
     try {
       const env = buildSanitizedEnv([{ name: 'ACP_TEST_VALUE', value: 'explicit' }]);
-      expect(env['COTAST_TEST_SANITIZE_TOKEN']).toBeUndefined();
-      expect(env['COTAST_TEST_SANITIZE_PLAIN']).toBeUndefined();
+      expect(env['COTASK_TEST_SANITIZE_TOKEN']).toBeUndefined();
+      expect(env['COTASK_TEST_SANITIZE_PLAIN']).toBeUndefined();
       expect(env['SANITIZE_TEST_PLAIN']).toBe('host-plain');
       expect(env['ACP_TEST_VALUE']).toBe('explicit');
     } finally {
-      delete process.env['COTAST_TEST_SANITIZE_TOKEN'];
-      delete process.env['COTAST_TEST_SANITIZE_PLAIN'];
+      delete process.env['COTASK_TEST_SANITIZE_TOKEN'];
+      delete process.env['COTASK_TEST_SANITIZE_PLAIN'];
       delete process.env['SANITIZE_TEST_PLAIN'];
     }
   });

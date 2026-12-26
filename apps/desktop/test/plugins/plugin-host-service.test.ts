@@ -70,7 +70,7 @@ describe('PluginHostService', () => {
       PATH: '/usr/bin',
       SystemRoot: 'C:\\Windows',
       OPENAI_API_KEY: 'sk-secret',
-      COTAST_SESSION_TOKEN: 'session-token',
+      COTASK_SESSION_TOKEN: 'session-token',
       ELECTRON_RUN_AS_NODE: '1'
     });
     expect(env).toEqual({ PATH: '/usr/bin', SystemRoot: 'C:\\Windows' });
@@ -242,7 +242,7 @@ describe('PluginHostService', () => {
       mode: 'full',
       hostOptions: { allowLoopbackForTests: true }
     });
-    expect(envs[0]?.['COTAST_PLUGIN_HOST_TEST_MODE']).toBe('1');
+    expect(envs[0]?.['COTASK_PLUGIN_HOST_TEST_MODE']).toBe('1');
     expect(testTransport.messages[0]).toMatchObject({
       hostOptions: { allowLoopbackForTests: true }
     });

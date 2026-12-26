@@ -1,4 +1,4 @@
-// Independent fake ACP v1 Agent used only by @cotast/acp-host tests.
+// Independent fake ACP v1 Agent used only by @cotask/acp-host tests.
 // Plain Node.js, NDJSON JSON-RPC over stdio, no dependency on the ACP SDK.
 import path from 'node:path';
 import readline from 'node:readline';

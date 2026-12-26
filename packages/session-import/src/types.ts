@@ -1,5 +1,5 @@
 /**
- * Shared public types and constants for `@cotast/session-import`.
+ * Shared public types and constants for `@cotask/session-import`.
  */
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -27,7 +27,7 @@ export const DEFAULT_LOCK_TTL_MS = 120_000;
 export const IMPORT_CONTRACT_VERSION = 1 as const;
 
 /** Prefix for the deterministic replay hash (frozen v1). */
-export const REPLAY_HASH_PREFIX = 'cotast:replay:v1\n';
+export const REPLAY_HASH_PREFIX = 'cotask:replay:v1\n';
 
 /**
  * ACP `session/update` variants that M0 knows about. `token_usage` is still a

@@ -100,11 +100,11 @@ describe('initialize: protocol negotiation and capability matrix', () => {
 
       expect(init.protocolVersion).toBe(1);
       expect(init.agentInfo).toEqual({
-        name: 'cotast-mock-acp-agent',
-        title: 'CoTast Mock ACP Agent',
+        name: 'cotask-mock-acp-agent',
+        title: 'CoTask Mock ACP Agent',
         version: '0.0.0'
       });
-      expect(init._meta).toEqual({ cotastMock: { profile: profile.name } });
+      expect(init._meta).toEqual({ cotaskMock: { profile: profile.name } });
       expect(init.agentCapabilities).toEqual(profile.capabilities);
       expect(agent.stdoutNoise).toEqual([]);
     });
@@ -113,14 +113,14 @@ describe('initialize: protocol negotiation and capability matrix', () => {
   it('defaults to the full profile when neither --profile nor MOCK_ACP_PROFILE is set', async () => {
     const agent = track(new AgentProcess());
     const init = await agent.initialize();
-    expect(init._meta).toEqual({ cotastMock: { profile: 'full' } });
+    expect(init._meta).toEqual({ cotaskMock: { profile: 'full' } });
     expect(init.agentCapabilities.loadSession).toBe(true);
   });
 
   it('honors MOCK_ACP_PROFILE from the environment', async () => {
     const agent = track(new AgentProcess({ env: { MOCK_ACP_PROFILE: 'load-only' } }));
     const init = await agent.initialize();
-    expect(init._meta).toEqual({ cotastMock: { profile: 'load-only' } });
+    expect(init._meta).toEqual({ cotaskMock: { profile: 'load-only' } });
     expect(init.agentCapabilities).toEqual({ loadSession: true });
   });
 
@@ -129,7 +129,7 @@ describe('initialize: protocol negotiation and capability matrix', () => {
       new AgentProcess({ profile: 'unsupported', env: { MOCK_ACP_PROFILE: 'full' } })
     );
     const init = await agent.initialize();
-    expect(init._meta).toEqual({ cotastMock: { profile: 'unsupported' } });
+    expect(init._meta).toEqual({ cotaskMock: { profile: 'unsupported' } });
     expect(init.agentCapabilities).toEqual({});
   });
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency WCAG contrast audit for CoTast design tokens.
+ * Zero-dependency WCAG contrast audit for CoTask design tokens.
  *
  * Parses packages/ui/src/tokens.css theme blocks (light/dark + accent palettes)
  * and verifies the documented foreground/background pairs actually used by UI
@@ -238,7 +238,7 @@ function main() {
   const lines = [];
   let failures = 0;
 
-  lines.push('CoTast contrast audit — packages/ui/src/tokens.css');
+  lines.push('CoTask contrast audit — packages/ui/src/tokens.css');
   lines.push(
     `Combinations (${combos.length}): light/dark × default + ${ACCENTS.join(', ')}; thresholds: text 4.5:1, non-text 3:1`
   );

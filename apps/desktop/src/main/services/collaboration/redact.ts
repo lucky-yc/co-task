@@ -9,7 +9,7 @@ const MAX_ITEMS = 50;
 const TEXT_PATTERNS: Array<[RegExp, string]> = [
   [/([a-z0-9_-]*(?:token|secret|password|api[_-]?key)[a-z0-9_-]*\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, `$1${REDACTED}`],
   [/(bearer\s+)[A-Za-z0-9._~+/=-]+/gi, `$1${REDACTED}`],
-  [/(x-cotast-session-token\s*:\s*)[^\s]+/gi, `$1${REDACTED}`]
+  [/(x-cotask-session-token\s*:\s*)[^\s]+/gi, `$1${REDACTED}`]
 ];
 
 export function redactText(text: string): string {

@@ -14,7 +14,7 @@ import { makeChecker, repoRoot, sleep, writeEvidence } from './lib/common.mjs';
 const checker = makeChecker();
 const { check } = checker;
 const mockAgent = join(repoRoot, 'tests', 'mock-acp-agent', 'src', 'index.js');
-const tempDir = mkdtempSync(join(tmpdir(), 'cotast-session-smoke-'));
+const tempDir = mkdtempSync(join(tmpdir(), 'cotask-session-smoke-'));
 const dbPath = join(tempDir, 'sessions.sqlite');
 const workspace = tempDir;
 const startedAt = new Date().toISOString();

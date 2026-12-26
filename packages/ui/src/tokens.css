@@ -1,5 +1,5 @@
 /*
- * CoTast design tokens (proposal §4.6.4).
+ * CoTask design tokens (proposal §4.6.4).
  * Tokens are plain CSS custom properties; components must not hard-code colors.
  * Themes: html[data-theme="light|dark"]; accents: html[data-accent="jade|amber|ink|crimson|violet"].
  * Accent palettes only replace the --accent-* family; neutrals and status colors stay stable.

@@ -145,7 +145,7 @@ export function createNotificationService(options: NotificationServiceOptions): 
   return {
     notify(input: NotificationInput): NotificationRecord | null {
       const type = normalizeType(input.type);
-      const title = sanitizeNotificationText(input.title, MAX_TITLE_CHARS) ?? 'CoTast 通知';
+      const title = sanitizeNotificationText(input.title, MAX_TITLE_CHARS) ?? 'CoTask 通知';
       const body = sanitizeNotificationText(input.body, MAX_BODY_CHARS);
       const targetRoute = sanitizeNotificationRoute(input.targetRoute);
       let record: NotificationRecord | null = null;

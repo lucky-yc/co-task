@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PluginError, createEgressGuard, type DataSourceManifest } from '@cotast/plugin-sdk';
+import { PluginError, createEgressGuard, type DataSourceManifest } from '@cotask/plugin-sdk';
 import {
   PluginHostError,
   PluginHostService,
@@ -272,7 +272,7 @@ describe('security: plugin worker environment and error redaction', () => {
       TEMP: 'C:\\Temp',
       GITHUB_TOKEN: 'ghp_secret_token',
       OPENAI_API_KEY: 'sk-secret',
-      COTAST_SESSION_TOKEN: 'session-token',
+      COTASK_SESSION_TOKEN: 'session-token',
       DATABASE_PASSWORD: 'db-password',
       ELECTRON_RUN_AS_NODE: '1'
     });

@@ -11,7 +11,7 @@ import {
   type TaskAction,
   type TaskDto,
   type TaskStatus
-} from '@cotast/core';
+} from '@cotask/core';
 import { redactRecord, summarizeParams } from './redact';
 
 export class ToolCallError extends Error {

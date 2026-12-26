@@ -15,7 +15,7 @@ export function createMainWindow(options: MainWindowOptions): BrowserWindow {
     minHeight: 680,
     show: false,
     backgroundColor: '#101114',
-    title: 'CoTast',
+    title: 'CoTask',
     webPreferences: {
       preload: options.preloadPath,
       ...SECURE_WEB_PREFERENCES
@@ -31,7 +31,7 @@ export function createMainWindow(options: MainWindowOptions): BrowserWindow {
   if (options.isDev && options.rendererUrl) {
     void win.loadURL(options.rendererUrl);
   } else {
-    void win.loadURL('cotast://app/index.html');
+    void win.loadURL('cotask://app/index.html');
   }
 
   return win;

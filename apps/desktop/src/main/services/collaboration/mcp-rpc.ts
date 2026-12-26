@@ -4,7 +4,7 @@ import {
   FORBIDDEN_MCP_ARGUMENT_KEYS,
   mcpToolCallInputSchema,
   type McpToolName
-} from '@cotast/core';
+} from '@cotask/core';
 import { ToolCallError, type ToolScope } from './proactive';
 
 export const MCP_RPC_MAX_BODY_BYTES = 64 * 1024;
@@ -227,7 +227,7 @@ export class McpRpcServer {
         fail(res, 405, 'method_not_allowed', 'Only POST is supported');
         return;
       }
-      const headerValue = req.headers['x-cotast-session-token'];
+      const headerValue = req.headers['x-cotask-session-token'];
       const token = Array.isArray(headerValue) ? headerValue[0] : headerValue;
       const scope = this.registry.resolve(token);
       if (!scope) {

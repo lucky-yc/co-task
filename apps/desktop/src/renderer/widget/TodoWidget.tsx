@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Check, Ellipsis, EyeOff, Maximize2, Minus, MousePointerClick, Plus, X } from 'lucide-react';
-import { cn } from '@cotast/ui';
+import { cn } from '@cotask/ui';
 import type { TodoItem } from '../fixtures/types';
 import { sortTodoItems } from './widget-live';
 import './widget-ui.css';

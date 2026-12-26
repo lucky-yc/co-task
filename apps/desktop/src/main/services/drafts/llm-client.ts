@@ -6,7 +6,7 @@ import {
   type DraftProjectOption,
   type LlmDraftOutput,
   type LlmStatus
-} from '@cotast/core';
+} from '@cotask/core';
 
 export const LLM_PROVIDER_NAME = 'openai-compatible';
 
@@ -51,15 +51,15 @@ function parseBaseUrl(raw: string | undefined): string | null {
 }
 
 export function readLlmConfigFromEnv(env: Record<string, string | undefined> = process.env): LlmConfig | null {
-  const baseUrl = parseBaseUrl(env['COTAST_LLM_BASE_URL']);
-  const apiKey = env['COTAST_LLM_API_KEY']?.trim() ?? '';
-  const model = env['COTAST_LLM_MODEL']?.trim() ?? '';
+  const baseUrl = parseBaseUrl(env['COTASK_LLM_BASE_URL']);
+  const apiKey = env['COTASK_LLM_API_KEY']?.trim() ?? '';
+  const model = env['COTASK_LLM_MODEL']?.trim() ?? '';
   if (!baseUrl || apiKey.length === 0 || model.length === 0) return null;
   return {
     baseUrl,
     apiKey,
     model,
-    timeoutMs: parseTimeout(env['COTAST_LLM_TIMEOUT_MS']),
+    timeoutMs: parseTimeout(env['COTASK_LLM_TIMEOUT_MS']),
     provider: LLM_PROVIDER_NAME
   };
 }
@@ -90,7 +90,7 @@ export function llmStatusFromConfig(config: LlmConfig | null): LlmStatus {
 }
 
 const SYSTEM_PROMPT = [
-  '你是 CoTast 的任务草稿解析器。请把用户的一句话解析为单个任务草稿，只输出一个 JSON 对象，不要输出解释或 Markdown。',
+  '你是 CoTask 的任务草稿解析器。请把用户的一句话解析为单个任务草稿，只输出一个 JSON 对象，不要输出解释或 Markdown。',
   'JSON 字段：title（字符串，必填）、description（字符串或 null）、priority（low/medium/high）、dueAt（ISO 8601 字符串或 null）、',
   'projectId（必须来自输入 projects 的 id，否则 null）、suggestedAgentId（必须来自输入 agents 的 id，否则 null）、',
   'acceptanceCriteria（字符串数组）、subtasks（字符串数组）、confidence（high/medium/low）、hints（字符串数组）。',

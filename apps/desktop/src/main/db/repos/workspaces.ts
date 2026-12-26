@@ -1,4 +1,4 @@
-import { uuidv7 } from '@cotast/core';
+import { uuidv7 } from '@cotask/core';
 import { requireDb, type AppDatabase } from '../database';
 import { workspaces } from '../schema';
 

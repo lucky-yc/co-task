@@ -1,4 +1,4 @@
-# CoTast 用户指南（M7 内测版）
+# CoTask 用户指南（M7 内测版）
 
 > 状态：M7 内测版（0.0.1，mock 主线）。**尚未达到可发布条件**：真实 2 个 ACP Agent、真实三源账号、Windows 签名安装包、Apple 公证与 macOS 13+、真实 staging 自动更新、Beta 崩溃自由会话率均未验证。请勿将当前构建对外分发。验收证据与缺口见 `docs/plan/m7-acceptance-matrix.md`。
 
@@ -9,7 +9,7 @@
 ```bash
 corepack pnpm install
 corepack pnpm build
-corepack pnpm --filter @cotast/desktop dev
+corepack pnpm --filter @cotask/desktop dev
 ```
 
 首次启动会打开 5 步引导（可随时关闭并在之后继续使用；引导状态保存在本机数据库）：
@@ -38,10 +38,10 @@ corepack pnpm --filter @cotast/desktop dev
 
 | 环境变量 | 说明 |
 |---|---|
-| `COTAST_LLM_BASE_URL` | OpenAI 兼容 API 基础地址（http/https，不含凭据） |
-| `COTAST_LLM_API_KEY` | API Key（仅主进程读取，不返回给渲染进程/界面） |
-| `COTAST_LLM_MODEL` | 模型名 |
-| `COTAST_LLM_TIMEOUT_MS` | 可选请求超时毫秒（默认 4000ms，范围 100–30000ms） |
+| `COTASK_LLM_BASE_URL` | OpenAI 兼容 API 基础地址（http/https，不含凭据） |
+| `COTASK_LLM_API_KEY` | API Key（仅主进程读取，不返回给渲染进程/界面） |
+| `COTASK_LLM_MODEL` | 模型名 |
+| `COTASK_LLM_TIMEOUT_MS` | 可选请求超时毫秒（默认 4000ms，范围 100–30000ms） |
 
 界面与日志只显示端点主机与模型名等非敏感信息。模型服务仅本地参考，不替代服务商账单。
 
@@ -49,7 +49,7 @@ corepack pnpm --filter @cotast/desktop dev
 
 - 内置本地 Mock ACP 智能体用于内测（`tests/mock-acp-agent/src/index.js`），支持完整与降级能力 profile：`full`、`list-only`、`load-only`、`resume-only`、`unsupported`，以及实验性 Draft `token_usage`（`--emit-draft-token-usage`）。
 - 添加自定义智能体：在引导第 3 步或「智能体」页填写名称与启动命令行（例如 `node tests/mock-acp-agent/src/index.js`）。最多 50 个；命令长度、参数个数与单参数长度受限；不执行 shell 解释。
-- 智能体进程启动时继承的环境变量会剔除疑似凭据与全部 `COTAST_*` 变量；仅显式配置的 Agent 环境变量保留。日志中的敏感字段会脱敏。
+- 智能体进程启动时继承的环境变量会剔除疑似凭据与全部 `COTASK_*` 变量；仅显式配置的 Agent 环境变量保留。日志中的敏感字段会脱敏。
 - 能力驱动显示：仅当 Agent 在握手时声明对应能力，才显示会话列表、历史加载、恢复、关闭与用量明细入口；未声明时明确显示缺失能力，不假装可用。
 - 真实厂商 ACP Agent 尚未联调，兼容性不做保证（§8.4 #3 缺口）。
 
@@ -102,8 +102,8 @@ corepack pnpm --filter @cotast/desktop dev
 
 ## 11. 本地数据与备份
 
-- 应用数据默认位于系统用户数据目录（Windows 为 `%APPDATA%\CoTast`），包含 SQLite 数据库（WAL + FTS5）、`backups/` 与托盘/窗口状态。
-- 未打包开发/测试时可用 `COTAST_DATA_DIR` 隔离数据目录；**打包应用忽略该变量**。
+- 应用数据默认位于系统用户数据目录（Windows 为 `%APPDATA%\CoTask`），包含 SQLite 数据库（WAL + FTS5）、`backups/` 与托盘/窗口状态。
+- 未打包开发/测试时可用 `COTASK_DATA_DIR` 隔离数据目录；**打包应用忽略该变量**。
 - 日志与审计中的敏感键/凭据会脱敏；数据源密钥仅以系统安全存储密文保存。
 - 当前不采集遥测，不自动上传数据。详见 `docs/privacy.md`。
 
@@ -112,4 +112,4 @@ corepack pnpm --filter @cotast/desktop dev
 - 未完成：真实 2 个 ACP Agent 联调、真实禅道/飞书/GitHub 账号兼容性、Windows Authenticode 签名、Apple 开发者签名/公证/macOS 13+、真实 staging 自动更新与 `quitAndInstall` 升级安装/卸载。
 - 性能差距：待办窗空闲创建中位数约 569ms（目标 ≤500ms）；严格 RSS/workingSetSize 内存超 350MB 目标；ACP 更新到界面延迟、10k 事件滚动、回放导入 UI 不阻塞无基准/未优化；核心页面键盘可达性无自动化验证。
 - 未验证：Beta 崩溃自由会话率 ≥99.5%（无遥测样本）、macOS 与真实多显示器物理环境、Linux keyring 实机。
-- 其他：系统通知不随待办窗隐私模式隐藏；`@cotast/plugin-sdk` 许可证与仓库归属待确认（暂按 Apache-2.0、V1 留在 monorepo）。
+- 其他：系统通知不随待办窗隐私模式隐藏；`@cotask/plugin-sdk` 许可证与仓库归属待确认（暂按 Apache-2.0、V1 留在 monorepo）。

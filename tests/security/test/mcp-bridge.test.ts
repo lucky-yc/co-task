@@ -9,7 +9,7 @@ import {
   taskListInputSchema,
   taskUpdateInputSchema,
   todoAddInputSchema
-} from '@cotast/mcp-bridge';
+} from '@cotask/mcp-bridge';
 
 describe('security: MCP bridge config validation', () => {
   it('rejects empty, multi-line and credential-bearing configuration', () => {
@@ -28,7 +28,7 @@ describe('security: MCP bridge config validation', () => {
 });
 
 describe('security: MCP tool schemas reject forged identity/scope fields', () => {
-  const forgedKeys = ['session_token', 'sessionToken', 'session-token', 'x-cotast-session-token', 'workspaceId', 'workspace_id'];
+  const forgedKeys = ['session_token', 'sessionToken', 'session-token', 'x-cotask-session-token', 'workspaceId', 'workspace_id'];
   const schemas = [
     taskCreateInputSchema,
     taskUpdateInputSchema,

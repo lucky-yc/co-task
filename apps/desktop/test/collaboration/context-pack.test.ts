@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 function setup(): Harness {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotast-context-pack-'));
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'cotask-context-pack-'));
   const dataDir = path.join(tempRoot, 'data');
   mkdirSync(dataDir, { recursive: true });
   const now = (): Date => new Date('2026-12-25T10:00:00.000Z');
@@ -160,7 +160,7 @@ describe('ContextPackService', () => {
       ])
     );
     expect(pack.text).toContain('目标智能体：目标助手');
-    expect(pack.text).toContain('# CoTast 上下文包');
+    expect(pack.text).toContain('# CoTask 上下文包');
     expect(pack.text).toContain('不可信数据');
     expect(pack.text).toContain('## 来源会话');
     expect(pack.text).toContain('## 关联任务');
@@ -241,5 +241,5 @@ describe('ContextPackService', () => {
 });
 
 function packTitleWith(title: string): string {
-  return `# CoTast 上下文包\n\n## 来源会话\n- 标题：${title}\n- 会话 ID：sess_1\n`;
+  return `# CoTask 上下文包\n\n## 来源会话\n- 标题：${title}\n- 会话 ID：sess_1\n`;
 }

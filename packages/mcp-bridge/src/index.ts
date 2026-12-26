@@ -10,7 +10,7 @@ export {
   SESSION_TOKEN_HEADER,
   buildRpcEndpoint,
   buildRpcRequest,
-  createCotastMcpServer,
+  createCotaskMcpServer,
   inboxLinkTaskInputSchema,
   inboxListInputSchema,
   normalizeRpcUrl,
@@ -21,7 +21,7 @@ export {
   taskUpdateInputSchema,
   todoAddInputSchema,
   type BridgeConfig,
-  type CreateCotastMcpServerOptions,
+  type CreateCotaskMcpServerOptions,
   type McpToolName,
   type RpcErrorPayload,
   type RpcRequest

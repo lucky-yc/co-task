@@ -1,6 +1,6 @@
-appId: com.cotast.app
-productName: CoTast
-copyright: Copyright (c) 2026 CoTast
+appId: com.cotask.app
+productName: CoTask
+copyright: Copyright (c) 2026 CoTask
 directories:
   output: ../../release
   buildResources: resources
@@ -32,12 +32,12 @@ win:
     - target: nsis
       arch:
         - x64
-  artifactName: "CoTast-Setup-${version}.${ext}"
+  artifactName: "CoTask-Setup-${version}.${ext}"
 nsis:
   oneClick: true
   perMachine: false
   deleteAppDataOnUninstall: false
-  shortcutName: CoTast
+  shortcutName: CoTask
   differentialPackage: true
 publish:
   - provider: generic

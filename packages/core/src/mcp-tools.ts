@@ -18,7 +18,7 @@ export const FORBIDDEN_MCP_ARGUMENT_KEYS = [
   'session_token',
   'sessionToken',
   'session-token',
-  'x-cotast-session-token'
+  'x-cotask-session-token'
 ] as const;
 
 export const MCP_AUDIT_STATUSES = [

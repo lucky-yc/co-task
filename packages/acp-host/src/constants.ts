@@ -2,10 +2,10 @@
 export const ACP_PROTOCOL_VERSION = 1 as const;
 
 /** Default client implementation info sent in `initialize`. */
-export const DEFAULT_CLIENT_INFO = { name: 'CoTast', version: '0.0.0' } as const;
+export const DEFAULT_CLIENT_INFO = { name: 'CoTask', version: '0.0.0' } as const;
 
 /** Default client name used for SDK diagnostics. */
-export const DEFAULT_CLIENT_APP_NAME = 'cotast-acp-host';
+export const DEFAULT_CLIENT_APP_NAME = 'cotask-acp-host';
 
 /** M0 minimal PathGuard write limit per file (5 MB). */
 export const DEFAULT_MAX_WRITE_BYTES = 5 * 1024 * 1024;

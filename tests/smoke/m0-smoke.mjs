@@ -40,7 +40,7 @@ function usage() {
     '',
     'Runs the six M0 smoke areas against mocks and the local update feed, writing evidence to docs/evidence/m0/.',
     'The release area reuses existing release/v<version>-rN artifacts by default; pass --rebuild-release',
-    '(or COTAST_SMOKE_REUSE_RELEASE=0) to package v0.0.1 and v0.0.2 from the current source first.',
+    '(or COTASK_SMOKE_REUSE_RELEASE=0) to package v0.0.1 and v0.0.2 from the current source first.',
     'Run `corepack pnpm verify` (or at least `corepack pnpm build`) before this script.'
   ].join('\n');
 }
@@ -81,7 +81,7 @@ async function runWidget() {
   removeIfExists(evidenceFile);
   const launched = await launchElectronSmoke({
     entry: join(desktopDir, 'out', 'main', 'smoke-widget.js'),
-    env: { COTAST_EVIDENCE_DIR: evidenceDir },
+    env: { COTASK_EVIDENCE_DIR: evidenceDir },
     sentinelPath: evidenceFile,
     timeoutMs: 90000
   });
@@ -164,9 +164,9 @@ function makeReleaseRunner(rebuildRelease) {
       removeIfExists(join(evidenceDir, name));
     }
     const env = { ...process.env };
-    if (rebuildRelease) env.COTAST_SMOKE_REUSE_RELEASE = '0';
-    else if (env.COTAST_SMOKE_REUSE_RELEASE === undefined) env.COTAST_SMOKE_REUSE_RELEASE = '1';
-    const reuse = env.COTAST_SMOKE_REUSE_RELEASE === '1';
+    if (rebuildRelease) env.COTASK_SMOKE_REUSE_RELEASE = '0';
+    else if (env.COTASK_SMOKE_REUSE_RELEASE === undefined) env.COTASK_SMOKE_REUSE_RELEASE = '1';
+    const reuse = env.COTASK_SMOKE_REUSE_RELEASE === '1';
     const started = Date.now();
     const result = await runNodeWithTimeout([join(repoRoot, 'tests', 'smoke', 'release-smoke.mjs')], {
       cwd: repoRoot,

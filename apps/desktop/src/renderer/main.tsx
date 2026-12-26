@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { HashRouter } from 'react-router-dom';
-import { ThemeProvider } from '@cotast/ui';
+import { ThemeProvider } from '@cotask/ui';
 import './app.css';
 import { App } from './App';
 import { createAppearancePersistence } from './appearance-persistence';

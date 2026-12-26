@@ -1,11 +1,11 @@
 {
-  "name": "@cotast/plugin-sdk",
+  "name": "@cotask/plugin-sdk",
   "version": "1.0.0",
   "private": false,
-  "description": "CoTast data source plugin SDK (contracts, manifest schema, egress guard, sync orchestration)",
+  "description": "CoTask data source plugin SDK (contracts, manifest schema, egress guard, sync orchestration)",
   "license": "Apache-2.0",
   "keywords": [
-    "cotast",
+    "cotask",
     "plugin",
     "data-source",
     "sdk"

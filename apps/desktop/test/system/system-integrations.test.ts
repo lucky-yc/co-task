@@ -19,7 +19,7 @@ function record(overrides: Partial<NotificationRecord> = {}): NotificationRecord
   return {
     id: 'notif-1',
     type: 'system',
-    title: 'CoTast 通知',
+    title: 'CoTask 通知',
     body: null,
     read: false,
     targetRoute: null,
@@ -381,9 +381,9 @@ describe('notification service', () => {
       title: '   ',
       targetRoute: 'https://evil.example'
     });
-    expect(result).toMatchObject({ type: 'system', title: 'CoTast 通知', targetRoute: null });
+    expect(result).toMatchObject({ type: 'system', title: 'CoTask 通知', targetRoute: null });
     expect(shown).toEqual([
-      { type: 'system', title: 'CoTast 通知', body: '', targetRoute: null }
+      { type: 'system', title: 'CoTask 通知', body: '', targetRoute: null }
     ]);
   });
 

@@ -5,18 +5,18 @@ import { fileURLToPath } from 'node:url';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import {
   BridgeConfigError,
-  createCotastMcpServer,
+  createCotaskMcpServer,
   resolveBridgeConfig,
   type BridgeConfig
 } from './server.js';
 
-const CLI_PREFIX = 'cotast-mcp-bridge';
+const CLI_PREFIX = 'cotask-mcp-bridge';
 
 /** Reads and validates the bridge configuration from environment variables. */
 export function parseBridgeEnv(env: NodeJS.ProcessEnv): BridgeConfig {
   return resolveBridgeConfig({
-    rpcUrl: env.COTAST_RPC_URL ?? '',
-    sessionToken: env.COTAST_SESSION_TOKEN ?? ''
+    rpcUrl: env.COTASK_RPC_URL ?? '',
+    sessionToken: env.COTASK_SESSION_TOKEN ?? ''
   });
 }
 
@@ -55,7 +55,7 @@ export function main(): number {
   }
 
   try {
-    serveStdio(() => createCotastMcpServer(config), {
+    serveStdio(() => createCotaskMcpServer(config), {
       onerror: (error) => {
         writeStderr(`MCP transport error: ${error.message}`);
       }

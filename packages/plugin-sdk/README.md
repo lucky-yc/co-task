@@ -1,6 +1,6 @@
-# @cotast/plugin-sdk
+# @cotask/plugin-sdk
 
-Publishable CoTast data-source plugin SDK: frozen v1 contract, egress guard, sync orchestration and backoff helpers (M4). Published as `@cotast/plugin-sdk@1.0.0`, `apiVersion: 1`, license Apache-2.0 (provisional — pending demand-side confirmation of SDK license and repository ownership; see ADR-0003).
+Publishable CoTask data-source plugin SDK: frozen v1 contract, egress guard, sync orchestration and backoff helpers (M4). Published as `@cotask/plugin-sdk@1.0.0`, `apiVersion: 1`, license Apache-2.0 (provisional — pending demand-side confirmation of SDK license and repository ownership; see ADR-0003).
 
 - ESM + NodeNext TypeScript, Node 24 builtins only (plus `zod`).
 - Contains: contracts (manifest / `InboxItem` / runtime plugin interfaces / errors), egress guard, sync orchestration, backoff helpers.
@@ -204,7 +204,7 @@ Behavior:
 ## Tests
 
 ```bash
-corepack pnpm --filter @cotast/plugin-sdk build
+corepack pnpm --filter @cotask/plugin-sdk build
 corepack pnpm exec vitest run packages/plugin-sdk packages/plugins
 corepack pnpm test:contract
 corepack pnpm test:security
@@ -215,7 +215,7 @@ Tests cover manifest schema validation (including secret/permission constraints)
 
 ## Publishing and versioning (M4)
 
-- Package: `@cotast/plugin-sdk@1.0.0`, ESM only, Node >= 24, dependency `zod@4.6.7`. Published files: `dist/`, `example/`, `README.md`, `LICENSE` (`publishConfig.access = public`).
+- Package: `@cotask/plugin-sdk@1.0.0`, ESM only, Node >= 24, dependency `zod@4.6.7`. Published files: `dist/`, `example/`, `README.md`, `LICENSE` (`publishConfig.access = public`).
 - `apiVersion` is frozen at `1` (`PLUGIN_API_VERSION`). Manifests with any other `apiVersion` are rejected by `validateDataSourceManifest` / `assertDataSourcePlugin`; bumping the contract requires a new major SDK release.
 - License: `Apache-2.0` is the provisional default pending user confirmation of the SDK license and repository ownership (ADR-0003). If the decision differs, only `LICENSE` and `package.json#license` need updating.
 - Example plugin: `example/demo-source-plugin.ts` shows a complete read-only `DataSourcePlugin` (manifest, guarded `testConnection`, paginated `pull`, stable fingerprints, host error mapping). It imports the published package name so consumers can copy it into their own plugin repository.

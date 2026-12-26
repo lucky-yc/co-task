@@ -18,7 +18,7 @@ import {
   type TaskCaptureMethod,
   type TaskDto,
   type TaskDraft
-} from '@cotast/core';
+} from '@cotask/core';
 import {
   llmStatusFromConfig,
   requestDraftCompletion,

@@ -160,7 +160,7 @@ test.describe('键盘可达性与焦点管理', () => {
 
   test('引导向导可用键盘完成外观、步骤切换与首任务创建', async () => {
     test.setTimeout(120_000);
-    dataDir = createIsolatedDataDir('cotast-e2e-a11y-onboarding');
+    dataDir = createIsolatedDataDir('cotask-e2e-a11y-onboarding');
     const launched = await launchElectron(dataDir, {}, { completeOnboarding: false });
     app = launched.app;
     const page = launched.page;
@@ -219,7 +219,7 @@ test.describe('键盘可达性与焦点管理', () => {
 
   test('跳过链接、主导航与六个核心页面可键盘遍历且焦点可见', async () => {
     test.setTimeout(120_000);
-    dataDir = createIsolatedDataDir('cotast-e2e-a11y-main');
+    dataDir = createIsolatedDataDir('cotask-e2e-a11y-main');
     const launched = await launchElectron(dataDir);
     app = launched.app;
     const page = launched.page;
@@ -262,7 +262,7 @@ test.describe('键盘可达性与焦点管理', () => {
 
   test('设置页单选组、任务弹窗与待办窗预览支持键盘操作并正确归还焦点', async () => {
     test.setTimeout(120_000);
-    dataDir = createIsolatedDataDir('cotast-e2e-a11y-dialogs');
+    dataDir = createIsolatedDataDir('cotask-e2e-a11y-dialogs');
     const launched = await launchElectron(dataDir);
     app = launched.app;
     const page = launched.page;
@@ -361,7 +361,7 @@ test.describe('键盘可达性与焦点管理', () => {
 
   test('待办窗菜单、快速添加与完成撤销可完全用键盘操作', async () => {
     test.setTimeout(120_000);
-    dataDir = createIsolatedDataDir('cotast-e2e-a11y-widget');
+    dataDir = createIsolatedDataDir('cotask-e2e-a11y-widget');
     const launched = await launchElectron(dataDir);
     app = launched.app;
     const main = launched.page;

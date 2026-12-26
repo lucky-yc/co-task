@@ -15,7 +15,7 @@ import {
   type SessionStatus,
   type TaskDto,
   type TaskStatus
-} from '@cotast/core';
+} from '@cotask/core';
 import {
   createSession,
   getSession,

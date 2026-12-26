@@ -1,5 +1,5 @@
 {
-  "name": "@cotast/mcp-bridge",
+  "name": "@cotask/mcp-bridge",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,14 +13,14 @@
   },
   "files": ["dist"],
   "bin": {
-    "cotast-mcp-bridge": "./dist/cli.js"
+    "cotask-mcp-bridge": "./dist/cli.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@cotast/core": "workspace:*",
+    "@cotask/core": "workspace:*",
     "@modelcontextprotocol/server": "2.6.0",
     "zod": "4.6.7"
   }

@@ -33,17 +33,17 @@ import { SECURE_WEB_PREFERENCES } from '../../../apps/desktop/src/main/security-
 const DEV_URL = 'http://localhost:5173/app';
 
 describe('security: IPC sender trust', () => {
-  it('accepts only cotast://app frame documents in production', () => {
-    expect(isTrustedSenderUrl('cotast://app/index.html')).toBe(true);
-    expect(isTrustedSenderUrl('cotast://app/widget.html')).toBe(true);
-    expect(isTrustedSenderUrl('cotast://app/index.html#/settings')).toBe(true);
-    expect(isTrustedSenderUrl('cotast://app/widget.html?transparent=1#folded')).toBe(true);
+  it('accepts only cotask://app frame documents in production', () => {
+    expect(isTrustedSenderUrl('cotask://app/index.html')).toBe(true);
+    expect(isTrustedSenderUrl('cotask://app/widget.html')).toBe(true);
+    expect(isTrustedSenderUrl('cotask://app/index.html#/settings')).toBe(true);
+    expect(isTrustedSenderUrl('cotask://app/widget.html?transparent=1#folded')).toBe(true);
 
-    expect(isTrustedSenderUrl('cotast://app/')).toBe(false);
-    expect(isTrustedSenderUrl('cotast://app/index.html/../secret')).toBe(false);
-    expect(isTrustedSenderUrl('cotast://app/secret.html')).toBe(false);
-    expect(isTrustedSenderUrl('cotast://evil/index.html')).toBe(false);
-    expect(isTrustedSenderUrl('cotast://app.evil.com/index.html')).toBe(false);
+    expect(isTrustedSenderUrl('cotask://app/')).toBe(false);
+    expect(isTrustedSenderUrl('cotask://app/index.html/../secret')).toBe(false);
+    expect(isTrustedSenderUrl('cotask://app/secret.html')).toBe(false);
+    expect(isTrustedSenderUrl('cotask://evil/index.html')).toBe(false);
+    expect(isTrustedSenderUrl('cotask://app.evil.com/index.html')).toBe(false);
     expect(isTrustedSenderUrl('file:///C:/app/index.html')).toBe(false);
     expect(isTrustedSenderUrl('https://app/index.html')).toBe(false);
     expect(isTrustedSenderUrl('https://localhost:5173/index.html')).toBe(false);
@@ -55,7 +55,7 @@ describe('security: IPC sender trust', () => {
 
   it('accepts the configured dev renderer origin only when provided', () => {
     expect(devOriginFromRendererUrl(DEV_URL)).toBe('http://localhost:5173');
-    expect(devOriginFromRendererUrl('https://dev.cotast.test:8443/app')).toBe('https://dev.cotast.test:8443');
+    expect(devOriginFromRendererUrl('https://dev.cotask.test:8443/app')).toBe('https://dev.cotask.test:8443');
     expect(devOriginFromRendererUrl('file:///C:/app/index.html')).toBeNull();
     expect(devOriginFromRendererUrl('javascript:alert(1)')).toBeNull();
     expect(devOriginFromRendererUrl(undefined)).toBeNull();
@@ -92,9 +92,9 @@ describe('security: IPC sender trust', () => {
     expect(isMainWindowOnlyChannel(IPC_CHANNELS.tasksList)).toBe(false);
     expect(isMainWindowOnlyChannel(IPC_CHANNELS.sessionsList)).toBe(false);
 
-    const mainFrame = { url: 'cotast://app/index.html', parent: null };
-    const widgetFrame = { url: 'cotast://app/widget.html?transparent=1', parent: null };
-    const childFrame = { url: 'cotast://app/index.html', parent: {} };
+    const mainFrame = { url: 'cotask://app/index.html', parent: null };
+    const widgetFrame = { url: 'cotask://app/widget.html?transparent=1', parent: null };
+    const childFrame = { url: 'cotask://app/index.html', parent: {} };
     expect(isChannelAllowedForFrame(IPC_CHANNELS.usageGetSummary, mainFrame)).toBe(true);
     expect(isChannelAllowedForFrame(IPC_CHANNELS.usageGetSummary, widgetFrame)).toBe(false);
     expect(isChannelAllowedForFrame(IPC_CHANNELS.sessionsImport, widgetFrame)).toBe(false);
@@ -106,9 +106,9 @@ describe('security: IPC sender trust', () => {
     expect(isMainWindowSenderFrame(widgetFrame)).toBe(false);
     expect(isMainWindowSenderFrame(childFrame)).toBe(false);
 
-    expect(isWidgetSenderUrl('cotast://app/widget.html?transparent=1')).toBe(true);
-    expect(isWidgetSenderUrl('cotast://app/index.html')).toBe(false);
-    expect(isWidgetSenderUrl('cotast://app/widget.html/../index.html')).toBe(false);
+    expect(isWidgetSenderUrl('cotask://app/widget.html?transparent=1')).toBe(true);
+    expect(isWidgetSenderUrl('cotask://app/index.html')).toBe(false);
+    expect(isWidgetSenderUrl('cotask://app/widget.html/../index.html')).toBe(false);
     expect(isWidgetSenderFrame(widgetFrame)).toBe(true);
     expect(isWidgetSenderFrame(mainFrame)).toBe(false);
     expect(isWidgetSenderFrame(childFrame)).toBe(false);
@@ -117,9 +117,9 @@ describe('security: IPC sender trust', () => {
     ).toBe(true);
     expect(isWidgetSenderUrl('http://localhost:5173/app/index.html', { devRendererUrl: DEV_URL })).toBe(false);
 
-    expect(isMainWindowSenderUrl('cotast://app/index.html#/settings')).toBe(true);
-    expect(isMainWindowSenderUrl('cotast://app/widget.html')).toBe(false);
-    expect(isMainWindowSenderUrl('cotast://app/secret.html')).toBe(false);
+    expect(isMainWindowSenderUrl('cotask://app/index.html#/settings')).toBe(true);
+    expect(isMainWindowSenderUrl('cotask://app/widget.html')).toBe(false);
+    expect(isMainWindowSenderUrl('cotask://app/secret.html')).toBe(false);
     expect(isMainWindowSenderUrl('http://localhost:5173/app', { devRendererUrl: DEV_URL })).toBe(true);
     expect(
       isMainWindowSenderUrl('http://localhost:5173/app/widget.html?x=1', { devRendererUrl: DEV_URL })
@@ -163,18 +163,18 @@ describe('security: IPC sender trust', () => {
   });
 
   it('requires the top-level frame', () => {
-    expect(isTrustedSenderFrame({ url: 'cotast://app/index.html', parent: null })).toBe(true);
-    expect(isTrustedSenderFrame({ url: 'cotast://app/index.html', parent: {} })).toBe(false);
-    expect(isTrustedSenderFrame({ url: 'cotast://app/widget.html', parent: null })).toBe(true);
-    expect(isTrustedSenderFrame({ url: 'cotast://app/secret.html', parent: null })).toBe(false);
+    expect(isTrustedSenderFrame({ url: 'cotask://app/index.html', parent: null })).toBe(true);
+    expect(isTrustedSenderFrame({ url: 'cotask://app/index.html', parent: {} })).toBe(false);
+    expect(isTrustedSenderFrame({ url: 'cotask://app/widget.html', parent: null })).toBe(true);
+    expect(isTrustedSenderFrame({ url: 'cotask://app/secret.html', parent: null })).toBe(false);
     expect(isTrustedSenderFrame({ url: 'https://evil.test/index.html', parent: null })).toBe(false);
     expect(isTrustedSenderFrame(null)).toBe(false);
     expect(isTrustedSenderFrame(undefined)).toBe(false);
   });
 
   it('allows the widget frame only the explicit widget channel allowlist', () => {
-    const mainFrame = { url: 'cotast://app/index.html', parent: null };
-    const widgetFrame = { url: 'cotast://app/widget.html?transparent=1', parent: null };
+    const mainFrame = { url: 'cotask://app/index.html', parent: null };
+    const widgetFrame = { url: 'cotask://app/widget.html?transparent=1', parent: null };
     const widgetAllowed = [
       IPC_CHANNELS.appearanceGet,
       IPC_CHANNELS.appearanceSet,
@@ -479,13 +479,13 @@ describe('security: appearance service', () => {
 });
 
 describe('security: desktop paths and web preferences', () => {
-  it('ignores COTAST_DATA_DIR for packaged builds', () => {
+  it('ignores COTASK_DATA_DIR for packaged builds', () => {
     expect(
       resolveDataDir({ isPackaged: true, userDataDir: 'C:/Users/me/AppData/Roaming/CoTask', envDataDir: 'C:/evil' })
     ).toBe('C:/Users/me/AppData/Roaming/CoTask');
   });
 
-  it('honors non-empty COTAST_DATA_DIR only in unpackaged builds', () => {
+  it('honors non-empty COTASK_DATA_DIR only in unpackaged builds', () => {
     expect(resolveDataDir({ isPackaged: false, userDataDir: 'C:/user-data', envDataDir: 'C:/custom-data' })).toBe(
       path.resolve('C:/custom-data')
     );

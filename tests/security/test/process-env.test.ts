@@ -32,8 +32,8 @@ describe('security: Agent process environment sanitization', () => {
       'AWS_ACCESS_KEY_ID',
       'CLIENT_CREDENTIAL',
       'APP_PRIVATE_KEY',
-      'COTAST_SESSION_TOKEN',
-      'COTAST_RPC_URL'
+      'COTASK_SESSION_TOKEN',
+      'COTASK_RPC_URL'
     ]) {
       expect(isSensitiveEnvName(name), name).toBe(true);
     }
@@ -42,14 +42,14 @@ describe('security: Agent process environment sanitization', () => {
     }
   });
 
-  it('strips inherited secret and COTAST_ variables while keeping explicit Agent env entries', () => {
+  it('strips inherited secret and COTASK_ variables while keeping explicit Agent env entries', () => {
     const env = withEnv(
       {
-        COTAST_SESSION_TOKEN: 'inherited-token',
+        COTASK_SESSION_TOKEN: 'inherited-token',
         OPENAI_API_KEY: 'inherited-key',
         GITHUB_TOKEN: 'inherited-gh',
         DB_PASSWORD: 'inherited-password',
-        COTAST_SAFE_LOOKING: 'still-internal',
+        COTASK_SAFE_LOOKING: 'still-internal',
         SECURITY_TEST_SAFE: 'kept'
       },
       () =>
@@ -58,10 +58,10 @@ describe('security: Agent process environment sanitization', () => {
           { name: 'DB_PASSWORD', value: 'explicit-override' }
         ])
     );
-    expect(env.COTAST_SESSION_TOKEN).toBeUndefined();
+    expect(env.COTASK_SESSION_TOKEN).toBeUndefined();
     expect(env.OPENAI_API_KEY).toBeUndefined();
     expect(env.GITHUB_TOKEN).toBeUndefined();
-    expect(env.COTAST_SAFE_LOOKING).toBeUndefined();
+    expect(env.COTASK_SAFE_LOOKING).toBeUndefined();
     expect(env.SECURITY_TEST_SAFE).toBe('kept');
     expect(env.AGENT_REQUESTED_VAR).toBe('requested');
     expect(env.DB_PASSWORD).toBe('explicit-override');

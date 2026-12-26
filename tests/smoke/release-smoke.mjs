@@ -10,8 +10,8 @@ const checker = makeChecker();
 const { check } = checker;
 const startedAt = new Date().toISOString();
 const releaseRoot = join(repoRoot, 'release');
-const reuse = process.env['COTAST_SMOKE_REUSE_RELEASE'] === '1';
-const tempDir = mkdtempSync(join(tmpdir(), 'cotast-release-smoke-'));
+const reuse = process.env['COTASK_SMOKE_REUSE_RELEASE'] === '1';
+const tempDir = mkdtempSync(join(tmpdir(), 'cotask-release-smoke-'));
 
 function sha512Base64(file) {
   const hash = createHash('sha512');
@@ -45,7 +45,7 @@ function runBundledBridgeHandshake(dir) {
   return new Promise((resolvePromise) => {
     const child = spawn(nodePath, [cliPath], {
       cwd: bridgeDir,
-      env: { ...process.env, COTAST_RPC_URL: 'http://127.0.0.1:1', COTAST_SESSION_TOKEN: 'smoke-token' },
+      env: { ...process.env, COTASK_RPC_URL: 'http://127.0.0.1:1', COTASK_SESSION_TOKEN: 'smoke-token' },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
     });
@@ -72,7 +72,7 @@ function runBundledBridgeHandshake(dir) {
     });
     child.on('error', (error) => finish({ ok: false, reason: String(error) }));
     child.on('exit', (code, signal) => {
-      const initialized = stdout.includes('"serverInfo":{"name":"cotast"');
+      const initialized = stdout.includes('"serverInfo":{"name":"cotask"');
       const tools = stdout.includes('"tools":[') && stdout.includes('"name":"task_create"');
       finish({ ok: code === 0 && initialized && tools, code, signal, initialized, tools });
     });
@@ -104,7 +104,7 @@ function runBundledBridgeToolCall({ bridgeDir, rpcUrl, sessionToken }) {
   return new Promise((resolvePromise) => {
     const child = spawn(nodePath, [cliPath], {
       cwd: bridgeDir,
-      env: { ...process.env, COTAST_RPC_URL: rpcUrl, COTAST_SESSION_TOKEN: sessionToken },
+      env: { ...process.env, COTASK_RPC_URL: rpcUrl, COTASK_SESSION_TOKEN: sessionToken },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
     });
@@ -142,7 +142,7 @@ function runBundledBridgeToolCall({ bridgeDir, rpcUrl, sessionToken }) {
         return;
       }
       if (message.id === 1 && !initialized) {
-        initialized = message.result?.serverInfo?.name === 'cotast';
+        initialized = message.result?.serverInfo?.name === 'cotask';
         if (!initialized) {
           finish({ ok: false, reason: 'initialize-unexpected' });
           return;
@@ -202,7 +202,7 @@ function runBundledBridgeToolCall({ bridgeDir, rpcUrl, sessionToken }) {
 async function runPackagedBridgeLoopback(unpackedExe, outDir) {
   const outPath = join(outDir, 'bridge-probe.json');
   const bridgeDir = join(dirname(unpackedExe), 'resources', 'mcp-bridge');
-  const child = spawn(unpackedExe, [`--cotast-smoke-bridge-out=${outPath}`], {
+  const child = spawn(unpackedExe, [`--cotask-smoke-bridge-out=${outPath}`], {
     cwd: dirname(unpackedExe),
     env: { ...process.env },
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -257,7 +257,7 @@ async function runPackagedBridgeLoopback(unpackedExe, outDir) {
       try {
         const response = await fetch(endpoint, {
           method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-cotast-session-token': 'invalid-smoke-token' },
+          headers: { 'content-type': 'application/json', 'x-cotask-session-token': 'invalid-smoke-token' },
           body: JSON.stringify({ tool: 'task_list', arguments: { limit: 5 } }),
           signal: AbortSignal.timeout(5000)
         });
@@ -321,9 +321,9 @@ function parseLatestYml(text) {
 }
 
 function findReusableDir(version) {
-  const envKey = `COTAST_RELEASE_DIR_V${version.replace(/\./g, '')}`;
+  const envKey = `COTASK_RELEASE_DIR_V${version.replace(/\./g, '')}`;
   const fromEnv = process.env[envKey];
-  const exeName = `CoTast-Setup-${version}.exe`;
+  const exeName = `CoTask-Setup-${version}.exe`;
   if (fromEnv && existsSync(join(fromEnv, exeName))) return fromEnv;
   if (!existsSync(releaseRoot)) return null;
   const escaped = version.replace(/\./g, '\\.');
@@ -351,10 +351,10 @@ async function buildVersion(version) {
 }
 
 function verifyArtifacts(version, dir) {
-  const exe = join(dir, `CoTast-Setup-${version}.exe`);
+  const exe = join(dir, `CoTask-Setup-${version}.exe`);
   const blockmap = `${exe}.blockmap`;
   const latestYml = join(dir, 'latest.yml');
-  const unpackedExe = join(dir, 'win-unpacked', 'CoTast.exe');
+  const unpackedExe = join(dir, 'win-unpacked', 'CoTask.exe');
   const asar = join(dir, 'win-unpacked', 'resources', 'app.asar');
   const unpackedNative = join(
     dir,
@@ -397,7 +397,7 @@ function verifyArtifacts(version, dir) {
   check(
     `latest-yml-matches-artifact-${version}`,
     latest.version === version &&
-      latest.path === `CoTast-Setup-${version}.exe` &&
+      latest.path === `CoTask-Setup-${version}.exe` &&
       latest.sha512 === actualSha &&
       latest.size === exeStat.size &&
       exeStat.size > 100 * 1024 * 1024,
@@ -472,7 +472,7 @@ try {
         const outFile = join(tempDir, 'packaged-sqlite.json');
         const launched = await launchAppSmoke({
           command: a1.unpackedExe,
-          args: [`--cotast-smoke-sqlite-out=${outFile}`],
+          args: [`--cotask-smoke-sqlite-out=${outFile}`],
           sentinelPath: outFile,
           timeoutMs: 60000
         });
@@ -503,9 +503,9 @@ try {
           const launched = await launchAppSmoke({
             command: a1.unpackedExe,
             args: [
-              `--cotast-smoke-update-feed=${server.url}/`,
-              `--cotast-smoke-update-out=${outDir}`,
-              '--cotast-smoke-update-exit'
+              `--cotask-smoke-update-feed=${server.url}/`,
+              `--cotask-smoke-update-out=${outDir}`,
+              '--cotask-smoke-update-exit'
             ],
             sentinelPath,
             timeoutMs: 90000
@@ -536,7 +536,7 @@ try {
       {
         // clear any pending update cached by earlier runs so the download really goes through the local feed
         let cacheCleared = true;
-        const updaterCacheDir = process.platform === 'win32' && process.env['LOCALAPPDATA'] ? join(process.env['LOCALAPPDATA'], '@cotastdesktop-updater') : null;
+        const updaterCacheDir = process.platform === 'win32' && process.env['LOCALAPPDATA'] ? join(process.env['LOCALAPPDATA'], '@cotaskdesktop-updater') : null;
         if (updaterCacheDir && existsSync(updaterCacheDir)) {
           try {
             rmSync(join(updaterCacheDir, 'pending'), { recursive: true, force: true });
@@ -555,9 +555,9 @@ try {
           const launched = await launchAppSmoke({
             command: a1.unpackedExe,
             args: [
-              `--cotast-smoke-update-feed=${server.url}/`,
-              `--cotast-smoke-update-out=${outDir}`,
-              '--cotast-smoke-update-exit'
+              `--cotask-smoke-update-feed=${server.url}/`,
+              `--cotask-smoke-update-out=${outDir}`,
+              '--cotask-smoke-update-exit'
             ],
             sentinelPath,
             timeoutMs: 180000,
@@ -593,7 +593,7 @@ try {
           check(
             'update-feed-requests-latest-yml-and-exe',
             server.requests.some((request) => request.path.split('?')[0] === '/latest.yml') &&
-              server.requests.some((request) => request.path.split('?')[0] === '/CoTast-Setup-0.0.2.exe'),
+              server.requests.some((request) => request.path.split('?')[0] === '/CoTask-Setup-0.0.2.exe'),
             { requests: requestedPaths.slice(0, 12) }
           );
           if (sentinel) writeEvidence('update-downloaded.json', sentinel);

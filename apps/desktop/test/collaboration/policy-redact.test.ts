@@ -46,7 +46,7 @@ describe('redaction', () => {
     expect((redacted['nested'] as Record<string, unknown>)['safe']).toBe(1);
     expect(String(redacted['text'])).not.toContain('abc.def');
     expect(String(redacted['text'])).not.toContain('hunter2');
-    expect(redactText('x-cotast-session-token: deadbeef')).not.toContain('deadbeef');
+    expect(redactText('x-cotask-session-token: deadbeef')).not.toContain('deadbeef');
     expect(redactSensitive(['secret-token=1'])[0]).not.toContain('secret-token=1');
   });
 

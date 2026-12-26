@@ -18,7 +18,7 @@ export type Accent = (typeof ACCENTS)[number];
 
 export type ResolvedTheme = 'light' | 'dark';
 
-export const THEME_STORAGE_KEY = 'cotast.appearance.v1';
+export const THEME_STORAGE_KEY = 'cotask.appearance.v1';
 
 export interface AccentMeta {
   id: Accent;

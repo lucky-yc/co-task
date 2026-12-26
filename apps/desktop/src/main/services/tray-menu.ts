@@ -46,6 +46,6 @@ export function buildTrayMenuModel(state: TrayMenuState): TrayMenuItemModel[] {
     { id: 'quick-capture', label: '快速捕获', action: 'quick-capture' },
     { id: 'new-task', label: '新建任务', action: 'new-task' },
     { id: 'separator-2', label: '', type: 'separator' },
-    { id: 'quit', label: '退出 CoTast', action: 'quit' }
+    { id: 'quit', label: '退出 CoTask', action: 'quit' }
   ];
 }

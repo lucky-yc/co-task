@@ -21,7 +21,7 @@ interface Surface {
 async function resizeContent(app: ElectronApplication, width: number, height: number): Promise<void> {
   await app.evaluate(
     ({ BrowserWindow }, size) => {
-      const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTast');
+      const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTask');
       if (!win) throw new Error('未找到主窗口');
       win.setContentSize(size.width, size.height);
     },
@@ -72,7 +72,7 @@ async function launchWithFixture(
 
 test.describe('@visual 使用统计状态基线', () => {
   test('浅色主题：统计未上报状态', async () => {
-    const { app, page, dataDir } = await launchWithFixture('cotast-e2e-visual-unreported', 'unreported');
+    const { app, page, dataDir } = await launchWithFixture('cotask-e2e-visual-unreported', 'unreported');
     try {
       await showStats(app, page, 'light');
       const tokenCard = page.locator('.kpi-card').filter({ hasText: '已上报 Token' });
@@ -90,7 +90,7 @@ test.describe('@visual 使用统计状态基线', () => {
   });
 
   test('浅色主题：统计低覆盖状态', async () => {
-    const { app, page, dataDir } = await launchWithFixture('cotast-e2e-visual-low-coverage', 'low-coverage');
+    const { app, page, dataDir } = await launchWithFixture('cotask-e2e-visual-low-coverage', 'low-coverage');
     try {
       await showStats(app, page, 'light');
       await expect(page.locator('.kpi-card').filter({ hasText: '总回合数' })).toContainText('5');

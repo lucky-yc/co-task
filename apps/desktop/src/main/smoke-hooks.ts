@@ -23,13 +23,13 @@ export interface SmokeHookOptions {
   packaged?: boolean;
 }
 
-const DB_OUT_FLAG = '--cotast-smoke-db-out=';
-const SQLITE_OUT_FLAG = '--cotast-smoke-sqlite-out=';
-const UPDATE_FEED_FLAG = '--cotast-smoke-update-feed=';
-const UPDATE_OUT_FLAG = '--cotast-smoke-update-out=';
-const UPDATE_EXIT_FLAG = '--cotast-smoke-update-exit';
-const UPDATE_INSTALL_FLAG = '--cotast-smoke-update-install';
-const BRIDGE_OUT_FLAG = '--cotast-smoke-bridge-out=';
+const DB_OUT_FLAG = '--cotask-smoke-db-out=';
+const SQLITE_OUT_FLAG = '--cotask-smoke-sqlite-out=';
+const UPDATE_FEED_FLAG = '--cotask-smoke-update-feed=';
+const UPDATE_OUT_FLAG = '--cotask-smoke-update-out=';
+const UPDATE_EXIT_FLAG = '--cotask-smoke-update-exit';
+const UPDATE_INSTALL_FLAG = '--cotask-smoke-update-install';
+const BRIDGE_OUT_FLAG = '--cotask-smoke-bridge-out=';
 
 function readFlagValue(argv: readonly string[], prefix: string): string | undefined {
   for (const arg of argv) {
