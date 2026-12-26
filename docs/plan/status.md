@@ -1,7 +1,7 @@
 # CoTast 执行状态账本
 
 - 更新时间：2026-12-26
-- 当前阶段：M7 内测与 RC 门槛完成（带缺口里程碑；审查关闭，合并 main 并打 `milestone-m7`；**不可发布，不打 `v1.0.0-rc.1`**），并完成 M7 后补验：打包应用内 bridge→主进程 RPC 回环冒烟端到端通过（ADR-0015，`feat/m7-bridge-loopback` 合并 main；`milestone-m7` 保持原位），以及 M7 后补验之二：核心页面键盘可达自动化与 13 处外部状态弹窗焦点归还修复（ADR-0016，`feat/m7-keyboard-a11y` 合并 main；`milestone-m7` 保持原位）。§8.4 #3 真实 2 个 ACP Agent、#11 Authenticode/Apple 签名公证/macOS 13+/真实 staging 与升级安装、真实三源账号及部分 §7.2/崩溃率缺口未关闭，详见「M7 验证记录」「M7 后补验记录」「M7 后补验记录之二」与 `docs/plan/m7-acceptance-matrix.md`
+- 当前阶段：M7 内测与 RC 门槛完成（带缺口里程碑；审查关闭，合并 main 并打 `milestone-m7`；**不可发布，不打 `v1.0.0-rc.1`**），并完成 M7 后补验：打包应用内 bridge→主进程 RPC 回环冒烟端到端通过（ADR-0015，`feat/m7-bridge-loopback` 合并 main；`milestone-m7` 保持原位），以及 M7 后补验之二：核心页面键盘可达自动化、13 处外部状态弹窗焦点归还修复与独立待办窗 token 修复（ADR-0016，`feat/m7-keyboard-a11y` 复审与合并进行中；`milestone-m7` 保持原位）。§8.4 #3 真实 2 个 ACP Agent、#11 Authenticode/Apple 签名公证/macOS 13+/真实 staging 与升级安装、真实三源账号及部分 §7.2/崩溃率缺口未关闭，详见「M7 验证记录」「M7 后补验记录」「M7 后补验记录之二」与 `docs/plan/m7-acceptance-matrix.md`
 - 计划文件：`C:\Users\JCraft\.qoder-cn\plans\tidal-stream-lark.md`
 
 ## 里程碑账本
@@ -36,7 +36,7 @@
 | 测试工程师 | M7 onboarding/验收矩阵 E2E、安全 onboarding 用例、最终安全/性能/DB/视觉/E2E/冒烟回归 | E8/§8.4/§7.2 | feat/m7-onboarding | 验证完成（带缺口诚实披露） |
 | 代码审查员 | M7 代码/安全/文档审查与差距说明审查 | E8/§8.4 | — | 无 P0/P1；P2 5 项已关闭（ADR-0014） |
 | 项目经理 / 全栈 A | M7 后补验：打包应用内 bridge→主进程 RPC 回环冒烟（打包态 CLI 开关、隔离 userData、运行时探针与瞬态令牌、release 冒烟两项新检查、ADR-0015、文档/证据同步） | §8.4 #11 | feat/m7-bridge-loopback（合并 main） | 审查 P3 关闭、最终门禁通过，已提交；`milestone-m7` 保持原位 |
-| 项目经理 / 全栈 B / 测试工程师 | M7 后补验之二：核心页面键盘可达 E2E（引导、跳过链接/主导航/六页主内容区完整 Tab 遍历、设置单选/任务分段、任务弹窗/待办窗预览焦点归还、待办窗键盘操作）、共享 `ModalContent` 修复 13 处外部状态弹窗焦点丢失、ADR-0016、验收矩阵/发布检查表/状态账本同步 | §8.4 #14 / §7.2 | feat/m7-keyboard-a11y（合并 main） | 审查与最终门禁通过后已提交；`milestone-m7` 保持原位 |
+| 项目经理 / 全栈 B / 测试工程师 | M7 后补验之二：核心页面键盘可达 E2E（引导、跳过链接/主导航/六页主内容区完整 Tab 遍历、设置单选/任务分段、任务弹窗/待办窗预览焦点归还、待办窗键盘操作）、共享 `ModalContent` 修复 13 处外部状态弹窗焦点丢失、独立待办窗导入 `@cotast/ui/tokens.css` 修复焦点/主题变量未解析、ADR-0016、验收矩阵/发布检查表/状态账本同步 | §8.4 #14 / §7.2 | feat/m7-keyboard-a11y（待复审/合并 main） | 初审 P2/P3 修复提交 `d521c57`，全量门禁通过；独立复审与合并进行中；`milestone-m7` 保持原位 |
 
 ### M0 审查问题关闭记录（里程碑已归档）
 
@@ -155,7 +155,7 @@
 | 2026-12-26 | M7 冒烟回归（M0） | `corepack pnpm m0:smoke` | 通过 6/6：widget 16/16、acp 64/64、mcp 20/20、plugins 17/17、session 34/34、release 15/15（默认复用 M6 产物 `v0.0.1-r7`/`v0.0.2-r6`，仅验证冒烟与产物回归，打包产物不含 M7 代码）；冒烟重写的 `docs/evidence/m0/*` 已恢复为已提交版本 | 终端输出（`.tmp/gates-m7-final.log`，未入库）；`docs/evidence/m0/`（已恢复） | 打包产物为 M6 构建；真实账号/真实 Agent/签名/公证/macOS/升级安装仍待补 |
 | 2026-12-26 | M7 审查关闭（E8） | 代码审查员审查 M7 三提交 vs `63c30ec`；修复后复验见上 | 审查无 P0/P1；P2 5 项全部关闭：隐私文案更正、账本补录、矩阵移除未计时 <10s 表述、引导完成/关闭错误在各步可见、相同首任务文本重试复用幂等键；渲染错误/重试分支未做故障注入 E2E | `docs/adr/0014-m7-onboarding-acceptance-release-gaps.md`「审查与关闭」；`git diff --check` | 未做外部渗透测试与真实环境补验 |
 | 2026-12-26 | M7 后补验：打包回环冒烟与全量门禁（§8.4 #11，ADR-0015） | `node tests/smoke/m0-smoke.mjs --only=release --rebuild-release`；`corepack pnpm m0:smoke`；`corepack pnpm verify`；`corepack pnpm test:security` | 通过（审查 P3 修复后最终复跑）：重新打包 `release/v0.0.1-r8`/`v0.0.2-r7`，release 17/17（169.7s；新增 `packaged-mcp-bridge-rpc-loopback`：打包内置 bridge→应用主进程 RPC `task_list` 返回 `auditId` 且任务数 1；`packaged-mcp-bridge-rejects-invalid-token`：无效 token 401）；全量 `m0:smoke` 6/6（widget 16/16、acp 64/64、mcp 20/20、plugins 17/17、session 34/34、release 17/17，复用 r8/r7，8.0s）；`verify`（typecheck/lint/contrast/vitest 81 文件 648 项/契约 2 文件 8 项/递归构建）；安全 12 文件 80 项；证据 `docs/evidence/m0/` 更新且无令牌写入 | 终端输出（`.tmp/release-loopback2.log`、`.tmp/m0-smoke-loopback2.log`、`.tmp/verify-loopback2.log`、`.tmp/security-loopback2.log`，未入库）；`docs/evidence/m0/`；ADR-0015 | 本次补验未重跑 `test:db`/`test:visual`/`test:e2e`/`perf`（改动仅打包态 smoke 钩子、主进程运行时探针与冒烟脚本，不触及渲染 UI、DB 迁移或性能路径）；只读 `task_list` 回环，写工具由 mcp-smoke/单测/安全测试覆盖；签名/公证/macOS/staging/升级安装/真实 Agent/账号/崩溃率仍待补 |
-| 2026-12-26 | M7 后补验之二：键盘无障碍自动化与弹窗焦点归还（§8.4 #14/§7.2，ADR-0016） | `corepack pnpm test:e2e`；定向 `specs/keyboard-a11y.spec.ts`；`corepack pnpm verify`；`corepack pnpm test:security`；`corepack pnpm test:visual` | 通过：全量 E2E 33/33（3.9m；新增 `keyboard-a11y.spec.ts` 4 项，原 29 项无回归）；扩展主内容区完整 Tab 遍历与焦点归还后可见轮廓断言后定向复跑 4/4（13.4s）；`verify`（typecheck/lint/contrast 79 enforced/4 waived/0 failure/vitest 81 文件 648 项/契约 2 文件 8 项/递归构建）；安全 12 文件 80 项；视觉 11/11（无基线变化） | 终端输出（`.tmp/e2e-keyboard-full.log`、`.tmp/keyboard-a11y-3.log`、`.tmp/verify-keyboard.log`、`.tmp/security-keyboard.log`、`.tmp/visual-keyboard.log`，未入库）；`tests/e2e/specs/keyboard-a11y.spec.ts`；`apps/desktop/src/renderer/components/ModalContent.tsx`；ADR-0016 | 未重跑 `test:db`/`perf`/`m0:smoke`（改动仅渲染层弹窗包装、E2E 用例与文档，不触及 DB 迁移、性能路径或打包产物）；未做屏幕阅读器/无障碍树、13 处弹窗逐一焦点归还断言、局部对比度人工审计与 macOS 验证；真实 Agent/三源账号/签名公证/staging/升级安装/崩溃率与部分 §7.2 差距仍待补 |
+| 2026-12-26 | M7 后补验之二：键盘无障碍自动化、弹窗焦点归还与待办窗 token 修复（§8.4 #14/§7.2，ADR-0016） | `corepack pnpm test:e2e`；定向 `specs/keyboard-a11y.spec.ts`；`corepack pnpm verify`；`corepack pnpm test:security`；`corepack pnpm test:visual` | 通过（初审 P2/P3 修复后最终复跑）：全量 E2E 33/33（3.8m；新增 `keyboard-a11y.spec.ts` 4 项，原 29 项无回归）；定向复跑 4/4（13.1s）；`verify`（typecheck/lint/contrast 79 enforced/4 waived/0 failure/vitest 81 文件 648 项/契约 2 文件 8 项/递归构建）；安全 12 文件 80 项；视觉 11/11（无基线变化） | 终端输出（`.tmp/e2e-keyboard-fix.log`、`.tmp/keyboard-a11y-fix.log`、`.tmp/verify-keyboard-fix.log`、`.tmp/security-keyboard-fix.log`、`.tmp/visual-keyboard-fix.log`，未入库）；`tests/e2e/specs/keyboard-a11y.spec.ts`；`apps/desktop/src/renderer/components/ModalContent.tsx`；`apps/desktop/src/renderer/widget.tsx`；ADR-0016 | 未重跑 `test:db`/`perf`/`m0:smoke`（改动仅渲染层弹窗包装、待办窗入口样式导入、E2E 用例与文档，未重新打包验证）；未做屏幕阅读器/无障碍树、其余 11 处弹窗逐一焦点归还断言（其中 analyze/add-agent 无既有 E2E）、局部对比度人工审计与 macOS 验证；真实 Agent/三源账号/签名公证/staging/升级安装/崩溃率与部分 §7.2 差距仍待补 |
 
 ### M7 验证记录（里程碑归档）
 
@@ -182,16 +182,17 @@
 - 审查：独立审查无 P0/P1/P2 阻断；P3 5 项关闭（打包应用 stdout 背压、`try/finally` 子进程清理、探针临时文件 `finally` 清理、`collaboration-runtime.ts` 纳入环境变量扫描、ADR-0013 交叉引用）；修复后 `verify`（81 文件 648 项）、安全（12 文件 80 项）、重新打包 release 17/17 与全量 `m0:smoke` 6/6 复跑通过（见 `docs/adr/0015-packaged-mcp-bridge-loopback-smoke.md`「审查与关闭」）。
 - 结论：打包回环缺口从「未验证」转为「已验证（Win32 未签名产物）」。仍阻塞 `v1.0.0-rc.1`：§8.4 #3 真实 2 个 ACP Agent、真实三源账号、Windows Authenticode、Apple Developer ID 签名/公证/macOS 13+、真实 staging 自动更新与 `quitAndInstall` 升级安装/卸载、Beta 崩溃自由会话率 ≥99.5%、§7.2 未关闭差距。`milestone-m7` 保持原位，不创建 `v1.0.0-rc.1`。
 
-### M7 后补验记录之二：键盘无障碍自动化（2026-12-26，`feat/m7-keyboard-a11y`，ADR-0016）
+### M7 后补验记录之二：键盘无障碍自动化、弹窗焦点归还与待办窗 token 修复（2026-12-26，`feat/m7-keyboard-a11y`，ADR-0016）
 
 - 目标：关闭 M6/M7 验收矩阵登记的「核心页面键盘可达缺自动化证据」缺口（§8.4 #14 / §7.2）；不移动 `milestone-m7`，不改变 RC 结论。
-- 缺陷与修复：键盘 E2E 暴露真实缺陷——应用内 13 处 Radix `Dialog.Content` 均由外部状态打开、无 `Dialog.Trigger`，Radix 关闭时阻止默认恢复并聚焦不存在的 trigger，焦点丢失。新增 `ModalContent.tsx` 在提交前用 `useState` 惰性记录打开者，关闭时 `preventDefault` 后归还焦点，打开者已卸载/不可聚焦/聚焦未生效时回退 `#main-content`；7 个文件 13 处 `Dialog.Content` 替换，弹窗 DOM 不变。
-- 新增 `tests/e2e/specs/keyboard-a11y.spec.ts` 4 项：引导向导 radiogroup/5 步 Enter/首任务键盘创建；跳过链接、主导航与任务/收件箱/智能体/会话/设置/总览六页主内容区从入口完整 Tab 遍历至离开主内容区（每停靠点可见、有名称、计算轮廓非 none 且宽度 > 0）；设置主题/配色键盘切换并持久化 `dark:amber`、任务视图分段 Arrow 切换、新建任务弹窗自动聚焦与 Escape 归还焦点/可见轮廓、待办窗预览 6 次 Tab 焦点留在弹窗内并 Escape 归还；待办窗菜单 Tab/Arrow/Escape、快速添加、Space 完成、撤销按钮恢复且主窗口计数为 1。
-- `corepack pnpm test:e2e`：**33/33** 通过（3.9m；原 29 项无回归）；扩展遍历后定向 `specs/keyboard-a11y.spec.ts`：4/4 通过（13.4s）。
+- 缺陷与修复：键盘 E2E 暴露两个真实缺陷。① 应用内 13 处 Radix `Dialog.Content` 均由外部状态打开、无 `Dialog.Trigger`，Radix 关闭时阻止默认恢复并聚焦不存在的 trigger，焦点丢失；新增 `ModalContent.tsx` 在提交前用 `useState` 惰性记录打开者，关闭时 `preventDefault` 后归还焦点，打开者已卸载/不可聚焦/聚焦未生效时回退 `#main-content`，7 个文件 13 处 `Dialog.Content` 替换，弹窗 DOM 不变。② 独立待办窗入口 `widget.html` 未加载设计 token（`tokens.css` 只随主窗口 `app.css` 打包），`var(--accent)` 等未定义导致控件焦点轮廓计算为 `none`；`widget.tsx` 增加 `import '@cotast/ui/tokens.css'`，独立待办窗构建产物包含 token 定义，主窗口与视觉基线未变。
+- 新增 `tests/e2e/specs/keyboard-a11y.spec.ts` 4 项：引导向导 radiogroup/5 步 Enter/首任务键盘创建；跳过链接、主导航与任务/收件箱/智能体/会话/设置/总览六页主内容区从入口完整 Tab 遍历至离开主内容区（每停靠点可见、有名称、计算轮廓非 none 且宽度 > 0，焦点快照兼容 `:focus-within` 容器外框）；设置主题/配色键盘切换并持久化 `dark:amber`、任务视图分段 Arrow 切换、新建任务弹窗自动聚焦与 Escape 归还焦点/可见轮廓、待办窗预览按 Tab 回绕至起点（上限 20 步）验证焦点陷阱并 Escape 归还；待办窗菜单 Tab/Arrow/Escape、Tab 遍历至快速添加输入框（每步轮廓可见）、快速添加、Space 完成、撤销按钮恢复且主窗口计数为 1。
+- `corepack pnpm test:e2e`：**33/33** 通过（3.8m；原 29 项无回归）；定向 `specs/keyboard-a11y.spec.ts`：4/4 通过（13.1s）（待办窗 token 修复与测试加固后复跑）。
 - `corepack pnpm verify`：通过（typecheck/lint；contrast 79 enforced pairs / 4 waived / 0 failure；vitest 81 文件 648 项；契约 2 文件 8 项；递归构建）。
 - `corepack pnpm test:security`：12 文件 80 项通过；`corepack pnpm test:visual`：11/11 通过（无基线变化）。
-- 未重跑：`test:db`、`perf`、`m0:smoke`（改动仅渲染层弹窗包装、E2E 用例与文档，不触及 DB 迁移、性能路径或打包产物；M7/M7 后补验归档结果见上）。
-- 结论：「核心页面键盘可达且自动对比度通过」更新为**通过（本机 Windows 11 自动化范围）**，限制（仅初始状态逐页遍历、仅 2 处弹窗强断言焦点归还、无屏幕阅读器/局部对比度人工审计/macOS）已在矩阵 §2 与 ADR-0016 披露。真实 2 个 ACP Agent（§8.4 #3）、真实三源账号、签名/公证/macOS 13+（§8.4 #11）、staging/升级安装、Beta 崩溃自由会话率与 §7.2 其余性能差距仍未关闭；发布检查表未签署通过，不创建 `v1.0.0-rc.1`。
+- 未重跑：`test:db`、`perf`、`m0:smoke`（改动仅渲染层弹窗包装、待办窗入口样式导入、E2E 用例与文档，未改动主进程/DB 迁移/性能路径；未重新打包验证）。
+- 审查：初审同意合并，无 P0/P1；P2 文案过度声明与 P3（状态过早关闭、预览陷阱断言偏弱、标签回退不可达、固定 Tab 次数脆弱）已在 `d521c57` 与文档修复中处理，独立复审待记录（ADR-0016「审查与关闭」）。
+- 结论：「核心页面键盘可达且自动对比度通过」更新为**通过（本机 Windows 11 自动化范围）**，限制（仅初始状态逐页遍历、仅任务新建/待办窗预览强断言焦点归还、其余 11 处未逐一断言且 analyze/add-agent 无既有 E2E、无屏幕阅读器/局部对比度人工审计/macOS）已在矩阵 §2 与 ADR-0016 披露。真实 2 个 ACP Agent（§8.4 #3）、真实三源账号、签名/公证/macOS 13+（§8.4 #11）、staging/升级安装、Beta 崩溃自由会话率与 §7.2 其余性能差距仍未关闭；发布检查表未签署通过，不创建 `v1.0.0-rc.1`。
 
 ### M5 审查问题关闭记录（里程碑已归档）
 
@@ -231,6 +232,6 @@
 - 已关闭（M6 安全加固）：打包应用不再读取 `COTAST_SMOKE_*` / `COTAST_UPDATE_SMOKE_*`；冒烟/更新钩子仅由显式 CLI 开关触发，更新 feed 限回环且输出目录必须为绝对路径（ADR-0013）。
 - 已关闭（M7 后补验）：打包应用内 MCP bridge → 主进程 loopback RPC 回环已端到端验证（只读 `task_list` + `auditId` + 无效 token 401；ADR-0015）；bridge 冒烟钩子仅打包态 + 绝对路径 CLI 开关生效，不读环境变量、隔离 `userData`、瞬态令牌不落日志/证据；`milestone-m7` tag 保持原位。
 - 已关闭（M6 性能）：100,000 条 `usage_records` 的 30 天聚合经部分覆盖索引/按需分桶/单价缓存优化后复测中位数 217.1ms（多轮 200–233ms），满足 §7.2 ≤300ms 硬断言；冷/热启动、待办窗缓存切换、单批写入、2,000 条回放 DB 事务达标。M6 仍保留以下未关闭差距/未验证项（审查同意以带缺口里程碑推进，不构成发布验收通过）：待办窗未创建创建耗时（目标 ≤500ms，实测 527–578ms）、空闲内存仅在 privateBytes 口径 176.57MB 低于 350MB 而严格 RSS/workingSetSize 累加 651MB/1511MB 超目标（未关闭）、回放导入 UI 交互性无 E2E 计时、ACP 更新→界面与 10k 滚动无基准/未优化、核心页面键盘可达性无 DOM/自动化验证、崩溃自由会话率未验证（详见 ADR-0013 §3/§4 与 M6 里程碑行）；`usage_records.raw_json` 依赖 drizzle JSON 写入不变量（聚合 SQL 直接 `json_type`，外部写入畸形 JSON 不受支持）。
-- 已关闭（M7 后补验之二）：核心页面键盘可达自动化与 13 处外部状态弹窗焦点归还（ADR-0016，`feat/m7-keyboard-a11y` 合并 main）：新增 `keyboard-a11y.spec.ts` 4 项与本机 Windows 11 门禁通过，自动化范围与限制（仅初始状态逐页遍历、仅任务弹窗/待办窗预览强断言焦点归还、无屏幕阅读器/局部对比度人工审计/macOS）已在矩阵 §2 与 ADR-0016 披露；`milestone-m7` tag 保持原位。
+- 待复审关闭（M7 后补验之二）：核心页面键盘可达自动化、13 处外部状态弹窗焦点归还与独立待办窗 token 修复（ADR-0016，`feat/m7-keyboard-a11y`）：新增 `keyboard-a11y.spec.ts` 4 项与本机 Windows 11 门禁通过；初审 P2 文案过度声明与 P3 已修复（`d521c57` 与文档提交），独立复审与合并 main 通过后更新为已关闭；自动化范围与限制（仅初始状态逐页遍历、仅任务新建/待办窗预览强断言焦点归还、其余 11 处中 analyze/add-agent 无既有 E2E、无屏幕阅读器/局部对比度人工审计/macOS）已在矩阵 §2 与 ADR-0016 披露；`milestone-m7` tag 保持原位。
 - 延期登记：GitHub ETag/304 透传与宿主持久化已在 M4 落地，真实 GitHub 条件请求待真实账号补验；`tests/perf` 与 `pnpm perf` 已在 M5/M6 落地；真实三源账号兼容性（禅道/飞书真实 REST 版本、鉴权、字段、路径、多仓库范围）、真实 2 个 ACP Agent、Windows 签名/Apple 公证/macOS 13+、Linux keyring 与 Electron 46 异步 safeStorage 实机、断电/崩溃遗留 syncing 恢复端到端、真实崩溃率 ≥99.5% 待补验；CI 工作流 `.github/workflows/ci.yml` 未实际执行。
 - 真实 2 个 ACP Agent、禅道/飞书多维表格/GitHub Issues 测试账号、Windows 签名证书、Apple Developer ID + 公证、macOS 13+ 机器、真实 staging 更新源与 Beta 遥测样本（不阻塞 M0–M7 的 mock 主线；M7 已按计划以「带缺口里程碑」收口，但 RC 门槛未通过：§8.4 #3/#11 与部分 §7.2/崩溃率缺口未关闭，需用户提供上述外部输入补验或明确接受缺口后才可评估 `v1.0.0-rc.1`，当前不得打 RC）。
