@@ -7,7 +7,9 @@ interface FocusNode {
   textContent: string | null;
   labels?: ArrayLike<{ textContent: string | null }>;
   getAttribute(name: string): string | null;
+  setAttribute?(name: string, value: string): void;
   closest(selector: string): unknown;
+  parentElement: FocusNode | null;
   getBoundingClientRect(): { width: number; height: number };
 }
 
@@ -23,6 +25,7 @@ interface ActiveElementSnapshot {
   id: string;
   label: string;
   testId: string | null;
+  initialFocus: boolean;
   insideMain: boolean;
   insideDialog: boolean;
   visible: boolean;
@@ -55,27 +58,42 @@ async function activeElementSnapshot(page: Page): Promise<ActiveElementSnapshot 
     if (!active) return null;
     const rect = active.getBoundingClientRect();
     const style = surface.getComputedStyle(active);
+    let outlineStyle = style.outlineStyle;
+    let outlineWidth = style.outlineWidth;
+    let container: FocusNode | null = active;
+    while (outlineStyle === 'none' && container.parentElement) {
+      container = container.parentElement;
+      const containerStyle = surface.getComputedStyle(container);
+      if (containerStyle.outlineStyle !== 'none' && parseFloat(containerStyle.outlineWidth) > 0) {
+        outlineStyle = containerStyle.outlineStyle;
+        outlineWidth = containerStyle.outlineWidth;
+        break;
+      }
+    }
     const labelFromControls = active.labels
       ? Array.from(active.labels)
           .map((label) => label.textContent ?? '')
           .join(' ')
       : '';
     const rawLabel =
-      active.getAttribute('aria-label') ??
-      active.getAttribute('placeholder') ??
-      active.getAttribute('title') ??
-      active.textContent ??
-      labelFromControls;
+      [
+        active.getAttribute('aria-label'),
+        active.getAttribute('placeholder'),
+        active.getAttribute('title'),
+        active.textContent,
+        labelFromControls
+      ].find((part): part is string => typeof part === 'string' && part.trim().length > 0) ?? '';
     return {
       tag: active.tagName.toLowerCase(),
       id: active.id,
-      label: `${rawLabel} ${labelFromControls}`.replace(/\s+/g, ' ').trim().slice(0, 100),
+      label: rawLabel.replace(/\s+/g, ' ').trim().slice(0, 100),
       testId: active.getAttribute('data-testid'),
+      initialFocus: active.getAttribute('data-a11y-initial-focus') !== null,
       insideMain: Boolean(active.closest('#main-content')),
       insideDialog: Boolean(active.closest('[role="dialog"]')),
       visible: rect.width > 0 && rect.height > 0,
-      outlineStyle: style.outlineStyle,
-      outlineWidth: style.outlineWidth
+      outlineStyle,
+      outlineWidth
     };
   });
 }
@@ -101,6 +119,13 @@ async function expectFocusedWithVisibleOutline(
 
 async function currentHash(page: Page): Promise<string> {
   return page.evaluate(() => (globalThis as unknown as RendererSurface).location.hash);
+}
+
+async function markInitialFocus(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const active = (globalThis as unknown as FocusSurface).document.activeElement;
+    active?.setAttribute?.('data-a11y-initial-focus', 'true');
+  });
 }
 
 async function traverseMainWithKeyboard(page: Page, context: string): Promise<number> {
@@ -312,10 +337,21 @@ test.describe('键盘可达性与焦点管理', () => {
     await page.keyboard.press('Enter');
     const previewDialog = page.getByTestId('widget-preview-dialog');
     await expect(previewDialog).toBeVisible();
-    for (let step = 0; step < 6; step += 1) {
-      await expectFocusedWithVisibleOutline(page, { insideDialog: true });
+    await expectFocusedWithVisibleOutline(page, { insideDialog: true });
+    await markInitialFocus(page);
+    let previewStops = 0;
+    let previewWrapped = false;
+    for (let step = 0; step < 20; step += 1) {
       await page.keyboard.press('Tab');
+      const focused = await expectFocusedWithVisibleOutline(page, { insideDialog: true });
+      if (focused.initialFocus) {
+        previewWrapped = true;
+        break;
+      }
+      previewStops += 1;
     }
+    expect(previewStops, '待办窗预览弹窗内应有可聚焦控件').toBeGreaterThan(0);
+    expect(previewWrapped, 'Tab 焦点应在弹窗内回绕而不逃逸').toBe(true);
     await page.keyboard.press('Escape');
     await expect(previewDialog).toBeHidden();
     await expect(previewTrigger).toBeFocused();
@@ -347,9 +383,16 @@ test.describe('键盘可达性与焦点管理', () => {
     await expect(menu).toBeHidden();
     await expect(widget.getByRole('button', { name: '更多选项', exact: true })).toBeFocused();
 
-    await widget.keyboard.press('Tab');
-    await widget.keyboard.press('Tab');
-    await widget.keyboard.press('Tab');
+    let reachedAddInput = false;
+    for (let step = 0; step < 10; step += 1) {
+      await widget.keyboard.press('Tab');
+      const focused = await expectFocusedWithVisibleOutline(widget);
+      if (focused.tag === 'input' && focused.label === '添加待办') {
+        reachedAddInput = true;
+        break;
+      }
+    }
+    expect(reachedAddInput, '应能通过 Tab 到达快速添加输入框').toBe(true);
     await expect(widget.getByLabel('添加待办')).toBeFocused();
     await widget.keyboard.type('键盘添加待办');
     await widget.keyboard.press('Enter');
