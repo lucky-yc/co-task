@@ -108,7 +108,7 @@ test.describe('@visual M8 外部智能体与禅道配置视觉基线', () => {
     await page.mouse.move(0, 0);
     await page.evaluate(() => {
       const surface = globalThis as unknown as BrowserSurface;
-      const scrollers = surface.document.querySelectorAll('.app-content, .source-drawer, .timeline, .session-list');
+      const scrollers = surface.document.querySelectorAll('.app-content, .settings-main, .source-drawer, .timeline, .session-list');
       for (const el of Array.from(scrollers)) {
         el.scrollTop = 0;
       }
@@ -139,13 +139,23 @@ test.describe('@visual M8 外部智能体与禅道配置视觉基线', () => {
     await expect(page.locator('[data-testid$="-db-indicator"]')).toContainText('数据库正常');
   }
 
-  async function openExternalTab(): Promise<void> {
-    await expect(page.getByRole('heading', { level: 1, name: '智能体', exact: true })).toBeVisible();
-    await page.getByRole('group', { name: '配置类型' }).getByRole('button', { name: '外部智能体', exact: true }).click();
+  async function openExternalSettings(options: { expand?: boolean } = {}): Promise<void> {
+    await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
+    await page.getByTestId('settings-nav-external').click();
+    await expect(page.getByTestId('settings-panel-external')).toBeVisible();
     await expect(page.getByTestId('external-agents-panel')).toBeVisible();
     const card = page.getByTestId('external-agent-card-qoder-cn');
-    await expect(card).toContainText('已安装 · 已登录', { timeout: 15_000 });
-    await expect(card.getByRole('button', { name: '重新检测', exact: true })).toBeEnabled({ timeout: 15_000 });
+    await expect(page.getByTestId('external-status-qoder-cn')).toHaveText('已就绪', {
+      timeout: 15_000
+    });
+    await expect(page.getByTestId('external-agents-redetect')).toBeEnabled({ timeout: 15_000 });
+    if (options.expand) {
+      const toggle = card.getByTestId('external-agent-toggle-qoder-cn');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(card).toContainText('环境已就绪');
+    }
     await redactDrivePaths();
   }
 
@@ -177,18 +187,32 @@ test.describe('@visual M8 外部智能体与禅道配置视觉基线', () => {
     if (fixtureRoot) rmSync(fixtureRoot, { recursive: true, force: true });
   });
 
-  test('浅色主题：外部智能体（Qoder CN 已安装）', async () => {
-    await bootAt({ mode: 'light', accent: 'jade' }, '#/agents');
-    await openExternalTab();
+  test('浅色主题：设置页外部智能体（Qoder CN 已就绪，条目展开）', async () => {
+    await bootAt({ mode: 'light', accent: 'jade' }, '#/settings');
+    await openExternalSettings({ expand: true });
     await freezeViewport();
     await expect(page).toHaveScreenshot('external-agents-light.png', SCREENSHOT_OPTIONS);
   });
 
-  test('深色主题：外部智能体（Qoder CN 已安装）', async () => {
-    await bootAt({ mode: 'dark', accent: 'jade' }, '#/agents');
-    await openExternalTab();
+  test('深色主题：设置页外部智能体（Qoder CN 已就绪，条目展开）', async () => {
+    await bootAt({ mode: 'dark', accent: 'jade' }, '#/settings');
+    await openExternalSettings({ expand: true });
     await freezeViewport();
     await expect(page).toHaveScreenshot('external-agents-dark.png', SCREENSHOT_OPTIONS);
+  });
+
+  test('浅色主题：外部智能体运行设置弹窗（模型下拉展开）', async () => {
+    await bootAt({ mode: 'light', accent: 'jade' }, '#/settings');
+    await openExternalSettings();
+    const settingsButton = page.getByTestId('external-agent-settings-qoder-cn');
+    await expect(settingsButton).toBeEnabled({ timeout: 15_000 });
+    await settingsButton.click();
+    const dialog = page.getByTestId('external-runtime-settings-dialog');
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId('external-model-trigger').click();
+    await expect(dialog.getByTestId('external-model-panel')).toBeVisible();
+    await freezeViewport();
+    await expect(page).toHaveScreenshot('external-runtime-settings-light.png', SCREENSHOT_OPTIONS);
   });
 
   test('浅色主题：禅道 v1 配置（HTTP 告警与私网选项）', async () => {

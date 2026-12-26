@@ -10,7 +10,7 @@ export interface ExternalAgentPreflightResult {
   message?: string;
 }
 
-export const EXTERNAL_AGENT_SETTINGS_HINT = '请前往「智能体 → 外部智能体」';
+export const EXTERNAL_AGENT_SETTINGS_HINT = '请前往「设置 → 外部智能体」';
 
 interface LauncherSummary {
   kind: string;

@@ -72,9 +72,11 @@ function makeStubHost(
     },
     loadSession: async (params) => {
       calls.load.push(params);
+      return { configOptions: null, raw: {} };
     },
     resumeSession: async (params) => {
       calls.resume.push(params);
+      return { configOptions: null, raw: {} };
     },
     closeSession: async (sessionId, options) => {
       calls.close.push({ sessionId, options });

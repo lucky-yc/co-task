@@ -103,3 +103,37 @@ export const externalAgentSetExecutablePathInputSchema = z
 export type ExternalAgentSetExecutablePathInput = z.infer<
   typeof externalAgentSetExecutablePathInputSchema
 >;
+
+export const EXTERNAL_AGENT_EFFORT_IDS = ['high', 'max', 'low', 'none'] as const;
+export type ExternalAgentEffort = (typeof EXTERNAL_AGENT_EFFORT_IDS)[number];
+
+export const EXTERNAL_AGENT_DEFAULT_MODEL_IDS = [
+  'deepseek-flash',
+  'auto',
+  'fast',
+  'qwen4-max',
+  'qwen3.8-max',
+  'qwen3.8-flash',
+  'step-5'
+] as const;
+export type ExternalAgentDefaultModel = (typeof EXTERNAL_AGENT_DEFAULT_MODEL_IDS)[number];
+
+export const externalAgentRuntimeSettingsSchema = z
+  .object({
+    providerId: externalAgentProviderIdSchema,
+    defaultModel: z.enum(EXTERNAL_AGENT_DEFAULT_MODEL_IDS).nullable(),
+    effort: z.enum(EXTERNAL_AGENT_EFFORT_IDS),
+    startupTimeoutSeconds: z.number().int().min(1).max(600).nullable()
+  })
+  .strict();
+export type ExternalAgentRuntimeSettings = z.infer<typeof externalAgentRuntimeSettingsSchema>;
+
+export const externalAgentRuntimeSettingsOutputSchema = z
+  .object({ settings: externalAgentRuntimeSettingsSchema })
+  .strict();
+export type ExternalAgentRuntimeSettingsOutput = z.infer<
+  typeof externalAgentRuntimeSettingsOutputSchema
+>;
+
+export const externalAgentRuntimeSettingsInputSchema = externalAgentRuntimeSettingsSchema;
+export type ExternalAgentRuntimeSettingsInput = ExternalAgentRuntimeSettings;

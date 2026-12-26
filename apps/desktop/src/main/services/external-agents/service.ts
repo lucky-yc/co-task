@@ -1,9 +1,11 @@
 import {
   AppError,
   type AgentDto,
+  externalAgentRuntimeSettingsSchema,
   type ExternalAgentDto,
   type ExternalAgentLauncherKind,
   type ExternalAgentProviderId,
+  type ExternalAgentRuntimeSettings,
   type ExternalAgentStatus,
   type ExternalAgentUpdateStatus,
   type WorkspaceChangeScope
@@ -15,6 +17,7 @@ import {
   type ExternalAgentRecord
 } from '../../db/repos/external-agents';
 import { syncExternalAgentAgentRecord } from '../../db/repos/agents';
+import { createSettingsRepo } from '../../db/repos/settings';
 import {
   detectExternalAgent,
   type ExternalAgentDetection,
@@ -46,6 +49,14 @@ export interface ExternalAgentServiceOptions {
 }
 
 const DETECT_COOLDOWN_MS = 5000;
+const RUNTIME_SETTINGS_KEY = 'external-agent-runtime-settings';
+const runtimeEntrySchema = externalAgentRuntimeSettingsSchema.omit({ providerId: true });
+type RuntimeEntry = ReturnType<typeof runtimeEntrySchema.parse>;
+const DEFAULT_RUNTIME_ENTRY: RuntimeEntry = {
+  defaultModel: null,
+  effort: 'high',
+  startupTimeoutSeconds: null
+};
 const LAUNCHER_KINDS = new Set<ExternalAgentLauncherKind>(['native', 'node', 'unsupported']);
 const STATUSES = new Set<ExternalAgentStatus>([
   'not_installed',
@@ -170,6 +181,7 @@ export class ExternalAgentService {
   private readonly cacheDir?: string;
   private readonly detectImpl: typeof detectExternalAgent;
   private readonly log: (message: string) => void;
+  private readonly settingsRepo: ReturnType<typeof createSettingsRepo>;
   private readonly detectInFlight = new Map<string, DetectInFlightEntry>();
   private readonly updateInFlight = new Map<string, Promise<ExternalAgentDto>>();
   private readonly lastDetectedAt = new Map<string, number>();
@@ -190,10 +202,64 @@ export class ExternalAgentService {
     this.cacheDir = options.cacheDir;
     this.detectImpl = options.detect ?? detectExternalAgent;
     this.log = options.log ?? ((message) => console.warn(`[cotask] ${message}`));
+    this.settingsRepo = createSettingsRepo(this.appDb);
+  }
+
+  private readStoredRuntimeEntries(): Record<string, unknown> {
+    if (!this.appDb.db) return {};
+    const raw = this.settingsRepo.get(RUNTIME_SETTINGS_KEY);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const providers = (raw as Record<string, unknown>)['providers'];
+    if (!providers || typeof providers !== 'object' || Array.isArray(providers)) return {};
+    return { ...(providers as Record<string, unknown>) };
+  }
+
+  getRuntimeSettings(providerId: ExternalAgentProviderId): ExternalAgentRuntimeSettings {
+    const provider = this.provider(providerId);
+    const raw = this.readStoredRuntimeEntries()[provider.id];
+    const parsed = runtimeEntrySchema.safeParse(raw);
+    return {
+      providerId: provider.id,
+      ...(parsed.success ? parsed.data : DEFAULT_RUNTIME_ENTRY)
+    };
+  }
+
+  getStoredRuntimeSettings(providerId: ExternalAgentProviderId): ExternalAgentRuntimeSettings | null {
+    const provider = this.provider(providerId);
+    const raw = this.readStoredRuntimeEntries()[provider.id];
+    if (raw === undefined) return null;
+    const parsed = runtimeEntrySchema.safeParse(raw);
+    if (!parsed.success) return null;
+    return { providerId: provider.id, ...parsed.data };
+  }
+
+  setRuntimeSettings(input: ExternalAgentRuntimeSettings): ExternalAgentRuntimeSettings {
+    const parsed = externalAgentRuntimeSettingsSchema.safeParse(input);
+    if (!parsed.success) {
+      throw new AppError('VALIDATION_FAILED', '外部智能体运行设置校验失败');
+    }
+    const provider = this.provider(parsed.data.providerId);
+    const entry: RuntimeEntry = {
+      defaultModel: parsed.data.defaultModel,
+      effort: parsed.data.effort,
+      startupTimeoutSeconds: parsed.data.startupTimeoutSeconds
+    };
+    const providers = this.readStoredRuntimeEntries();
+    providers[provider.id] = entry;
+    this.settingsRepo.set(
+      RUNTIME_SETTINGS_KEY,
+      { providers },
+      this.now()
+    );
+    return { providerId: provider.id, ...entry };
   }
 
   private provider(providerId: ExternalAgentProviderId): ExternalAgentProviderDefinition {
-    return getExternalAgentProvider(providerId);
+    const provider = getExternalAgentProvider(providerId);
+    if (!provider) {
+      throw new AppError('VALIDATION_FAILED', '未知的外部智能体');
+    }
+    return provider;
   }
 
   private recordOrNull(providerId: ExternalAgentProviderId): ExternalAgentRecord | null {

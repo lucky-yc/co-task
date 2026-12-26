@@ -14,6 +14,8 @@ import type {
   ExternalAgentSetEnabledInput,
   ExternalAgentSetExecutablePathInput,
   ExternalAgentListOutput,
+  ExternalAgentRuntimeSettingsInput,
+  ExternalAgentRuntimeSettingsOutput,
   InboxConvertInput,
   InboxConvertOutput,
   InboxFieldMapping,
@@ -134,6 +136,8 @@ declare global {
     setExecutablePath(input: ExternalAgentSetExecutablePathInput): Promise<ExternalAgentOutput>;
     resetExecutablePath(input: ExternalAgentInput): Promise<ExternalAgentOutput>;
     verify(input: ExternalAgentInput): Promise<ExternalAgentOutput>;
+    getRuntimeSettings(input: ExternalAgentInput): Promise<ExternalAgentRuntimeSettingsOutput>;
+    setRuntimeSettings(input: ExternalAgentRuntimeSettingsInput): Promise<ExternalAgentRuntimeSettingsOutput>;
   }
 
   interface CotaskSessionsBridge {

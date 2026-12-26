@@ -84,7 +84,9 @@ describe('security: IPC sender trust', () => {
       IPC_CHANNELS.usagePricesUpsert,
       IPC_CHANNELS.usagePricesImport,
       IPC_CHANNELS.usageClear,
-      IPC_CHANNELS.usageUpdateSettings
+      IPC_CHANNELS.usageUpdateSettings,
+      IPC_CHANNELS.externalAgentsGetRuntimeSettings,
+      IPC_CHANNELS.externalAgentsSetRuntimeSettings
     ]) {
       expect(isMainWindowOnlyChannel(channel), channel).toBe(true);
     }
@@ -99,6 +101,15 @@ describe('security: IPC sender trust', () => {
     expect(isChannelAllowedForFrame(IPC_CHANNELS.usageGetSummary, widgetFrame)).toBe(false);
     expect(isChannelAllowedForFrame(IPC_CHANNELS.sessionsImport, widgetFrame)).toBe(false);
     expect(isChannelAllowedForFrame(IPC_CHANNELS.usageClear, childFrame)).toBe(false);
+    expect(
+      isChannelAllowedForFrame(IPC_CHANNELS.externalAgentsGetRuntimeSettings, mainFrame)
+    ).toBe(true);
+    expect(
+      isChannelAllowedForFrame(IPC_CHANNELS.externalAgentsGetRuntimeSettings, widgetFrame)
+    ).toBe(false);
+    expect(
+      isChannelAllowedForFrame(IPC_CHANNELS.externalAgentsSetRuntimeSettings, widgetFrame)
+    ).toBe(false);
     expect(isChannelAllowedForFrame(IPC_CHANNELS.appearanceGet, widgetFrame)).toBe(true);
     expect(isChannelAllowedForFrame(IPC_CHANNELS.appearanceGet, childFrame)).toBe(false);
     expect(isChannelAllowedForFrame(IPC_CHANNELS.usageGetSummary, null)).toBe(false);

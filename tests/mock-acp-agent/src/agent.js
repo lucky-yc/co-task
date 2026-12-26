@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { capabilitiesFor, isMethodAllowed } from './profiles.js';
 import {
@@ -66,6 +67,79 @@ function describeRpcError(error) {
     return `${code} ${message}`;
   }
   return String(error);
+}
+
+function sessionConfigOptionsEnabled() {
+  return process.env.MOCK_ACP_SESSION_CONFIG_OPTIONS === '1';
+}
+
+function defaultSessionConfigValues() {
+  return { model: 'auto', thought_level: 'high' };
+}
+
+function rejectedConfigIds() {
+  const raw = process.env.MOCK_ACP_CONFIG_REJECT_IDS ?? '';
+  return new Set(
+    raw
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0)
+  );
+}
+
+function modelChoicesFilter() {
+  const raw = process.env.MOCK_ACP_CONFIG_MODEL_CHOICES;
+  if (raw === undefined || raw === '') return null;
+  return new Set(
+    raw
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0)
+  );
+}
+
+function buildSessionConfigOptions(values) {
+  const categoriesNull = process.env.MOCK_ACP_CONFIG_NULL_CATEGORY === '1';
+  const choices = modelChoicesFilter();
+  const modelOptions = [
+    { value: 'deepseek-flash', name: 'DeepSeek-Flash' },
+    { value: 'auto', name: 'Auto (default)' },
+    { value: 'fast', name: 'Fast' },
+    { value: 'qwen4-max', name: 'Qwen4-Max' },
+    { value: 'qwen3.8-max', name: 'Qwen3.8-Max' },
+    { value: 'qwen3.8-flash', name: 'Qwen3.8-Flash' },
+    { value: 'step-5', name: 'Step-5' }
+  ].filter((item) => choices === null || choices.has(item.value));
+  return [
+    {
+      id: 'model',
+      name: '模型',
+      category: categoriesNull ? null : 'model',
+      type: 'select',
+      currentValue: values.model,
+      options: modelOptions
+    },
+    {
+      id: 'thought_level',
+      name: '思考强度',
+      category: categoriesNull ? null : 'thought_level',
+      type: 'select',
+      currentValue: values.thought_level,
+      options: [
+        { value: 'high', name: '高' },
+        { value: 'max', name: '最高' },
+        { value: 'low', name: '低' },
+        { value: 'none', name: '无' }
+      ]
+    }
+  ];
+}
+
+function loadDelayMs() {
+  const raw = process.env.MOCK_ACP_LOAD_DELAY_MS;
+  if (raw === undefined || raw === '') return 0;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
 }
 
 export class MockAcpAgent {
@@ -318,6 +392,8 @@ export class MockAcpAgent {
         return this.handleNewSession(params);
       case 'session/prompt':
         return this.handlePrompt(params);
+      case 'session/set_config_option':
+        return this.handleSetConfigOption(params);
       case 'session/list':
       case 'session/load':
       case 'session/resume':
@@ -434,6 +510,7 @@ export class MockAcpAgent {
     const number = this.nextSessionNumber;
     this.nextSessionNumber += 1;
     const sessionId = `mock-session-${number}`;
+    const configValues = sessionConfigOptionsEnabled() ? defaultSessionConfigValues() : null;
     this.sessions.set(sessionId, {
       sessionId,
       cwd,
@@ -443,16 +520,62 @@ export class MockAcpAgent {
       closed: false,
       mcpServers,
       turn: null,
-      fixture: false
+      fixture: false,
+      configValues
     });
     this.log(`session/new -> ${sessionId} (cwd=${cwd}, mcpServers=${mcpServers.length})`);
     // Qoder CN-like session setup shape: configOptions and an empty models list
     // (free plans may have no selectable models).
     return {
       sessionId,
-      configOptions: [],
+      configOptions: configValues ? buildSessionConfigOptions(configValues) : [],
       models: { availableModels: [], currentModelId: 'auto' }
     };
+  }
+
+  handleSetConfigOption(params) {
+    if (!sessionConfigOptionsEnabled()) {
+      throw methodNotFound('session/set_config_option');
+    }
+    if (params === null || typeof params !== 'object' || Array.isArray(params)) {
+      throw invalidParams('session/set_config_option requires a parameters object');
+    }
+    const sessionId = this.parseSessionId(params, 'session/set_config_option');
+    const session = this.requireKnownSession(sessionId);
+    const { configId, value } = params;
+    if (typeof configId !== 'string' || configId.length === 0) {
+      throw invalidParams('session/set_config_option requires a non-empty configId');
+    }
+    if (typeof value !== 'string' || value.length === 0) {
+      throw invalidParams('session/set_config_option requires a non-empty value');
+    }
+    if (!session.configValues) {
+      session.configValues = defaultSessionConfigValues();
+    }
+    const option = buildSessionConfigOptions(session.configValues).find(
+      (item) => item.id === configId
+    );
+    if (!option) {
+      throw invalidParams(`unknown config option: ${configId}`, { configId });
+    }
+    if (!option.options.some((item) => item.value === value)) {
+      throw invalidParams(`invalid value for ${configId}: ${value}`, { configId, value });
+    }
+    if (rejectedConfigIds().has(configId)) {
+      throw new RpcError(ERROR_INTERNAL, `mock rejected config option: ${configId}`, {
+        configId
+      });
+    }
+    session.configValues[configId] = value;
+    const logPath = process.env.MOCK_ACP_CONFIG_LOG;
+    if (typeof logPath === 'string' && logPath.length > 0) {
+      try {
+        appendFileSync(logPath, `${JSON.stringify({ sessionId, configId, value })}\n`, 'utf8');
+      } catch {
+        // Test logging is best-effort only.
+      }
+    }
+    return { configOptions: buildSessionConfigOptions(session.configValues) };
   }
 
   handleListSessions(params) {
@@ -491,6 +614,10 @@ export class MockAcpAgent {
     const session = this.requireKnownSession(sessionId);
     const mcpServers = this.parseMcpServers(params.mcpServers, 'session/load');
     const cwd = this.parseCwd(params, 'session/load', { required: false }) ?? session.cwd;
+    const delayMs = loadDelayMs();
+    if (delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
 
     if (session.turn) {
       await this.cancelSessionTurn(session, 'load');
@@ -510,6 +637,10 @@ export class MockAcpAgent {
     this.log(
       `session/load ${sessionId}: replayed ${updates.length} updates (draftTokenUsage=${this.emitDraftTokenUsage}, cwd=${cwd})`
     );
+    if (sessionConfigOptionsEnabled()) {
+      if (!session.configValues) session.configValues = defaultSessionConfigValues();
+      return { configOptions: buildSessionConfigOptions(session.configValues) };
+    }
     return {};
   }
 
@@ -530,6 +661,10 @@ export class MockAcpAgent {
     session.active = true;
     session.closed = false;
     this.log(`session/resume ${sessionId} (no replay, cwd=${cwd})`);
+    if (sessionConfigOptionsEnabled()) {
+      if (!session.configValues) session.configValues = defaultSessionConfigValues();
+      return { configOptions: buildSessionConfigOptions(session.configValues) };
+    }
     return {};
   }
 

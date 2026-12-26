@@ -119,4 +119,48 @@ describe('ACP elicitation and Qoder-like session setup', () => {
     expect(texts).toContain('ELICITATION_ADVERTISED true');
     expect(texts).toContain('ELICITATION_RESULT {"action":"cancel"}');
   });
+  it('returns env-gated session config options and updates them via setConfigOption', async () => {
+    const { host } = await start({ env: { MOCK_ACP_SESSION_CONFIG_OPTIONS: '1' } });
+    await host.initialize();
+    const created = await host.newSession();
+    expect(created.configOptions).toHaveLength(2);
+    const modelOption = created.configOptions?.find((option) => option['id'] === 'model');
+    const effortOption = created.configOptions?.find((option) => option['id'] === 'thought_level');
+    expect(modelOption).toMatchObject({ category: 'model', type: 'select', currentValue: 'auto' });
+    expect(effortOption).toMatchObject({
+      category: 'thought_level',
+      type: 'select',
+      currentValue: 'high'
+    });
+
+    const modelUpdated = await host.setConfigOption({
+      sessionId: created.sessionId,
+      configId: 'model',
+      value: 'deepseek-flash'
+    });
+    expect(modelUpdated?.find((option) => option['id'] === 'model')).toMatchObject({
+      currentValue: 'deepseek-flash'
+    });
+
+    const effortUpdated = await host.setConfigOption({
+      sessionId: created.sessionId,
+      configId: 'thought_level',
+      value: 'max'
+    });
+    expect(effortUpdated?.find((option) => option['id'] === 'model')).toMatchObject({
+      currentValue: 'deepseek-flash'
+    });
+    expect(effortUpdated?.find((option) => option['id'] === 'thought_level')).toMatchObject({
+      currentValue: 'max'
+    });
+
+    await expect(
+      host.setConfigOption({
+        sessionId: created.sessionId,
+        configId: 'model',
+        value: 'not-a-model'
+      })
+    ).rejects.toBeInstanceOf(Error);
+  });
+
 });

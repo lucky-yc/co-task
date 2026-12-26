@@ -8,6 +8,7 @@ import { openAppDatabase, type AppDatabase } from '../../src/main/db/database';
 import { ensureCollaborationSeed } from '../../src/main/db/seed';
 import { getAgentDto } from '../../src/main/db/repos/agents';
 import { getExternalAgentRecord } from '../../src/main/db/repos/external-agents';
+import { createSettingsRepo } from '../../src/main/db/repos/settings';
 import { ExternalAgentService } from '../../src/main/services/external-agents/service';
 import type {
   DetectExternalAgentOptions,
@@ -633,6 +634,218 @@ describe('ExternalAgentService', () => {
       acpReady: true
     });
     expect(getAgentDto(appDb, 'external:qoder-cn')?.enabled).toBe(false);
+  });
+
+  it('defaults runtime settings and persists updates across service instances', () => {
+    const svc = createService();
+    expect(svc.getRuntimeSettings('qoder-cn')).toEqual({
+      providerId: 'qoder-cn',
+      defaultModel: null,
+      effort: 'high',
+      startupTimeoutSeconds: null
+    });
+    expect(svc.getStoredRuntimeSettings('qoder-cn')).toBeNull();
+
+    const saved = svc.setRuntimeSettings({
+      providerId: 'qoder-cn',
+      defaultModel: 'deepseek-flash',
+      effort: 'max',
+      startupTimeoutSeconds: 45
+    });
+    expect(saved).toEqual({
+      providerId: 'qoder-cn',
+      defaultModel: 'deepseek-flash',
+      effort: 'max',
+      startupTimeoutSeconds: 45
+    });
+    expect(svc.getStoredRuntimeSettings('qoder-cn')).toEqual(saved);
+    expect(svc.getRuntimeSettings('qoder-cn')).toEqual(saved);
+    svc.dispose();
+    service = null;
+
+    const reloaded = createService();
+    expect(reloaded.getStoredRuntimeSettings('qoder-cn')).toEqual(saved);
+    expect(reloaded.getRuntimeSettings('qoder-cn')).toEqual(saved);
+
+    const cleared = reloaded.setRuntimeSettings({
+      providerId: 'qoder-cn',
+      defaultModel: null,
+      effort: 'high',
+      startupTimeoutSeconds: null
+    });
+    expect(cleared).toEqual({
+      providerId: 'qoder-cn',
+      defaultModel: null,
+      effort: 'high',
+      startupTimeoutSeconds: null
+    });
+    expect(reloaded.getStoredRuntimeSettings('qoder-cn')).toEqual(cleared);
+  });
+
+  it('rejects invalid runtime settings without overwriting saved values', () => {
+    const svc = createService();
+    svc.setRuntimeSettings({
+      providerId: 'qoder-cn',
+      defaultModel: 'auto',
+      effort: 'low',
+      startupTimeoutSeconds: 20
+    });
+    expect(() =>
+      svc.setRuntimeSettings({
+        providerId: 'qoder-cn',
+        defaultModel: 'auto',
+        effort: 'invalid' as never,
+        startupTimeoutSeconds: 20
+      })
+    ).toThrowError(AppError);
+    expect(() =>
+      svc.setRuntimeSettings({
+        providerId: 'qoder-cn',
+        defaultModel: 'auto',
+        effort: 'low',
+        startupTimeoutSeconds: 0
+      })
+    ).toThrowError(/外部智能体运行设置校验失败/);
+    expect(svc.getStoredRuntimeSettings('qoder-cn')).toEqual({
+      providerId: 'qoder-cn',
+      defaultModel: 'auto',
+      effort: 'low',
+      startupTimeoutSeconds: 20
+    });
+  });
+
+  it('rejects unknown providers and non-preset default models', () => {
+    const svc = createService();
+    expect(() =>
+      svc.setRuntimeSettings({
+        providerId: 'other-agent' as never,
+        defaultModel: 'auto',
+        effort: 'high',
+        startupTimeoutSeconds: null
+      })
+    ).toThrowError(/外部智能体运行设置校验失败/);
+    expect(() =>
+      svc.setRuntimeSettings({
+        providerId: 'qoder-cn',
+        defaultModel: 'made-up-model' as never,
+        effort: 'high',
+        startupTimeoutSeconds: null
+      })
+    ).toThrowError(/外部智能体运行设置校验失败/);
+    expect(() => svc.getRuntimeSettings('other-agent' as never)).toThrowError(
+      /未知的外部智能体/
+    );
+    expect(() => svc.getStoredRuntimeSettings('other-agent' as never)).toThrowError(
+      /未知的外部智能体/
+    );
+    expect(svc.getStoredRuntimeSettings('qoder-cn')).toBeNull();
+  });
+
+  it('returns defaults when database is unavailable and rejects writes with DB_UNAVAILABLE', () => {
+    const unavailable = {
+      dataDir: appDb.dataDir,
+      dbPath: appDb.dbPath,
+      backupsDir: appDb.backupsDir,
+      status: 'unavailable',
+      error: 'fixture unavailable',
+      sqlite: null,
+      db: null,
+      close: () => undefined,
+      assertWritable: () => {
+        throw new AppError('DB_UNAVAILABLE', '数据库不可用，无法保存修改');
+      }
+    } as unknown as AppDatabase;
+    const svc = createService({ appDb: unavailable });
+    expect(svc.getRuntimeSettings('qoder-cn')).toEqual({
+      providerId: 'qoder-cn',
+      defaultModel: null,
+      effort: 'high',
+      startupTimeoutSeconds: null
+    });
+    expect(svc.getStoredRuntimeSettings('qoder-cn')).toBeNull();
+    let thrown: unknown;
+    try {
+      svc.setRuntimeSettings({
+        providerId: 'qoder-cn',
+        defaultModel: 'auto',
+        effort: 'high',
+        startupTimeoutSeconds: 10
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AppError);
+    expect((thrown as AppError).code).toBe('DB_UNAVAILABLE');
+  });
+
+  it('reads persisted runtime settings in readonly mode and rejects writes with DB_READ_ONLY', () => {
+    const writable = createService();
+    const saved = writable.setRuntimeSettings({
+      providerId: 'qoder-cn',
+      defaultModel: 'qwen4-max',
+      effort: 'low',
+      startupTimeoutSeconds: 30
+    });
+    writable.dispose();
+    service = null;
+
+    const readonly = {
+      dataDir: appDb.dataDir,
+      dbPath: appDb.dbPath,
+      backupsDir: appDb.backupsDir,
+      status: 'readonly',
+      error: 'fixture readonly',
+      sqlite: appDb.sqlite,
+      db: appDb.db,
+      close: () => undefined,
+      assertWritable: () => {
+        throw new AppError('DB_READ_ONLY', '数据库处于只读模式，无法保存修改');
+      }
+    } as unknown as AppDatabase;
+    const svc = createService({ appDb: readonly });
+    expect(svc.getStoredRuntimeSettings('qoder-cn')).toEqual(saved);
+    expect(svc.getRuntimeSettings('qoder-cn')).toEqual(saved);
+    let thrown: unknown;
+    try {
+      svc.setRuntimeSettings({
+        providerId: 'qoder-cn',
+        defaultModel: null,
+        effort: 'high',
+        startupTimeoutSeconds: null
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AppError);
+    expect((thrown as AppError).code).toBe('DB_READ_ONLY');
+  });
+
+  it('falls back to defaults for corrupt stored runtime entries', () => {
+    createSettingsRepo(appDb).set('external-agent-runtime-settings', {
+      providers: {
+        'qoder-cn': {
+          defaultModel: 'made-up-model',
+          effort: 'invalid',
+          startupTimeoutSeconds: 999
+        }
+      }
+    });
+    const svc = createService();
+    expect(svc.getRuntimeSettings('qoder-cn')).toEqual({
+      providerId: 'qoder-cn',
+      defaultModel: null,
+      effort: 'high',
+      startupTimeoutSeconds: null
+    });
+    expect(svc.getStoredRuntimeSettings('qoder-cn')).toBeNull();
+
+    createSettingsRepo(appDb).set('external-agent-runtime-settings', { providers: [] });
+    expect(svc.getRuntimeSettings('qoder-cn')).toEqual({
+      providerId: 'qoder-cn',
+      defaultModel: null,
+      effort: 'high',
+      startupTimeoutSeconds: null
+    });
   });
 
   it('reloads persisted state into a new service instance', async () => {
