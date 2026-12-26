@@ -41,7 +41,7 @@ corepack pnpm --filter @cotast/desktop dev
 | `COTAST_LLM_BASE_URL` | OpenAI 兼容 API 基础地址（http/https，不含凭据） |
 | `COTAST_LLM_API_KEY` | API Key（仅主进程读取，不返回给渲染进程/界面） |
 | `COTAST_LLM_MODEL` | 模型名 |
-| `COTAST_LLM_TIMEOUT_MS` | 可选请求超时（默认按客户端实现） |
+| `COTAST_LLM_TIMEOUT_MS` | 可选请求超时毫秒（默认 4000ms，范围 100–30000ms） |
 
 界面与日志只显示端点主机与模型名等非敏感信息。模型服务仅本地参考，不替代服务商账单。
 

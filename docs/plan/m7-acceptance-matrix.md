@@ -12,7 +12,7 @@
 
 | 条款 | 验收要点 | 证据（命令 / 用例 / 文档） | 状态与缺口 |
 |---|---|---|---|
-| #1 引导 | 全新安装 → ≤5 分钟完成主题选择、创建第一个任务；不配置模型与 Agent 也能使用任务管理 | `corepack pnpm test:e2e`：`m7-onboarding.spec.ts`（全新数据目录启动 5 步引导：外观即时生效、跳过模型与 Agent、待办窗开关、一句话创建任务、重启不重复引导、已配置 Agent 可探测、首启全程 <10s）；`m3-capture.spec.ts`（无模型本地降级建任务）；`tests/security/test/onboarding.test.ts`（状态校验/持久化/只读副本） | **通过（本机/mock）**；真实全新安装包流程归 #11 未验证 |
+| #1 引导 | 全新安装 → ≤5 分钟完成主题选择、创建第一个任务；不配置模型与 Agent 也能使用任务管理 | `corepack pnpm test:e2e`：`m7-onboarding.spec.ts`（全新数据目录启动 5 步引导：外观即时生效、跳过模型与 Agent、待办窗开关、一句话创建任务、重启不重复引导、已配置 Agent 可探测；首启完成时长未单独计时）；`m3-capture.spec.ts`（无模型本地降级建任务）；`tests/security/test/onboarding.test.ts`（状态校验/持久化/只读副本） | **通过（本机/mock）**；真实全新安装包流程归 #11 未验证 |
 | #2 任务创建与三处一致 | 手动、一句话 + LLM、无 LLM 降级建任务正常；总览 / 看板 / 待办窗状态一致 | `test:e2e`：`m7-acceptance-matrix.spec.ts`（手动创建 → 总览计数/桌面待办/看板/待办窗四处一致，`sourceType: manual`）；`m3-capture.spec.ts`（无 LLM 本地草稿、本地 mock OpenAI 兼容服务 LLM 草稿、HTTP 500 自动降级，均校验总览/看板/待办面板）；`m3-widget.spec.ts`（待办窗快速添加/勾选/撤销与主窗口实时同步）；`m3-system.spec.ts`（快捷键/新建任务入口）；`prototype.spec.ts`（总览→看板→新建→会话→验收链路） | **通过（本机/mock）**；LLM 仅本地 mock 服务，未联调真实模型服务商 |
 | #3 ACP Agent 协作 | 至少 2 个不同真实 Agent：握手/能力/新会话/流式/工具卡/权限/拒绝/取消/重启后转录保留/崩溃恢复；声明时 `session/list|load|resume|close` 与 `usage_update` 可用，未声明 UI 不显示 | E2E：`collaboration.spec.ts`（任务→会话→流式→验收；权限 ask 逐项确认/拒绝；取消→崩溃恢复→续聊；工作区外读写确认）；`m7-acceptance-matrix.spec.ts`（应用重启后 ping/pong 转录保留）；`m5-sessions-usage.spec.ts`（不支持会话同步的 Agent 显示缺失能力与上下文包入口）；单测：`session-manager.test.ts`（握手、四档策略、工具卡 `.tool-card`/`tool_call.upsert`、拒绝、取消/强杀、崩溃恢复、重启后清理遗留会话、能力 profile 降级、`session/list/load/resume/close`、`usage_update`/实验性 `token_usage`、回放不重复计数）；mock Agent 契约与 `acp-smoke` 64/64 | **部分**：仅 mock ACP Agent + 单测；**2 个真实 ACP Agent 未联调（阻塞 RC）**；工具卡以单测与组件渲染覆盖，未单独 E2E 截图断言 |
 | #4 权限与路径 | 四档生效；工作区外读写与符号链接逃逸拒绝；「本会话始终允许」仅当前会话 | 单测：`policy-redact.test.ts`（read_only/ask/auto_edit/full_access）；`session-manager.test.ts`（拒绝转拒绝、read_only 自动拒、会话授权不跨会话、工作区外确认、allowedRoots、read_only 拒外部）；安全：`path-guard.test.ts`（词法/符号链接逃逸、终端目录、字节上限）；`session-sync-service.test.ts`（符号链接/junction 工作目录判为工作区外）；E2E：`collaboration.spec.ts`（ask 确认/拒绝、工作区外允许一次读/拒绝写不落盘） | **通过（本机/mock，算法+单测+E2E 组合）**；无真实 Agent 实测 |
@@ -54,7 +54,11 @@
 
 ## 4. 复跑记录
 
+- `corepack pnpm verify`：通过（typecheck/lint；contrast 79 enforced pairs / 0 failure；vitest 81 文件 647 项；契约 2 文件 8 项；递归构建）。
 - `corepack pnpm test:security`：12 文件 79 项通过（2026-12-26）。
-- `corepack pnpm perf`：后端 2 文件 4 项 + 桌面 1 项通过（指标见第 2 节，差距保留）。
-- `tests/e2e/specs/m7-acceptance-matrix.spec.ts`：2/2 通过（手动任务三处一致；重启转录保留）。
-- 全量门禁复跑结果记录在 `docs/plan/status.md` 验证记录。
+- `corepack pnpm test:db`：通过（Electron SQLite WAL/FTS5/迁移/备份/投影/只读降级无回归）。
+- `corepack pnpm test:visual`：11/11 通过（Windows 11 基线）。
+- `corepack pnpm test:e2e`：29/29 通过（含 `m7-onboarding.spec.ts` 2 项、`m7-acceptance-matrix.spec.ts` 2 项）。
+- `corepack pnpm perf`：后端 2 文件 4 项 + 桌面 1 项通过（指标见第 2 节，差距保留；该次采集在审查 P2 修复前，修复仅涉及引导错误/重试分支）。
+- `corepack pnpm m0:smoke`：6/6 通过（release 复用 M6 产物 v0.0.1-r7 / v0.0.2-r6，打包产物不含 M7 代码；重写的 `docs/evidence/m0` 已恢复为已提交版本）。
+- M7 审查：无 P0/P1，P2 5 项关闭（详见 ADR-0014）；审查修复后 `verify`/安全/DB/视觉/E2E/冒烟复跑结果记录在 `docs/plan/status.md`「M7 验证记录」。
