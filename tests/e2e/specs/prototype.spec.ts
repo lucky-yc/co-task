@@ -122,11 +122,11 @@ test.describe('CoTast M0 原型端到端走查', () => {
       page.locator('[data-testid^="turn-footer-"]').filter({ hasText: 'stopReason: end_turn' })
     ).toBeVisible();
 
-    // 会话 → 使用统计（统计仍为 M3 前的原型数据，实时智能体无对应用量记录，清除筛选后查看原型统计）
+    // 会话 → 使用统计（M5 起为实时统计：刚完成的回合立即计入）
     await page.getByRole('button', { name: '使用统计', exact: true }).click();
     await expect(page.locator('.stats-view')).toBeVisible();
     await expect(page.getByLabel('筛选智能体')).toBeVisible();
-    await page.getByRole('button', { name: '清除筛选', exact: true }).click();
+    await expect(page.locator('.kpi-card').filter({ hasText: '总回合数' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: '按日 Token 趋势', exact: true })).toBeVisible();
 
     // 统计 → 任务验收（回合结束后任务进入待验收）

@@ -1,0 +1,10 @@
+{
+  "name": "@cotast/perf-tests",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "perf": "vitest run --config vitest.config.mts --reporter=verbose",
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

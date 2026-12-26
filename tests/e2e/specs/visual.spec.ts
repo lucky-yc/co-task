@@ -126,6 +126,14 @@ async function freezeViewport(): Promise<void> {
 
 const SCREENSHOT_OPTIONS = { animations: 'disabled', caret: 'hide' } as const;
 
+async function dismissToasts(): Promise<void> {
+  const closeButtons = page.locator('.toast-viewport .toast__close');
+  while ((await closeButtons.count()) > 0) {
+    await closeButtons.first().click();
+  }
+  await expect(page.locator('.toast-viewport .toast')).toHaveCount(0);
+}
+
 async function scrollTimelineToBottom(): Promise<void> {
   await page.evaluate(() => {
     const surface = globalThis as unknown as BrowserSurface;
@@ -193,10 +201,11 @@ test.describe('@visual 原型页面视觉基线', () => {
     await expect(page).toHaveScreenshot('settings-light.png', SCREENSHOT_OPTIONS);
   });
 
-  test('深色主题：总览统计', async () => {
+  test('深色主题：总览统计（空态）', async () => {
     await bootAt({ mode: 'dark', accent: 'jade' }, '#/overview?view=stats');
     await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
     await expect(page.locator('.stats-view')).toBeVisible();
+    await expect(page.getByText('暂无用量记录', { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: '按日 Token 趋势', exact: true })).toBeVisible();
     await freezeViewport();
     await expect(page).toHaveScreenshot('overview-stats-dark.png', SCREENSHOT_OPTIONS);
@@ -285,6 +294,7 @@ test.describe('@visual 实时会话页面视觉基线', () => {
       page.locator('.tl-bubble--agent').filter({ hasText: 'mock agent 收到消息：请处理工作区文件' })
     ).toBeVisible();
 
+    await dismissToasts();
     await redactSessionPaths(dataDir);
     await freezeViewport();
     await scrollTimelineToBottom();

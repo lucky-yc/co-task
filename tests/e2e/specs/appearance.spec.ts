@@ -25,6 +25,8 @@ interface RendererSurface {
     };
     system: { getStatus(): Promise<{ status: string; readonly: boolean; message: string | null }> };
     widget: Record<string, unknown>;
+    usage: { getSummary(input: unknown): Promise<unknown> };
+    sessions: { discover(input: unknown): Promise<unknown> };
   };
   require?: unknown;
   process?: unknown;
@@ -82,6 +84,7 @@ test.describe('CoTast M1 外观持久化与安全基线', () => {
           systemKeys: Object.keys(w.api.system).sort(),
           systemFrozen: Object.isFrozen(w.api.system),
           widgetFrozen: Object.isFrozen(w.api.widget),
+          usageFrozen: Object.isFrozen(w.api.usage),
           onChangedType: typeof w.api.appearance.onChanged,
           platform: w.api.platform,
           versions: w.api.versions
@@ -105,6 +108,7 @@ test.describe('CoTast M1 外观持久化与安全基线', () => {
         'sources',
         'system',
         'tasks',
+        'usage',
         'versions',
         'widget',
         'workspace'
@@ -115,6 +119,7 @@ test.describe('CoTast M1 外观持久化与安全基线', () => {
       expect(surface.systemKeys).toEqual(['getStatus', 'onNavigate']);
       expect(surface.systemFrozen).toBe(true);
       expect(surface.widgetFrozen).toBe(true);
+      expect(surface.usageFrozen).toBe(true);
       expect(surface.onChangedType).toBe('function');
       expect(surface.platform).toBe(process.platform);
       expect(surface.versions).toEqual(mainVersions);
@@ -198,6 +203,34 @@ test.describe('CoTast M1 外观持久化与安全基线', () => {
       const widgetHtml = widgetPage.locator('html');
       await expect(widgetHtml).toHaveAttribute('data-accent', 'amber');
       await expect(widgetHtml).toHaveAttribute('data-theme', systemResolved.expected);
+
+      const blocked = await widgetPage.evaluate(async () => {
+        const api = (globalThis as unknown as RendererSurface).api;
+        const attempt = async (call: () => Promise<unknown>) => {
+          try {
+            await call();
+            return { blocked: false, message: '' };
+          } catch (error) {
+            const record = error as { message?: string };
+            return {
+              blocked: true,
+              message: record.message ?? ''
+            };
+          }
+        };
+        return {
+          usage: await attempt(() => api.usage.getSummary({ range: 'today' })),
+          sessions: await attempt(() => api.sessions.discover({ agentId: 'agent_mock' }))
+        };
+      });
+      expect(blocked.usage).toEqual({
+        blocked: true,
+        message: '拒绝来自不可信来源的请求'
+      });
+      expect(blocked.sessions).toEqual({
+        blocked: true,
+        message: '拒绝来自不可信来源的请求'
+      });
 
       await page.evaluate(() =>
         (globalThis as unknown as RendererSurface).api.appearance.set({ mode: 'dark', accent: 'violet' })
