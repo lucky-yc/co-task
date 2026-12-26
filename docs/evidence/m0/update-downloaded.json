@@ -1,14 +1,14 @@
 {
   "appVersion": "0.0.1",
-  "feedUrl": "http://127.0.0.1:57167/",
+  "feedUrl": "http://127.0.0.1:50462/",
   "events": [
     {
       "type": "checking-for-update",
-      "at": "2026-12-26T03:50:55.470Z"
+      "at": "2026-12-26T05:40:49.027Z"
     },
     {
       "type": "update-available",
-      "at": "2026-12-26T03:50:55.904Z",
+      "at": "2026-12-26T05:40:49.478Z",
       "detail": {
         "version": "0.0.2",
         "files": [
@@ -18,16 +18,16 @@
     },
     {
       "type": "download-progress",
-      "at": "2026-12-26T03:50:56.415Z",
+      "at": "2026-12-26T05:40:49.914Z",
       "detail": {
         "percent": 100,
-        "transferred": 158156026,
-        "total": 158156026
+        "transferred": 158182269,
+        "total": 158182269
       }
     },
     {
       "type": "update-downloaded",
-      "at": "2026-12-26T03:50:56.418Z",
+      "at": "2026-12-26T05:40:49.921Z",
       "detail": {
         "version": "0.0.2",
         "downloadedFile": "C:\\Users\\JCraft\\AppData\\Local\\@cotastdesktop-updater\\pending\\CoTast-Setup-0.0.2.exe"

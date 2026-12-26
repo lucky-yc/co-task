@@ -1,7 +1,7 @@
 {
   "passed": true,
-  "startedAt": "2026-12-25T05:12:16.455Z",
-  "finishedAt": "2026-12-25T05:12:17.248Z",
+  "startedAt": "2026-12-26T05:40:41.731Z",
+  "finishedAt": "2026-12-26T05:40:42.458Z",
   "store": "packages/session-import (node:sqlite DatabaseSync, temp SQLite file, WAL)",
   "replaySource": "tests/mock-acp-agent session/load replay via packages/acp-host normalized updates",
   "notes": [
@@ -50,7 +50,7 @@
       "detail": {
         "eventCount": 10,
         "title": "M0 评审待办梳理",
-        "replayHash": "60fdf973408e42e8f74e50402ac89475ac93be65a601bc1fe6f15da1079ad7c6"
+        "replayHash": "660557549bd3341acad07407e163964c04cc02f536feee807987b8779c26d227"
       }
     },
     {
@@ -183,7 +183,7 @@
       "passed": true,
       "detail": {
         "code": "lock_failed",
-        "message": "Import already in progress for session concurrent-session; lock held by af001657-7916-4bdf-91fb-2fc20db5818c until 2026-12-25T05:14:16.921Z"
+        "message": "Import already in progress for session concurrent-session; lock held by 0f524314-1a97-42ac-a624-42a076f53bbb until 2026-12-26T05:42:42.118Z"
       }
     },
     {

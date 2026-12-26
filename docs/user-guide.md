@@ -109,7 +109,7 @@ corepack pnpm --filter @cotast/desktop dev
 
 ## 12. 已知限制（M7）
 
-- 未完成：真实 2 个 ACP Agent 联调、真实禅道/飞书/GitHub 账号兼容性、Windows Authenticode 签名、Apple 开发者签名/公证/macOS 13+、真实 staging 自动更新与 `quitAndInstall` 升级安装/卸载、打包应用内 MCP bridge→主进程 RPC 回环端到端验证。
+- 未完成：真实 2 个 ACP Agent 联调、真实禅道/飞书/GitHub 账号兼容性、Windows Authenticode 签名、Apple 开发者签名/公证/macOS 13+、真实 staging 自动更新与 `quitAndInstall` 升级安装/卸载。
 - 性能差距：待办窗空闲创建中位数约 569ms（目标 ≤500ms）；严格 RSS/workingSetSize 内存超 350MB 目标；ACP 更新到界面延迟、10k 事件滚动、回放导入 UI 不阻塞无基准/未优化；核心页面键盘可达性无自动化验证。
 - 未验证：Beta 崩溃自由会话率 ≥99.5%（无遥测样本）、macOS 与真实多显示器物理环境、Linux keyring 实机。
 - 其他：系统通知不随待办窗隐私模式隐藏；`@cotast/plugin-sdk` 许可证与仓库归属待确认（暂按 Apache-2.0、V1 留在 monorepo）。

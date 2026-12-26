@@ -1,8 +1,8 @@
 {
   "name": "m0-smoke",
   "passed": true,
-  "startedAt": "2026-12-25T05:12:04.539Z",
-  "finishedAt": "2026-12-25T05:12:22.239Z",
+  "startedAt": "2026-12-26T05:40:27.925Z",
+  "finishedAt": "2026-12-26T05:40:50.502Z",
   "platform": "win32 (Windows 11)",
   "node": "v24.16.0",
   "scope": [
@@ -25,11 +25,11 @@
       "evidence": "docs/evidence/m0/widget-smoke.json",
       "passed": true,
       "checks": {
-        "total": 14,
+        "total": 16,
         "failed": 0
       },
       "failedChecks": [],
-      "durationMs": 4793
+      "durationMs": 6391
     },
     {
       "id": "acp",
@@ -41,7 +41,7 @@
         "failed": 0
       },
       "failedChecks": [],
-      "durationMs": 3387
+      "durationMs": 3161
     },
     {
       "id": "mcp",
@@ -53,7 +53,7 @@
         "failed": 0
       },
       "failedChecks": [],
-      "durationMs": 1466
+      "durationMs": 1759
     },
     {
       "id": "plugins",
@@ -65,7 +65,7 @@
         "failed": 0
       },
       "failedChecks": [],
-      "durationMs": 2082,
+      "durationMs": 2232,
       "auxiliary": {
         "evidence": "docs/evidence/m0/plugin-worker-smoke.json",
         "checks": 3
@@ -81,7 +81,7 @@
         "failed": 0
       },
       "failedChecks": [],
-      "durationMs": 992
+      "durationMs": 917
     },
     {
       "id": "release",
@@ -89,11 +89,11 @@
       "evidence": "docs/evidence/m0/release-smoke.json",
       "passed": true,
       "checks": {
-        "total": 12,
+        "total": 17,
         "failed": 0
       },
       "failedChecks": [],
-      "durationMs": 4975,
+      "durationMs": 8029,
       "reusedReleaseBuilds": true
     }
   ],

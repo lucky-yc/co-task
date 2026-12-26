@@ -24,7 +24,7 @@ M6 目标是在 mock 主线已闭环（M5）的基础上完成发布前加固：
 - `electron-builder.yml` 开启 Electron Fuses（ADR-0004 第 9 项）：禁用 `RunAsNode`、`EnableNodeOptionsEnvironmentVariable`、`EnableNodeCliInspectArguments`、`LoadBrowserProcessSpecificV8Snapshot`、`GrantFileProtocolExtraPrivileges`，启用 `EnableCookieEncryption`、`EnableEmbeddedAsarIntegrityValidation` 与 `OnlyLoadAppFromAsar`；打包后由 `release-smoke.mjs` 校验 fuse sentinel 状态。
 - `scripts/package-win.mjs` 输出 NSIS 未签名产物；发布冒烟验证更新 feed、打包后 better-sqlite3 加载与运行时布局。
 - 2026-12-26 本机发布冒烟（`node tests/smoke/release-smoke.mjs`，v0.0.1-r7 / v0.0.2-r6）15/15 通过：两版本产物含 exe/blockmap/latest.yml/win-unpacked/asar/unpacked better-sqlite3/`mcp-bridge/{node.exe,cli.mjs,Node-LICENSE.txt}`；fuse wire 长度 9、状态字节 `[48,49,48,48,49,49,48,48,49]`，前 8 字节（`@electron/fuses` 1.8.0 的 `FuseV1Options` 0–7）与配置一致，第 9 字节 49 超出该版本枚举范围、未配置也不断言；`latest.yml` 的 sha512/size 与安装包一致；打包后的 `mcp-bridge` 以独立 `node.exe cli.mjs` + stub RPC URL 完成 stdio 握手并列出工具；打包后 `better-sqlite3` 从 `app.asar.unpacked` 加载且 WAL/FTS5 可用；对 v0.0.1 feed 判定 up-to-date；清空 updater 缓存后经本地回环 generic feed 下载 v0.0.2 且校验通过。证据见 `docs/evidence/m0/release-smoke.json` 等。
-- 仍未验证（见 `docs/release/signing-runbook.md`）：Windows Authenticode 签名、Apple Developer ID 签名/公证/stapling、`quitAndInstall` 升级安装/卸载、NSIS 差分（blockmap）更新、真实 staging/CDN、macOS 13+ 打包与待办窗行为；以及**打包应用内 MCP bridge → 主进程 RPC 回环联动**未做端到端验证（冒烟只独立运行内置 bridge 握手并指向 stub RPC URL，主进程 RPC 仅由单测覆盖）。
+- 仍未验证（见 `docs/release/signing-runbook.md`）：Windows Authenticode 签名、Apple Developer ID 签名/公证/stapling、`quitAndInstall` 升级安装/卸载、NSIS 差分（blockmap）更新、真实 staging/CDN、macOS 13+ 打包与待办窗行为；以及**打包应用内 MCP bridge → 主进程 RPC 回环联动**未做端到端验证（冒烟只独立运行内置 bridge 握手并指向 stub RPC URL，主进程 RPC 仅由单测覆盖；该回环缺口已由 M7 后补验 ADR-0015 关闭）。
 
 ### 3. 性能优化与基准（§7.2）
 

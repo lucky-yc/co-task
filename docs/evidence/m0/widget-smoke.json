@@ -2,28 +2,38 @@
   "name": "transparent-widget",
   "platform": "win32",
   "electron": "45.8.2",
-  "timestamp": "2026-12-25T05:12:09.037Z",
+  "timestamp": "2026-12-26T05:40:33.976Z",
   "passed": true,
   "checks": [
     {
       "name": "window-size-and-flags",
       "passed": true,
-      "detail": "{\"bounds\":{\"x\":2196,\"y\":884,\"width\":340,\"height\":460},\"alwaysOnTop\":true,\"visible\":true,\"opacity\":0.9}"
+      "detail": "{\"bounds\":{\"x\":2196,\"y\":884,\"width\":340,\"height\":460},\"alwaysOnTop\":true,\"visible\":true,\"opacity\":1}"
     },
     {
       "name": "alpha-clamp-low",
       "passed": true,
-      "detail": "{\"stateAlpha\":20,\"opacity\":0.2}"
+      "detail": "{\"stateAlpha\":20,\"windowOpacity\":1}"
     },
     {
       "name": "alpha-clamp-high",
       "passed": true,
-      "detail": "{\"stateAlpha\":100,\"opacity\":1}"
+      "detail": "{\"stateAlpha\":100,\"windowOpacity\":1}"
     },
     {
       "name": "alpha-set-mid",
       "passed": true,
-      "detail": "{\"stateAlpha\":60,\"opacity\":0.6}"
+      "detail": "{\"stateAlpha\":60,\"windowOpacity\":1}"
+    },
+    {
+      "name": "window-opacity-set-mid",
+      "passed": true,
+      "detail": "{\"stateWindowOpacity\":60,\"windowOpacity\":0.6}"
+    },
+    {
+      "name": "window-opacity-clamp-low",
+      "passed": true,
+      "detail": "{\"stateWindowOpacity\":20,\"windowOpacity\":0.2}"
     },
     {
       "name": "clamp-alpha-pure",
@@ -38,7 +48,7 @@
     {
       "name": "fold-resize",
       "passed": true,
-      "detail": "{\"x\":2196,\"y\":884,\"width\":220,\"height\":44}"
+      "detail": "{\"x\":2196,\"y\":884,\"width\":180,\"height\":48}"
     },
     {
       "name": "unfold-resize",
@@ -63,12 +73,12 @@
     {
       "name": "click-through-and-shortcut-restore",
       "passed": true,
-      "detail": "{\"activeAccelerator\":\"CommandOrControl+Alt+Shift+P\",\"clickThroughState\":true,\"shortcutFlag\":true,\"shortcutWhileClickThrough\":true,\"afterRestoreClickThrough\":false,\"shortcutAfterRestore\":false}"
+      "detail": "{\"activeAccelerator\":\"Alt+Shift+P\",\"clickThroughState\":true,\"shortcutFlag\":true,\"shortcutWhileClickThrough\":true,\"afterRestoreClickThrough\":false,\"shortcutAfterRestore\":false}"
     },
     {
       "name": "position-memory-persist-reload",
       "passed": true,
-      "detail": "{\"savedBefore\":{\"x\":2196,\"y\":884,\"width\":340,\"height\":460},\"persisted\":{\"alpha\":90,\"folded\":false,\"privacy\":false,\"clickThrough\":false,\"x\":2196,\"y\":884},\"restoredBounds\":{\"x\":2196,\"y\":884,\"width\":340,\"height\":460}}"
+      "detail": "{\"savedBefore\":{\"x\":2196,\"y\":884,\"width\":340,\"height\":460},\"persisted\":{\"x\":2196,\"y\":884,\"displayId\":1009847358,\"alpha\":90,\"windowOpacity\":100,\"folded\":false,\"privacy\":false,\"clickThrough\":false,\"alwaysOnTop\":true},\"restoredBounds\":{\"x\":2196,\"y\":884,\"width\":340,\"height\":460}}"
     },
     {
       "name": "position-clamp-offscreen",
