@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+import type { Session } from '../src/renderer/fixtures/types';
+import {
+  groupSessionsByWorkspace,
+  hasWorkspaceDirectory,
+  sortSessions,
+  workspaceNameFromCwd
+} from '../src/renderer/lib/sessionWorkspace';
+
+function session(id: string, title: string, cwd: string): Session {
+  return {
+    id,
+    title,
+    agentId: 'agent_mock',
+    origin: 'local',
+    status: 'idle',
+    permissionMode: 'ask',
+    cwd,
+    summary: '',
+    updatedLabel: '刚刚',
+    usage: {}
+  };
+}
+
+describe('renderer: session workspace helpers', () => {
+  it('derives workspace names from Windows and POSIX paths', () => {
+    expect(workspaceNameFromCwd('D:\\Code\\co-task\\')).toBe('co-task');
+    expect(workspaceNameFromCwd('/home/user/project')).toBe('project');
+    expect(workspaceNameFromCwd('   ')).toBe('');
+  });
+
+  it('separates recent tasks (empty cwd) from workspace groups', () => {
+    const sessions = [
+      session('a', '整理会议纪要', 'D:\\Code\\co-task'),
+      session('b', '近期任务', ''),
+      session('c', '修复登录', 'D:\\Code\\co-task'),
+      session('d', '另一个项目', 'D:\\Code\\agent-acp')
+    ];
+    const groups = groupSessionsByWorkspace(sessions);
+    expect(groups.map((group) => group.name)).toEqual(['co-task', 'agent-acp']);
+    expect(groups[0]?.sessions.map((item) => item.id)).toEqual(['a', 'c']);
+    expect(hasWorkspaceDirectory(sessions[0]!)).toBe(true);
+    expect(hasWorkspaceDirectory(sessions[1]!)).toBe(false);
+  });
+
+  it('sorts groups and sessions by name when requested', () => {
+    const sessions = [
+      session('a', 'Zeta 任务', 'D:\\Code\\beta'),
+      session('b', 'Alpha 任务', 'D:\\Code\\alpha'),
+      session('c', 'Beta 任务', 'D:\\Code\\beta')
+    ];
+    const groups = groupSessionsByWorkspace(sessions, 'name');
+    expect(groups.map((group) => group.name)).toEqual(['alpha', 'beta']);
+    expect(groups[1]?.sessions.map((item) => item.title)).toEqual(['Beta 任务', 'Zeta 任务']);
+    expect(sortSessions(sessions, 'name').map((item) => item.title)).toEqual([
+      'Alpha 任务',
+      'Beta 任务',
+      'Zeta 任务'
+    ]);
+    expect(sortSessions(sessions, 'recent').map((item) => item.id)).toEqual(['a', 'b', 'c']);
+  });
+});

@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import {
+  deriveSessionTitle,
   describeDraftDate,
+  isPlaceholderSessionTitle,
   type SessionDto,
   type SessionEventEnvelope,
   type TaskDraft,
@@ -80,6 +82,12 @@ export interface SourceConfigInput {
   pollIntervalSec?: number;
 }
 
+export interface StartSessionOptions {
+  prompt?: string;
+  /** `undefined` keeps the agent workspace cwd; `null`/empty creates a session without workspace directory. */
+  cwd?: string | null;
+}
+
 export interface AddTaskInput {
   title: string;
   description?: string;
@@ -126,7 +134,7 @@ export interface PrototypeState {
   resolvePermission: (sessionId: string, eventId: string, decision: UiPermissionDecision) => Promise<void>;
   replyToQuestion: (sessionId: string, text: string) => Promise<void>;
   sendMessage: (sessionId: string, text: string) => Promise<void>;
-  startSession: (agentId: string) => Promise<string>;
+  startSession: (agentId: string, options?: StartSessionOptions) => Promise<string>;
   recoverSession: (sessionId: string) => Promise<void>;
   cancelTurn: (sessionId: string) => Promise<void>;
   importDiscoveredSessions: (agentId: string, discoveredIds: string[]) => string[];
@@ -614,26 +622,38 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         await get().replyToQuestion(sessionId, trimmed);
         return;
       }
+      const existingTimeline = state.timelines[sessionId] ?? [];
+      const isFirstPrompt =
+        !existingTimeline.some((item) => item.kind === 'user_message') &&
+        isPlaceholderSessionTitle(session.title);
       patchTimeline(sessionId, (items) => [
         ...items,
         { kind: 'user_message', id: nextId('ev_user'), text: trimmed }
       ]);
       patchSession(sessionId, (item) => ({
         ...item,
+        ...(isFirstPrompt ? { title: deriveSessionTitle(trimmed) } : {}),
         status: 'running',
         updatedLabel: '刚刚'
       }));
     },
 
-    startSession: async (agentId) => {
+    startSession: async (agentId, options) => {
+      const prompt = options?.prompt?.trim() ?? '';
       const api = getApi();
       if (api) {
         try {
+          const title = prompt ? deriveSessionTitle(prompt) : '新会话';
           const created = await api.tasks.create({
-            title: '新会话',
+            title,
             ...(agentId ? { assigneeAgentId: agentId } : {})
           });
-          const started = await api.sessions.start({ taskId: created.task.id });
+          const started = await api.sessions.start({
+            taskId: created.task.id,
+            ...(agentId ? { agentId } : {}),
+            ...(prompt ? { prompt } : {}),
+            ...(options && 'cwd' in options ? { cwd: options.cwd && options.cwd.trim() ? options.cwd : null } : {})
+          });
           await refreshScopes(api, ['tasks', 'sessions', 'agents']);
           const agent = get().agents.find((item) => item.id === agentId);
           get().pushToast(agent ? `已为「${agent.name}」新建会话` : '已新建会话', 'success');
@@ -647,16 +667,21 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       const state = get();
       const agent = state.agents.find((item) => item.id === agentId);
       const id = nextId('s');
+      const workspaceCwd =
+        options?.cwd === undefined
+          ? `D:\\CoTask\\workspaces\\${agentId.replace('agent_', '')}`
+          : (options.cwd ?? '');
+      const title = prompt ? deriveSessionTitle(prompt) : agent ? `新会话 · ${agent.name}` : '新会话';
       const session: Session = {
         id,
-        title: agent ? `新会话 · ${agent.name}` : '新会话',
+        title,
         agentId,
         origin: 'local',
-        status: 'idle',
+        status: prompt ? 'running' : 'idle',
         permissionMode: agent?.permissionMode ?? 'ask',
-        cwd: `D:\\CoTask\\workspaces\\${agentId.replace('agent_', '')}`,
+        cwd: workspaceCwd,
         model: agent?.model,
-        summary: '新建会话，等待你的第一条消息。',
+        summary: prompt ? prompt.slice(0, 120) : '新建会话，等待你的第一条消息。',
         updatedLabel: '刚刚',
         usage: {
           contextUsed: 0,
@@ -664,9 +689,12 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
           snapshotAtLabel: '刚刚'
         }
       };
+      const timeline: TimelineItem[] = prompt
+        ? [{ kind: 'user_message', id: nextId('ev_user'), text: prompt }]
+        : [];
       set((current) => ({
         sessions: [session, ...current.sessions],
-        timelines: { ...current.timelines, [id]: [] }
+        timelines: { ...current.timelines, [id]: timeline }
       }));
       pushToast(agent ? `已为「${agent.name}」新建会话` : '已新建会话', 'success');
       return id;

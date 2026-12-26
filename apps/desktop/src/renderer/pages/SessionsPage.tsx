@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ModalContent } from '../components/ModalContent';
@@ -10,6 +10,7 @@ import type {
   SessionImportSelection
 } from '@cotask/core';
 import {
+  ArrowUp,
   Bot,
   ChartColumn,
   ChevronRight,
@@ -27,13 +28,16 @@ import {
   Info,
   Inbox,
   ListChecks,
+  Mic,
+  Paperclip,
+  Plus,
   RefreshCw,
   Search,
-  Send,
   Settings2,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Square,
   SquareKanban,
   SquareTerminal,
   Trash2,
@@ -65,6 +69,8 @@ import {
 } from '../lib/format';
 import { usePrototypeStore } from '../store';
 import { PageHeader } from '../components/common';
+import { AgentLogo } from '../components/AgentLogo';
+import { workspaceNameFromCwd } from '../lib/sessionWorkspace';
 
 type PermissionItem = Extract<TimelineItem, { kind: 'permission_request' }>;
 type ToolItem = Extract<TimelineItem, { kind: 'tool_call' }>;
@@ -125,6 +131,37 @@ const TOOL_ICON: Record<ToolName, typeof FileText> = {
   terminal_exec: SquareTerminal,
   other: Wrench
 };
+
+type ChainItem = Extract<TimelineItem, { kind: 'thought' | 'tool_call' | 'plan' }>;
+
+type TimelineSegment =
+  | { type: 'item'; item: TimelineItem }
+  | { type: 'chain'; key: string; items: ChainItem[] };
+
+function isChainItem(item: TimelineItem): item is ChainItem {
+  return item.kind === 'thought' || item.kind === 'tool_call' || item.kind === 'plan';
+}
+
+function buildTimelineSegments(timeline: TimelineItem[]): TimelineSegment[] {
+  const segments: TimelineSegment[] = [];
+  let run: ChainItem[] = [];
+  const flush = () => {
+    const first = run[0];
+    if (!first) return;
+    segments.push({ type: 'chain', key: first.id, items: run });
+    run = [];
+  };
+  for (const item of timeline) {
+    if (isChainItem(item)) {
+      run.push(item);
+    } else {
+      flush();
+      segments.push({ type: 'item', item });
+    }
+  }
+  flush();
+  return segments;
+}
 
 function errorText(error: unknown): string {
   if (error instanceof Error && error.message) {
@@ -661,7 +698,11 @@ function SessionCenter({
       <header className="session-head">
         <div className="session-head__top">
           <div className="session-head__identity">
-            <Avatar glyph={agent?.glyph ?? '会'} tone={agent?.tone ?? 'slate'} size="lg" />
+            <AgentLogo
+              agent={agent}
+              size="lg"
+              fallback={<Avatar glyph={agent?.glyph ?? '会'} tone={agent?.tone ?? 'slate'} size="lg" />}
+            />
             <div className="session-head__text">
               <div className="session-head__title-row">
                 <h2 className="session-head__title">{session.title}</h2>
@@ -860,27 +901,47 @@ function SessionCenter({
           </div>
         ) : null}
 
-        <div className="session-usage" data-testid="session-usage">
-          <div className="context-ring" title="上下文快照用量">
-            <svg viewBox="0 0 36 36" width="42" height="42" aria-hidden="true">
-              <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--border)" strokeWidth="3.5" />
-              {contextRatio !== null ? (
-                <circle
-                  cx="18"
-                  cy="18"
-                  r="15.5"
-                  fill="none"
-                  stroke="var(--accent)"
-                  strokeWidth="3.5"
-                  strokeLinecap="round"
-                  strokeDasharray={`${ringDash} 100`}
-                  pathLength={100}
-                  transform="rotate(-90 18 18)"
-                />
-              ) : null}
-            </svg>
-            <span className="context-ring__label">{contextRatio !== null ? formatPercent(contextRatio) : '—'}</span>
-          </div>
+        <details className="session-usage session-usage--folded" data-testid="session-usage">
+          <summary className="session-usage__summary">
+            <span
+              className="context-ring context-ring--sm"
+              title={"上下文快照用量"}
+            >
+              <svg viewBox="0 0 36 36" width="26" height="26" aria-hidden="true">
+                <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--border)" strokeWidth="3.5" />
+                {contextRatio !== null ? (
+                  <circle
+                    cx="18"
+                    cy="18"
+                    r="15.5"
+                    fill="none"
+                    stroke="var(--accent)"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                    strokeDasharray={`${ringDash} 100`}
+                    pathLength={100}
+                    transform="rotate(-90 18 18)"
+                  />
+                ) : null}
+              </svg>
+              <span className="context-ring__label">
+                {contextRatio !== null ? formatPercent(contextRatio) : '—'}
+              </span>
+            </span>
+            <span className="session-usage__summary-text">
+              上下文快照 {contextRatio !== null ? formatPercent(contextRatio) : '未上报'}
+              <span className="session-usage__summary-dot" aria-hidden="true">
+                ·
+              </span>
+              费用 {usage.costs && usage.costs.length > 0 ? formatCurrencySums(groupCosts(usage.costs)) : '未上报'}
+              <span className="session-usage__summary-dot" aria-hidden="true">
+                ·
+              </span>
+              Token {usage.tokens ? '已上报' : '未上报'}
+            </span>
+            <span className="session-usage__summary-hint">用量详情</span>
+            <ChevronRight size={14} aria-hidden="true" className="session-usage__chev" />
+          </summary>
           <div className="session-usage__grid">
             <div className="session-usage__item">
               <span className="session-usage__label">上下文快照</span>
@@ -923,7 +984,8 @@ function SessionCenter({
               )}
             </div>
           </div>
-        </div>
+
+        </details>
       </header>
 
       <section className="timeline" role="log" aria-label="会话时间线" aria-live="polite" aria-relevant="additions">
@@ -936,16 +998,75 @@ function SessionCenter({
             />
           </div>
         ) : (
-          timeline.map((item) => (
-            <TimelineRow
-              key={item.id}
-              item={item}
-              agent={agent}
-              sessionId={session.id}
-              onOpenDraft={() => navigate('/overview')}
-            />
-          ))
+          buildTimelineSegments(timeline).map((segment) => {
+            if (segment.type === 'item') {
+              return (
+                <TimelineRow
+                  key={segment.item.id}
+                  item={segment.item}
+                  agent={agent}
+                  sessionId={session.id}
+                  onOpenDraft={() => navigate('/overview')}
+                />
+              );
+            }
+            const toolItems = segment.items.filter(
+              (item): item is ToolItem => item.kind === 'tool_call'
+            );
+            const failedTools = toolItems.filter((item) => item.status === 'failed').length;
+            const running = toolItems.some((item) => item.status === 'running');
+            const steps = segment.items.length - toolItems.length;
+            const mainLabel = running ? '正在执行中' : '已处理';
+            const toolLabel =
+              toolItems.length > 0
+                ? `执行工具 ${toolItems.length} 次${failedTools > 0 ? `，其中 ${failedTools} 次失败` : ''}`
+                : null;
+            return (
+              <details
+                key={`chain-${segment.key}`}
+                className="chain-group"
+                data-testid={`chain-group-${segment.key}`}
+                data-running={running ? 'true' : undefined}
+              >
+                <summary className="chain-group__summary">
+                  <ChevronRight size={14} aria-hidden="true" className="chain-group__chev" />
+                  <span className="chain-group__label">{mainLabel}</span>
+                  {running ? (
+                    <span className="chain-group__pulse" role="status">
+                      <span className="stream-caret" aria-hidden="true" />
+                      执行中
+                    </span>
+                  ) : null}
+                  <span className="chain-group__meta">
+                    {toolLabel ?? (steps > 0 ? `共 ${steps} 步` : '')}
+                    {toolLabel && steps > 0 ? ` · 已处理 ${steps} 步` : ''}
+                  </span>
+                </summary>
+                <div className="chain-group__body">
+                  {segment.items.map((item) => (
+                    <TimelineRow
+                      key={item.id}
+                      item={item}
+                      agent={agent}
+                      sessionId={session.id}
+                      onOpenDraft={() => navigate('/overview')}
+                    />
+                  ))}
+                </div>
+              </details>
+            );
+          })
         )}
+        {session.status === 'running' ? (
+          <div className="tl-thinking" role="status">
+            <span className="tl-thinking__dots" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
+            思考中...
+          </div>
+        ) : null}
       </section>
 
       <div className="session-foot">
@@ -973,18 +1094,85 @@ function SessionCenter({
           </div>
         ) : null}
 
-        <div className="composer">
+        <div className="composer composer--card">
           <textarea
             className="ui-textarea composer__input"
             rows={2}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={`给「${agent?.name ?? '智能体'}」发送消息（Enter 发送，Shift+Enter 换行）`}
+            placeholder="长按鼠标说话 · / 查命令，@ 添加上下文"
             aria-label="发送消息"
           />
-          <div className="composer__bar">
-            <span className="hint">
+          <div className="composer__toolbar">
+            <div className="composer__tools">
+              <button
+                type="button"
+                className="composer__tool"
+                aria-label="添加附件"
+                title="添加附件（暂未开放）"
+                disabled
+              >
+                <Plus size={15} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="composer__tool"
+                aria-label="添加上下文"
+                title="添加上下文（暂未开放）"
+                disabled
+              >
+                <Paperclip size={15} aria-hidden="true" />
+              </button>
+              <span className="composer__perm" title="当前会话权限模式">
+                <ShieldCheck size={13} aria-hidden="true" />
+                {PERMISSION_MODE_LABEL[session.permissionMode]}
+              </span>
+            </div>
+            <div className="composer__tools">
+              <span className="composer__model ui-mono" title="当前模型">
+                {session.model ?? agent?.model ?? '默认模型'}
+              </span>
+              <button
+                type="button"
+                className="composer__tool"
+                aria-label="语音输入"
+                title="语音输入（暂未开放）"
+                disabled
+              >
+                <Mic size={15} aria-hidden="true" />
+              </button>
+              {session.status === 'running' ? (
+                <button
+                  type="button"
+                  className="composer__stop"
+                  data-testid="cancel-turn"
+                  disabled={cancelling}
+                  aria-label="停止"
+                  title="停止当前回合"
+                  onClick={() => void handleCancelTurn()}
+                >
+                  <Square size={11} fill="currentColor" aria-hidden="true" />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="composer__send"
+                aria-label="发送"
+                title="发送（Enter）"
+                onClick={handleSend}
+                disabled={!canSend}
+              >
+                <ArrowUp size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          <div className="composer__foot">
+            <span className="composer__local">
+              <span className="composer__local-dot" aria-hidden="true" />
+              本地
+            </span>
+            <span className="composer__hint">
               {pendingPermission
                 ? '时间线中有待处理的权限请求；授权前智能体不会执行该操作。'
                 : session.status === 'waiting_user'
@@ -993,21 +1181,9 @@ function SessionCenter({
                     : '智能体在等你回复；请直接输入回复。'
                   : 'Enter 发送 · Shift+Enter 换行 · 消息仅保存在本地会话记录'}
             </span>
-            {session.status === 'running' ? (
-              <Button
-                variant="outline-danger"
-                size="sm"
-                data-testid="cancel-turn"
-                disabled={cancelling}
-                onClick={() => void handleCancelTurn()}
-              >
-                停止
-              </Button>
-            ) : null}
-            <Button variant="primary" size="sm" onClick={handleSend} disabled={!canSend}>
-              <Send size={14} aria-hidden="true" />
-              发送
-            </Button>
+            <span className="composer__context" title="上下文快照用量">
+              {contextRatio !== null ? formatPercent(contextRatio) : '—'}
+            </span>
           </div>
         </div>
       </div>
@@ -1851,14 +2027,175 @@ function SyncDialog({
   );
 }
 
+/* ------------------------------- New task view --------------------------- */
+
+function NewTaskView({ workspaceCwd }: { workspaceCwd: string | null }) {
+  const store = usePrototypeStore();
+  const navigate = useNavigate();
+  const [agentId, setAgentId] = useState(() => store.agents[0]?.id ?? '');
+  const [prompt, setPrompt] = useState('');
+  const [starting, setStarting] = useState(false);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const agent = store.agents.find((item) => item.id === agentId);
+
+  useEffect(() => {
+    if (!agentId && store.agents[0]) {
+      setAgentId(store.agents[0].id);
+    }
+  }, [agentId, store.agents]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => promptRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const effectiveAgent = agent ?? store.agents[0];
+  const workspaceLabel = workspaceCwd ? workspaceNameFromCwd(workspaceCwd) : null;
+  const canStart = prompt.trim().length > 0 && !starting;
+
+  const handleStart = async () => {
+    const text = prompt.trim();
+    if (!text || starting) return;
+    setStarting(true);
+    const sessionId = await store.startSession(effectiveAgent?.id ?? '', {
+      prompt: text,
+      cwd: workspaceCwd
+    });
+    if (sessionId) {
+      navigate(`/sessions?session=${encodeURIComponent(sessionId)}`, { replace: true });
+    } else {
+      setStarting(false);
+    }
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void handleStart();
+    }
+  };
+
+  return (
+    <div className="new-task" data-testid="new-task-view">
+      <div className="new-task__inner">
+        <div className="new-task__eyebrow">
+          {workspaceLabel ? (
+            <>
+              <span className="new-task__eyebrow-dot" aria-hidden="true" />
+              工作区 · {workspaceLabel}
+            </>
+          ) : (
+            <>
+              <span className="new-task__eyebrow-dot" aria-hidden="true" />
+              最近任务 · 无工作区目录
+            </>
+          )}
+        </div>
+        <h2 className="new-task__title">今天想让智能体做什么？</h2>
+        <p className="new-task__desc">
+          描述你的问题或任务，首次开始时会自动从提问内容提取不超过 15 个字的会话标题。
+        </p>
+
+        <form
+          className="new-task__form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleStart();
+          }}
+        >
+          <div className="new-task__agent-row">
+            <label className="new-task__agent-label" htmlFor="new-task-agent">
+              执行智能体
+            </label>
+            <select
+              id="new-task-agent"
+              className="ui-select ui-select--sm new-task__agent-select"
+              value={agentId}
+              onChange={(event) => setAgentId(event.target.value)}
+              aria-label="选择智能体"
+            >
+              {store.agents.length === 0 ? <option value="">默认智能体</option> : null}
+              {store.agents.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+            {effectiveAgent ? (
+              <span className="new-task__agent-meta">
+                {PERMISSION_MODE_LABEL[effectiveAgent.permissionMode]}
+                {effectiveAgent.model ? ` · ${effectiveAgent.model}` : ''}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="composer composer--card new-task__composer">
+            <textarea
+              ref={promptRef}
+              className="ui-textarea composer__input"
+              rows={4}
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="长按鼠标说话 · / 查命令，@ 添加上下文"
+              aria-label="新任务描述"
+            />
+            <div className="composer__toolbar">
+              <div className="composer__tools">
+                <button type="button" className="composer__tool" aria-label="添加附件" title="添加附件（暂未开放）" disabled>
+                  <Plus size={15} aria-hidden="true" />
+                </button>
+                <button type="button" className="composer__tool" aria-label="添加上下文" title="添加上下文（暂未开放）" disabled>
+                  <Paperclip size={15} aria-hidden="true" />
+                </button>
+                {effectiveAgent ? (
+                  <span className="composer__perm" title="智能体权限模式">
+                    <ShieldCheck size={13} aria-hidden="true" />
+                    {PERMISSION_MODE_LABEL[effectiveAgent.permissionMode]}
+                  </span>
+                ) : null}
+              </div>
+              <div className="composer__tools">
+                <span className="composer__model ui-mono">{effectiveAgent?.model ?? '默认模型'}</span>
+                <button type="button" className="composer__tool" aria-label="语音输入" title="语音输入（暂未开放）" disabled>
+                  <Mic size={15} aria-hidden="true" />
+                </button>
+                <button
+                  type="submit"
+                  className="composer__send"
+                  aria-label="开始任务"
+                  title="开始任务（Enter）"
+                  data-testid="new-task-submit"
+                  disabled={!canStart}
+                >
+                  <ArrowUp size={16} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <div className="composer__foot">
+              <span className="composer__local">
+                <span className="composer__local-dot" aria-hidden="true" />
+                本地
+              </span>
+              <span className="composer__hint">Enter 开始 · Shift+Enter 换行 · 首次开始时自动生成会话标题</span>
+              <span className="composer__context">{starting ? '创建中…' : '新会话'}</span>
+            </div>
+          </div>
+        </form>
+        <p className="new-task__footnote">
+          <Info size={13} aria-hidden="true" />
+          会话仅在首次开始时根据提问提取摘要作为标题，已有会话与导入副本的标题不会被覆盖。
+        </p>
+      </div>
+    </div>
+  );
+}
+
 /* ------------------------------- Sessions page --------------------------- */
 
 export function SessionsPage() {
   const store = usePrototypeStore();
   const [searchParams, setSearchParams] = useSearchParams();
-
-  const [query, setQuery] = useState('');
-  const [agentFilter, setAgentFilter] = useState(() => searchParams.get('agent') ?? '');
   const [syncOpen, setSyncOpen] = useState(() => Boolean(searchParams.get('sync')));
   const [syncAgentId, setSyncAgentId] = useState(() => searchParams.get('sync') ?? '');
 
@@ -1874,51 +2211,16 @@ export function SessionsPage() {
     setSearchParams(next, { replace });
   };
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return store.sessions.filter((session) => {
-      if (agentFilter && session.agentId !== agentFilter) {
-        return false;
-      }
-      if (q && !`${session.title} ${session.summary}`.toLowerCase().includes(q)) {
-        return false;
-      }
-      return true;
-    });
-  }, [store.sessions, agentFilter, query]);
-
-  const groups = useMemo(() => {
-    const order = store.agents.map((agent) => agent.id);
-    const map = new Map<string, Session[]>();
-    for (const session of filtered) {
-      const list = map.get(session.agentId) ?? [];
-      list.push(session);
-      map.set(session.agentId, list);
-    }
-    return [...map.entries()]
-      .sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
-      .map(([agentId, sessions]) => ({
-        agentId,
-        agent: store.agents.find((agent) => agent.id === agentId),
-        sessions
-      }));
-  }, [filtered, store.agents]);
-
+  const isNewTask = searchParams.get('new') === '1';
+  const workspaceCwd = searchParams.get('workspace');
   const sessionParam = searchParams.get('session');
   const selectedId =
     sessionParam && store.sessions.some((session) => session.id === sessionParam)
       ? sessionParam
-      : (filtered[0]?.id ?? null);
+      : (store.sessions[0]?.id ?? null);
   const selected = selectedId ? store.sessions.find((session) => session.id === selectedId) : undefined;
   const selectedAgent = selected ? store.agents.find((agent) => agent.id === selected.agentId) : undefined;
   const selectedTask = selected?.taskId ? store.tasks.find((task) => task.id === selected.taskId) : undefined;
-  const filterAgent = agentFilter ? store.agents.find((agent) => agent.id === agentFilter) : undefined;
-
-  const changeAgentFilter = (next: string) => {
-    setAgentFilter(next);
-    const patch: Record<string, string | null> = { session: null, agent: next || null };
-    updateParams(patch);
-  };
 
   const openSync = (agentId?: string) => {
     setSyncAgentId(agentId ?? '');
@@ -1936,7 +2238,7 @@ export function SessionsPage() {
   const handleImported = (sessionId: string) => {
     setSyncOpen(false);
     setSyncAgentId('');
-    updateParams({ session: sessionId, sync: null });
+    updateParams({ session: sessionId, sync: null, new: null });
   };
 
   return (
@@ -1944,129 +2246,26 @@ export function SessionsPage() {
       <PageHeader
         eyebrow="会话中心"
         title="会话"
-        description="按 Agent 分组展示本工具创建与同步自厂商 Agent 的会话；导入副本仅在本机、仅该 Agent 分组内可见，默认不导入任何历史会话。"
+        description="左侧按工作区与最近任务管理会话，右侧专注对话与执行链路；导入副本仅在本机、仅该 Agent 分组内可见，默认不导入任何历史会话。"
         actions={
-          <Button variant="secondary" onClick={() => openSync()}>
-            <CloudDownload size={15} aria-hidden="true" />
-            同步厂商会话
-          </Button>
+          <>
+            <Button variant="primary" onClick={() => updateParams({ new: '1', session: null })}>
+              <Plus size={15} aria-hidden="true" />
+              新建会话
+            </Button>
+            <Button variant="secondary" onClick={() => openSync()}>
+              <CloudDownload size={15} aria-hidden="true" />
+              同步厂商会话
+            </Button>
+          </>
         }
       />
 
-      <div className="sessions-layout">
-        <aside className="session-panel" aria-label="会话列表">
-          <div className="session-panel__filters">
-            <input
-              className="ui-input ui-input--search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜索会话标题或摘要"
-              aria-label="搜索会话"
-            />
-            <select
-              className="ui-select ui-select--sm"
-              value={agentFilter}
-              onChange={(event) => changeAgentFilter(event.target.value)}
-              aria-label="按智能体筛选会话"
-            >
-              <option value="">全部智能体</option>
-              {store.agents.map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.name}
-                </option>
-              ))}
-            </select>
-            {agentFilter ? (
-              <div className="session-panel__chip">
-                <span className="filter-chip">
-                  智能体：{filterAgent?.name ?? agentFilter}
-                  <button type="button" aria-label="清除智能体会话筛选" onClick={() => changeAgentFilter('')}>
-                    <X size={12} aria-hidden="true" />
-                  </button>
-                </span>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="session-groups">
-            {groups.length === 0 ? (
-              <EmptyState
-                icon={<Search size={20} aria-hidden="true" />}
-                title="没有匹配的会话"
-                description="调整搜索关键词或智能体筛选；也可以从右上方「同步厂商会话」导入。"
-                action={
-                  query.trim() || agentFilter ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
-                        setQuery('');
-                        changeAgentFilter('');
-                      }}
-                    >
-                      清除筛选
-                    </Button>
-                  ) : (
-                    <Button variant="secondary" size="sm" onClick={() => openSync()}>
-                      <CloudDownload size={14} aria-hidden="true" />
-                      同步厂商会话
-                    </Button>
-                  )
-                }
-              />
-            ) : (
-              groups.map((group) => (
-                <section key={group.agentId} className="session-group" aria-label={`${group.agent?.name ?? '未知智能体'}的会话`}>
-                  <header className="session-group__head">
-                    <Avatar
-                      glyph={group.agent?.glyph ?? '?'}
-                      tone={group.agent?.tone ?? 'slate'}
-                      size="sm"
-                    />
-                    <span className="session-group__name">{group.agent?.name ?? '未知智能体'}</span>
-                    <span className="session-group__count">{group.sessions.length}</span>
-                  </header>
-                  <ul className="session-list">
-                    {group.sessions.map((session) => {
-                      const meta = SESSION_STATUS_META[session.status];
-                      return (
-                        <li key={session.id}>
-                          <button
-                            type="button"
-                            className={cn('session-item', session.id === selectedId && 'is-active')}
-                            aria-current={session.id === selectedId ? 'true' : undefined}
-                            aria-label={`打开会话：${session.title}`}
-                            onClick={() => updateParams({ session: session.id })}
-                          >
-                            <span className="session-item__title">{session.title}</span>
-                            <span className="session-item__meta">
-                              <Badge tone={meta.tone} dot>
-                                {meta.label}
-                              </Badge>
-                              <span className="origin-mini" data-origin={session.origin}>
-                                {session.origin === 'acp_imported' ? '厂商副本' : '本工具创建'}
-                              </span>
-                              {session.resumeMode === 'resume' ? (
-                                <span className="origin-mini" data-origin="resume">
-                                  无回放续聊
-                                </span>
-                              ) : null}
-                              <span className="session-item__time">{session.updatedLabel}</span>
-                            </span>
-                            <span className="session-item__summary">{session.summary}</span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              ))
-            )}
-          </div>
-        </aside>
-
+      <div className="sessions-layout sessions-layout--single">
         <section className="session-center-panel" aria-label="会话内容">
-          {selected ? (
+          {isNewTask ? (
+            <NewTaskView key={workspaceCwd ?? 'recent'} workspaceCwd={workspaceCwd} />
+          ) : selected ? (
             <SessionCenter
               key={selected.id}
               session={selected}
@@ -2078,12 +2277,12 @@ export function SessionsPage() {
             <div className="session-center-empty">
               <EmptyState
                 icon={<Bot size={22} aria-hidden="true" />}
-                title="选择一个会话开始查看"
-                description="左侧按 Agent 分组列出会话；没有合适的会话时，可以新建或从「同步厂商会话」导入。"
+                title="还没有会话"
+                description="从左侧「新的任务」开始一次对话，或从「同步厂商会话」导入已有厂商会话副本。"
                 action={
-                  <Button variant="secondary" onClick={() => openSync()}>
-                    <CloudDownload size={14} aria-hidden="true" />
-                    同步厂商会话
+                  <Button variant="primary" onClick={() => updateParams({ new: '1', session: null })}>
+                    <Plus size={14} aria-hidden="true" />
+                    新建会话
                   </Button>
                 }
               />

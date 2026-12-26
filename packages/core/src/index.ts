@@ -167,11 +167,15 @@ export {
 } from './agents.js';
 
 export {
+  DEFAULT_SESSION_TITLE,
   PERMISSION_DECISIONS,
   SESSION_ORIGINS,
   SESSION_RESUME_MODES,
   SESSION_STATUSES,
+  SESSION_TITLE_MAX_LENGTH,
   defaultSessionImportState,
+  deriveSessionTitle,
+  isPlaceholderSessionTitle,
   permissionDecisionSchema,
   permissionRespondInputSchema,
   sessionDtoSchema,

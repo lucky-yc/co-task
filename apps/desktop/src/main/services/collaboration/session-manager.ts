@@ -5,6 +5,8 @@ import {
   AppError,
   applyTaskTransition,
   canApplyTaskAction,
+  deriveSessionTitle,
+  isPlaceholderSessionTitle,
   type AgentDto,
   type AgentHealthStatus,
   type AgentPermissionMode,
@@ -79,7 +81,7 @@ export interface CreateCollabSessionInput {
   agentId: string;
   taskId: string;
   title: string;
-  cwd: string;
+  cwd: string | null;
   status: SessionStatus;
   permissionMode: AgentPermissionMode | null;
 }
@@ -197,6 +199,7 @@ interface LiveSession {
   closing: boolean;
   sessionApprovedRoots: string[];
   terminalManagers: Map<string, AcpTerminalManager>;
+  pendingTitle: boolean;
 }
 
 function draftTokenCounts(usage: AcpDraftTokenUsageUpdate['usage']): TokenCountsDto | null {
@@ -446,6 +449,7 @@ export class SessionManager {
     taskId: string;
     agentId?: string;
     prompt?: string;
+    cwd?: string | null;
   }): Promise<SessionDto> {
     const task = this.store.getTask(input.taskId, this.workspaceId);
     if (!task) {
@@ -459,7 +463,7 @@ export class SessionManager {
     }
     this.startingTasks.add(task.id);
     try {
-      return await this.doStartSession(task, input.agentId, input.prompt);
+      return await this.doStartSession(task, input.agentId, input.prompt, input.cwd);
     } finally {
       this.startingTasks.delete(task.id);
     }
@@ -468,18 +472,38 @@ export class SessionManager {
   private async doStartSession(
     task: TaskDto,
     agentIdInput: string | undefined,
-    prompt: string | undefined
+    prompt: string | undefined,
+    cwdInput?: string | null
   ): Promise<SessionDto> {
     const agent = this.resolveAgent(agentIdInput, task);
-    const workspaceRoot = path.resolve(this.workspaceRootForAgent(agent.id));
-    mkdirSync(workspaceRoot, { recursive: true });
+    const defaultWorkspaceRoot = path.resolve(this.workspaceRootForAgent(agent.id));
+    let workspaceRoot = defaultWorkspaceRoot;
+    let persistedCwd: string | null = defaultWorkspaceRoot;
+    if (cwdInput === null) {
+      persistedCwd = null;
+      mkdirSync(workspaceRoot, { recursive: true });
+    } else if (cwdInput !== undefined) {
+      if (!path.isAbsolute(cwdInput)) {
+        throw new AppError('VALIDATION_FAILED', '工作区目录必须是绝对路径', { details: { field: 'cwd' } });
+      }
+      const resolvedCwd = path.resolve(cwdInput);
+      if (!existsSync(resolvedCwd) || !statSync(resolvedCwd).isDirectory()) {
+        throw new AppError('VALIDATION_FAILED', '工作区目录不存在或不是目录', { details: { field: 'cwd' } });
+      }
+      workspaceRoot = resolvedCwd;
+      persistedCwd = resolvedCwd;
+    } else {
+      mkdirSync(workspaceRoot, { recursive: true });
+    }
+    const promptText = prompt?.trim() ?? '';
+    const sessionTitle = promptText.length > 0 ? deriveSessionTitle(promptText) : task.title;
     const session = this.store.createSession({
       workspaceId: this.workspaceId,
       projectId: task.projectId,
       agentId: agent.id,
       taskId: task.id,
-      title: task.title,
-      cwd: workspaceRoot,
+      title: sessionTitle,
+      cwd: persistedCwd,
       status: 'starting',
       permissionMode: agent.permission.mode
     });
@@ -499,6 +523,7 @@ export class SessionManager {
       workspaceRoot,
       acpSessionId: null
     });
+    live.pendingTitle = promptText.length === 0 && isPlaceholderSessionTitle(task.title);
 
     try {
       const host = await this.spawnHostFor(live, agent);
@@ -1321,7 +1346,8 @@ export class SessionManager {
       crashed: false,
       closing: false,
       sessionApprovedRoots: [],
-      terminalManagers: new Map<string, AcpTerminalManager>()
+      terminalManagers: new Map<string, AcpTerminalManager>(),
+      pendingTitle: false
     };
   }
 
@@ -1513,7 +1539,12 @@ export class SessionManager {
     live.turnTokenSeq = 0;
     live.usageRecordedForTurn = false;
     live.mapper = new AcpEventMapper('acp_live');
-    this.setSession(live, { status: 'active', summary: null });
+    if (live.pendingTitle) {
+      live.pendingTitle = false;
+      this.setSession(live, { status: 'active', summary: null, title: deriveSessionTitle(text) });
+    } else {
+      this.setSession(live, { status: 'active', summary: null });
+    }
     this.transitionTask(live.taskId, 'unblock');
     this.appendEvents(live, [live.mapper.userMessage(text)]);
     this.broadcast(['tasks', 'sessions']);

@@ -111,7 +111,9 @@ export const sessionStartInputSchema = z
   .object({
     taskId: nonEmptyString,
     agentId: nonEmptyString.optional(),
-    prompt: z.string().min(1).max(20000).optional()
+    prompt: z.string().min(1).max(20000).optional(),
+    /** null = recent task without workspace directory; omitted = agent default workspace. */
+    cwd: z.string().trim().min(1).max(4096).nullable().optional()
   })
   .strict();
 export type SessionStartInput = z.infer<typeof sessionStartInputSchema>;
@@ -142,3 +144,52 @@ export const sessionStartOutputSchema = z
     session: sessionDtoSchema
   })
   .strict();
+
+export const SESSION_TITLE_MAX_LENGTH = 15;
+export const DEFAULT_SESSION_TITLE = '新会话';
+
+function stripLeadingRequestPrefixes(input: string): string {
+  let text = input;
+  for (let pass = 0; pass < 4; pass += 1) {
+    const next = text
+      .replace(/^(?:请|请你|麻烦|帮我|帮忙|我想要|我想|我要|我需要|能不能|能否|可以|可否|劳驾|辛苦你|辛苦)\s*/u, '')
+      .trim();
+    if (next === text) break;
+    text = next;
+  }
+  return text;
+}
+
+/**
+ * Derives a deterministic, single-line session title (<= maxLength code points)
+ * from the user's first prompt. Falls back to `新会话` when nothing usable remains.
+ */
+export function deriveSessionTitle(prompt: string, maxLength = SESSION_TITLE_MAX_LENGTH): string {
+  const limit = Math.max(1, Math.floor(maxLength));
+  const fallback = Array.from(DEFAULT_SESSION_TITLE).slice(0, limit).join('');
+  const normalized = prompt
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/[\t\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return fallback;
+  let text = normalized.split(/[。！？!?；;]/u)[0]?.trim() ?? '';
+  text = text.replace(/^[\s>#*+\-•\d.、)）]+/u, '');
+  text = stripLeadingRequestPrefixes(text);
+  text = text.replace(/[，,。.!！?？;；:：、\s]+$/u, '').trim();
+  if (!text) text = normalized;
+  if (!/[\p{L}\p{N}]/u.test(text)) return fallback;
+  const chars = Array.from(text);
+  if (chars.length <= limit) return chars.join('');
+  if (limit === 1) return chars[0] ?? '…';
+  return `${chars.slice(0, limit - 1).join('').trimEnd()}…`;
+}
+
+export function isPlaceholderSessionTitle(title: string | null | undefined): boolean {
+  const trimmed = (title ?? '').trim();
+  return trimmed.length === 0 || trimmed === DEFAULT_SESSION_TITLE || trimmed.startsWith(`${DEFAULT_SESSION_TITLE} ·`);
+}

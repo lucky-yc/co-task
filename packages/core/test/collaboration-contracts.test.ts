@@ -199,6 +199,10 @@ describe('core: agents and sessions contracts', () => {
       requestId: 'r1',
       decision: 'always'
     }).success).toBe(false);
+    expect(IPC_CONTRACTS['sessions:start'].input.safeParse({ taskId: 't1' }).success).toBe(true);
+    expect(IPC_CONTRACTS['sessions:start'].input.safeParse({ taskId: 't1', cwd: null }).success).toBe(true);
+    expect(IPC_CONTRACTS['sessions:start'].input.safeParse({ taskId: 't1', cwd: 'D:\\Code\\co-task' }).success).toBe(true);
+    expect(IPC_CONTRACTS['sessions:start'].input.safeParse({ taskId: 't1', cwd: '   ' }).success).toBe(false);
   });
 });
 

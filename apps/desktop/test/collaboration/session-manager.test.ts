@@ -1603,4 +1603,74 @@ describe('SessionManager with the mock ACP agent', () => {
       code: 'CONFLICT'
     });
   }, 30000);
+
+  it('derives the initial session title from the first prompt, capped at 15 characters', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    const prompt = '请帮我把登录页面的空白问题排查一下并补上回归测试用例';
+    const session = await h.manager.startSession({ taskId: h.taskId, agentId: h.agentId, prompt });
+    expect(Array.from(session.title).length).toBeLessThanOrEqual(15);
+    expect(session.title.endsWith('…')).toBe(true);
+    await waitForTurn(h, session.id);
+    expect(h.store.getSession(session.id)?.title).toBe(session.title);
+  }, 30000);
+
+  it('replaces placeholder task titles with the first message summary but preserves real task titles', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    const placeholderTask = h.store.proactive.createTask(
+      { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, title: '新会话 · 待补充', assigneeAgentId: h.agentId },
+      { type: 'user' }
+    );
+    const pending = await h.manager.startSession({ taskId: placeholderTask.id });
+    expect(pending.title).toBe('新会话 · 待补充');
+    const active = await h.manager.sendMessage(pending.id, '请整理发布说明并列出主要变更');
+    expect(active.title).toBe('整理发布说明并列出主要变更');
+    await waitForTurn(h, pending.id);
+
+    const namedTask = h.store.proactive.createTask(
+      { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, title: '保留任务标题', assigneeAgentId: h.agentId },
+      { type: 'user' }
+    );
+    const named = await h.manager.startSession({ taskId: namedTask.id, prompt: '这是一段新的提问内容' });
+    expect(named.title).toBe('这是一段新的提问内容');
+    await waitForTurn(h, named.id);
+
+    const noPrompt = await h.manager.startSession({ taskId: h.taskId });
+    expect(noPrompt.title).toBe('整理会议纪要');
+  }, 30000);
+
+  it('persists null cwd for recent tasks and validates custom workspace directories', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    const recent = await h.manager.startSession({ taskId: h.taskId, cwd: null });
+    expect(recent.cwd).toBeNull();
+    expect(h.store.getSession(recent.id)?.cwd).toBeNull();
+
+    const customCwd = path.join(h.tempRoot, 'custom-workspace');
+    mkdirSync(customCwd, { recursive: true });
+    const customTask = h.store.proactive.createTask(
+      { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, title: '自定义工作区任务', assigneeAgentId: h.agentId },
+      { type: 'user' }
+    );
+    const custom = await h.manager.startSession({ taskId: customTask.id, cwd: customCwd });
+    expect(custom.cwd).toBe(path.resolve(customCwd));
+    expect(h.store.getSession(custom.id)?.cwd).toBe(path.resolve(customCwd));
+
+    const filePath = path.join(h.tempRoot, 'not-a-directory.txt');
+    writeFileSync(filePath, 'x', 'utf8');
+    const pendingTask = h.store.proactive.createTask(
+      { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, title: '无效目录任务', assigneeAgentId: h.agentId },
+      { type: 'user' }
+    );
+    const before = h.store.sessions.size;
+    await expect(
+      h.manager.startSession({ taskId: pendingTask.id, cwd: 'relative-workspace' })
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED', details: { field: 'cwd' } });
+    await expect(
+      h.manager.startSession({ taskId: pendingTask.id, cwd: path.join(h.tempRoot, 'missing-dir') })
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED', details: { field: 'cwd' } });
+    await expect(
+      h.manager.startSession({ taskId: pendingTask.id, cwd: filePath })
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED', details: { field: 'cwd' } });
+    expect(h.store.sessions.size).toBe(before);
+    expect(taskOf(h, pendingTask.id)?.status).toBe('todo');
+  }, 30000);
 });

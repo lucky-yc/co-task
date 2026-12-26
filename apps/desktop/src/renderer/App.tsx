@@ -1,30 +1,25 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
-import { NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Bot,
   CircleCheck,
   CircleX,
-  Inbox,
   Info,
-  LayoutDashboard,
-  MessagesSquare,
   Moon,
   PanelLeft,
   PanelLeftClose,
-  Settings,
-  SquareKanban,
   Sun,
   TriangleAlert,
   X
 } from 'lucide-react';
 import { Button, cn, useTheme } from '@cotask/ui';
 import type { OnboardingState } from '@cotask/core';
-import { hydrateFromIpc, selectSidebarCounts, teardownIpcSubscriptions, usePrototypeStore } from './store';
+import { hydrateFromIpc, teardownIpcSubscriptions, usePrototypeStore } from './store';
 import type { ToastMessage } from './store';
 import { WIDGET_PREVIEW_EVENT } from './lib/widgetPreview';
 import { AppStatusBar, useSystemStatus } from './components/AppStatusBar';
 import { WidgetPreviewDialog } from './components/WidgetPreviewDialog';
 import { OnboardingWizard } from './components/OnboardingWizard';
+import { SidebarNav } from './components/SidebarNav';
 import { OverviewPage } from './pages/OverviewPage';
 import { TasksPage } from './pages/TasksPage';
 import { InboxPage } from './pages/InboxPage';
@@ -40,22 +35,6 @@ const PAGE_LABELS: Record<string, string> = {
   '/sessions': '会话',
   '/settings': '设置'
 };
-
-type NavCountKey = 'needs' | 'tasks' | 'inbox' | 'agents' | 'todos' | null;
-
-const MAIN_NAV: ReadonlyArray<{
-  to: string;
-  label: string;
-  icon: typeof LayoutDashboard;
-  countKey: NavCountKey;
-  sectionLabel?: string;
-}> = [
-  { to: '/overview', label: '总览', icon: LayoutDashboard, countKey: 'needs' },
-  { to: '/tasks', label: '任务', icon: SquareKanban, countKey: 'tasks' },
-  { to: '/inbox', label: '收件箱', icon: Inbox, countKey: 'inbox' },
-  { to: '/agents', label: '智能体', icon: Bot, countKey: 'agents' },
-  { to: '/sessions', label: '会话', icon: MessagesSquare, countKey: null, sectionLabel: '工作区' }
-];
 
 const TOAST_DURATION_MS = 4200;
 
@@ -113,21 +92,6 @@ function ToastItem({ toast, onDismiss }: { toast: ToastMessage; onDismiss: (toas
   );
 }
 
-function countKeyLabel(key: NavCountKey): string {
-  switch (key) {
-    case 'needs':
-      return '项待处理';
-    case 'tasks':
-      return '项未完成任务';
-    case 'inbox':
-      return '条未读事项';
-    case 'agents':
-      return '个智能体';
-    default:
-      return '项';
-  }
-}
-
 function ToastViewport() {
   const toasts = usePrototypeStore((state) => state.toasts);
   const dismissToast = usePrototypeStore((state) => state.dismissToast);
@@ -142,7 +106,6 @@ function ToastViewport() {
 }
 
 function AppShell() {
-  const store = usePrototypeStore();
   const { resolvedTheme, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
@@ -264,16 +227,6 @@ function AppShell() {
     );
   }
 
-  const counts = selectSidebarCounts(store);
-  const countFor = (key: NavCountKey): number | null => {
-    if (key === null) {
-      return null;
-    }
-    if (key === 'tasks') {
-      return counts.activeTasks;
-    }
-    return counts[key];
-  };
   const pageLabel = PAGE_LABELS[location.pathname] ?? '总览';
   const ThemeIcon = resolvedTheme === 'dark' ? Sun : Moon;
 
@@ -303,53 +256,7 @@ function AppShell() {
             </div>
           </div>
 
-          <nav className="sidebar__nav" aria-label="主导航">
-            <div className="sidebar__nav-list">
-              {MAIN_NAV.map((item) => {
-                const Icon = item.icon;
-                const count = countFor(item.countKey);
-                const countLabel = countKeyLabel(item.countKey);
-                const countId = `sidebar-count-${item.to.slice(1)}`;
-                return (
-                  <Fragment key={item.to}>
-                    {item.sectionLabel ? <div className="sidebar__section-label">{item.sectionLabel}</div> : null}
-                    <NavLink
-                      to={item.to}
-                      aria-label={item.label}
-                      aria-describedby={count !== null && count > 0 ? countId : undefined}
-                      title={collapsed ? item.label : undefined}
-                      className={({ isActive }) => cn('nav-item', isActive && 'is-active')}
-                    >
-                      <Icon size={18} aria-hidden="true" className="nav-item__icon" />
-                      <span className="nav-item__label">{item.label}</span>
-                      {count !== null && count > 0 ? (
-                        <>
-                          <span id={countId} className="ui-sr-only">
-                            {count} {countLabel}
-                          </span>
-                          <span className="nav-item__count" aria-hidden="true">
-                            {count}
-                          </span>
-                        </>
-                      ) : null}
-                    </NavLink>
-                  </Fragment>
-                );
-              })}
-            </div>
-            <div className="sidebar__foot">
-              <NavLink
-                to="/settings"
-                aria-label="设置"
-                title={collapsed ? '设置' : undefined}
-                className={({ isActive }) => cn('nav-item', isActive && 'is-active')}
-                data-testid="sidebar-settings-link"
-              >
-                <Settings size={18} aria-hidden="true" className="nav-item__icon" />
-                <span className="nav-item__label">设置</span>
-              </NavLink>
-            </div>
-          </nav>
+          <SidebarNav collapsed={collapsed} />
         </aside>
 
         <div className="app-body">
