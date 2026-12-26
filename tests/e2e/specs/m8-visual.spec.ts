@@ -136,6 +136,7 @@ test.describe('@visual M8 外部智能体与禅道配置视觉基线', () => {
     const html = page.locator('html');
     await expect(html).toHaveAttribute('data-theme', appearance.mode);
     await expect(html).toHaveAttribute('data-accent', appearance.accent);
+    await expect(page.locator('[data-testid$="-db-indicator"]')).toContainText('数据库正常');
   }
 
   async function openExternalTab(): Promise<void> {

@@ -109,6 +109,7 @@ async function bootAt(appearance: Appearance, hash: string): Promise<void> {
   const html = page.locator('html');
   await expect(html).toHaveAttribute('data-theme', appearance.mode);
   await expect(html).toHaveAttribute('data-accent', appearance.accent);
+  await expect(page.locator('[data-testid$="-db-indicator"]')).toContainText('数据库正常');
 }
 
 /** 复位滚动位置、移走焦点与合成指针，避免悬停/焦点环与滚动偏移进入基线。 */
@@ -226,7 +227,7 @@ test.describe('@visual 原型页面视觉基线', () => {
     await bootAt({ mode: 'light', accent: 'jade' }, '#/overview');
     await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
     await freezeViewport();
-    await page.getByRole('button', { name: '待办窗', exact: true }).click();
+    await page.getByRole('button', { name: '预览待办窗', exact: true }).click();
     const dialog = page.getByTestId('widget-preview-dialog');
     await expect(dialog).toBeVisible();
     const frame = page.getByTestId('widget-preview-frame');

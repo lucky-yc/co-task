@@ -353,7 +353,10 @@ test.describe('键盘可达性与焦点管理', () => {
     await expect(createTrigger).toBeFocused();
     await expectFocusedWithVisibleOutline(page);
 
-    const previewTrigger = page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '待办窗', exact: true });
+    const settingsLinkForWidget = page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '设置', exact: true });
+    await settingsLinkForWidget.click();
+    await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
+    const previewTrigger = page.getByTestId('settings-nav-widget');
     await previewTrigger.focus();
     await page.keyboard.press('Enter');
     const previewDialog = page.getByTestId('widget-preview-dialog');

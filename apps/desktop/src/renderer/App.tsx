@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bot,
@@ -13,17 +13,16 @@ import {
   PanelLeftClose,
   Settings,
   SquareKanban,
-  StickyNote,
   Sun,
   TriangleAlert,
   X
 } from 'lucide-react';
-import { Avatar, Button, cn, useTheme } from '@cotask/ui';
+import { Button, cn, useTheme } from '@cotask/ui';
 import type { OnboardingState } from '@cotask/core';
-import { PROTOTYPE_VERSION_LABEL } from './fixtures/data';
 import { hydrateFromIpc, selectSidebarCounts, teardownIpcSubscriptions, usePrototypeStore } from './store';
 import type { ToastMessage } from './store';
 import { WIDGET_PREVIEW_EVENT } from './lib/widgetPreview';
+import { AppStatusBar, useSystemStatus } from './components/AppStatusBar';
 import { WidgetPreviewDialog } from './components/WidgetPreviewDialog';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { OverviewPage } from './pages/OverviewPage';
@@ -44,12 +43,18 @@ const PAGE_LABELS: Record<string, string> = {
 
 type NavCountKey = 'needs' | 'tasks' | 'inbox' | 'agents' | 'todos' | null;
 
-const MAIN_NAV: ReadonlyArray<{ to: string; label: string; icon: typeof LayoutDashboard; countKey: NavCountKey }> = [
+const MAIN_NAV: ReadonlyArray<{
+  to: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  countKey: NavCountKey;
+  sectionLabel?: string;
+}> = [
   { to: '/overview', label: '总览', icon: LayoutDashboard, countKey: 'needs' },
   { to: '/tasks', label: '任务', icon: SquareKanban, countKey: 'tasks' },
   { to: '/inbox', label: '收件箱', icon: Inbox, countKey: 'inbox' },
   { to: '/agents', label: '智能体', icon: Bot, countKey: 'agents' },
-  { to: '/sessions', label: '会话', icon: MessagesSquare, countKey: null }
+  { to: '/sessions', label: '会话', icon: MessagesSquare, countKey: null, sectionLabel: '工作区' }
 ];
 
 const TOAST_DURATION_MS = 4200;
@@ -146,6 +151,7 @@ function AppShell() {
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
   const hydrateError = usePrototypeStore((state) => state.hydrateError);
   const hydrating = usePrototypeStore((state) => state.hydrating);
+  const { systemStatus, statusLoading, retryStatus } = useSystemStatus();
   const mainRef = useRef<HTMLElement>(null);
   const hasMountedRef = useRef(false);
 
@@ -218,7 +224,8 @@ function AppShell() {
     };
   }, []);
 
-  const isSettings = location.pathname === '/settings';
+  const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
+  const isSettings = normalizedPath === '/settings';
 
   if (isSettings) {
     return (
@@ -238,6 +245,9 @@ function AppShell() {
           hydrateError={hydrateError}
           hydrating={hydrating}
           onRetryHydrate={() => void hydrateFromIpc()}
+          systemStatus={systemStatus}
+          statusLoading={statusLoading}
+          onRetryStatus={retryStatus}
         />
         <ToastViewport />
         <WidgetPreviewDialog open={widgetOpen} onOpenChange={setWidgetOpen} />
@@ -279,150 +289,128 @@ function AppShell() {
       >
         跳到主要内容
       </a>
-      <aside className={cn('sidebar', collapsed && 'is-collapsed')} aria-label="侧边栏">
-        <div className="sidebar__head">
-          <div className="brand">
-            <span className="brand__mark" aria-hidden="true">
-              <span className="brand__mark-dot" />
-            </span>
-            <span className="brand__text">
-              <span className="brand__name">CoTask</span>
-              <span className="brand__sub">本地工作台</span>
-            </span>
-          </div>
-        </div>
-
-        <nav className="sidebar__nav" aria-label="主导航">
-          <div className="sidebar__section-label">工作区</div>
-          {MAIN_NAV.map((item) => {
-            const Icon = item.icon;
-            const count = countFor(item.countKey);
-            const countLabel = countKeyLabel(item.countKey);
-            const countId = `sidebar-count-${item.to.slice(1)}`;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                aria-label={item.label}
-                aria-describedby={count !== null && count > 0 ? countId : undefined}
-                title={collapsed ? item.label : undefined}
-                className={({ isActive }) => cn('nav-item', isActive && 'is-active')}
-              >
-                <Icon size={18} aria-hidden="true" className="nav-item__icon" />
-                <span className="nav-item__label">{item.label}</span>
-                {count !== null && count > 0 ? (
-                  <>
-                    <span id={countId} className="ui-sr-only">
-                      {count} {countLabel}
-                    </span>
-                    <span className="nav-item__count" aria-hidden="true">
-                      {count}
-                    </span>
-                  </>
-                ) : null}
-              </NavLink>
-            );
-          })}
-          <div className="sidebar__section-label sidebar__section-label--spaced">桌面与偏好</div>
-          <button
-            type="button"
-            className="nav-item nav-item--button"
-            aria-label="待办窗"
-            aria-describedby={counts.todos > 0 ? 'sidebar-count-todos' : undefined}
-            title={collapsed ? '待办窗' : '打开桌面待办窗预览'}
-            onClick={() => setWidgetOpen(true)}
-          >
-            <StickyNote size={18} aria-hidden="true" className="nav-item__icon" />
-            <span className="nav-item__label">待办窗</span>
-            {counts.todos > 0 ? (
-              <>
-                <span id="sidebar-count-todos" className="ui-sr-only">
-                  {counts.todos} 项待办
-                </span>
-                <span className="nav-item__count nav-item__count--soft" aria-hidden="true">
-                  {counts.todos}
-                </span>
-              </>
-            ) : null}
-          </button>
-          <NavLink
-            to="/settings"
-            aria-label="设置"
-            title={collapsed ? '设置' : undefined}
-            className={({ isActive }) => cn('nav-item', isActive && 'is-active')}
-          >
-            <Settings size={18} aria-hidden="true" className="nav-item__icon" />
-            <span className="nav-item__label">设置</span>
-          </NavLink>
-        </nav>
-
-        <div className="sidebar__foot">
-          <div className="sidebar__meta">
-            <Avatar glyph="我" tone="jade" size="sm" />
-            <span className="sidebar__meta-text">
-              <span className="sidebar__meta-name">个人工作区</span>
-              <span className="sidebar__meta-sub">{PROTOTYPE_VERSION_LABEL}</span>
-            </span>
-          </div>
-        </div>
-      </aside>
-
-      <div className="app-body">
-        <header className="topbar">
-          <div className="topbar__left">
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
-              title={collapsed ? '展开侧栏' : '折叠侧栏'}
-              onClick={() => setCollapsed((prev) => !prev)}
-            >
-              {collapsed ? <PanelLeft size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}
-            </button>
-            <nav className="crumbs" aria-label="当前位置">
-              <span className="crumbs__root">个人工作区</span>
-              <span className="crumbs__sep" aria-hidden="true">
-                /
+      <div className="app-shell__main">
+        <aside className={cn('sidebar', collapsed && 'is-collapsed')} aria-label="侧边栏">
+          <div className="sidebar__head">
+            <div className="brand">
+              <span className="brand__mark" aria-hidden="true">
+                <span className="brand__mark-dot" />
               </span>
-              <span className="crumbs__current">{pageLabel}</span>
-            </nav>
-          </div>
-          <div className="topbar__right">
-            <span className="local-pill" title="原型使用本地演示数据，不发起任何网络请求">
-              <span className="local-pill__dot" aria-hidden="true" />
-              本地原型 · 无网络
-            </span>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="切换主题"
-              title={`切换到${resolvedTheme === 'dark' ? '浅色' : '深色'}主题`}
-              onClick={toggleTheme}
-            >
-              <ThemeIcon size={18} aria-hidden="true" />
-            </button>
-          </div>
-        </header>
-
-        {hydrateError ? (
-          <div className="banner banner--error app-hydrate-banner" role="alert" data-testid="hydrate-error">
-            <TriangleAlert size={16} aria-hidden="true" className="banner__icon" />
-            <div className="banner__body">
-              <span className="banner__title">本地数据未加载</span>
-              <span className="banner__text">{hydrateError}</span>
-            </div>
-            <div className="banner__actions">
-              <Button variant="secondary" size="sm" disabled={hydrating} onClick={() => void hydrateFromIpc()}>
-                {hydrating ? '正在重试…' : '重试'}
-              </Button>
+              <span className="brand__text">
+                <span className="brand__name">CoTask</span>
+                <span className="brand__sub">本地工作台</span>
+              </span>
             </div>
           </div>
-        ) : null}
 
-        <main id="main-content" ref={mainRef} tabIndex={-1} className="app-content">
-          <Outlet />
-        </main>
+          <nav className="sidebar__nav" aria-label="主导航">
+            <div className="sidebar__nav-list">
+              {MAIN_NAV.map((item) => {
+                const Icon = item.icon;
+                const count = countFor(item.countKey);
+                const countLabel = countKeyLabel(item.countKey);
+                const countId = `sidebar-count-${item.to.slice(1)}`;
+                return (
+                  <Fragment key={item.to}>
+                    {item.sectionLabel ? <div className="sidebar__section-label">{item.sectionLabel}</div> : null}
+                    <NavLink
+                      to={item.to}
+                      aria-label={item.label}
+                      aria-describedby={count !== null && count > 0 ? countId : undefined}
+                      title={collapsed ? item.label : undefined}
+                      className={({ isActive }) => cn('nav-item', isActive && 'is-active')}
+                    >
+                      <Icon size={18} aria-hidden="true" className="nav-item__icon" />
+                      <span className="nav-item__label">{item.label}</span>
+                      {count !== null && count > 0 ? (
+                        <>
+                          <span id={countId} className="ui-sr-only">
+                            {count} {countLabel}
+                          </span>
+                          <span className="nav-item__count" aria-hidden="true">
+                            {count}
+                          </span>
+                        </>
+                      ) : null}
+                    </NavLink>
+                  </Fragment>
+                );
+              })}
+            </div>
+            <div className="sidebar__foot">
+              <NavLink
+                to="/settings"
+                aria-label="设置"
+                title={collapsed ? '设置' : undefined}
+                className={({ isActive }) => cn('nav-item', isActive && 'is-active')}
+                data-testid="sidebar-settings-link"
+              >
+                <Settings size={18} aria-hidden="true" className="nav-item__icon" />
+                <span className="nav-item__label">设置</span>
+              </NavLink>
+            </div>
+          </nav>
+        </aside>
+
+        <div className="app-body">
+          <header className="topbar">
+            <div className="topbar__left">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
+                title={collapsed ? '展开侧栏' : '折叠侧栏'}
+                onClick={() => setCollapsed((prev) => !prev)}
+              >
+                {collapsed ? <PanelLeft size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}
+              </button>
+              <nav className="crumbs" aria-label="当前位置">
+                <span className="crumbs__root">个人工作区</span>
+                <span className="crumbs__sep" aria-hidden="true">
+                  /
+                </span>
+                <span className="crumbs__current">{pageLabel}</span>
+              </nav>
+            </div>
+            <div className="topbar__right">
+              <span className="local-pill" title="原型使用本地演示数据，不发起任何网络请求">
+                <span className="local-pill__dot" aria-hidden="true" />
+                本地原型 · 无网络
+              </span>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="切换主题"
+                title={`切换到${resolvedTheme === 'dark' ? '浅色' : '深色'}主题`}
+                onClick={toggleTheme}
+              >
+                <ThemeIcon size={18} aria-hidden="true" />
+              </button>
+            </div>
+          </header>
+
+          {hydrateError ? (
+            <div className="banner banner--error app-hydrate-banner" role="alert" data-testid="hydrate-error">
+              <TriangleAlert size={16} aria-hidden="true" className="banner__icon" />
+              <div className="banner__body">
+                <span className="banner__title">本地数据未加载</span>
+                <span className="banner__text">{hydrateError}</span>
+              </div>
+              <div className="banner__actions">
+                <Button variant="secondary" size="sm" disabled={hydrating} onClick={() => void hydrateFromIpc()}>
+                  {hydrating ? '正在重试…' : '重试'}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          <main id="main-content" ref={mainRef} tabIndex={-1} className="app-content">
+            <Outlet />
+          </main>
+        </div>
       </div>
+
+      <AppStatusBar systemStatus={systemStatus} statusLoading={statusLoading} />
 
       <ToastViewport />
       <WidgetPreviewDialog open={widgetOpen} onOpenChange={setWidgetOpen} />
@@ -449,7 +437,6 @@ export function App() {
         <Route path="/inbox" element={<InboxPage />} />
         <Route path="/agents" element={<AgentsPage />} />
         <Route path="/sessions" element={<SessionsPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/overview" replace />} />
       </Route>
     </Routes>

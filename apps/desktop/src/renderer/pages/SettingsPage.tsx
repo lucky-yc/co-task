@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   Sparkles,
   SquareKanban,
+  StickyNote,
   Sun,
   X
 } from 'lucide-react';
@@ -49,10 +50,12 @@ import type { LlmStatus, SystemStatus } from '@cotask/core';
 import { PERMISSION_MODE_LABEL, PROTOTYPE_VERSION_LABEL } from '../fixtures/data';
 import type { Agent } from '../fixtures/types';
 import { HealthBadge } from '../components/common';
+import { AppStatusBar, resolveDbStatus, type StatusTone } from '../components/AppStatusBar';
+import { requestWidgetPreview } from '../lib/widgetPreview';
 import { usePrototypeStore } from '../store';
 
 type SettingsGroup = '界面' | '智能体' | '工作区';
-type SettingsSectionId = 'appearance' | 'agents' | 'models' | 'workspace';
+type SettingsSectionId = 'appearance' | 'widget' | 'agents' | 'models' | 'workspace';
 
 interface SettingsSectionDef {
   id: SettingsSectionId;
@@ -73,6 +76,14 @@ const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionDef> = [
     description: '主题模式 · 配色 · 实时预览',
     keywords: '外观 界面 主题 模式 浅色 深色 跟随系统 配色 强调色 松绿 琥珀 墨蓝 绯红 紫檀 预览 对比 数据库 同步',
     icon: Palette
+  },
+  {
+    id: 'widget',
+    group: '界面',
+    title: '待办窗',
+    description: '桌面透明待办窗 · 预览与状态',
+    keywords: '待办窗 桌面 窗口 透明 待办 折叠 胶囊 隐私 点击穿透 不透明度 预览',
+    icon: StickyNote
   },
   {
     id: 'agents',
@@ -105,56 +116,6 @@ const MODE_ICON: Record<ThemeMode, typeof Sun> = {
   dark: Moon,
   system: Monitor
 };
-
-type Tone = 'green' | 'amber' | 'red' | 'neutral';
-
-interface DbStatusMeta {
-  label: string;
-  dotClass: string;
-  tone: Tone;
-  title: string;
-}
-
-function resolveDbStatus(systemStatus: SystemStatus | null, loading: boolean): DbStatusMeta {
-  if (loading) {
-    return {
-      label: '数据库检测中',
-      dotClass: 'dot--neutral',
-      tone: 'neutral',
-      title: '正在读取本机数据库状态'
-    };
-  }
-  if (!systemStatus) {
-    return {
-      label: '本地预览',
-      dotClass: 'dot--neutral',
-      tone: 'neutral',
-      title: '未检测到桌面桥接，当前显示演示数据'
-    };
-  }
-  if (systemStatus.status === 'ready') {
-    return {
-      label: '数据库正常',
-      dotClass: 'dot--green',
-      tone: 'green',
-      title: '本机 SQLite 数据库可读写'
-    };
-  }
-  if (systemStatus.status === 'readonly') {
-    return {
-      label: '数据库只读',
-      dotClass: 'dot--amber',
-      tone: 'amber',
-      title: systemStatus.message ?? '本机数据库处于只读模式'
-    };
-  }
-  return {
-    label: '数据库不可用',
-    dotClass: 'dot--red',
-    tone: 'red',
-    title: systemStatus.message ?? '本机数据库暂时不可用'
-  };
-}
 
 function handleRadiogroupKeyDown<T>(
   event: ReactKeyboardEvent<HTMLButtonElement>,
@@ -662,7 +623,7 @@ function ModelsSection({ onOpenModels }: { onOpenModels: () => void }) {
   }, [attempt]);
 
   const readyStatus = loadState === 'ready' ? status : null;
-  let badgeTone: Tone = 'neutral';
+  let badgeTone: StatusTone = 'neutral';
   let badgeLabel = '读取中';
   let description = '正在读取主进程的模型配置状态…';
   if (readyStatus) {
@@ -1021,84 +982,76 @@ function WorkspaceSection({
   );
 }
 
-function SettingsStatusBar({
-  systemStatus,
-  statusLoading
-}: {
-  systemStatus: SystemStatus | null;
-  statusLoading: boolean;
-}) {
-  const { mode, accent, resolvedTheme } = useTheme();
-  const dbStatus = resolveDbStatus(systemStatus, statusLoading);
-  const themeLabel = resolvedTheme === 'dark' ? '深色' : '浅色';
-  const accentName = ACCENT_META[accent].name;
-
+function WidgetSection({ pendingTodos, onOpenPreview }: { pendingTodos: number; onOpenPreview: () => void }) {
   return (
-    <footer className="settings-statusbar" aria-label="设置状态栏" data-testid="settings-statusbar">
-      <div className="settings-statusbar__group">
-        <span className="settings-statusbar__brand">CoTask</span>
-        <span className="settings-statusbar__sep" aria-hidden="true" />
-        <span
-          className="settings-statusbar__item"
-          data-testid="settings-db-indicator"
-          title={dbStatus.title}
-        >
-          <span className={cn('dot', dbStatus.dotClass)} aria-hidden="true" />
-          {dbStatus.label}
-        </span>
-        <span className="settings-statusbar__sep settings-statusbar__storage-sep" aria-hidden="true" />
-        <span className="settings-statusbar__item settings-statusbar__item--muted settings-statusbar__storage">
-          本地工作区 · 无云端同步
-        </span>
-      </div>
-      <div className="settings-statusbar__group">
-        <span
-          className="settings-statusbar__item"
-          data-testid="settings-appearance-indicator"
-          title={`外观模式：${THEME_MODE_META[mode].name}；配色：${accentName}`}
-        >
-          <span
-            className="settings-statusbar__swatch"
-            data-theme={resolvedTheme}
-            data-accent={accent}
-            aria-hidden="true"
-          />
-          {themeLabel} · {accentName}
-        </span>
-        <span className="settings-statusbar__sep" aria-hidden="true" />
-        <span className="settings-statusbar__item settings-statusbar__item--muted settings-statusbar__version">
-          {PROTOTYPE_VERSION_LABEL}
-        </span>
-      </div>
-    </footer>
+    <div className="settings-view" data-testid="settings-panel-widget">
+      <header className="settings-view__head">
+        <div className="settings-view__titles">
+          <h2 className="settings-view__title">待办窗</h2>
+          <p className="settings-view__desc">
+            桌面透明待办窗与主窗口共享同一份待办数据。折叠胶囊、隐私模式、点击穿透与不透明度可在预览中直接联调。
+          </p>
+        </div>
+        <Badge tone="neutral" dot data-testid="settings-widget-pending-badge">
+          未完成待办 {pendingTodos}
+        </Badge>
+      </header>
+
+      <section className="settings-card" aria-labelledby="settings-widget-preview-heading">
+        <div className="settings-card__head">
+          <div>
+            <h3 id="settings-widget-preview-heading">待办窗预览</h3>
+            <p>打开预览弹窗，体验展开视图与折叠胶囊的切换、隐私遮蔽、点击穿透与背景不透明度。</p>
+          </div>
+        </div>
+        <ul className="spec-list">
+          <li>独立渲染入口 widget.html，透明背景样式只在该入口加载，不会泄漏到主窗口。</li>
+          <li>展开 340×460；折叠胶囊 180×48，胶囊可拖动移动。</li>
+          <li>未完成 + 今天/已逾期优先，最多 8 条，超出显示「还有 N 项」；勾选可完成并撤销。</li>
+          <li>点击穿透开启后显示恢复提示，全局快捷键 Ctrl/Cmd+Alt+P（备选 Alt+Shift+P）恢复鼠标交互。</li>
+          <li>窗口置顶、多屏位置记忆、托盘隐藏由主进程负责；预览只演示渲染层状态。</li>
+        </ul>
+        <div className="settings-card__actions">
+          <Button variant="secondary" size="sm" onClick={onOpenPreview} data-testid="settings-open-widget">
+            打开待办窗预览
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </Button>
+          <span className="hint">待办数据与总览、任务页实时同源；点击左侧「待办窗」可快速打开预览。</span>
+        </div>
+      </section>
+    </div>
   );
 }
 
 export interface SettingsPageProps {
-  mainRef?: RefObject<HTMLElement | null>;
-  hydrateError?: string | null;
-  hydrating?: boolean;
-  onRetryHydrate?: () => void;
+  mainRef: RefObject<HTMLElement | null>;
+  hydrateError: string | null;
+  hydrating: boolean;
+  onRetryHydrate: () => void;
+  systemStatus: SystemStatus | null;
+  statusLoading: boolean;
+  onRetryStatus: () => void;
 }
 
 export function SettingsPage({
   mainRef,
-  hydrateError = null,
-  hydrating = false,
-  onRetryHydrate
-}: SettingsPageProps = {}) {
+  hydrateError,
+  hydrating,
+  onRetryHydrate,
+  systemStatus,
+  statusLoading,
+  onRetryStatus
+}: SettingsPageProps) {
   const navigate = useNavigate();
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [activeId, setActiveId] = useState<SettingsSectionId>('appearance');
-  const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
-  const [statusLoading, setStatusLoading] = useState(true);
-  const [statusAttempt, setStatusAttempt] = useState(0);
 
   const agents = usePrototypeStore((state) => state.agents);
   const tasks = usePrototypeStore((state) => state.tasks);
   const sessions = usePrototypeStore((state) => state.sessions);
   const sources = usePrototypeStore((state) => state.sources);
+  const todosCount = usePrototypeStore((state) => state.todos.filter((todo) => !todo.done).length);
   const activeTasks = useMemo(
     () => tasks.filter((task) => task.status !== 'done' && task.status !== 'canceled').length,
     [tasks]
@@ -1138,32 +1091,6 @@ export function SettingsPage({
     }
   }, [normalizedQuery, visibleSections, activeId]);
 
-  useEffect(() => {
-    let active = true;
-    const bridge = typeof window !== 'undefined' ? window.api?.system : undefined;
-    if (!bridge) {
-      setStatusLoading(false);
-      return undefined;
-    }
-    setStatusLoading(true);
-    void bridge
-      .getStatus()
-      .then((status) => {
-        if (active) setSystemStatus(status);
-      })
-      .catch(() => {
-        if (active) {
-          setSystemStatus({ status: 'unavailable', readonly: true, message: '无法获取本地数据库状态' });
-        }
-      })
-      .finally(() => {
-        if (active) setStatusLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [statusAttempt]);
-
   const visibleActiveId = visibleSections.some((section) => section.id === activeId)
     ? activeId
     : visibleSections[0]?.id;
@@ -1171,6 +1098,13 @@ export function SettingsPage({
   const clearSearch = () => {
     setQuery('');
     searchRef.current?.focus();
+  };
+
+  const activateSection = (id: SettingsSectionId) => {
+    setActiveId(id);
+    if (id === 'widget') {
+      requestWidgetPreview();
+    }
   };
 
   const handleSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -1215,9 +1149,11 @@ export function SettingsPage({
         <AppearanceSection
           systemStatus={systemStatus}
           statusLoading={statusLoading}
-          onRetryStatus={() => setStatusAttempt((count) => count + 1)}
+          onRetryStatus={onRetryStatus}
         />
       );
+    } else if (visibleActiveId === 'widget') {
+      panel = <WidgetSection pendingTodos={todosCount} onOpenPreview={requestWidgetPreview} />;
     } else if (visibleActiveId === 'agents') {
       panel = <AgentsSection agents={agents} onOpenAgents={() => navigate('/agents')} />;
     } else if (visibleActiveId === 'models') {
@@ -1231,7 +1167,7 @@ export function SettingsPage({
           sourcesCount={sources.length}
           systemStatus={systemStatus}
           statusLoading={statusLoading}
-          onRetryStatus={() => setStatusAttempt((count) => count + 1)}
+          onRetryStatus={onRetryStatus}
           onOpenStats={() => navigate('/overview?view=stats')}
           onOpenInbox={() => navigate('/inbox')}
           onOpenAgents={() => navigate('/agents')}
@@ -1258,7 +1194,7 @@ export function SettingsPage({
               ref={searchRef}
               type="search"
               className="settings-search__input"
-              placeholder="搜索设置"
+              placeholder="搜索设置..."
               aria-label="搜索设置"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -1305,15 +1241,12 @@ export function SettingsPage({
                           aria-label={section.title}
                           aria-current={active ? 'page' : undefined}
                           data-testid={`settings-nav-${section.id}`}
-                          onClick={() => setActiveId(section.id)}
+                          onClick={() => activateSection(section.id)}
                         >
                           <span className="settings-nav__icon" aria-hidden="true">
-                            <Icon size={16} />
+                            <Icon size={18} />
                           </span>
-                          <span className="settings-nav__text">
-                            <span className="settings-nav__title">{section.title}</span>
-                            <span className="settings-nav__sub">{section.description}</span>
-                          </span>
+                          <span className="settings-nav__title">{section.title}</span>
                         </button>
                       );
                     })}
@@ -1357,7 +1290,13 @@ export function SettingsPage({
           </div>
         </main>
       </div>
-      <SettingsStatusBar systemStatus={systemStatus} statusLoading={statusLoading} />
+      <AppStatusBar
+        systemStatus={systemStatus}
+        statusLoading={statusLoading}
+        testId="settings-statusbar"
+        indicatorTestIdPrefix="settings"
+        ariaLabel="设置状态栏"
+      />
     </div>
   );
 }

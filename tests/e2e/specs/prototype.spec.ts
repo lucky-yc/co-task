@@ -173,8 +173,9 @@ test.describe('CoTask M0 原型端到端走查', () => {
     await page.getByTestId('settings-back').click();
     await expect(page.getByRole('heading', { level: 1, name: '任务', exact: true })).toBeVisible();
 
-    // 待办窗入口：展开 ↔ 折叠胶囊
-    await page.getByRole('button', { name: '待办窗', exact: true }).click();
+    // 待办窗入口已融入设置左侧导航：展开 ↔ 折叠胶囊
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '设置', exact: true }).click();
+    await page.getByTestId('settings-nav-widget').click();
     const widgetDialog = page.getByTestId('widget-preview-dialog');
     await expect(widgetDialog).toBeVisible();
     await expect(widgetDialog.getByRole('heading', { name: '待办窗预览', exact: true })).toBeVisible();
@@ -187,6 +188,10 @@ test.describe('CoTask M0 原型端到端走查', () => {
     await expect(frame).toHaveAttribute('data-folded', 'false');
     await widgetDialog.getByRole('button', { name: '关闭', exact: true }).click();
     await expect(widgetDialog).toBeHidden();
+
+    // 返回主工作区，保持与后续用例的页面起点一致
+    await page.getByTestId('settings-back').click();
+    await expect(page.getByRole('heading', { level: 1, name: '任务', exact: true })).toBeVisible();
   });
 
   test('收件箱空状态与待办窗边界状态：隐私模式与点击穿透', async () => {
@@ -200,7 +205,8 @@ test.describe('CoTask M0 原型端到端走查', () => {
     await expect(page.locator('.panel').filter({ hasText: '没有符合条件的事项' })).toBeVisible();
 
     // 待办窗：隐私遮蔽 + 点击穿透恢复提示
-    await page.getByRole('button', { name: '待办窗', exact: true }).click();
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '设置', exact: true }).click();
+    await page.getByTestId('settings-nav-widget').click();
     const widgetDialog = page.getByTestId('widget-preview-dialog');
     await expect(widgetDialog).toBeVisible();
     const frame = page.getByTestId('widget-preview-frame');
