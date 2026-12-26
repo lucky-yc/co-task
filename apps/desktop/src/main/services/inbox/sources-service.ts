@@ -183,6 +183,9 @@ function sourceTypeFor(pluginId: string, raw: unknown): string {
     return isRecord(raw) && raw.pull_request !== undefined && raw.pull_request !== null ? 'pr' : 'issue';
   }
   if (pluginId === 'zentao') {
+    if (isRecord(raw) && typeof raw.itemType === 'string' && raw.itemType.trim() !== '') {
+      return raw.itemType.trim();
+    }
     return isRecord(raw) && (raw.type === 'bug' || raw.type === 'story') ? String(raw.type) : 'task';
   }
   return 'item';
@@ -368,6 +371,7 @@ export class InboxSourceService implements InboxServiceLike {
       secretConfigured: secretKeys.filter((key) => configured.has(key)),
       fieldMapping: parseFieldMapping(record.fieldMappingJson, record.pluginId),
       allowLoopback: record.allowLoopback,
+      allowPrivateNetwork: record.allowPrivateNetwork,
       lastSyncAt: record.lastSyncedAt,
       lastError,
       consecutiveFailures: record.failureCount,
@@ -480,7 +484,18 @@ export class InboxSourceService implements InboxServiceLike {
         if (value === undefined || value === null || value === '') missing.push(key);
       }
     }
-    if (missing.length > 0 && (isNew || input.config !== undefined || input.secrets !== undefined)) {
+    // ZenTao 账号登录流需先保存非敏感连接配置，换取 Token 前允许仅缺 secret。
+    const missingNonSecret = missing.filter((key) => manifest.configSchema.properties[key]?.secret !== true);
+    const pendingSecretOnly =
+      pluginId === 'zentao' &&
+      missing.length > 0 &&
+      missingNonSecret.length === 0 &&
+      input.secrets === undefined;
+    if (
+      missing.length > 0 &&
+      !pendingSecretOnly &&
+      (isNew || input.config !== undefined || input.secrets !== undefined)
+    ) {
       throw new AppError('VALIDATION_FAILED', `缺少必填配置：${missing.join('、')}`);
     }
 
@@ -508,7 +523,8 @@ export class InboxSourceService implements InboxServiceLike {
           secretRefs,
           pollInterval: Math.max(minInterval, pollInterval),
           fieldMapping,
-          allowLoopback: input.allowLoopback ?? false
+          allowLoopback: input.allowLoopback ?? false,
+          allowPrivateNetwork: input.allowPrivateNetwork ?? false
         },
         now
       );
@@ -522,7 +538,8 @@ export class InboxSourceService implements InboxServiceLike {
       configJson: persistedConfig,
       secretRefsJson: secretRefs,
       pollInterval: Math.max(minInterval, pollInterval),
-      ...(input.allowLoopback !== undefined ? { allowLoopback: input.allowLoopback } : {})
+      ...(input.allowLoopback !== undefined ? { allowLoopback: input.allowLoopback } : {}),
+      ...(input.allowPrivateNetwork !== undefined ? { allowPrivateNetwork: input.allowPrivateNetwork } : {})
     };
     if (configChanged) {
       const manuallyPaused = current.status === 'paused' && !current.pausedFromError;
@@ -555,7 +572,8 @@ export class InboxSourceService implements InboxServiceLike {
     }
     try {
       const result = await this.pluginHost.testConnection(record.pluginId, config, {
-        allowLoopback: record.allowLoopback
+        allowLoopback: record.allowLoopback,
+        allowPrivateNetwork: record.allowPrivateNetwork
       });
       return result.message !== undefined ? { ok: result.ok, message: result.message } : { ok: result.ok };
     } catch (error) {
@@ -674,7 +692,10 @@ export class InboxSourceService implements InboxServiceLike {
         ...(mode === 'incremental' && cursor.since !== undefined ? { since: cursor.since } : {}),
         ...(cursor.pendingCursor !== undefined ? { cursor: cursor.pendingCursor } : {}),
         ...(cursor.pendingCursor === undefined && cursor.etag !== undefined ? { etag: cursor.etag } : {}),
-        hostOptions: { allowLoopback: record.allowLoopback }
+        hostOptions: {
+          allowLoopback: record.allowLoopback,
+          allowPrivateNetwork: record.allowPrivateNetwork
+        }
       });
       const finishedAt = this.now();
       const mapping = parseFieldMapping(record.fieldMappingJson, record.pluginId);

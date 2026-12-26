@@ -1,16 +1,50 @@
-import { clamp, headerValue, methodNotAllowed, parseIntParam, sendJson } from './http.js';
+import { bodyErrorResponse, clamp, headerValue, methodNotAllowed, parseIntParam, readJsonBody, sendJson } from './http.js';
 
 export const ZENTAO_VALID_TOKEN = 'zt-valid-token';
 export const ZENTAO_RATE_LIMIT_TOKEN = 'rate-limit-token';
 export const ZENTAO_SCHEMA_ERROR_TOKEN = 'schema-error-token';
+export const ZENTAO_MOCK_ACCOUNT = 'mock-user';
+export const ZENTAO_MOCK_PASSWORD = 'mock-pass';
 
 /**
- * GET /zentao/api.php/v1/my-tasks?page&limit
+ * POST /zentao/api.php/v1/tokens
+ * Body: { account, password } -> { token }
+ */
+export async function handleZentaoTokens(req, res) {
+  if (req.method !== 'POST') {
+    return methodNotAllowed(res, 'POST');
+  }
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (error) {
+    return bodyErrorResponse(res, error);
+  }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return sendJson(res, 400, { error: 'invalid_body' });
+  }
+  const { account, password } = body;
+  if (
+    typeof account !== 'string' ||
+    typeof password !== 'string' ||
+    account !== ZENTAO_MOCK_ACCOUNT ||
+    password !== ZENTAO_MOCK_PASSWORD
+  ) {
+    return sendJson(res, 401, { error: 'invalid_credentials' });
+  }
+  return sendJson(res, 200, { token: ZENTAO_VALID_TOKEN });
+}
+
+/**
+ * GET /zentao/api.php/v1/executions/{executionId}/tasks?page&limit
  * Header: Token: <zt-valid-token | rate-limit-token | schema-error-token>
  */
-export async function handleZentaoMyTasks(req, res, url, state) {
+export function handleZentaoTasks(req, res, url, state, executionId) {
   if (req.method !== 'GET') {
     return methodNotAllowed(res, 'GET');
+  }
+  if (!/^\d+$/.test(executionId)) {
+    return sendJson(res, 404, { error: 'not_found' });
   }
 
   const token = headerValue(req, 'token');
@@ -19,7 +53,7 @@ export async function handleZentaoMyTasks(req, res, url, state) {
     return sendJson(res, 429, { error: 'rate_limited' }, { 'Retry-After': '1' });
   }
   if (token === ZENTAO_SCHEMA_ERROR_TOKEN) {
-    return sendJson(res, 200, { tasks: 'not-an-array', pager: null });
+    return sendJson(res, 200, { tasks: 'not-an-array' });
   }
   if (token !== ZENTAO_VALID_TOKEN) {
     return sendJson(res, 401, { error: 'unauthorized' });
@@ -28,12 +62,8 @@ export async function handleZentaoMyTasks(req, res, url, state) {
   const page = Math.max(1, parseIntParam(url.searchParams.get('page'), 1));
   const limit = clamp(parseIntParam(url.searchParams.get('limit'), 20), 1, 100);
   const total = state.zentao.length;
-  const pageCount = Math.max(1, Math.ceil(total / limit));
   const start = (page - 1) * limit;
   const tasks = state.zentao.slice(start, start + limit).map((task) => structuredClone(task));
 
-  return sendJson(res, 200, {
-    tasks,
-    pager: { total, page, limit, pageCount }
-  });
+  return sendJson(res, 200, { page, total, limit, tasks });
 }

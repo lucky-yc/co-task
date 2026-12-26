@@ -113,6 +113,7 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
       'usage_records',
       'model_prices',
       'inbox_sources',
+      'external_agents',
       'inbox_items',
       'secrets',
       'notifications',

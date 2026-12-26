@@ -11,8 +11,9 @@
 
 ### 1. 只读硬守卫（GET-only）
 - `packages/plugin-sdk/src/host.ts` 的 egress guard 增加 `readOnlyOnly?: boolean`；发网前校验方法只能是 `GET`，否则抛出错误码 `read_only_violation`（现有 `INBOX_ERROR_CODES` 同步扩展并在 `PluginHostService` 白名单校验）。
-- `apps/desktop/src/workers/plugin-host.ts` 对 `manifest.readOnly === true` 的插件**强制**启用 `readOnlyOnly`；主进程只透传源配置类选项，渲染进程/插件无法关闭该守卫；插件绕过 manifest 也无法发送非 GET。
-- 业务同步与测试连接只能走插件 worker 的 GET-only 通道；所有重定向跳同样仅允许 GET。
+- **适用范围修正**：manifest v1 冻结契约中的 `readOnly: true` 表示“插件无外部写回”，不等价于 HTTP GET-only（飞书多维表格需要 `POST` 获取 tenant access token 并 `POST .../records/search`，GitHub 也非显式 GET-only）。`apps/desktop/src/workers/plugin-host.ts` 仅对显式登记的 GET-only 插件（`GET_ONLY_PLUGIN_IDS = { zentao }`，且 `manifest.readOnly === true`）强制启用 `readOnlyOnly`；主进程/请求无法覆盖该布尔值。
+- 禅道的业务同步与测试连接经 worker 只能走 GET-only 通道；所有重定向跳同样仅允许 GET。
+- **守卫边界（诚实声明）**：该守卫拦截通过插件 `ctx.fetch`/egress guard 发出的请求。Electron utilityProcess 不是针对恶意插件代码的完整 Node 沙箱，插件代码理论上仍可直接调用全局 `fetch`/`http` 等绕过 `ctx.fetch`；当前 worker 只加载内置受信任的一等插件（禅道/飞书/GitHub），且没有动态加载第三方插件的入口。若未来允许第三方插件，需要进程/OS 级网络隔离或代码签名/权限审查，不能仅依赖本守卫。
 
 ### 2. 私网出网 `allowPrivateNetwork`
 - `EgressGuardOptions` / worker / `PluginHostService` / `runPluginSync` / `runPluginTestConnection` 增加 `allowPrivateNetwork?: boolean`（默认 false），按源显式持久化（`inbox_sources.allow_private_network`）。
@@ -22,7 +23,7 @@
 ### 3. 禅道 v1 适配器
 - 适配器升级 `0.2.0`，manifest 保持 `readOnly: true`、`permissions.network: ['$config.baseUrl']`、`secrets: ['token']`；新增必填 `executionId`（纯数字），可选 `pageSize`（默认 20，上限 100）。
 - `baseUrl` 规范化：仅 http/https，拒绝 userinfo/query/hash；支持填写 `http://host/zentao/api.php/v1` 或 `http://host/zentao`，统一补全为 `{siteRoot}/api.php/v1`，保留子路径。
-- `pull` 仅 GET `{apiBase}/executions/{executionId}/tasks?page=&limit=`，头 `Accept: application/json`、`Token: <token>`；响应 `{page,total,limit,tasks}`，`hasMore = page * limit < total`（缺失 total 时 `tasks.length >= limit`），`nextCursor = String(page+1)`；401 → `auth_expired`，429 → `rate_limited`，结构/时间非法 → `schema_mismatch`，403 给出权限提示。
+- `pull` 仅 GET `{apiBase}/executions/{executionId}/tasks?page=&limit=`，头 `Accept: application/json`、`Token: <token>`；响应 `{page,total,limit,tasks}`。分页以响应中的 `limit`（为正整数时，否则回退请求 `limit`）为 `effectiveLimit`：有 `total` 时 `hasMore = page * effectiveLimit < total`，缺失 `total` 时 `hasMore = tasks.length >= effectiveLimit`，`nextCursor = String(page+1)`；401 与 403 均映射 `auth_expired`（保留 `status` 与中文权限提示），429 → `rate_limited`（含 `Retry-After`），结构/时间非法 → `schema_mismatch`。
 - 字段映射：`externalId = zentao:task:{id}`、`title=name`、`assignee=assignedToRealName || assignedTo.realname || assignedTo.account`、`description=desc`、`updatedAt=parseZentaoDate(lastEditedDate)`（支持 +08 无时区与 ISO Z）；`raw` 保留原始字段并加 `itemType:'task'`。不信任响应中的任意 URL（本次不生成详情链接）。
 - `sources-service.ts#sourceTypeFor` 优先读取 `raw.itemType`，再兼容旧的 `raw.type`，避免 Bug 的 `type` 字段误判。
 - 增量 `since` 仅做客户端过滤，不阻断游标推进；`testConnection` 为轻量 GET。
@@ -32,6 +33,7 @@
 - 输入 `sourceId/account/password`（密码仅在单次 IPC 内存中），`baseUrl`/`allowLoopback`/`allowPrivateNetwork` 取自已保存源配置；规范化后请求地址必须精确等于 `{apiBase}/tokens`；复用 egress guard（关闭 redirects）且只允许该路径 `POST`，不跨源/不跟随重定向。
 - 请求体 `{account,password}`，响应必须含非空字符串 `token`；通过 `safeStorage` 加密写入 secrets（ref `source:<sourceId>:token`），立即释放密码/响应引用；IPC 只返回 `{ok:true}`，不含 Token、不回显错误体细节、不自动重试、不落盘/日志/worker/证据。错误统一中文提示（凭据错误/接口未开启/网络不可达等）。
 - 也支持直接粘贴 Token 保存。
+- 允许“仅缺 secret 时保存非敏感配置”的待登录态仅限 `pluginId === 'zentao'`（供账号密码登录流先保存 baseUrl/executionId）；飞书/GitHub 等仍要求必填 secret 后保存。
 
 ### 5. UI 与真实联调口径
 - `InboxPage` 禅道表单增加执行 ID、每页数量、账号密码一次登录换 Token 可选方式、`allowLoopback` 与 `allowPrivateNetwork` 分开展示；`http://` 地址显示“仅内网 HTTP 明文传输，请确认网络可信”警告；凭据保存后不回显。源列表摘要显示禅道 v1 配置（不含 Token）。
@@ -39,6 +41,7 @@
 - 真实只读联调目标 `http://10.10.0.66/zentao/api.php/v1`；凭据仅运行期使用，不写入任何文件；记录方法+路径审计（无 header/body/token）。网络不可达、凭据/执行 ID 缺失或接口未开启时如实登记阻塞，不绕过安全控制，不调用任何业务写接口。
 
 ## 影响与权衡
-- 所有内置数据源插件因 `readOnly: true` 均受 GET-only 硬守卫约束；现有 feishu/github/zentao 仅使用 GET，无回归。
+- GET-only 硬守卫仅作用于显式登记的禅道插件；飞书多维表格的 POST 鉴权/检索通过 worker 路径回归测试确认不受影响，避免把 `readOnly` 误当 GET-only 造成既有数据源回归。
+- 守卫仅覆盖 `ctx.fetch` 出网路径，不宣称能阻止恶意插件代码直接使用全局网络 API；当前仅加载内置受信任插件。
 - 私网放行按源显式开启且仅 RFC1918，内网 HTTP 明文风险由 UI 显式警告；不提供跳过 TLS 校验选项。
 - 任务主链路优先；需求/Bug 等 v1 端点仅在真机只读验证与时间允许时追加，未验证不启用。

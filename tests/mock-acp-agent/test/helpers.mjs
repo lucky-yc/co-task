@@ -24,6 +24,8 @@ export function createDefaultClientHandlers(overrides = {}) {
     switch (method) {
       case 'session/request_permission':
         return { outcome: { outcome: 'selected', optionId: 'allow-once' } };
+      case 'elicitation/create':
+        return { action: 'decline' };
       case 'fs/read_text_file':
         return { content: 'mock agent readme content' };
       case 'fs/write_text_file':

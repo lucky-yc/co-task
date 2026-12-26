@@ -3,7 +3,6 @@ import {
   PluginError,
   fingerprintOf,
   formatZodError,
-  httpResponseError,
   readJsonBody,
   toInboxError,
   type DataSourceManifest,
@@ -25,10 +24,10 @@ const ZENTAO_TZ_OFFSET = '+08:00';
 export const manifest: DataSourceManifest = {
   id: PLUGIN_ID,
   name: '禅道',
-  version: '0.1.0',
+  version: '0.2.0',
   apiVersion: 1,
   entry: 'dist/index.js',
-  description: '禅道「我的任务」只读数据源（M4：契约适配层，真实禅道联调见里程碑缺口）',
+  description: '禅道 REST API v1 只读任务数据源（执行任务列表，仅 GET）',
   readOnly: true,
   poll: { minIntervalSec: 300, defaultIntervalSec: 900 },
   permissions: { network: ['$config.baseUrl'], secrets: ['token'] },
@@ -39,18 +38,32 @@ export const manifest: DataSourceManifest = {
   },
   configSchema: {
     type: 'object',
-    required: ['baseUrl', 'token'],
+    required: ['baseUrl', 'token', 'executionId'],
     properties: {
-      baseUrl: { type: 'string', title: '禅道地址', format: 'uri', placeholder: 'https://zentao.example.com' },
+      baseUrl: {
+        type: 'string',
+        title: '禅道 API 地址',
+        format: 'uri',
+        placeholder: 'http://10.10.0.66/zentao/api.php/v1'
+      },
       token: { type: 'string', title: 'API Token', secret: true },
+      executionId: {
+        type: 'string',
+        title: '执行 ID',
+        description: '禅道执行（Execution）的数字 ID',
+        placeholder: '1'
+      },
       pageSize: { type: 'number', title: '每页数量', placeholder: '20' }
     }
   }
 };
 
+const executionIdSchema = z.string().trim().regex(/^\d+$/, '执行 ID 必须为纯数字');
+
 const zentaoConfigSchema = z.object({
   baseUrl: z.string().min(1),
   token: z.string().min(1),
+  executionId: executionIdSchema,
   pageSize: z.coerce.number().int().min(1).max(100).optional()
 });
 
@@ -58,49 +71,54 @@ type ZentaoConfig = z.infer<typeof zentaoConfigSchema>;
 
 const zentaoStatusSchema = z.union([
   z.string(),
-  z.object({ code: z.string().optional(), name: z.string().optional() })
+  z.object({ code: z.string().optional(), name: z.string().optional() }),
+  z.null()
 ]);
 
-const zentaoAssigneeSchema = z.object({
-  account: z.string().optional(),
-  realname: z.string().optional()
-});
+const zentaoAssigneeSchema = z
+  .object({
+    account: z.string().nullable().optional(),
+    realname: z.string().nullable().optional()
+  })
+  .passthrough();
 
-const zentaoTaskSchema = z.object({
-  id: z.union([z.number(), z.string()]),
-  name: z.string(),
-  status: zentaoStatusSchema,
-  assignedTo: zentaoAssigneeSchema.nullable().optional(),
-  url: z.string().optional(),
-  desc: z.union([z.string(), z.null()]).optional(),
-  description: z.union([z.string(), z.null()]).optional(),
-  lastEditedDate: z.string().optional()
-});
+const zentaoTaskSchema = z
+  .object({
+    id: z.union([z.number().int(), z.string()]),
+    name: z.string(),
+    status: zentaoStatusSchema.optional(),
+    assignedTo: zentaoAssigneeSchema.nullable().optional(),
+    assignedToRealName: z.string().nullable().optional(),
+    desc: z.union([z.string(), z.null()]).optional(),
+    lastEditedDate: z.string()
+  })
+  .passthrough();
 type ZentaoTask = z.infer<typeof zentaoTaskSchema>;
 
 const pagerNumberSchema = z.union([z.number(), z.string()]);
 
 const zentaoResponseSchema = z.object({
   tasks: z.array(z.unknown()),
-  pager: z.object({
-    total: pagerNumberSchema.optional(),
-    page: pagerNumberSchema.optional(),
-    limit: pagerNumberSchema.optional(),
-    pageCount: pagerNumberSchema.optional()
-  })
+  page: pagerNumberSchema.optional(),
+  total: pagerNumberSchema.optional(),
+  limit: pagerNumberSchema.optional()
 });
-type ZentaoPager = z.infer<typeof zentaoResponseSchema>['pager'];
 
-function parseConfig(config: Record<string, unknown>): ZentaoConfig {
+function parseConfig(config: Record<string, unknown>): ZentaoConfig & { apiBase: string } {
   const parsed = zentaoConfigSchema.safeParse(config);
   if (!parsed.success) {
     throw new PluginError('unknown', `Invalid zentao plugin config: ${formatZodError(parsed.error)}`);
   }
-  return parsed.data;
+  return { ...parsed.data, apiBase: normalizeZentaoApiBaseUrl(parsed.data.baseUrl) };
 }
 
-function normalizeBaseUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '');
+/**
+ * Normalize user-supplied ZenTao address to `{siteRoot}/api.php/v1`.
+ * Accepts `http://host/zentao/api.php/v1`, `http://host/zentao`, `http://host`
+ * and keeps any sub-path. Credentials/query/hash are rejected.
+ */
+export function normalizeZentaoApiBaseUrl(raw: string): string {
+  const trimmed = raw.trim();
   let url: URL;
   try {
     url = new URL(trimmed);
@@ -110,7 +128,23 @@ function normalizeBaseUrl(raw: string): string {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new PluginError('unknown', `Invalid zentao baseUrl scheme "${url.protocol}"`);
   }
-  return trimmed;
+  if (url.username !== '' || url.password !== '') {
+    throw new PluginError('unknown', 'ZenTao baseUrl must not contain credentials');
+  }
+  if (url.search !== '' || url.hash !== '') {
+    throw new PluginError('unknown', 'ZenTao baseUrl must not contain query or hash');
+  }
+  const pathname = url.pathname.replace(/\/+$/, '');
+  let siteRoot: string;
+  if (pathname.endsWith('/api.php/v1')) {
+    siteRoot = pathname.slice(0, -'/api.php/v1'.length);
+  } else if (pathname.endsWith('/api.php')) {
+    siteRoot = pathname.slice(0, -'/api.php'.length);
+  } else {
+    siteRoot = pathname;
+  }
+  siteRoot = siteRoot.replace(/\/+$/, '');
+  return `${url.origin}${siteRoot}/api.php/v1`;
 }
 
 function parsePageCursor(cursor: string | undefined): number {
@@ -144,11 +178,8 @@ const ZONED_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:
 
 /**
  * Parse a ZenTao date string into an ISO-8601 UTC timestamp.
- *
- * Assumption: ZenTao `lastEditedDate` values without a timezone (e.g.
- * "2026-12-20 10:30:00") are wall-clock times in +08:00 (Asia/Shanghai) and
- * are converted accordingly. Zoned ISO strings are parsed as-is.
- * Returns `undefined` for missing/unparseable values (caller maps to schema_mismatch).
+ * Naive wall-clock values are interpreted as +08:00 (Asia/Shanghai); zoned ISO
+ * values are parsed as-is. Returns undefined when unparseable.
  */
 export function parseZentaoDate(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
@@ -170,7 +201,8 @@ export function parseZentaoDate(value: string | undefined): string | undefined {
 
 function rawStatusText(status: ZentaoTask['status']): string {
   if (typeof status === 'string') return status;
-  return status.code ?? status.name ?? '';
+  if (status && typeof status === 'object') return status.code ?? status.name ?? '';
+  return '';
 }
 
 const CLOSED_STATUSES = new Set([
@@ -209,6 +241,15 @@ export function mapZentaoStatus(status: ZentaoTask['status']): InboxItemStatus {
   return 'unknown';
 }
 
+function resolveAssignee(task: ZentaoTask): string | undefined {
+  const realName = task.assignedToRealName?.trim() ?? '';
+  if (realName !== '') return realName;
+  const directoryName = task.assignedTo?.realname?.trim() ?? '';
+  if (directoryName !== '') return directoryName;
+  const account = task.assignedTo?.account?.trim() ?? '';
+  return account !== '' ? account : undefined;
+}
+
 function normalizeTask(task: ZentaoTask, index: number): InboxItem {
   const id = String(task.id).trim();
   if (id === '') {
@@ -221,47 +262,40 @@ function normalizeTask(task: ZentaoTask, index: number): InboxItem {
       `ZenTao task ${id} has a missing or unparseable lastEditedDate`
     );
   }
-  const realname = task.assignedTo?.realname?.trim() ?? '';
-  const account = task.assignedTo?.account?.trim() ?? '';
-  const assignee = realname !== '' ? realname : account !== '' ? account : undefined;
+  const assignee = resolveAssignee(task);
   const statusText = rawStatusText(task.status).trim();
   const status = mapZentaoStatus(task.status);
   const fingerprint = fingerprintOf([id, task.name, statusText, status, assignee ?? null, updatedAt]);
   const item: InboxItem = {
     sourceId: PLUGIN_ID,
-    externalId: `zentao:${id}`,
+    externalId: `zentao:task:${id}`,
     fingerprint,
     title: task.name,
     status,
     updatedAt,
-    raw: task
+    raw: { ...task, itemType: 'task' }
   };
   if (assignee !== undefined) item.assignee = assignee;
-  if (task.url !== undefined && task.url !== '') item.url = task.url;
-  const description = task.desc ?? task.description;
-  if (typeof description === 'string' && description.trim() !== '') item.description = description;
+  if (typeof task.desc === 'string' && task.desc.trim() !== '') item.description = task.desc;
   return item;
 }
 
-function computeHasMore(page: number, limit: number, pager: ZentaoPager, returnedCount: number): boolean {
-  const pageCount = parsePagerInt(pager.pageCount);
-  if (pageCount !== undefined) return page < pageCount;
-  const total = parsePagerInt(pager.total);
-  if (total !== undefined) {
-    const effectiveLimit = parsePagerInt(pager.limit) ?? limit;
-    return page * effectiveLimit < total;
-  }
-  return returnedCount >= limit;
+function parseRetryAfterMs(response: Response): number | undefined {
+  const raw = response.headers.get('retry-after');
+  if (raw === null) return undefined;
+  const seconds = Number(raw.trim());
+  if (!Number.isFinite(seconds) || seconds < 0) return undefined;
+  return Math.floor(seconds * 1000);
 }
 
 export async function pull(ctx: PluginContext, options: PullOptions): Promise<PullResult> {
   const config = parseConfig(ctx.config);
-  const baseUrl = normalizeBaseUrl(config.baseUrl);
   const limit = Math.max(1, Math.min(100, Math.trunc(options.pageSize ?? config.pageSize ?? DEFAULT_PAGE_SIZE)));
   const page = parsePageCursor(options.cursor);
   const sinceMs = options.mode === 'incremental' ? parseSinceMs(options.since) : undefined;
+  const executionId = encodeURIComponent(config.executionId);
 
-  const url = `${baseUrl}/api.php/v1/my-tasks?page=${page}&limit=${limit}`;
+  const url = `${config.apiBase}/executions/${executionId}/tasks?page=${page}&limit=${limit}`;
   const response = await ctx.fetch(url, {
     method: 'GET',
     headers: {
@@ -271,18 +305,34 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
     signal: ctx.signal
   });
   if (response.status === 401) {
-    throw new PluginError('auth_expired', 'ZenTao rejected the API token (HTTP 401)', { status: 401 });
+    throw new PluginError('auth_expired', 'ZenTao 拒绝了 API Token（HTTP 401），请重新登录或更新 Token', {
+      status: 401
+    });
+  }
+  if (response.status === 403) {
+    throw new PluginError('auth_expired', 'ZenTao 拒绝访问（HTTP 403）：请确认 Token 有效且当前账号有执行查看权限', {
+      status: 403
+    });
+  }
+  if (response.status === 429) {
+    const retryAfterMs = parseRetryAfterMs(response);
+    throw new PluginError('rate_limited', 'ZenTao 触发限流（HTTP 429）', {
+      status: 429,
+      ...(retryAfterMs !== undefined ? { retryAfterMs } : {})
+    });
   }
   if (!response.ok) {
-    throw httpResponseError(response, 'ZenTao my-tasks');
+    throw new PluginError('unknown', `ZenTao 请求失败（HTTP ${response.status}）`, { status: response.status });
   }
 
-  const payload = await readJsonBody(response, 'ZenTao my-tasks');
+  const payload = await readJsonBody(response, 'ZenTao execution tasks');
   const envelope = zentaoResponseSchema.safeParse(payload);
   if (!envelope.success) {
-    throw new PluginError('schema_mismatch', `ZenTao my-tasks response shape mismatch: ${formatZodError(envelope.error)}`, {
-      status: response.status
-    });
+    throw new PluginError(
+      'schema_mismatch',
+      `ZenTao execution tasks response shape mismatch: ${formatZodError(envelope.error)}`,
+      { status: response.status }
+    );
   }
 
   const items: InboxItem[] = [];
@@ -290,16 +340,22 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
     const rawTask = envelope.data.tasks[index];
     const parsedTask = zentaoTaskSchema.safeParse(rawTask);
     if (!parsedTask.success) {
-      throw new PluginError('schema_mismatch', `ZenTao task[${index}] shape mismatch: ${formatZodError(parsedTask.error)}`, {
-        status: response.status
-      });
+      throw new PluginError(
+        'schema_mismatch',
+        `ZenTao task[${index}] shape mismatch: ${formatZodError(parsedTask.error)}`,
+        { status: response.status }
+      );
     }
     const item = normalizeTask(parsedTask.data, index);
     if (sinceMs !== undefined && Date.parse(item.updatedAt) <= sinceMs) continue;
     items.push(item);
   }
 
-  const hasMore = computeHasMore(page, limit, envelope.data.pager, envelope.data.tasks.length);
+  const responseLimit = parsePagerInt(envelope.data.limit);
+  const effectiveLimit = responseLimit !== undefined && responseLimit > 0 ? responseLimit : limit;
+  const total = parsePagerInt(envelope.data.total);
+  const hasMore =
+    total !== undefined ? page * effectiveLimit < total : envelope.data.tasks.length >= effectiveLimit;
   const nextCursor = hasMore ? String(page + 1) : undefined;
   const result: PullResult = { items, hasMore };
   if (nextCursor !== undefined) result.nextCursor = nextCursor;

@@ -1,1 +1,1 @@
-export { PLUGIN_ID, manifest, plugin } from './adapter.js';
+export { PLUGIN_ID, manifest, normalizeZentaoApiBaseUrl, plugin } from './adapter.js';

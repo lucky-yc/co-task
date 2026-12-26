@@ -59,6 +59,7 @@ export const sourceDtoSchema = z
     secretConfigured: z.array(z.string()),
     fieldMapping: inboxFieldMappingSchema,
     allowLoopback: z.boolean(),
+    allowPrivateNetwork: z.boolean(),
     lastSyncAt: z.string().nullable(),
     lastError: sourceErrorSchema.nullable(),
     consecutiveFailures: z.number().int().min(0),
@@ -108,13 +109,26 @@ export const sourceUpsertInputSchema = z
     /** Secret values to replace; empty string keeps the stored value, null clears it. */
     secrets: z.record(z.string(), z.string().nullable()).optional(),
     pollIntervalSec: z.number().int().min(60).max(86_400).optional(),
-    allowLoopback: z.boolean().optional()
+    allowLoopback: z.boolean().optional(),
+    allowPrivateNetwork: z.boolean().optional()
   })
   .strict()
   .refine((value) => value.sourceId !== undefined || value.pluginId !== undefined, {
     message: '必须提供 sourceId 或 pluginId'
   });
 export type SourceUpsertInput = z.infer<typeof sourceUpsertInputSchema>;
+
+export const zentaoLoginInputSchema = z
+  .object({
+    sourceId: z.string().min(1),
+    account: z.string().trim().min(1).max(128),
+    password: z.string().min(1).max(512)
+  })
+  .strict();
+export type ZentaoLoginInput = z.infer<typeof zentaoLoginInputSchema>;
+
+export const zentaoLoginOutputSchema = z.object({ ok: z.literal(true) }).strict();
+export type ZentaoLoginOutput = z.infer<typeof zentaoLoginOutputSchema>;
 
 export const sourceSyncInputSchema = z
   .object({

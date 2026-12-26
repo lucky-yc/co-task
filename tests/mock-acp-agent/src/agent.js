@@ -446,7 +446,13 @@ export class MockAcpAgent {
       fixture: false
     });
     this.log(`session/new -> ${sessionId} (cwd=${cwd}, mcpServers=${mcpServers.length})`);
-    return { sessionId };
+    // Qoder CN-like session setup shape: configOptions and an empty models list
+    // (free plans may have no selectable models).
+    return {
+      sessionId,
+      configOptions: [],
+      models: { availableModels: [], currentModelId: 'auto' }
+    };
   }
 
   handleListSessions(params) {
@@ -570,7 +576,8 @@ export class MockAcpAgent {
     const mcpTrigger = /^mcp:([a-z_]+)(?:\s+([\s\S]*))?$/i.exec(trimmed);
     const outside = /^\/outside$/i.test(trimmed);
     const stubborn = /^\/stubborn$/i.test(trimmed);
-    const slow = !ping && !crash && !mcpTrigger && !outside && !stubborn && /slow/i.test(text);
+    const elicit = /^\/elicit$/i.test(trimmed);
+    const slow = !ping && !crash && !mcpTrigger && !outside && !stubborn && !elicit && /slow/i.test(text);
 
     const turn = {
       id: (this.turnCounter += 1),
@@ -600,6 +607,8 @@ export class MockAcpAgent {
         stopReason = await this.runMcpToolTurn(turn, session, mcpTrigger[1].toLowerCase(), mcpTrigger[2] ?? '');
       } else if (outside) {
         stopReason = await this.runOutsideTurn(turn, session);
+      } else if (elicit) {
+        stopReason = await this.runElicitationTurn(turn, session);
       } else if (stubborn) {
         stopReason = await this.runStubbornTurn(turn, session);
       } else if (slow) {
@@ -697,6 +706,45 @@ export class MockAcpAgent {
         message: error instanceof Error ? error.message : String(error)
       });
     }
+  }
+
+  async runElicitationTurn(turn, session) {
+    const advertised = Boolean(this.clientCapabilities?.elicitation?.form);
+    this.sendSessionUpdate(session.sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: `mock-turn-${turn.id}-elicit-state`,
+      content: { type: 'text', text: `ELICITATION_ADVERTISED ${advertised}` }
+    });
+    const result = await this.requestClient(turn, 'elicitation/create', {
+      mode: 'form',
+      sessionId: session.sessionId,
+      message: '请选择处理方式',
+      requestedSchema: {
+        type: 'object',
+        properties: {
+          choice: { type: 'string', title: '处理方式', enum: ['continue', 'skip'] }
+        },
+        required: ['choice']
+      }
+    });
+    if (turn.cancelled) return 'cancelled';
+    if (!result.ok) {
+      this.sendSessionUpdate(session.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        messageId: `mock-turn-${turn.id}-elicit-result`,
+        content: { type: 'text', text: `ELICITATION_ERROR ${describeRpcError(result.error)}` }
+      });
+      return 'cancelled';
+    }
+    this.sendSessionUpdate(session.sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: `mock-turn-${turn.id}-elicit-result`,
+      content: {
+        type: 'text',
+        text: `ELICITATION_RESULT ${JSON.stringify(result.result ?? null)}`
+      }
+    });
+    return 'end_turn';
   }
 
   async runOutsideTurn(turn, session) {

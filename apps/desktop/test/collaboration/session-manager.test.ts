@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   defaultSessionImportState,
   reduceSessionEvents,
+  type AgentDto,
   type AgentPermissionMode,
   type SessionDto,
   type SessionEventEnvelope,
@@ -44,6 +45,11 @@ interface HarnessOptions {
   agentArgs?: string[];
   usageRecorder?: SessionUsageRecorder;
   onReplayCaptured?: (input: SessionReplayCapture) => void;
+  externalAgentPreflight?: (agent: AgentDto) => {
+    ok: boolean;
+    code?: 'CONFLICT' | 'VALIDATION_FAILED';
+    message?: string;
+  };
 }
 
 interface Harness {
@@ -135,7 +141,8 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
     onNotice: (notice) => notices.push(notice),
     ...(options.usageRecorder ? { usageRecorder: options.usageRecorder } : {}),
     ...(options.onReplayCaptured ? { onReplayCaptured: options.onReplayCaptured } : {}),
-    ...(options.cancelGraceMs !== undefined ? { cancelGraceMs: options.cancelGraceMs } : {})
+    ...(options.cancelGraceMs !== undefined ? { cancelGraceMs: options.cancelGraceMs } : {}),
+    ...(options.externalAgentPreflight ? { externalAgentPreflight: options.externalAgentPreflight } : {})
   });
   cleanups.push(() => {
     rmSync(tempRoot, { recursive: true, force: true });
@@ -1086,6 +1093,209 @@ describe('SessionManager with the mock ACP agent', () => {
     await expect(h.manager.recoverSession(session.id)).resolves.toMatchObject({ id: session.id });
     await expect(h.manager.recoverSession('sess-missing')).rejects.toMatchObject({ code: 'NOT_FOUND' });
   }, 20000);
+
+  it('preflights external agents before start and probe with actionable guidance', async () => {
+    const message =
+      '未检测到可用的外部智能体「Qoder CN」，请前往「智能体 → 外部智能体」查看安装指引并重新检测。';
+    const h = await createHarness({
+      externalAgentPreflight: () => ({ ok: false, code: 'CONFLICT', message })
+    });
+    h.store.proactive.addAgent(
+      makeAgent({
+        id: 'external:qoder-cn',
+        name: 'Qoder CN',
+        command: process.execPath,
+        args: [MOCK_AGENT_PATH]
+      })
+    );
+    const externalTask = h.store.proactive.createTask(
+      { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, title: '外部智能体任务', assigneeAgentId: 'external:qoder-cn' },
+      { type: 'user' }
+    );
+    await expect(h.manager.startSession({ taskId: externalTask.id })).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: expect.stringContaining('智能体 → 外部智能体')
+    });
+    await expect(h.manager.probeAgent('external:qoder-cn')).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: expect.stringContaining('智能体 → 外部智能体')
+    });
+    expect(h.store.getAgent('external:qoder-cn')?.health).toBe('error');
+
+    h.store.proactive.addAgent(
+      makeAgent({
+        id: 'external:qoder-off',
+        name: 'Qoder CN',
+        enabled: false,
+        command: process.execPath,
+        args: [MOCK_AGENT_PATH]
+      })
+    );
+    const disabledTask = h.store.proactive.createTask(
+      { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, title: '停用外部智能体任务', assigneeAgentId: 'external:qoder-off' },
+      { type: 'user' }
+    );
+    await expect(h.manager.startSession({ taskId: disabledTask.id })).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: expect.stringContaining('智能体 → 外部智能体')
+    });
+
+    const noCallback = await createHarness();
+    noCallback.store.proactive.addAgent(
+      makeAgent({
+        id: 'external:qoder-cn',
+        name: 'Qoder CN',
+        command: path.join(noCallback.tempRoot, 'missing-qoder-cli'),
+        args: []
+      })
+    );
+    const missingTask = noCallback.store.proactive.createTask(
+      { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, title: '缺文件外部智能体任务', assigneeAgentId: 'external:qoder-cn' },
+      { type: 'user' }
+    );
+    await expect(noCallback.manager.startSession({ taskId: missingTask.id })).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: expect.stringContaining('智能体 → 外部智能体')
+    });
+
+    const recoverBlocked = addImportedSession(h, {
+      id: 'sess-preflight-recover',
+      origin: 'local',
+      status: 'error',
+      agentId: 'external:qoder-cn',
+      acpSessionId: null,
+      cwd: h.workspaceRoot,
+      summary: '智能体进程意外退出'
+    });
+    await expect(h.manager.recoverSession(recoverBlocked.id)).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: expect.stringContaining('智能体 → 外部智能体')
+    });
+    const continueBlocked = addImportedSession(h, {
+      id: 'sess-preflight-continue',
+      origin: 'acp_imported',
+      status: 'closed',
+      agentId: 'external:qoder-cn',
+      acpSessionId: 'mock-session-1',
+      cwd: h.workspaceRoot
+    });
+    await expect(h.manager.continueSession(continueBlocked.id)).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: expect.stringContaining('智能体 → 外部智能体')
+    });
+  }, 20000);
+
+  it('appends the qodercn login hint only for the Qoder CN external agent', async () => {
+    const failingArgs = ['-e', "process.stderr.write('HTTP 401 Unauthorized'); process.exit(1)"];
+    const h = await createHarness();
+    h.store.proactive.addAgent(
+      makeAgent({
+        id: 'agent-auth-fail',
+        command: process.execPath,
+        args: failingArgs
+      })
+    );
+    const failure = await h.manager.probeAgent('agent-auth-fail').catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'INTERNAL' });
+    expect((failure as Error).message).toContain('HTTP 401 Unauthorized');
+    expect((failure as Error).message).not.toContain('qodercn login');
+
+    const external = await createHarness({ externalAgentPreflight: () => ({ ok: true }) });
+    external.store.proactive.addAgent(
+      makeAgent({
+        id: 'external:qoder-cn',
+        name: 'Qoder CN',
+        command: process.execPath,
+        args: failingArgs
+      })
+    );
+    const externalFailure = await external.manager
+      .probeAgent('external:qoder-cn')
+      .catch((error: unknown) => error);
+    expect(externalFailure).toMatchObject({ code: 'INTERNAL' });
+    expect((externalFailure as Error).message).toContain('HTTP 401 Unauthorized');
+    expect((externalFailure as Error).message).toContain('qodercn login');
+  }, 20000);
+
+  it('appends the qodercn login hint on recover and continue failures only for Qoder CN', async () => {
+    const authFailScript = [
+      "const readline = require('node:readline');",
+      "const rl = readline.createInterface({ input: process.stdin });",
+      "rl.on('line', (line) => {",
+      "  let msg;",
+      "  try { msg = JSON.parse(line); } catch { return; }",
+      "  if (msg && msg.method === 'initialize' && msg.id !== undefined) {",
+      "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'HTTP 401 Unauthorized' } }) + '\\n');",
+      "  }",
+      "});",
+      "setInterval(() => {}, 1000);"
+    ].join('\n');
+    const failingArgs = ['-e', authFailScript];
+    const external = await createHarness({ externalAgentPreflight: () => ({ ok: true }) });
+    external.store.proactive.addAgent(
+      makeAgent({
+        id: 'external:qoder-cn',
+        name: 'Qoder CN',
+        command: process.execPath,
+        args: failingArgs
+      })
+    );
+    const recoverTarget = addImportedSession(external, {
+      id: 'sess-recover-auth-fail',
+      origin: 'local',
+      status: 'error',
+      agentId: 'external:qoder-cn',
+      acpSessionId: null,
+      cwd: external.workspaceRoot,
+      summary: '智能体进程意外退出'
+    });
+    const recoverFailure = await external.manager
+      .recoverSession(recoverTarget.id)
+      .catch((error: unknown) => error);
+    expect(recoverFailure).toMatchObject({ code: 'INTERNAL' });
+    expect((recoverFailure as Error).message).toContain('恢复会话失败');
+    expect((recoverFailure as Error).message).toContain('HTTP 401 Unauthorized');
+    expect((recoverFailure as Error).message).toContain('qodercn login');
+
+    const continueTarget = addImportedSession(external, {
+      id: 'sess-continue-auth-fail',
+      origin: 'acp_imported',
+      status: 'closed',
+      agentId: 'external:qoder-cn',
+      acpSessionId: 'mock-session-1',
+      cwd: external.workspaceRoot
+    });
+    const continueFailure = await external.manager
+      .continueSession(continueTarget.id)
+      .catch((error: unknown) => error);
+    expect(continueFailure).toMatchObject({ code: 'INTERNAL' });
+    expect((continueFailure as Error).message).toContain('继续会话失败');
+    expect((continueFailure as Error).message).toContain('HTTP 401 Unauthorized');
+    expect((continueFailure as Error).message).toContain('qodercn login');
+
+    const regular = await createHarness();
+    regular.store.proactive.addAgent(
+      makeAgent({
+        id: 'agent-auth-fail-continue',
+        command: process.execPath,
+        args: failingArgs
+      })
+    );
+    const regularTarget = addImportedSession(regular, {
+      id: 'sess-continue-auth-fail-regular',
+      origin: 'acp_imported',
+      status: 'closed',
+      agentId: 'agent-auth-fail-continue',
+      acpSessionId: 'mock-session-1',
+      cwd: regular.workspaceRoot
+    });
+    const regularFailure = await regular.manager
+      .continueSession(regularTarget.id)
+      .catch((error: unknown) => error);
+    expect(regularFailure).toMatchObject({ code: 'INTERNAL' });
+    expect((regularFailure as Error).message).toContain('HTTP 401 Unauthorized');
+    expect((regularFailure as Error).message).not.toContain('qodercn login');
+  }, 30000);
 
   it('reconciles sessions left open by a previous run and shuts down cleanly', async () => {
     const h = await createHarness({ mode: 'full_access' });

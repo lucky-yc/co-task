@@ -9,6 +9,11 @@ import type {
   DraftCreateTaskOutput,
   DraftParseInput,
   DraftParseOutput,
+  ExternalAgentInput,
+  ExternalAgentOutput,
+  ExternalAgentSetEnabledInput,
+  ExternalAgentSetExecutablePathInput,
+  ExternalAgentListOutput,
   InboxConvertInput,
   InboxConvertOutput,
   InboxFieldMapping,
@@ -118,6 +123,13 @@ const CHANNELS = {
   agentsCreate: 'agents:create',
   agentsUpdate: 'agents:update',
   agentsProbe: 'agents:probe',
+  externalAgentsList: 'external-agents:list',
+  externalAgentsDetect: 'external-agents:detect',
+  externalAgentsCheckUpdates: 'external-agents:check-updates',
+  externalAgentsSetEnabled: 'external-agents:set-enabled',
+  externalAgentsSetExecutablePath: 'external-agents:set-executable-path',
+  externalAgentsResetExecutablePath: 'external-agents:reset-executable-path',
+  externalAgentsVerify: 'external-agents:verify',
   sessionsList: 'sessions:list',
   sessionsGet: 'sessions:get',
   sessionsStart: 'sessions:start',
@@ -155,6 +167,7 @@ const CHANNELS = {
   sourcesList: 'sources:list',
   sourcesUpsert: 'sources:upsert',
   sourcesTest: 'sources:test',
+  sourcesZentaoLogin: 'sources:zentaoLogin',
   sourcesSync: 'sources:sync',
   sourcesPause: 'sources:pause',
   sourcesResume: 'sources:resume',
@@ -239,6 +252,23 @@ const agents = Object.freeze({
     invoke<{ agent: AgentDto }>(CHANNELS.agentsUpdate, input),
   probe: (input: { agentId: string }): Promise<{ agent: AgentDto }> =>
     invoke<{ agent: AgentDto }>(CHANNELS.agentsProbe, input)
+});
+
+const externalAgents = Object.freeze({
+  list: (): Promise<ExternalAgentListOutput> =>
+    invoke<ExternalAgentListOutput>(CHANNELS.externalAgentsList, undefined),
+  detect: (input: ExternalAgentInput): Promise<ExternalAgentOutput> =>
+    invoke<ExternalAgentOutput>(CHANNELS.externalAgentsDetect, input),
+  checkUpdates: (input: ExternalAgentInput): Promise<ExternalAgentOutput> =>
+    invoke<ExternalAgentOutput>(CHANNELS.externalAgentsCheckUpdates, input),
+  setEnabled: (input: ExternalAgentSetEnabledInput): Promise<ExternalAgentOutput> =>
+    invoke<ExternalAgentOutput>(CHANNELS.externalAgentsSetEnabled, input),
+  setExecutablePath: (input: ExternalAgentSetExecutablePathInput): Promise<ExternalAgentOutput> =>
+    invoke<ExternalAgentOutput>(CHANNELS.externalAgentsSetExecutablePath, input),
+  resetExecutablePath: (input: ExternalAgentInput): Promise<ExternalAgentOutput> =>
+    invoke<ExternalAgentOutput>(CHANNELS.externalAgentsResetExecutablePath, input),
+  verify: (input: ExternalAgentInput): Promise<ExternalAgentOutput> =>
+    invoke<ExternalAgentOutput>(CHANNELS.externalAgentsVerify, input)
 });
 
 const sessions = Object.freeze({
@@ -336,6 +366,8 @@ const sources = Object.freeze({
     invoke<{ source: SourceDto }>(CHANNELS.sourcesUpsert, input),
   test: (input: { sourceId: string }): Promise<{ ok: boolean; message?: string }> =>
     invoke<{ ok: boolean; message?: string }>(CHANNELS.sourcesTest, input),
+  zentaoLogin: (input: { sourceId: string; account: string; password: string }): Promise<{ ok: true }> =>
+    invoke<{ ok: true }>(CHANNELS.sourcesZentaoLogin, input),
   sync: (input: { sourceId: string; mode?: SourceSyncMode }): Promise<SourceSyncOutput> =>
     invoke<SourceSyncOutput>(CHANNELS.sourcesSync, input),
   pause: (input: { sourceId: string }): Promise<{ source: SourceDto }> =>
@@ -414,6 +446,7 @@ const api = Object.freeze({
   tasks,
   projects,
   agents,
+  externalAgents,
   sessions,
   proactive,
   drafts,

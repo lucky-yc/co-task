@@ -6,6 +6,13 @@ import {
   agentUpdateInputSchema
 } from './agents.js';
 import { appearancePatchSchema, appearanceStateSchema } from './appearance.js';
+import {
+  externalAgentInputSchema,
+  externalAgentListOutputSchema,
+  externalAgentOutputSchema,
+  externalAgentSetEnabledInputSchema,
+  externalAgentSetExecutablePathInputSchema
+} from './external-agents.js';
 import { onboardingCompleteInputSchema, onboardingStateSchema } from './onboarding.js';
 import type { IpcErrorPayload } from './errors.js';
 import {
@@ -88,6 +95,8 @@ import {
   sourceIdInputSchema,
   sourceSyncInputSchema,
   sourceSyncOutputSchema,
+  zentaoLoginInputSchema,
+  zentaoLoginOutputSchema,
   sourceUpdateFieldMappingInputSchema,
   sourceUpdateFieldMappingOutputSchema,
   sourceUpsertInputSchema
@@ -109,6 +118,13 @@ export const IPC_CHANNELS = {
   agentsCreate: 'agents:create',
   agentsUpdate: 'agents:update',
   agentsProbe: 'agents:probe',
+  externalAgentsList: 'external-agents:list',
+  externalAgentsDetect: 'external-agents:detect',
+  externalAgentsCheckUpdates: 'external-agents:check-updates',
+  externalAgentsSetEnabled: 'external-agents:set-enabled',
+  externalAgentsSetExecutablePath: 'external-agents:set-executable-path',
+  externalAgentsResetExecutablePath: 'external-agents:reset-executable-path',
+  externalAgentsVerify: 'external-agents:verify',
   sessionsList: 'sessions:list',
   sessionsGet: 'sessions:get',
   sessionsStart: 'sessions:start',
@@ -135,6 +151,7 @@ export const IPC_CHANNELS = {
   sourcesList: 'sources:list',
   sourcesUpsert: 'sources:upsert',
   sourcesTest: 'sources:test',
+  sourcesZentaoLogin: 'sources:zentaoLogin',
   sourcesSync: 'sources:sync',
   sourcesPause: 'sources:pause',
   sourcesResume: 'sources:resume',
@@ -217,6 +234,34 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.agentsProbe]: {
     input: agentProbeInputSchema,
     output: z.object({ agent: agentDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.externalAgentsList]: {
+    input: z.undefined(),
+    output: externalAgentListOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsDetect]: {
+    input: externalAgentInputSchema,
+    output: externalAgentOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsCheckUpdates]: {
+    input: externalAgentInputSchema,
+    output: externalAgentOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsSetEnabled]: {
+    input: externalAgentSetEnabledInputSchema,
+    output: externalAgentOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsSetExecutablePath]: {
+    input: externalAgentSetExecutablePathInputSchema,
+    output: externalAgentOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsResetExecutablePath]: {
+    input: externalAgentInputSchema,
+    output: externalAgentOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsVerify]: {
+    input: externalAgentInputSchema,
+    output: externalAgentOutputSchema
   },
   [IPC_CHANNELS.sessionsList]: {
     input: z.undefined(),
@@ -323,6 +368,10 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.sourcesTest]: {
     input: sourceIdInputSchema,
     output: z.object({ ok: z.boolean(), message: z.string().optional() }).strict()
+  },
+  [IPC_CHANNELS.sourcesZentaoLogin]: {
+    input: zentaoLoginInputSchema,
+    output: zentaoLoginOutputSchema
   },
   [IPC_CHANNELS.sourcesSync]: {
     input: sourceSyncInputSchema,

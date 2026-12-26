@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {
   AppError,
@@ -56,6 +56,12 @@ import {
 } from '@cotask/session-import';
 import type { SessionUsageRecorder } from '../usage/usage-service';
 import { AcpEventMapper } from './acp-event-mapper';
+import { withQoderCnAuthHint } from '../external-agents/qodercn-acp';
+import {
+  EXTERNAL_AGENT_SETTINGS_HINT,
+  isExternalAgentId,
+  type ExternalAgentPreflightResult
+} from '../external-agents/preflight';
 import { SessionTokenRegistry } from './mcp-rpc';
 import {
   PermissionBroker,
@@ -159,6 +165,7 @@ export interface SessionManagerOptions {
   permissionTimeoutMs?: number;
   cancelGraceMs?: number;
   replayTimeoutMs?: number;
+  externalAgentPreflight?: (agent: AgentDto) => ExternalAgentPreflightResult;
   now?: () => Date;
 }
 
@@ -336,6 +343,9 @@ export class SessionManager {
   private readonly onLog: ((message: string) => void) | undefined;
   private readonly usageRecorder: SessionUsageRecorder | undefined;
   private readonly onReplayCaptured: ((input: SessionReplayCapture) => void) | undefined;
+  private readonly externalAgentPreflight:
+    | ((agent: AgentDto) => ExternalAgentPreflightResult)
+    | undefined;
   private readonly now: () => Date;
   private readonly cancelGraceMs: number;
   private readonly replayTimeoutMs: number;
@@ -358,6 +368,7 @@ export class SessionManager {
     this.onLog = options.onLog;
     this.usageRecorder = options.usageRecorder;
     this.onReplayCaptured = options.onReplayCaptured;
+    this.externalAgentPreflight = options.externalAgentPreflight;
     this.now = options.now ?? ((): Date => new Date());
     this.cancelGraceMs = options.cancelGraceMs ?? 2000;
     this.replayTimeoutMs =
@@ -509,7 +520,7 @@ export class SessionManager {
       }
       return this.requireSession(session.id);
     } catch (error) {
-      const message = `启动智能体会话失败：${describeError(error)}`;
+      const message = `启动智能体会话失败：${this.withAgentAuthHint(agent.id, describeError(error))}`;
       const crashed = live.crashed;
       this.cleanupLive(live);
       if (!crashed) {
@@ -608,9 +619,7 @@ export class SessionManager {
     if (!agent || agent.workspaceId !== existing.workspaceId) {
       throw new AppError('NOT_FOUND', '智能体不存在');
     }
-    if (!agent.enabled) {
-      throw new AppError('CONFLICT', '智能体已停用');
-    }
+    this.assertAgentRunnable(agent);
     if (currentLive) {
       this.cleanupLive(currentLive);
     }
@@ -668,7 +677,7 @@ export class SessionManager {
       this.broadcast(['tasks', 'sessions', 'agents']);
       return this.requireSession(existing.id);
     } catch (error) {
-      const message = `恢复会话失败：${describeError(error)}`;
+      const message = `恢复会话失败：${this.withAgentAuthHint(agent.id, describeError(error))}`;
       this.cleanupLive(live);
       this.setSession(live, { status: 'error', summary: message });
       this.emitNotice('error', live, message);
@@ -713,9 +722,7 @@ export class SessionManager {
     if (!agent || agent.workspaceId !== existing.workspaceId) {
       throw new AppError('NOT_FOUND', '智能体不存在');
     }
-    if (!agent.enabled) {
-      throw new AppError('CONFLICT', '智能体已停用');
-    }
+    this.assertAgentRunnable(agent);
     const configuredRoot = path.resolve(this.workspaceRootForAgent(agent.id));
     mkdirSync(configuredRoot, { recursive: true });
     const cwd =
@@ -852,7 +859,7 @@ export class SessionManager {
         this.broadcast(['agents']);
         throw error;
       }
-      const message = `继续会话失败：${describeError(error)}`;
+      const message = `继续会话失败：${this.withAgentAuthHint(agent.id, describeError(error))}`;
       this.emitNotice('error', live, message);
       try {
         this.store.updateAgentRuntime(agent.id, { health: 'error' });
@@ -1095,6 +1102,17 @@ export class SessionManager {
     if (!agent || agent.workspaceId !== this.workspaceId) {
       throw new AppError('NOT_FOUND', '智能体不存在');
     }
+    try {
+      this.assertAgentRunnable(agent);
+    } catch (error) {
+      try {
+        this.store.updateAgentRuntime(agent.id, { health: 'error' });
+      } catch {
+        // Best effort only.
+      }
+      this.broadcast(['agents']);
+      throw error;
+    }
     const workspaceRoot = path.resolve(this.workspaceRootForAgent(agent.id));
     mkdirSync(workspaceRoot, { recursive: true });
     try {
@@ -1130,7 +1148,11 @@ export class SessionManager {
         // Best effort only.
       }
       this.broadcast(['agents']);
-      throw new AppError('INTERNAL', `连接测试失败：${describeError(error)}`, { cause: error });
+      throw new AppError(
+        'INTERNAL',
+        `连接测试失败：${this.withAgentAuthHint(agent.id, describeError(error))}`,
+        { cause: error }
+      );
     }
   }
 
@@ -1303,6 +1325,46 @@ export class SessionManager {
     };
   }
 
+  private withAgentAuthHint(agentId: string, detail: string): string {
+    return agentId === 'external:qoder-cn' ? withQoderCnAuthHint(detail) : detail;
+  }
+
+  private assertAgentRunnable(agent: AgentDto): void {
+    const external = isExternalAgentId(agent.id);
+    if (!agent.enabled) {
+      throw new AppError(
+        'CONFLICT',
+        external
+          ? `外部智能体「${agent.name}」已停用，${EXTERNAL_AGENT_SETTINGS_HINT}启用后重试。`
+          : '智能体已停用'
+      );
+    }
+    if (!external) return;
+    if (this.externalAgentPreflight) {
+      const result = this.externalAgentPreflight(agent);
+      if (!result.ok) {
+        throw new AppError(
+          result.code ?? 'CONFLICT',
+          result.message ?? `外部智能体「${agent.name}」当前不可用，${EXTERNAL_AGENT_SETTINGS_HINT}检查配置后重试。`
+        );
+      }
+      return;
+    }
+    const commandMissing =
+      agent.command.trim() === '' || (path.isAbsolute(agent.command) && !existsSync(agent.command));
+    const entryMissing =
+      agent.args[0] !== undefined &&
+      path.isAbsolute(agent.args[0]) &&
+      /\.(?:c?js|mjs)$/i.test(agent.args[0]) &&
+      !existsSync(agent.args[0]);
+    if (commandMissing || entryMissing) {
+      throw new AppError(
+        'CONFLICT',
+        `找不到外部智能体「${agent.name}」的启动文件，${EXTERNAL_AGENT_SETTINGS_HINT}检查路径覆盖或重新检测。`
+      );
+    }
+  }
+
   private resolveAgent(agentId: string | undefined, task: TaskDto): AgentDto {
     const candidateId = agentId ?? task.assigneeAgentId ?? null;
     if (candidateId) {
@@ -1310,15 +1372,14 @@ export class SessionManager {
       if (!agent || agent.workspaceId !== this.workspaceId) {
         throw new AppError('NOT_FOUND', '智能体不存在');
       }
-      if (!agent.enabled) {
-        throw new AppError('CONFLICT', '智能体已停用');
-      }
+      this.assertAgentRunnable(agent);
       return agent;
     }
     const first = this.store.listAgents(this.workspaceId).find((agent) => agent.enabled);
     if (!first) {
       throw new AppError('VALIDATION_FAILED', '请先添加并启用智能体');
     }
+    this.assertAgentRunnable(first);
     return first;
   }
 

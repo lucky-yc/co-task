@@ -93,7 +93,7 @@ describe('mock-services CLI', () => {
     expect(payload.url).toBe(`http://127.0.0.1:${payload.port}`);
     expect(line).toBe(`MOCK_SERVICES_READY ${JSON.stringify(payload)}`);
 
-    const response = await fetch(`${payload.url}/zentao/api.php/v1/my-tasks`, {
+    const response = await fetch(`${payload.url}/zentao/api.php/v1/executions/1/tasks`, {
       headers: { Token: 'zt-valid-token' }
     });
     expect(response.status).toBe(200);

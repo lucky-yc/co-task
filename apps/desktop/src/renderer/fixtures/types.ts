@@ -252,6 +252,7 @@ export interface InboxSource {
   secretKeys?: string[];
   secretConfigured?: string[];
   allowLoopback?: boolean;
+  allowPrivateNetwork?: boolean;
   fieldMapping?: Record<string, string>;
   pollIntervalSec?: number;
   lastErrorCode?: string;

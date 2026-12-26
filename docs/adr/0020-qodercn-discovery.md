@@ -17,23 +17,23 @@
 ### 2. 定位优先级与安全解析
 1. 用户手动覆盖路径（保存在本机 settings，可重置）；
 2. 环境变量 `QODERCN_CLI_BIN`（仅当为允许的启动器形态）；
-3. 原生可执行文件：PATH 中 `qoderclicn(.exe)`、`qodercn.exe`，以及 `~/.qoder-cn/bin/qoderclicn(.exe)`；
+3. 原生可执行文件：PATH 与配置目录（`~/.qoder-cn/bin`、`%APPDATA%/.qoder-cn/bin` 或 `QODERCN_CONFIG_DIR/bin`）中的 `qoderclicn(.exe)`、`qodercn(.exe)`，其中 Windows 优先原生 `.exe`；
 4. Windows PATH 中 npm shim `qodercn.cmd`（或 `qoderclicn.cmd`）。
-- Windows 只接受原生命令或严格匹配 npm cmd-shim 模板的 shim；不执行需要 PowerShell/shell 的官方 `.cmd` 包装器，识别到则状态 `unsupported_launcher` 并引导选择原生 `.exe`。
-- npm shim 严格解析：匹配模板并提取相对 JS 入口，`realpath` 后必须位于同一 npm 前缀的 `node_modules/@qodercn-ai/qoderclicn/` 内；校验 `package.json.name` 为 `@qodercn-ai/qoderclicn`、入口存在且在包目录内。任何不匹配（自定义 `.cmd`、包名不符、越界、入口缺失）→ `unsupported_launcher`，绝不回退 shell。
+- Windows 只接受原生命令或严格匹配 npm cmd-shim 模板的 shim；不执行需要 PowerShell/shell 的官方 `.cmd` 包装器，识别到则状态 `unsupported` 并引导选择原生 `.exe`。
+- npm shim 严格解析：匹配模板并提取相对 JS 入口，`realpath` 后必须位于同一 npm 前缀的 `node_modules/@qodercn-ai/qoderclicn/` 内；校验 `package.json.name` 为 `@qodercn-ai/qoderclicn`、入口存在且在包目录内。任何不匹配（自定义 `.cmd`、包名不符、越界、入口缺失）→ `unsupported`，绝不回退 shell。
 - 启动始终使用 `spawn(command, argv, { shell: false })`：原生 exe 直接执行；npm shim 转为 `node <entryJs>`（优先 PATH 中绝对 `node.exe`，否则 `process.execPath` + `ELECTRON_RUN_AS_NODE=1`）。
-- 非 Windows 候选 `qoderclicn`/`qodercn` 需满足可执行并用 `--help` 确认是 CLI。
+- 非 Windows 候选 `qoderclicn`/`qodercn` 需可执行并通过 `--help` 校验（退出码 0、未超时且输出包含 `qoder` 标识，不依赖 shell）；未通过则跳过该候选且 `unsupported`，不执行 `--version`/`status`。
 
 ### 3. 探测防护与状态读取
-- 固定 argv `['--version']` 与只读 `['status', '-o', 'json']`；3 秒超时；stdout/stderr 各 4KB 上限；剥离敏感环境变量（复用 `@cotask/acp-host` 的 `buildSanitizedEnv`）；cwd 使用应用缓存目录；超时/取消时终止进程树。
-- 版本只接受首行 semver；非法输出判为错误。登录状态仅从 `status -o json` 读取 `logged_in`、`version` 与账号展示名（`username`/`email` 等），不读取 `~/.qoder-cn/.auth/`；status 失败降级为 `loggedIn=null`，不阻塞检测。
-- 检测结果写库并广播；手动“重新检测”单飞 + 5 秒冷却；启动后延迟异步检测一次，不阻塞首屏。
+- 固定 argv `['--version']` 与只读 `['status', '-o', 'json']`；3 秒超时；stdout/stderr 各 4KB 上限；剥离敏感环境变量（复用 `@cotask/acp-host` 的 `buildSanitizedEnv`）；cwd 使用受控的应用缓存目录（运行时 `dataDir/cache/external-agents`，检测器支持 `COTASK_DATA_DIR` 与 `COTASK_EXTERNAL_AGENTS_CACHE_DIR` 回退）；POSIX 下以独立进程组（`detached`）启动，超时/取消时终止进程树。**探测工作目录不可创建/不可用时失败关闭**：不派生子进程（不回退到继承的进程 cwd），检测结果为 `unsupported` 且无启动器。
+- 从 `--version` 输出解析 semver；无法解析时记录错误但不伪造版本。登录状态仅从 `status -o json` 解析 `logged_in` 布尔值；**不读取、不保存、不输出 `username`/`email` 等账号展示名（`accountLabel` 恒为空）**，不读取 `~/.qoder-cn/.auth/`；status 失败降级为 `loggedIn=null`，不阻塞检测。检测过程抛异常时状态记录为 `unsupported`（无启动器），不会把失败标记为已安装。
+- 检测结果写库并广播；手动“重新检测”单飞 + 5 秒冷却；启动后延迟异步检测一次，不阻塞首屏。异步检测、更新检查与 ACP 验证写库前均读取最新记录合并状态，并按目标配置/路径丢弃过期结果，避免覆盖并发的启用切换或路径覆盖。
 
 ### 4. 更新检测（只读提示，不自动更新）
 - 每进程首屏就绪后延迟约 3 秒自动检查一次，也可手动触发。
-- 仅当安装渠道确认为 npm（严格 shim 解析命中预期包）时，`GET https://registry.npmjs.org/@qodercn-ai/qoderclicn/latest`（固定 URL、无凭据、5 秒超时、2KB 响应上限），解析 `version` 并与已安装版本做 semver 比较，结果为 `up_to_date | update_available | unknown | error`。
+- 仅当安装渠道确认为 npm（严格 shim 解析命中预期包）时，`GET https://registry.npmjs.org/@qodercn-ai/qoderclicn/latest`（固定 URL、无凭据、5 秒超时、2KB 响应上限），解析 `version` 并与已安装版本做 semver 比较，结果为 `up_to_date | update_available | unknown | check_failed`。仅 E2E 测试夹具在 `COTASK_E2E=1` 且目标为回环 HTTP（无凭据）时可通过 `COTASK_QODERCN_UPDATE_URL` 指向本地更新服务；生产路径始终使用固定 registry URL。
 - 原生/手动/未知渠道返回 `unknown`，展示可复制的手动更新命令与官方文档。
-- 永不执行安装/更新命令；网络失败保留上次结果与检查时间，不阻断 UI。
+- 永不执行安装/更新命令；网络失败映射为 `check_failed` 提示，不阻断 UI、不自动重试。
 
 ### 5. 安装指引与 IPC/UI
 - 未安装时展示官方脚本命令（Windows PowerShell `irm https://static.qoder.com.cn/qoder-cli-cn/install.ps1 | iex`；macOS/Linux `curl -fsSL https://static.qoder.com.cn/qoder-cli-cn/install.sh | bash`）与 npm 备选 `npm install -g @qodercn-ai/qoderclicn`，每行可复制并附官方文档链接。
