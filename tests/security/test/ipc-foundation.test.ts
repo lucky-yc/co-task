@@ -16,7 +16,10 @@ import {
   isMainWindowSenderFrame,
   isMainWindowSenderUrl,
   isTrustedSenderFrame,
-  isTrustedSenderUrl
+  isTrustedSenderUrl,
+  isWidgetAllowedChannel,
+  isWidgetSenderFrame,
+  isWidgetSenderUrl
 } from '../../../apps/desktop/src/main/ipc/trust.js';
 import { createIpcRouter, type IpcHandlers } from '../../../apps/desktop/src/main/ipc/router.js';
 import {
@@ -100,6 +103,17 @@ describe('security: IPC sender trust', () => {
     expect(isMainWindowSenderFrame(widgetFrame)).toBe(false);
     expect(isMainWindowSenderFrame(childFrame)).toBe(false);
 
+    expect(isWidgetSenderUrl('cotast://app/widget.html?transparent=1')).toBe(true);
+    expect(isWidgetSenderUrl('cotast://app/index.html')).toBe(false);
+    expect(isWidgetSenderUrl('cotast://app/widget.html/../index.html')).toBe(false);
+    expect(isWidgetSenderFrame(widgetFrame)).toBe(true);
+    expect(isWidgetSenderFrame(mainFrame)).toBe(false);
+    expect(isWidgetSenderFrame(childFrame)).toBe(false);
+    expect(
+      isWidgetSenderUrl('http://localhost:5173/app/widget.html#folded', { devRendererUrl: DEV_URL })
+    ).toBe(true);
+    expect(isWidgetSenderUrl('http://localhost:5173/app/index.html', { devRendererUrl: DEV_URL })).toBe(false);
+
     expect(isMainWindowSenderUrl('cotast://app/index.html#/settings')).toBe(true);
     expect(isMainWindowSenderUrl('cotast://app/widget.html')).toBe(false);
     expect(isMainWindowSenderUrl('cotast://app/secret.html')).toBe(false);
@@ -125,6 +139,46 @@ describe('security: IPC sender trust', () => {
     expect(isTrustedSenderFrame({ url: 'https://evil.test/index.html', parent: null })).toBe(false);
     expect(isTrustedSenderFrame(null)).toBe(false);
     expect(isTrustedSenderFrame(undefined)).toBe(false);
+  });
+
+  it('allows the widget frame only the explicit widget channel allowlist', () => {
+    const mainFrame = { url: 'cotast://app/index.html', parent: null };
+    const widgetFrame = { url: 'cotast://app/widget.html?transparent=1', parent: null };
+    const widgetAllowed = [
+      IPC_CHANNELS.appearanceGet,
+      IPC_CHANNELS.appearanceSet,
+      IPC_CHANNELS.tasksList,
+      IPC_CHANNELS.tasksTransition,
+      IPC_CHANNELS.agentsList,
+      IPC_CHANNELS.draftParse,
+      IPC_CHANNELS.draftCreateTask
+    ];
+    for (const channel of widgetAllowed) {
+      expect(isWidgetAllowedChannel(channel), channel).toBe(true);
+      expect(isChannelAllowedForFrame(channel, widgetFrame), channel).toBe(true);
+      expect(isChannelAllowedForFrame(channel, mainFrame), channel).toBe(true);
+    }
+    const widgetDenied = [
+      IPC_CHANNELS.tasksGet,
+      IPC_CHANNELS.tasksCreate,
+      IPC_CHANNELS.agentsUpdate,
+      IPC_CHANNELS.sessionsList,
+      IPC_CHANNELS.sessionsStart,
+      IPC_CHANNELS.sessionsImport,
+      IPC_CHANNELS.proactiveList,
+      IPC_CHANNELS.llmGetStatus,
+      IPC_CHANNELS.sourcesList,
+      IPC_CHANNELS.sourcesUpsert,
+      IPC_CHANNELS.inboxList,
+      IPC_CHANNELS.inboxConvert,
+      IPC_CHANNELS.usageGetSummary,
+      IPC_CHANNELS.systemGetStatus
+    ];
+    for (const channel of widgetDenied) {
+      expect(isWidgetAllowedChannel(channel), channel).toBe(false);
+      expect(isChannelAllowedForFrame(channel, widgetFrame), channel).toBe(false);
+      expect(isChannelAllowedForFrame(channel, mainFrame), channel).toBe(true);
+    }
   });
 });
 
