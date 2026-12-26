@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,6 +17,79 @@ function sha512Base64(file) {
   const hash = createHash('sha512');
   hash.update(readFileSync(file));
   return hash.digest('base64');
+}
+
+const FUSE_SENTINEL = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX');
+const EXPECTED_FUSE_STATES = [48, 49, 48, 48, 49, 49, 48, 48];
+
+function readElectronFuses(exePath) {
+  const binary = readFileSync(exePath);
+  const index = binary.indexOf(FUSE_SENTINEL);
+  if (index === -1) return null;
+  const position = index + FUSE_SENTINEL.length;
+  const version = binary[position];
+  const length = binary[position + 1];
+  const states = [...binary.subarray(position + 2, position + 2 + length)];
+  return { version, length, states };
+}
+
+function runBundledBridgeHandshake(dir) {
+  const bridgeDir = join(dir, 'win-unpacked', 'resources', 'mcp-bridge');
+  const nodeName = process.platform === 'win32' ? 'node.exe' : 'node';
+  const nodePath = join(bridgeDir, nodeName);
+  const cliPath = join(bridgeDir, 'cli.mjs');
+  if (!existsSync(nodePath) || !existsSync(cliPath)) {
+    return Promise.resolve({ ok: false, reason: 'bridge-files-missing', nodePath, cliPath });
+  }
+  return new Promise((resolvePromise) => {
+    const child = spawn(nodePath, [cliPath], {
+      cwd: bridgeDir,
+      env: { ...process.env, COTAST_RPC_URL: 'http://127.0.0.1:1', COTAST_SESSION_TOKEN: 'smoke-token' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        child.kill();
+      } catch {
+        // already exited
+      }
+      resolvePromise({ ...result, stdout: stdout.slice(0, 4000), stderr: stderr.slice(0, 1000) });
+    };
+    const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), 15000);
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.on('error', (error) => finish({ ok: false, reason: String(error) }));
+    child.on('exit', (code, signal) => {
+      const initialized = stdout.includes('"serverInfo":{"name":"cotast"');
+      const tools = stdout.includes('"tools":[') && stdout.includes('"name":"task_create"');
+      finish({ ok: code === 0 && initialized && tools, code, signal, initialized, tools });
+    });
+    setTimeout(() => {
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'release-smoke', version: '1.0' } }
+        })}\n`
+      );
+    }, 100);
+    setTimeout(() => {
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })}\n`);
+      child.stdin.end();
+    }, 900);
+  });
 }
 
 function parseLatestYml(text) {
@@ -72,15 +146,30 @@ function verifyArtifacts(version, dir) {
     'prebuilds',
     'win32-x64.node'
   );
+  const bridgeDir = join(dir, 'win-unpacked', 'resources', 'mcp-bridge');
   const present = {
     exe: existsSync(exe),
     blockmap: existsSync(blockmap),
     latestYml: existsSync(latestYml),
     unpackedExe: existsSync(unpackedExe),
     asar: existsSync(asar),
-    unpackedNative: existsSync(unpackedNative)
+    unpackedNative: existsSync(unpackedNative),
+    bridgeNode: existsSync(join(bridgeDir, 'node.exe')),
+    bridgeCli: existsSync(join(bridgeDir, 'cli.mjs')),
+    bridgeLicense: existsSync(join(bridgeDir, 'Node-LICENSE.txt'))
   };
   check(`artifacts-present-${version}`, Object.values(present).every(Boolean), present);
+  if (existsSync(unpackedExe)) {
+    const fuses = readElectronFuses(unpackedExe);
+    check(
+      `electron-fuses-${version}`,
+      Boolean(fuses) &&
+        fuses.version === 1 &&
+        fuses.length >= EXPECTED_FUSE_STATES.length &&
+        EXPECTED_FUSE_STATES.every((state, index) => fuses.states[index] === state),
+      fuses ?? { reason: 'sentinel-not-found' }
+    );
+  }
   if (!present.exe || !present.latestYml) return { exe, unpackedExe, latest: null };
   const latest = parseLatestYml(readFileSync(latestYml, 'utf8'));
   const exeStat = statSync(exe);
@@ -121,6 +210,18 @@ try {
   if (dirs['0.0.1'] && dirs['0.0.2']) {
     const a1 = verifyArtifacts('0.0.1', dirs['0.0.1']);
     const a2 = verifyArtifacts('0.0.2', dirs['0.0.2']);
+
+    if (existsSync(a1.unpackedExe)) {
+      const handshake = await runBundledBridgeHandshake(dirs['0.0.1']);
+      check('bundled-mcp-bridge-handshake-0.0.1', handshake.ok, {
+        ok: handshake.ok,
+        reason: handshake.reason,
+        code: handshake.code,
+        initialized: handshake.initialized,
+        tools: handshake.tools,
+        stderr: handshake.stderr
+      });
+    }
 
     if (a1.unpackedExe && existsSync(a1.unpackedExe) && a2.latest && existsSync(a2.exe)) {
       // 2) packaged app loads better-sqlite3 from asar.unpacked (proposal §8.4 #9 / M0 #9)
@@ -284,7 +385,9 @@ const evidence = {
     'unsigned NSIS installer artifacts for v0.0.1 and v0.0.2 with local generic update feed (127.0.0.1)',
     'v0.0.1 unpacked app detects up-to-date against v0.0.1 feed',
     'v0.0.1 unpacked app detects v0.0.2, downloads installer from feed, sha512 matches latest.yml',
-    'packaged app loads better-sqlite3 native prebuild from app.asar.unpacked'
+    'packaged app loads better-sqlite3 native prebuild from app.asar.unpacked',
+    'packaged Electron fuses: RunAsNode/NodeOptions/CLIInspect disabled; cookie encryption, ASAR integrity and load-from-ASAR enabled',
+    'packaged resources include bundled Node MCP bridge runtime (node.exe, cli.mjs, Node-LICENSE.txt) and complete MCP initialize/tools/list handshake'
   ],
   unverifiedGaps: [
     'Windows Authenticode signing: NOT verified (unsigned; requires user code-signing certificate)',
