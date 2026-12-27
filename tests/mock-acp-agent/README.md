@@ -20,6 +20,12 @@ node tests/mock-acp-agent/src/index.js --profile load-only --emit-draft-token-us
 | `--emit-draft-token-usage` / `MOCK_ACP_EMIT_DRAFT=1`（或别名 `MOCK_ACP_DRAFT_TOKEN_USAGE=1`） | 在回合与 `session/load` 回放中追加 Draft/实验性的 `token_usage` 更新；宿主按名称脱敏含 `TOKEN` 的环境变量，经宿主启动时请用 `MOCK_ACP_EMIT_DRAFT` |
 | `MOCK_ACP_DEFAULT_CWD` | `session/list` 在从未指定 `cwd` 时使用的工作目录（默认进程 cwd） |
 | `MOCK_ACP_REPLAY_EXTRA_MESSAGES` | 额外追加到 `session/load` 回放的 `agent_message_chunk` 条数（整数 `0`–`50000`，默认 `0`），用于大回放性能夹具；非法值以退出码 `2` 退出 |
+| `MOCK_ACP_SESSION_CONFIG_OPTIONS=1` | 开启 Qoder CN 风格会话配置：`session/new`、`session/load` 与 `session/resume` 返回 `model`（15 个选项，与 Qoder CN CLI 1.2.6 ACP 返回值一致）与 `thought_level`（高/最高/低/无）两个 select `configOptions`，并允许 `session/set_config_option`；默认关闭（`configOptions: []` 且该方法返回 `-32601`） |
+| `MOCK_ACP_CONFIG_LOG` | 仅配合 `MOCK_ACP_SESSION_CONFIG_OPTIONS=1`；将每次成功 `session/set_config_option` 以 JSON 行 `{ sessionId, configId, value }` 追加到指定文件（测试日志，尽力写入，不参与协议响应） |
+| `MOCK_ACP_CONFIG_REJECT_IDS` | 仅配合 `MOCK_ACP_SESSION_CONFIG_OPTIONS=1`；逗号分隔的 config id 在 `session/set_config_option` 时返回 `-32603` 且不写日志（用于测试非致命失败） |
+| `MOCK_ACP_CONFIG_NULL_CATEGORY=1` | 仅配合 `MOCK_ACP_SESSION_CONFIG_OPTIONS=1`；返回的配置项 `category` 为 `null`，用于测试按 `id` 匹配 |
+| `MOCK_ACP_CONFIG_MODEL_CHOICES` | 仅配合 `MOCK_ACP_SESSION_CONFIG_OPTIONS=1`；逗号分隔的模型值子集，限制 `model` 配置项暴露的选项（用于测试不匹配/缺省） |
+| `MOCK_ACP_LOAD_DELAY_MS` | `session/load` 响应前延迟的毫秒数（非负整数，默认 `0`；用于测试启动超时传递到 load 回退） |
 
 - **stdout**：只输出换行分隔的 JSON-RPC 2.0 帧（单行、无内嵌换行、无其它内容）。
 - **stderr**：所有日志（`[mock-acp-agent] ...`）。
@@ -165,6 +171,14 @@ Draft 能力，mock 不检查客户端能力，仅当启动时传入 `--emit-dra
 ### `session/close`
 
 `params: { sessionId }` → `{}`。取消进行中的 turn 并置为 closed；未知 `sessionId` → `-32002`。
+
+### `session/set_config_option`（`MOCK_ACP_SESSION_CONFIG_OPTIONS=1` 门控）
+
+- 默认关闭时 `session/new` 的 `configOptions` 为 `[]`，`session/set_config_option` 返回 `-32601`，不影响既有测试。
+- 开启后 `session/new` 的 `configOptions` 为两个 select 选项：`model`（15 个选项，当前值 `auto`，值与展示名依次为 `auto` / `qmodel_latest` / `qmodel_38max` / `qfmodel` / `jmodel` / `gmodel_latest` / `gmodel` / `gfmodel` / `kmodel_latest` / `kmodel` / `dmodel` / `dfmodel` / `mmodel_latest` / `mmodel` / `xmodel`，并带 `description` 字段，与 Qoder CN CLI 1.2.6 的真实 ACP 返回一致）与 `thought_level`（`high` / `max` / `low` / `none`，展示名 `高` / `最高` / `低` / `无`，当前值 `high`）；`models` 仍为 `{ availableModels: [], currentModelId: 'auto' }`。
+- `params: { sessionId, configId, value }`：会话必须存在且 active/closed 均可；未知 `configId` 或不在选项内的 `value` 返回 `-32602`；命中 `MOCK_ACP_CONFIG_REJECT_IDS` 时返回 `-32603`；成功时更新该会话当前值、返回 `{ configOptions }` 并在配置了 `MOCK_ACP_CONFIG_LOG` 时追加一行 `{ sessionId, configId, value }`。
+- 同一开关开启时，`session/load` 与 `session/resume` 也返回该会话的 `configOptions`（夹具会话初始为 `model=auto`、`thought_level=high`）；`MOCK_ACP_CONFIG_NULL_CATEGORY=1` 时两个配置项的 `category` 为 `null`，`MOCK_ACP_CONFIG_MODEL_CHOICES` 可裁剪模型选项。
+- 测试位于 `test/session-config.test.mjs`；`test/helpers.mjs` 启动子进程前会清除继承的 `MOCK_ACP_SESSION_CONFIG_OPTIONS`、`MOCK_ACP_CONFIG_LOG`、`MOCK_ACP_CONFIG_REJECT_IDS`、`MOCK_ACP_CONFIG_NULL_CATEGORY`、`MOCK_ACP_CONFIG_MODEL_CHOICES` 与 `MOCK_ACP_LOAD_DELAY_MS`，避免宿主机环境污染。
 
 ## 错误矩阵
 

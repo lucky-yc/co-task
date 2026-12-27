@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
 import { createQoderFixture, readInvocations, type QoderFixture } from './support/qoder-fixture';
 
@@ -43,14 +43,26 @@ function baseEnv(root: string, fixturePrefix: string | null, extra: Record<strin
   };
 }
 
-async function openExternalTab(page: Page): Promise<void> {
+async function openExternalSettings(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '智能体', exact: true }).click();
-  await expect(page.getByRole('heading', { level: 1, name: '智能体', exact: true })).toBeVisible();
-  await expect(page.getByTestId('agent-card-agent_mock')).toBeVisible();
-  await page.getByRole('group', { name: '配置类型' }).getByRole('button', { name: '外部智能体', exact: true }).click();
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '设置', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
+  const settingsNav = page.getByRole('navigation', { name: '设置导航' });
+  await expect(settingsNav.locator('.settings-group__label')).toHaveText(['界面', '智能体', '工作区']);
+  await page.getByTestId('settings-nav-external').click();
+  await expect(page.getByTestId('settings-nav-external')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('settings-panel-external')).toBeVisible();
   await expect(page.getByTestId('external-agents-panel')).toBeVisible();
-  await expect(page.getByTestId('external-agent-card-qoder-cn')).toBeVisible();
+  const card = page.getByTestId('external-agent-card-qoder-cn');
+  await expect(card).toBeVisible();
+  await expect(page.getByTestId('external-agent-settings-qoder-cn')).toBeEnabled();
+}
+
+async function openAgentDetails(card: Locator): Promise<void> {
+  const details = card.getByTestId('external-agent-details-qoder-cn');
+  await expect(details).not.toHaveAttribute('open', '');
+  await details.locator('summary').first().click();
+  await expect(details).toHaveAttribute('open', '');
 }
 
 interface UpdateServer {
@@ -102,26 +114,84 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     }
   });
 
+  test('设置页框架与静态可安装目录：摒弃旧页签，展示 WorkBuddy 与 Codex', async () => {
+    fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-qoder-none-'));
+    dataDir = createIsolatedDataDir('cotask-e2e-m8-qoder-none-data');
+    const launched = await launchElectron(dataDir, baseEnv(fixtureRoot, null));
+    app = launched.app;
+    const page = launched.page;
+    await openExternalSettings(page);
+
+    const panel = page.getByTestId('settings-panel-external');
+    await expect(panel.getByRole('heading', { level: 2, name: '外部智能体', exact: true })).toBeVisible();
+    await expect(panel.locator('.settings-view__desc')).toHaveCount(0);
+    await expect(
+      panel.getByRole('heading', { level: 3, name: '这台电脑上的外部智能体', exact: true })
+    ).toBeVisible();
+    await expect(page.getByRole('group', { name: '配置类型' })).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: '安装', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: '代理', exact: true })).toHaveCount(0);
+
+    const redetect = page.getByTestId('external-agents-redetect');
+    await expect(redetect).toHaveText('重新检测');
+    await expect(redetect).toBeEnabled({ timeout: 15_000 });
+
+    const catalog = page.getByTestId('external-catalog');
+    await expect(catalog).toHaveAttribute('open', '');
+    await expect(page.getByTestId('external-catalog-count')).toHaveText('7');
+    await expect(catalog).toContainText('目录为静态展示，检测与安装接入将在后续版本提供');
+
+    const workbuddy = page.getByTestId('external-catalog-card-workbuddy');
+    await expect(workbuddy).toContainText('WorkBuddy');
+    await expect(workbuddy).toContainText('待接入');
+    await expect(workbuddy).toContainText('接入状态：待后续版本支持检测与启动');
+    await expect(workbuddy.getByRole('button')).toHaveCount(0);
+
+    const codex = page.getByTestId('external-catalog-card-codex');
+    await expect(codex).toContainText('Codex');
+    await expect(codex).toContainText('待接入');
+    await expect(codex).toContainText('npm install -g @openai/codex');
+    await expect(codex.getByRole('button', { name: '复制 Codex 安装命令', exact: true })).toBeVisible();
+
+    const cursor = page.getByTestId('external-catalog-card-cursor');
+    await expect(cursor).toContainText('cursor.com/docs/cli/installation');
+    const opencode = page.getByTestId('external-catalog-card-opencode');
+    await expect(opencode).toContainText('npm install -g @opencode/cli');
+    const pi = page.getByTestId('external-catalog-card-pi');
+    await expect(pi).toContainText('npm install -g @earendil-works/pi-coding-agent');
+    const deepseek = page.getByTestId('external-catalog-card-deepseek-harness');
+    await expect(deepseek).toContainText('DeepSeek Harness');
+    await expect(deepseek).toContainText('待后续版本支持检测与启动');
+    const antigravity = page.getByTestId('external-catalog-card-antigravity');
+    await expect(antigravity).toContainText('Antigravity');
+    await expect(antigravity).toContainText('待后续版本支持检测与启动');
+  });
+
   test('未安装：展示安装指引且禁用验证与更新，不自动安装', async () => {
     fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-qoder-none-'));
     dataDir = createIsolatedDataDir('cotask-e2e-m8-qoder-none-data');
     const launched = await launchElectron(dataDir, baseEnv(fixtureRoot, null));
     app = launched.app;
     const page = launched.page;
-    await openExternalTab(page);
+    await openExternalSettings(page);
 
     const card = page.getByTestId('external-agent-card-qoder-cn');
-    await expect(card.getByText('未安装', { exact: true })).toBeVisible({ timeout: 15_000 });
-    await expect(card).toContainText('未检测到 CLI');
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('未安装', { timeout: 15_000 });
+    await expect(page.getByTestId('external-installed-count')).toHaveText('0');
+    await expect(card).toContainText('环境未就绪：未检测到 CLI');
     const panel = page.getByTestId('external-agents-panel');
     await expect(panel).toContainText('仅检测与提示更新，不会自动安装或升级 CLI，也不会读取 ~/.qoder-cn/.auth 目录');
     await expect(card.getByRole('button', { name: '检查更新', exact: true })).toBeDisabled();
     await expect(card.getByRole('button', { name: '验证 ACP', exact: true })).toBeDisabled();
+    const details = page.getByTestId('external-agent-details-qoder-cn');
+    await expect(details).toHaveAttribute('open', '');
+    await expect(details).toContainText('未检测到 CLI');
     const install = page.getByTestId('external-agent-install-qoder-cn');
     await expect(install).toHaveAttribute('open', '');
     await expect(install).toContainText('irm https://static.qoder.com.cn/qoder-cli-cn/install.ps1 | iex');
     await expect(install).toContainText('npm install -g @qodercn-ai/qoderclicn');
     await expect(install).toContainText('未检测到 Qoder CN CLI。可手动安装后点击「重新检测」，CoTask 不会自动安装或升级。');
+    await expect(page.getByTestId('external-agents-redetect')).toBeEnabled({ timeout: 15_000 });
   });
 
   test('启动器不受支持：拒绝包外脚本并可恢复自动检测', async () => {
@@ -131,23 +201,26 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     const launched = await launchElectron(dataDir, baseEnv(fixtureRoot, null));
     app = launched.app;
     const page = launched.page;
-    await openExternalTab(page);
+    await openExternalSettings(page);
 
     const card = page.getByTestId('external-agent-card-qoder-cn');
-    await expect(card.getByText('未安装', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('未安装', { timeout: 15_000 });
     await card.getByLabel('Qoder CN 手动 CLI 路径').fill(fixture.registryShimPath);
     await card.getByRole('button', { name: '保存路径', exact: true }).click();
-    await expect(card.getByText('启动器不受支持', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('启动器不受支持', {
+      timeout: 15_000
+    });
+    await expect(card).toContainText('环境未就绪：启动器不受支持');
     await expect(card).toContainText('脚本不属于 @qodercn-ai/qoderclicn 包，已拒绝使用');
     await expect(card.getByRole('button', { name: '检查更新', exact: true })).toBeDisabled();
     await expect(card.getByRole('button', { name: '验证 ACP', exact: true })).toBeDisabled();
     await card.getByRole('button', { name: '恢复自动检测', exact: true }).click();
-    await expect(card.getByText('未安装', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('未安装', { timeout: 15_000 });
     await expect(card.getByRole('button', { name: '恢复自动检测', exact: true })).toBeDisabled();
     expect(readInvocations(fixture)).toEqual([]);
   });
 
-  test('未登录：提示 qodercn login 且不回显账号信息', async () => {
+  test('未登录：折叠状态提示 qodercn login 且不回显账号信息', async () => {
     fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-qoder-login-'));
     const fixture = createQoderFixture(fixtureRoot, { loggedIn: false });
     dataDir = createIsolatedDataDir('cotask-e2e-m8-qoder-login-data');
@@ -157,15 +230,20 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     );
     app = launched.app;
     const page = launched.page;
-    await openExternalTab(page);
+    await openExternalSettings(page);
 
     const card = page.getByTestId('external-agent-card-qoder-cn');
-    await expect(card.getByText('已安装 · 未登录', { exact: true })).toBeVisible({ timeout: 15_000 });
-    await expect(card).toContainText('登录状态：未登录，请在终端运行 qodercn login');
-    await expect(card).toContainText('在终端执行 qodercn login');
-    await expect(card).toContainText('v1.2.6');
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('需要登录', {
+      timeout: 15_000
+    });
+    await expect(page.getByTestId('external-installed-count')).toHaveText('1');
+    await expect(card).toContainText('环境未就绪：请在终端运行 qodercn login');
+    await expect(card).toContainText('1.2.6');
     await expect(card).not.toContainText('fixture-account');
     await expect(card).not.toContainText('fixture@example.test');
+    await openAgentDetails(card);
+    await expect(card).toContainText('登录状态：未登录，请在终端运行 qodercn login');
+    await expect(card).toContainText('在终端执行 qodercn login');
     await expect(card.getByRole('button', { name: '验证 ACP', exact: true })).toBeEnabled();
     const invocations = readInvocations(fixture);
     expect(invocations.map((entry) => entry.args)).toEqual(
@@ -173,7 +251,7 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     );
   });
 
-  test('已安装：更新提示、重新检测、启用开关、验证 ACP、路径覆盖与旧页签回归', async () => {
+  test('已就绪：折叠/展开、详情、更新提示、重新检测、启用开关、验证 ACP 与路径覆盖', async () => {
     fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-qoder-ready-'));
     const fixture: QoderFixture = createQoderFixture(fixtureRoot);
     updateServer = await startUpdateServer();
@@ -187,11 +265,26 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     );
     app = launched.app;
     const page = launched.page;
-    await openExternalTab(page);
+    await openExternalSettings(page);
 
     const card = page.getByTestId('external-agent-card-qoder-cn');
-    await expect(card.getByText('已安装 · 已登录', { exact: true })).toBeVisible({ timeout: 15_000 });
-    await expect(card).toContainText('v1.2.6');
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('已就绪', {
+      timeout: 15_000
+    });
+    await expect(page.getByTestId('external-installed-count')).toHaveText('1');
+    await expect(card).toContainText('1.2.6');
+
+    // 已就绪条目默认折叠，展开后展示环境状态与「详情」折叠项
+    const toggle = card.getByTestId('external-agent-toggle-qoder-cn');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(card.locator('#external-agent-body-qoder-cn')).toHaveCount(0);
+    await expect(card.getByTestId('external-agent-details-qoder-cn')).toHaveCount(0);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await card.getByText('环境已就绪', { exact: true }).waitFor();
+    await expect(card).toContainText('环境已就绪');
+
+    await openAgentDetails(card);
     await expect(card).toContainText('npm 全局');
     await expect(card).toContainText(`CLI 路径：${fixture.shimPath}`);
     await expect(card).toContainText('登录状态：已登录（不展示账号信息）');
@@ -210,14 +303,12 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     await expect(card).toContainText('ACP 握手成功 ·', { timeout: 20_000 });
     await expect(card.getByText(/ACP 握手失败/)).toHaveCount(0);
 
-    const toggle = card.getByRole('switch', { name: '启用 Qoder CN' });
-    await expect(toggle).toHaveAttribute('aria-checked', 'true');
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-checked', 'false');
-    await expect(card.getByText('已停用', { exact: true })).toBeVisible();
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-checked', 'true');
-    await expect(card.getByText('已启用', { exact: true })).toBeVisible();
+    const enableSwitch = card.getByRole('switch', { name: '启用 Qoder CN' });
+    await expect(enableSwitch).toHaveAttribute('aria-checked', 'true');
+    await enableSwitch.click();
+    await expect(enableSwitch).toHaveAttribute('aria-checked', 'false');
+    await enableSwitch.click();
+    await expect(enableSwitch).toHaveAttribute('aria-checked', 'true');
 
     const pathInput = card.getByLabel('Qoder CN 手动 CLI 路径');
     await expect(card.getByRole('button', { name: '恢复自动检测', exact: true })).toBeDisabled();
@@ -234,11 +325,14 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     await expect(card.getByRole('button', { name: '恢复自动检测', exact: true })).toBeDisabled();
 
     const beforeRedetect = readInvocations(fixture).length;
-    await card.getByRole('button', { name: '重新检测', exact: true }).click();
+    const redetect = page.getByTestId('external-agents-redetect');
+    await expect(redetect).toBeEnabled({ timeout: 15_000 });
+    await redetect.click();
     await expect
       .poll(() => readInvocations(fixture).length, { timeout: 15_000 })
       .toBeGreaterThan(beforeRedetect);
-    await expect(card.getByText('已安装 · 已登录', { exact: true })).toBeVisible();
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('已就绪');
+    await expect(redetect).toBeEnabled({ timeout: 15_000 });
 
     const args = readInvocations(fixture).flatMap((entry) => entry.args);
     expect(args).toContain('--acp');
@@ -247,7 +341,183 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     }
     expect(JSON.stringify(readInvocations(fixture))).not.toContain('fixture-account');
 
-    await page.getByRole('group', { name: '配置类型' }).getByRole('button', { name: '智能体', exact: true }).click();
+    // 原「智能体」页不再保留外部智能体页签
+    await page.getByTestId('settings-back').click();
+    await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '智能体', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: '智能体', exact: true })).toBeVisible();
     await expect(page.getByTestId('agent-card-agent_mock')).toBeVisible();
+    await expect(page.getByRole('button', { name: '外部智能体', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('group', { name: '配置类型' }).getByRole('button')).toHaveText([
+      '智能体',
+      '模型服务'
+    ]);
+  });
+
+  test('运行设置弹窗：模型搜索与思考强度联动、超时校验、保存及刷新后保持', async () => {
+    test.setTimeout(120_000);
+    fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-qoder-runtime-'));
+    const fixture = createQoderFixture(fixtureRoot);
+    dataDir = createIsolatedDataDir('cotask-e2e-m8-qoder-runtime-data');
+    const launched = await launchElectron(dataDir, baseEnv(fixtureRoot, fixture.prefix));
+    app = launched.app;
+    const page = launched.page;
+    await openExternalSettings(page);
+
+    const card = page.getByTestId('external-agent-card-qoder-cn');
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('已就绪', {
+      timeout: 15_000
+    });
+
+    const settingsButton = card.getByTestId('external-agent-settings-qoder-cn');
+    await expect(settingsButton).toBeEnabled({ timeout: 15_000 });
+    await expect(settingsButton).toHaveAttribute('title', '运行设置');
+    await settingsButton.click();
+
+    let dialog = page.getByTestId('external-runtime-settings-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Qoder CN 运行设置', exact: true })).toBeVisible();
+    await expect(dialog).toContainText('选择默认模型与思考强度，并设置启动超时；仅在 CoTask 内生效。');
+    await expect(
+      dialog.getByText(
+        '仅在 CoTask 内对新对话、委派和任务生效，不修改该工具的本地配置；需智能体通过 ACP 声明对应选项。'
+      )
+    ).toBeVisible();
+    const trigger = dialog.getByTestId('external-model-trigger');
+    await expect(trigger).toContainText('默认 · 高');
+    const timeoutInput = dialog.getByLabel('启动超时');
+    await expect(timeoutInput).toHaveValue('');
+    await expect(timeoutInput).toHaveAttribute('placeholder', '默认');
+    await expect(dialog).toContainText('留空用默认值，本机启动慢时调大。');
+    await expect(dialog.getByText('秒', { exact: true })).toBeVisible();
+
+    await trigger.click();
+    const modelPanel = dialog.getByTestId('external-model-panel');
+    await expect(modelPanel).toBeVisible();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(trigger).toHaveAttribute('aria-controls', 'external-model-listbox');
+    const modelSearch = modelPanel.getByPlaceholder('搜索模型...');
+    await expect(modelSearch).toBeVisible();
+    await expect(modelSearch).toBeFocused();
+    await expect(modelSearch).toHaveAttribute('role', 'combobox');
+    await expect(modelSearch).toHaveAttribute('aria-expanded', 'true');
+    await expect(modelSearch).toHaveAttribute('aria-controls', 'external-model-listbox');
+    await expect(modelSearch).toHaveAttribute('aria-activedescendant', 'external-model-option-default');
+    const modelListbox = modelPanel.getByRole('listbox', { name: '默认模型' });
+    await expect(modelListbox.getByRole('option')).toHaveCount(16);
+    await expect(dialog.getByTestId('external-model-option-default')).toContainText('默认');
+    await expect(dialog.getByTestId('external-model-option-auto')).toContainText('Auto (default)');
+    await expect(dialog.getByTestId('external-model-option-auto')).toContainText(
+      'Reasoning · Vision · 0.30x Credit'
+    );
+    await expect(dialog.getByTestId('external-model-option-dfmodel')).toContainText('DeepSeek-Flash');
+    await expect(dialog.getByTestId('external-model-option-qmodel_latest')).toContainText('Qwen4-Max');
+    const effortGroup = modelPanel.getByRole('group', { name: '思考强度' });
+    await expect(effortGroup.getByRole('button', { name: '高', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await expect(effortGroup.getByRole('button')).toHaveText(['高', '最高', '低', '无']);
+
+    // Escape 在触发按钮上只关闭下拉，不关闭弹窗且焦点回到触发按钮
+    await trigger.focus();
+    await trigger.press('Escape');
+    await expect(modelPanel).toBeHidden();
+    await expect(dialog).toBeVisible();
+    await expect(trigger).toBeFocused();
+
+    // 键盘打开：ArrowDown 打开并聚焦搜索框，方向键移动活动选项，Enter 选中并归还焦点
+    await trigger.press('ArrowDown');
+    await expect(modelPanel).toBeVisible();
+    await expect(modelSearch).toBeFocused();
+    await modelSearch.press('ArrowDown');
+    await expect(modelSearch).toHaveAttribute('aria-activedescendant', 'external-model-option-auto');
+    await modelSearch.press('Enter');
+    await expect(modelPanel).toBeHidden();
+    await expect(trigger).toContainText('Auto (default) · 高');
+    await expect(trigger).toBeFocused();
+
+    await trigger.press('ArrowDown');
+    await expect(modelPanel).toBeVisible();
+    await expect(modelSearch).toBeFocused();
+    await expect(modelSearch).toHaveValue('');
+    await modelSearch.press('Escape');
+    await expect(modelPanel).toBeHidden();
+    await expect(dialog).toBeVisible();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toContainText('Auto (default) · 高');
+
+    await trigger.click();
+    await expect(modelPanel).toBeVisible();
+    await modelSearch.fill('deepseek');
+    await expect(dialog.getByTestId('external-model-option-dfmodel')).toBeVisible();
+    await expect(dialog.getByTestId('external-model-option-dmodel')).toBeVisible();
+    await expect(dialog.getByTestId('external-model-option-qmodel_latest')).toHaveCount(0);
+    await modelSearch.fill('没有这个模型');
+    await expect(modelPanel.getByText('没有匹配的模型', { exact: true })).toBeVisible();
+    await modelSearch.fill('deepseek');
+    await dialog.getByTestId('external-model-option-dfmodel').click();
+    await expect(modelPanel).toBeHidden();
+    await expect(trigger).toContainText('DeepSeek-Flash · 高');
+
+    await trigger.click();
+    await expect(modelPanel).toBeVisible();
+    await effortGroup.getByRole('button', { name: '最高', exact: true }).click();
+    await expect(effortGroup.getByRole('button', { name: '最高', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await expect(trigger).toContainText('DeepSeek-Flash · 最高');
+    // 焦点在面板内思考强度按钮时，Escape 同样只关闭下拉并归还焦点
+    await effortGroup.getByRole('button', { name: '最高', exact: true }).focus();
+    await page.keyboard.press('Escape');
+    await expect(modelPanel).toBeHidden();
+    await expect(dialog).toBeVisible();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toContainText('DeepSeek-Flash · 最高');
+
+    await timeoutInput.fill('1e2');
+    await dialog.getByTestId('external-runtime-save').click();
+    await expect(dialog.getByRole('alert')).toHaveText('请输入 1–600 的整数秒，或留空使用默认值');
+    await timeoutInput.fill('0');
+    await dialog.getByTestId('external-runtime-save').click();
+    await expect(dialog.getByRole('alert')).toHaveText('请输入 1–600 的整数秒，或留空使用默认值');
+    await expect(dialog).toBeVisible();
+    await timeoutInput.fill('abc');
+    await dialog.getByTestId('external-runtime-save').click();
+    await expect(dialog.getByRole('alert')).toHaveText('请输入 1–600 的整数秒，或留空使用默认值');
+    await timeoutInput.fill('45');
+    await dialog.getByTestId('external-runtime-save').click();
+    await expect(dialog).toBeHidden();
+    await expect(settingsButton).toBeFocused();
+
+    await settingsButton.click();
+    dialog = page.getByTestId('external-runtime-settings-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId('external-model-trigger')).toContainText('DeepSeek-Flash · 最高');
+    await expect(dialog.getByLabel('启动超时')).toHaveValue('45');
+    await dialog.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(settingsButton).toBeFocused();
+
+    // 刷新渲染进程后从主进程设置表重新读取，确认运行设置已持久化
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
+    await page.getByTestId('settings-nav-external').click();
+    const reloadedCard = page.getByTestId('external-agent-card-qoder-cn');
+    await expect(reloadedCard.getByTestId('external-status-qoder-cn')).toHaveText('已就绪', {
+      timeout: 15_000
+    });
+    const reloadedSettings = reloadedCard.getByTestId('external-agent-settings-qoder-cn');
+    await expect(reloadedSettings).toBeEnabled({ timeout: 15_000 });
+    await reloadedSettings.click();
+    const reloadedDialog = page.getByTestId('external-runtime-settings-dialog');
+    await expect(reloadedDialog).toBeVisible();
+    await expect(reloadedDialog.getByTestId('external-model-trigger')).toContainText(
+      'DeepSeek-Flash · 最高'
+    );
+    await expect(reloadedDialog.getByLabel('启动超时')).toHaveValue('45');
+    await reloadedDialog.getByRole('button', { name: '关闭弹窗', exact: true }).click();
+    await expect(reloadedDialog).toBeHidden();
   });
 });

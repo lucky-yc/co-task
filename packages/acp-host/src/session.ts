@@ -26,6 +26,7 @@ import type {
   AcpListSessionsParams,
   AcpListSessionsResult,
   AcpLoadSessionParams,
+  AcpLoadSessionResult,
   AcpNewSessionParams,
   AcpNewSessionResult,
   AcpSessionModelInfo,
@@ -36,7 +37,9 @@ import type {
   AcpPromptResult,
   AcpRequestOptions,
   AcpResumeSessionParams,
+  AcpResumeSessionResult,
   AcpSessionInfo,
+  AcpSetConfigOptionParams,
   AcpUpdateListener,
   AcpUsageSnapshot,
   MaybePromise,
@@ -844,34 +847,61 @@ export class AcpHostSession {
     return result;
   }
 
-  async loadSession(params: AcpLoadSessionParams): Promise<void> {
+  async loadSession(params: AcpLoadSessionParams): Promise<AcpLoadSessionResult> {
     const cwd = this.resolveSessionCwd(params.sessionId, params.cwd);
     const request: acp.LoadSessionRequest = {
       sessionId: params.sessionId,
       cwd,
       mcpServers: (params.mcpServers ?? []) as acp.McpServer[]
     };
-    await this.requestAgent(
+    const raw = await this.requestAgent(
       'session/load',
       (agent) => agent.request(acp.methods.agent.session.load, request),
       { timeoutMs: params.timeoutMs }
     );
     this.rememberCwd(params.sessionId, cwd);
+    const rawRecord = raw as unknown as Record<string, unknown>;
+    return {
+      configOptions: normalizeConfigOptions(rawRecord.configOptions),
+      raw
+    };
   }
 
-  async resumeSession(params: AcpResumeSessionParams): Promise<void> {
+  async resumeSession(params: AcpResumeSessionParams): Promise<AcpResumeSessionResult> {
     const cwd = this.resolveSessionCwd(params.sessionId, params.cwd);
     const request: acp.ResumeSessionRequest = {
       sessionId: params.sessionId,
       cwd,
       mcpServers: (params.mcpServers ?? []) as acp.McpServer[]
     };
-    await this.requestAgent(
+    const raw = await this.requestAgent(
       'session/resume',
       (agent) => agent.request(acp.methods.agent.session.resume, request),
       { timeoutMs: params.timeoutMs }
     );
     this.rememberCwd(params.sessionId, cwd);
+    const rawRecord = raw as unknown as Record<string, unknown>;
+    return {
+      configOptions: normalizeConfigOptions(rawRecord.configOptions),
+      raw
+    };
+  }
+
+  async setConfigOption(
+    params: AcpSetConfigOptionParams
+  ): Promise<Array<Record<string, unknown>> | null> {
+    const request: acp.SetSessionConfigOptionRequest = {
+      sessionId: params.sessionId,
+      configId: params.configId,
+      value: params.value
+    };
+    const raw = await this.requestAgent(
+      'session/set_config_option',
+      (agent) => agent.request(acp.methods.agent.session.setConfigOption, request),
+      { timeoutMs: params.timeoutMs }
+    );
+    const rawRecord = raw as unknown as Record<string, unknown>;
+    return normalizeConfigOptions(rawRecord.configOptions);
   }
 
   async closeSession(sessionId: string, options: AcpRequestOptions = {}): Promise<void> {

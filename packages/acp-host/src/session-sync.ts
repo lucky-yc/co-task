@@ -4,8 +4,10 @@ import type {
   AcpListSessionsParams,
   AcpListSessionsResult,
   AcpLoadSessionParams,
+  AcpLoadSessionResult,
   AcpRequestOptions,
   AcpResumeSessionParams,
+  AcpResumeSessionResult,
   AcpSessionInfo
 } from './types.js';
 
@@ -50,8 +52,8 @@ const METHOD_NAMES: Record<AcpSessionSyncOperation, string> = {
 export interface AcpSessionSyncHost {
   getCapabilities(): AcpAgentCapabilitySnapshot | null;
   listSessions(params?: AcpListSessionsParams): Promise<AcpListSessionsResult>;
-  loadSession(params: AcpLoadSessionParams): Promise<void>;
-  resumeSession(params: AcpResumeSessionParams): Promise<void>;
+  loadSession(params: AcpLoadSessionParams): Promise<AcpLoadSessionResult>;
+  resumeSession(params: AcpResumeSessionParams): Promise<AcpResumeSessionResult>;
   closeSession(sessionId: string, options?: AcpRequestOptions): Promise<void>;
 }
 
@@ -217,17 +219,17 @@ export class AcpSessionSync {
     return result;
   }
 
-  async loadSession(params: AcpLoadSessionParams): Promise<void> {
+  async loadSession(params: AcpLoadSessionParams): Promise<AcpLoadSessionResult> {
     this.requireCapability('load');
-    await this.host.loadSession({
+    return this.host.loadSession({
       ...params,
       timeoutMs: params.timeoutMs ?? SESSION_SYNC_TIMEOUT_MS
     });
   }
 
-  async resumeSession(params: AcpResumeSessionParams): Promise<void> {
+  async resumeSession(params: AcpResumeSessionParams): Promise<AcpResumeSessionResult> {
     this.requireCapability('resume');
-    await this.host.resumeSession({
+    return this.host.resumeSession({
       ...params,
       timeoutMs: params.timeoutMs ?? SESSION_SYNC_TIMEOUT_MS
     });

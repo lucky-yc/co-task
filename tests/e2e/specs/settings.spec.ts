@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
+import { controlledQoderEnv, createQoderFixture } from './support/qoder-fixture';
 
 /** 以下类型只在 page.evaluate 回调内使用，编译后被擦除，不依赖 DOM lib。 */
 interface RendererSurface {
@@ -79,7 +83,7 @@ test.describe('CoTask 设置页独立工作区', () => {
       const settingsNav = page.getByRole('navigation', { name: '设置导航' });
       await expect(settingsNav.locator('.settings-group__label')).toHaveText(['界面', '智能体', '工作区']);
       await expect(page.getByTestId('settings-nav-appearance')).toHaveAttribute('aria-current', 'page');
-      for (const id of ['widget', 'agents', 'models', 'workspace']) {
+      for (const id of ['widget', 'agents', 'external', 'models', 'workspace']) {
         await expect(page.getByTestId(`settings-nav-${id}`)).toBeVisible();
       }
       await expect(page.getByPlaceholder('搜索设置...')).toBeVisible();
@@ -258,7 +262,7 @@ test.describe('CoTask 设置页独立工作区', () => {
       const search = page.getByLabel('搜索设置');
       const nav = page.getByRole('navigation', { name: '设置导航' });
       const searchStatus = page.locator('.settings-sidebar').getByRole('status');
-      await expect(nav.getByRole('button')).toHaveCount(5);
+      await expect(nav.getByRole('button')).toHaveCount(6);
 
       await search.fill('待办窗');
       await expect(nav.getByRole('button')).toHaveCount(1);
@@ -294,7 +298,7 @@ test.describe('CoTask 设置页独立工作区', () => {
 
       await page.getByTestId('settings-search-reset').click();
       await expect(search).toHaveValue('');
-      await expect(nav.getByRole('button')).toHaveCount(5);
+      await expect(nav.getByRole('button')).toHaveCount(6);
       await expect(page.getByTestId('settings-panel-workspace')).toBeVisible();
 
       // 当前停留在工作区；「同步」同时命中外观与工作区，回车定位到第一项外观
@@ -308,7 +312,7 @@ test.describe('CoTask 设置页独立工作区', () => {
       await search.press('Escape');
       await expect(search).toHaveValue('');
       await expect(search).toBeFocused();
-      await expect(nav.getByRole('button')).toHaveCount(5);
+      await expect(nav.getByRole('button')).toHaveCount(6);
       await expect(page.getByTestId('settings-search-clear')).toHaveCount(0);
 
       await search.fill('模型');
@@ -316,8 +320,14 @@ test.describe('CoTask 设置页独立工作区', () => {
       await page.getByTestId('settings-search-clear').click();
       await expect(search).toHaveValue('');
       await expect(search).toBeFocused();
-      await expect(nav.getByRole('button')).toHaveCount(5);
+      await expect(nav.getByRole('button')).toHaveCount(6);
       await expect(page.getByTestId('settings-panel-models')).toBeVisible();
+
+      await search.fill('外部智能体');
+      await expect(nav.getByRole('button')).toHaveCount(1);
+      await expect(page.getByTestId('settings-nav-external')).toBeVisible();
+      await expect(page.getByTestId('settings-panel-external')).toBeVisible();
+      await expect(searchStatus).toHaveText('找到 1 项设置');
     } finally {
       await app.close().catch(() => {});
       cleanupDataDir(dataDir);
@@ -409,8 +419,10 @@ test.describe('CoTask 设置页独立工作区', () => {
   });
 
   test('最小窗口 1080×680 下保持两栏骨架、预览纵向堆叠且无横向溢出', async () => {
+    const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-settings-narrow-fixture-'));
+    const fixture = createQoderFixture(fixtureRoot);
     const dataDir = createIsolatedDataDir('cotask-e2e-settings-narrow');
-    const { app, page } = await launchElectron(dataDir);
+    const { app, page } = await launchElectron(dataDir, controlledQoderEnv(fixtureRoot, fixture.prefix));
     try {
       await resizeContent(app, 1080, 680);
       await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
@@ -435,6 +447,50 @@ test.describe('CoTask 设置页独立工作区', () => {
       expect(metrics.docOverflow).toBeLessThanOrEqual(0);
       expect(metrics.mainOverflow).toBeLessThanOrEqual(0);
 
+      // 外部智能体面板在最小窗口下同样无横向溢出，目录保持双列卡片
+      await page.getByTestId('settings-nav-external').click();
+      const externalPanel = page.getByTestId('settings-panel-external');
+      await expect(externalPanel).toBeVisible();
+      await expect(page.getByTestId('external-catalog-card-codex')).toBeVisible();
+      const externalMetrics = await layoutMetrics(page);
+      expect(externalMetrics.viewportWidth).toBe(1080);
+      expect(externalMetrics.docOverflow).toBeLessThanOrEqual(0);
+      expect(externalMetrics.mainOverflow).toBeLessThanOrEqual(0);
+      const codexBox = await page.getByTestId('external-catalog-card-codex').boundingBox();
+      const cursorBox = await page.getByTestId('external-catalog-card-cursor').boundingBox();
+      expect(codexBox).not.toBeNull();
+      expect(cursorBox).not.toBeNull();
+      expect(Math.abs(codexBox!.y - cursorBox!.y)).toBeLessThanOrEqual(1);
+      expect(codexBox!.x + codexBox!.width).toBeLessThanOrEqual(cursorBox!.x + 1);
+
+      // 最小窗口下运行设置弹窗与展开的模型下拉同样不横向溢出
+      const externalSettings = page.getByTestId('external-agent-settings-qoder-cn');
+      await expect(externalSettings).toBeEnabled({ timeout: 15_000 });
+      await externalSettings.click();
+      const runtimeDialog = page.getByTestId('external-runtime-settings-dialog');
+      await expect(runtimeDialog).toBeVisible();
+      const runtimeBox = await runtimeDialog.boundingBox();
+      expect(runtimeBox).not.toBeNull();
+      expect(runtimeBox!.x).toBeGreaterThanOrEqual(0);
+      expect(runtimeBox!.x + runtimeBox!.width).toBeLessThanOrEqual(1081);
+      await runtimeDialog.getByTestId('external-model-trigger').click();
+      await expect(runtimeDialog.getByTestId('external-model-panel')).toBeVisible();
+      await expect(
+        runtimeDialog.getByRole('listbox', { name: '默认模型' }).getByRole('option')
+      ).toHaveCount(16);
+      const runtimeMetrics = await layoutMetrics(page);
+      expect(runtimeMetrics.docOverflow).toBeLessThanOrEqual(0);
+      expect(runtimeMetrics.mainOverflow).toBeLessThanOrEqual(0);
+      const runtimePanelBox = await runtimeDialog
+        .getByTestId('external-model-panel')
+        .boundingBox();
+      expect(runtimePanelBox).not.toBeNull();
+      expect(runtimePanelBox!.x + runtimePanelBox!.width).toBeLessThanOrEqual(
+        runtimeBox!.x + runtimeBox!.width + 1
+      );
+      await runtimeDialog.getByRole('button', { name: '取消', exact: true }).click();
+      await expect(runtimeDialog).toBeHidden();
+
       const statusbar = page.getByTestId('settings-statusbar');
       const statusBox = await statusbar.boundingBox();
       expect(statusBox).not.toBeNull();
@@ -442,9 +498,32 @@ test.describe('CoTask 设置页独立工作区', () => {
       expect(statusBox!.y + statusBox!.height).toBeGreaterThanOrEqual(679);
       await expect(statusbar).toContainText('数据库正常');
       await expect(statusbar).toContainText('M0 原型 · 本地演示数据');
+
+      // 高度受限（类似打开开发者工具挤压内容区）时侧栏搜索框不被压缩，侧栏改为滚动。
+      // 窗口有最小高度限制，用 CDP 覆盖视口高度模拟渲染区被挤压。
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', {
+          width: 1080,
+          height: 300,
+          deviceScaleFactor: 1,
+          mobile: false
+        });
+        const searchBox = await page.locator('.settings-search').boundingBox();
+        expect(searchBox).not.toBeNull();
+        expect(searchBox!.height).toBeGreaterThanOrEqual(34);
+        const sidebarScroll = await page.locator('.settings-sidebar').evaluate((el) => ({
+          clientHeight: el.clientHeight,
+          scrollHeight: el.scrollHeight
+        }));
+        expect(sidebarScroll.scrollHeight).toBeGreaterThan(sidebarScroll.clientHeight);
+      } finally {
+        await cdp.send('Emulation.clearDeviceMetricsOverride');
+      }
     } finally {
       await app.close().catch(() => {});
       cleanupDataDir(dataDir);
+      rmSync(fixtureRoot, { recursive: true, force: true });
     }
   });
 });

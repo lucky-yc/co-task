@@ -71,6 +71,12 @@ export class AgentProcess extends EventEmitter {
     delete childEnv.MOCK_ACP_DRAFT_TOKEN_USAGE;
     delete childEnv.MOCK_ACP_DEFAULT_CWD;
     delete childEnv.MOCK_ACP_REPLAY_EXTRA_MESSAGES;
+    delete childEnv.MOCK_ACP_SESSION_CONFIG_OPTIONS;
+    delete childEnv.MOCK_ACP_CONFIG_LOG;
+    delete childEnv.MOCK_ACP_CONFIG_REJECT_IDS;
+    delete childEnv.MOCK_ACP_CONFIG_NULL_CATEGORY;
+    delete childEnv.MOCK_ACP_CONFIG_MODEL_CHOICES;
+    delete childEnv.MOCK_ACP_LOAD_DELAY_MS;
     childEnv.MOCK_ACP_DEFAULT_CWD = TEST_CWD;
     Object.assign(childEnv, env);
 

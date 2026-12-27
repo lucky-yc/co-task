@@ -53,7 +53,7 @@ CoTask 是本地优先桌面应用：默认不联网、不注册账号、不采�
 - **清空统计**：只删除用量记录，不删除会话、任务或导入副本；支持按保留期清理。
 - **移除导入副本**：只删除本工具本地副本，不调用厂商删除/改标题接口，不影响原厂商会话。
 - **卸载**：NSIS 配置 `deleteAppDataOnUninstall: false`，卸载保留用户数据；如需彻底删除请同时删除数据目录。备份文件位于数据目录 `backups/`，由用户自行保管。
-- **模型/智能体**：不配置模型与 Agent 时任务管理完全可用；自定义智能体配置保存在本机数据库，当前版本未提供移除界面，可在删除数据目录时一并清除（数据向量见设置与数据库）。外部智能体可在「智能体 → 外部智能体」页签启用/禁用、手动覆盖 CLI 路径或恢复自动检测；禁用不删除历史检测行，不触发安装/升级。
+- **模型/智能体**：不配置模型与 Agent 时任务管理完全可用；自定义智能体配置保存在本机数据库，当前版本未提供移除界面，可在删除数据目录时一并清除（数据向量见设置与数据库）。外部智能体设置位于「设置 → 智能体 → 外部智能体」：可查看检测/登录/ACP 验证状态、启用/禁用、手动覆盖 CLI 路径或恢复自动检测，并配置仅在 CoTask 内生效的运行设置（默认模型、思考强度、启动超时，保存在本机数据库）；禁用不删除历史检测行，不触发安装/升级，不读取或展示账号。默认模型与思考强度在新建、恢复与继续会话时，仅当该外部智能体在 ACP 会话中声明对应 select 配置项才会发送 `session/set_config_option`，不修改该工具的本地配置文件；设置弹窗打开时会在本机启动一次短暂的该外部智能体 ACP 临时会话以读取其声明的模型列表（不调用远程模型列表服务、不上传数据，也不读写该工具本地配置文件）；模型列表读取失败不阻止保存思考强度、启动超时或默认项。
 - **禅道凭据**：可粘贴 Token 或显式账号登录换取；保存/登录仅显示“已保存到系统安全存储”，不回显凭据；替换 Token 时覆盖同一安全存储引用；应用不提供禅道写回操作，同步仅 GET。
 - **待办窗隐私模式**：隐藏待办内容；注意系统通知当前不随隐私模式隐藏（已知边界）。
 
@@ -61,7 +61,7 @@ CoTask 是本地优先桌面应用：默认不联网、不注册账号、不采�
 
 - 未做独立第三方隐私影响评估/渗透测试；安全结论来自自动化测试与审计（见 `docs/plan/m7-acceptance-matrix.md` 与 `docs/plan/m8-verification-matrix.md`）。
 - Qoder CN 与禅道实例的数据处理行为由对应第三方决定。本次仅完成 Qoder CN 单外部智能体真机矩阵（Node 探针调用生产 ACP/检测模块，非 Electron 界面逐项点击）与禅道单实例只读联调（单执行第一页任务）；真实在线 npm 更新比较在本机因 TLS 吊销检查离线返回 `check_failed`，桌面未提供 `elicitation/create` 表单 UI（默认安全拒绝）；真实飞书/GitHub 账号、其他 ACP Agent 与真实模型服务商仍未联调验证。
-- WorkBuddy/CodeBuddy 接入、自定义智能体管理、禅道需求/Bug 资源未实现或暂缓（见 `docs/plan/status.md`）。
+- WorkBuddy/CodeBuddy 接入、自定义智能体管理、禅道需求/Bug 资源未实现或暂缓（见 `docs/plan/status.md`）。设置页「可安装」目录中的 Codex、Cursor、OpenCode、Pi、DeepSeek Harness、Antigravity、WorkBuddy 仅为静态说明与安装指引（标注“待接入”；Cursor 为不可复制的文字指引），不执行检测、安装或启动；仅 Qoder CN 一个外部智能体实际接入检测与 ACP。
 - Beta 崩溃自由会话率无遥测样本；若后续启用遥测，应提供明确开关、最小化字段与独立隐私评审后再上线。
 - 多设备同步、云备份、团队共享不在 MVP 范围内。
-- 详细威胁模型与基线见 `docs/adr/0003-plugin-sdk-host-egress.md`、`docs/adr/0004-security-baseline.md`、`docs/adr/0013-m6-release-hardening-security.md`、`docs/adr/0020-qodercn-discovery.md`、`docs/adr/0021-qodercn-acp.md`、`docs/adr/0022-zentao-v1-readonly-egress.md`。
+- 详细威胁模型与基线见 `docs/adr/0003-plugin-sdk-host-egress.md`、`docs/adr/0004-security-baseline.md`、`docs/adr/0013-m6-release-hardening-security.md`、`docs/adr/0020-qodercn-discovery.md`、`docs/adr/0021-qodercn-acp.md`、`docs/adr/0022-zentao-v1-readonly-egress.md`、`docs/adr/0025-external-agents-settings-ui.md`。

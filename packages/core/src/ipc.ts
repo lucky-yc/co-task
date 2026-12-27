@@ -9,7 +9,10 @@ import { appearancePatchSchema, appearanceStateSchema } from './appearance.js';
 import {
   externalAgentInputSchema,
   externalAgentListOutputSchema,
+  externalAgentModelListOutputSchema,
   externalAgentOutputSchema,
+  externalAgentRuntimeSettingsInputSchema,
+  externalAgentRuntimeSettingsOutputSchema,
   externalAgentSetEnabledInputSchema,
   externalAgentSetExecutablePathInputSchema
 } from './external-agents.js';
@@ -125,6 +128,9 @@ export const IPC_CHANNELS = {
   externalAgentsSetExecutablePath: 'external-agents:set-executable-path',
   externalAgentsResetExecutablePath: 'external-agents:reset-executable-path',
   externalAgentsVerify: 'external-agents:verify',
+  externalAgentsListModels: 'external-agents:list-models',
+  externalAgentsGetRuntimeSettings: 'external-agents:get-runtime-settings',
+  externalAgentsSetRuntimeSettings: 'external-agents:set-runtime-settings',
   sessionsList: 'sessions:list',
   sessionsGet: 'sessions:get',
   sessionsStart: 'sessions:start',
@@ -262,6 +268,18 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.externalAgentsVerify]: {
     input: externalAgentInputSchema,
     output: externalAgentOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsListModels]: {
+    input: externalAgentInputSchema,
+    output: externalAgentModelListOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsGetRuntimeSettings]: {
+    input: externalAgentInputSchema,
+    output: externalAgentRuntimeSettingsOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsSetRuntimeSettings]: {
+    input: externalAgentRuntimeSettingsInputSchema,
+    output: externalAgentRuntimeSettingsOutputSchema
   },
   [IPC_CHANNELS.sessionsList]: {
     input: z.undefined(),
