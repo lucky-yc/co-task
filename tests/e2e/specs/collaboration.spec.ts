@@ -122,6 +122,18 @@ async function openSessionFromList(page: Page, title: string): Promise<void> {
   await expect(page.getByLabel('发送消息')).toBeVisible();
 }
 
+async function openAcpSettings(page: Page): Promise<void> {
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '设置', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
+  await page.getByTestId('settings-nav-agents').click();
+  await expect(page.getByTestId('agent-card-agent_mock')).toBeVisible();
+}
+
+async function closeAcpSettings(page: Page): Promise<void> {
+  await page.getByTestId('settings-back').click();
+  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
+}
+
 test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
   test('任务 → 启动会话 → 流式回复 → 验收通过 → 已完成', async () => {
     test.setTimeout(90_000);
@@ -265,7 +277,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       const sessionTitle = 'E2E 主动自动会话';
       await createTaskAndStartSession(page, sessionTitle);
 
-      await openNav(page, '智能体', '智能体');
+      await openAcpSettings(page);
       const agentCard = page.getByTestId('agent-card-agent_mock');
       await expect(agentCard).toBeVisible();
       const toggle = agentCard.getByRole('switch', { name: `允许主动建任务：${MOCK_AGENT_NAME}` });
@@ -273,6 +285,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-checked', 'true');
       await expect(agentCard).toContainText('已开启 · 仅本设备');
+      await closeAcpSettings(page);
 
       await openSessionFromList(page, sessionTitle);
       await sendMessage(page, 'mcp:task_create {"title":"Agent 自动任务 B","priority":"high"}');
@@ -286,13 +299,14 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await expect(autoTask).toBeVisible();
       await expect(autoTask).toContainText('智能体主动创建');
 
-      await openNav(page, '智能体', '智能体');
+      await openAcpSettings(page);
       await page.getByRole('button', { name: '查看审计记录', exact: true }).click();
       const auditDialog = page.getByTestId('audit-dialog');
       await expect(auditDialog).toBeVisible();
       await expect(auditDialog.locator('.audit-row').filter({ hasText: 'Agent 自动任务 B' })).toBeVisible();
       await auditDialog.getByRole('button', { name: '关闭弹窗', exact: true }).click();
       await expect(auditDialog).toBeHidden();
+      await closeAcpSettings(page);
 
       await openSessionFromList(page, sessionTitle);
       await cardB.getByRole('button', { name: '撤销创建', exact: true }).click();

@@ -188,7 +188,9 @@ test.describe('@visual 原型页面视觉基线', () => {
   test('浅色主题：智能体', async () => {
     await bootAt({ mode: 'light', accent: 'jade' }, '#/agents');
     await expect(page.getByRole('heading', { level: 1, name: '智能体', exact: true })).toBeVisible();
-    await expect(page.getByTestId('agent-card-agent_mock')).toBeVisible();
+    await expect(page.getByTestId('preset-agent-card-preset-weekly')).toBeVisible();
+    await expect(page.getByTestId('preset-agent-card-preset-requirements')).toBeVisible();
+    await expect(page.getByTestId('preset-agent-card-preset-review')).toBeVisible();
     await redactDrivePaths();
     await freezeViewport();
     await expect(page).toHaveScreenshot('agents-light.png', SCREENSHOT_OPTIONS);

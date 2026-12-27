@@ -48,11 +48,12 @@ import {
   type ThemeMode
 } from '@cotask/ui';
 import type { LlmStatus, SystemStatus } from '@cotask/core';
-import { PERMISSION_MODE_LABEL, PROTOTYPE_VERSION_LABEL } from '../fixtures/data';
+import { PROTOTYPE_VERSION_LABEL } from '../fixtures/data';
 import type { Agent } from '../fixtures/types';
-import { HealthBadge } from '../components/common';
 import { AppStatusBar, resolveDbStatus, type StatusTone } from '../components/AppStatusBar';
 import { ExternalAgentsSettings } from '../components/ExternalAgentsSettings';
+import { AcpAgentsPanel } from '../components/AcpAgentsPanel';
+import { ModelServiceConfigPanel } from '../components/ModelServiceConfigPanel';
 import { requestWidgetPreview } from '../lib/widgetPreview';
 import { usePrototypeStore } from '../store';
 
@@ -487,7 +488,7 @@ function AppearanceSection({
   );
 }
 
-function AgentsSection({ agents, onOpenAgents }: { agents: Agent[]; onOpenAgents: () => void }) {
+function AgentsSection({ agents }: { agents: Agent[] }) {
   const connected = agents.filter((agent) => agent.health === 'connected').length;
   const proactive = agents.filter((agent) => agent.canCreateTasks).length;
 
@@ -497,7 +498,7 @@ function AgentsSection({ agents, onOpenAgents }: { agents: Agent[]; onOpenAgents
         <div className="settings-view__titles">
           <h2 className="settings-view__title">智能体</h2>
           <p className="settings-view__desc">
-            查看已接入的 ACP 智能体及其权限概况。连接测试、权限模式与主动建任务开关仍在「智能体」页按设备配置。
+            管理已接入的 ACP 智能体：测试连接、设置权限模式与主动建任务，并查看审计记录。预置提示词的智能体请在主导航「智能体」中配置。
           </p>
         </div>
       </header>
@@ -529,53 +530,16 @@ function AgentsSection({ agents, onOpenAgents }: { agents: Agent[]; onOpenAgents
         </div>
       </div>
 
-      <section className="settings-card" aria-labelledby="settings-agents-heading">
+      <section className="settings-card settings-card--acp" aria-labelledby="settings-agents-heading">
         <div className="settings-card__head">
           <div>
             <h3 id="settings-agents-heading">ACP 连接与权限</h3>
-            <p>权限模式按智能体、按设备本地生效；未声明的能力不会显示为可用。</p>
+            <p>权限模式与主动建任务按设备本地生效；未声明的能力不会显示为可用，所有 MCP 工具调用写入审计。</p>
           </div>
-          <Button variant="secondary" size="sm" onClick={onOpenAgents} data-testid="settings-open-agents">
-            管理智能体
-            <ArrowUpRight size={14} aria-hidden="true" />
-          </Button>
         </div>
-        {agents.length === 0 ? (
-          <EmptyState
-            icon={<Bot size={20} aria-hidden="true" />}
-            title="还没有接入智能体"
-            description="在「智能体」页添加自定义 ACP 命令或启用内置模板后，这里会显示连接与权限概况。"
-            action={
-              <Button variant="primary" size="sm" onClick={onOpenAgents}>
-                前往智能体页
-              </Button>
-            }
-          />
-        ) : (
-          <ul className="settings-agent-list">
-            {agents.map((agent) => (
-              <li key={agent.id} className="settings-agent-row" data-testid={`settings-agent-${agent.id}`}>
-                <Avatar glyph={agent.glyph} tone={agent.tone} size="md" />
-                <div className="settings-agent-row__main">
-                  <div className="settings-agent-row__title">
-                    <span className="settings-agent-row__name">{agent.name}</span>
-                    <Badge tone={agent.kind === 'builtin' ? 'accent' : 'outline'}>
-                      {agent.kind === 'builtin' ? '内置模板' : '自定义命令'}
-                    </Badge>
-                  </div>
-                  <div className="settings-agent-row__meta">
-                    <span>权限模式：{PERMISSION_MODE_LABEL[agent.permissionMode]}</span>
-                    <span>
-                      主动建任务：
-                      {agent.canCreateTasks ? `开启 · 每日上限 ${agent.proactiveDailyLimit} 条` : '关闭'}
-                    </span>
-                  </div>
-                </div>
-                <HealthBadge health={agent.health} />
-              </li>
-            ))}
-          </ul>
-        )}
+        <div className="settings-acp-panel">
+          <AcpAgentsPanel />
+        </div>
       </section>
 
       <div className="settings-note">
@@ -599,7 +563,7 @@ function formatTimeout(timeoutMs: number): string {
   return Number.isInteger(seconds) ? `${seconds} 秒` : `${seconds.toFixed(1)} 秒`;
 }
 
-function ModelsSection({ onOpenModels }: { onOpenModels: () => void }) {
+function ModelsSection() {
   const [status, setStatus] = useState<LlmStatus | null>(null);
   const [loadState, setLoadState] = useState<ModelLoadState>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -714,11 +678,7 @@ function ModelsSection({ onOpenModels }: { onOpenModels: () => void }) {
             ) : null}
           </div>
           <div className="settings-card__actions">
-            <Button variant="secondary" size="sm" onClick={onOpenModels} data-testid="settings-open-models">
-              配置模型服务
-              <ArrowUpRight size={14} aria-hidden="true" />
-            </Button>
-            <span className="hint">配置入口：智能体 → 模型服务；API Key 不会在此页展示。</span>
+            <span className="hint">API Key 不会在此页展示；密钥由主进程经 safeStorage 加密保存。</span>
           </div>
         </section>
 
@@ -737,6 +697,22 @@ function ModelsSection({ onOpenModels }: { onOpenModels: () => void }) {
           </ul>
         </section>
       </div>
+
+      <section
+        className="settings-card settings-model-config"
+        aria-labelledby="settings-model-config-heading"
+        data-testid="settings-model-config"
+      >
+        <div className="settings-card__head">
+          <div>
+            <h3 id="settings-model-config-heading">模型服务配置</h3>
+            <p>调整任务助手使用的服务端点与默认模型；API Key 不会在此页展示，密钥由主进程经 safeStorage 加密保存。</p>
+          </div>
+        </div>
+        <div className="settings-model-config__panel">
+          <ModelServiceConfigPanel />
+        </div>
+      </section>
     </div>
   );
 }
@@ -800,7 +776,7 @@ function WorkspaceSection({
             智能体
           </span>
           <strong className="settings-stat__value">{agentsCount}</strong>
-          <span className="settings-stat__hint">内置模板与自定义命令</span>
+          <span className="settings-stat__hint">已接入的 ACP 智能体</span>
         </div>
         <div className="settings-stat" data-testid="settings-count-sources">
           <span className="settings-stat__label">
@@ -947,11 +923,11 @@ function WorkspaceSection({
                 data-testid="settings-open-agents-from-workspace"
               >
                 <span className="link-card__icon" aria-hidden="true">
-                  <Server size={15} />
+                  <Bot size={15} />
                 </span>
                 <span className="link-card__text">
-                  <span className="link-card__title">智能体连接与权限</span>
-                  <span className="link-card__desc">ACP 命令、能力握手与审计记录</span>
+                  <span className="link-card__title">预置提示词智能体</span>
+                  <span className="link-card__desc">常用工作指令、外部智能体与模型预设</span>
                 </span>
                 <ArrowUpRight size={14} aria-hidden="true" className="settings-link-arrow" />
               </button>
@@ -1165,11 +1141,11 @@ export function SettingsPage({
     } else if (visibleActiveId === 'widget') {
       panel = <WidgetSection pendingTodos={todosCount} onOpenPreview={requestWidgetPreview} />;
     } else if (visibleActiveId === 'agents') {
-      panel = <AgentsSection agents={agents} onOpenAgents={() => navigate('/agents')} />;
+      panel = <AgentsSection agents={agents} />;
     } else if (visibleActiveId === 'external') {
       panel = <ExternalAgentsSettings />;
     } else if (visibleActiveId === 'models') {
-      panel = <ModelsSection onOpenModels={() => navigate('/agents?tab=models')} />;
+      panel = <ModelsSection />;
     } else if (visibleActiveId === 'workspace') {
       panel = (
         <WorkspaceSection

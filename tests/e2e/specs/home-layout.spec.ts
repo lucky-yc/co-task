@@ -361,10 +361,10 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       const { page, errors } = harness;
       await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '智能体', exact: true }).click();
       await expect(page.getByRole('heading', { level: 1, name: '智能体', exact: true })).toBeVisible();
-      const builtin = page.getByTestId('agent-card-agent_mock');
-      await expect(builtin).toBeVisible();
-      await expect(builtin.locator('[data-agent-logo]')).toHaveCount(0);
-      await expect(builtin.locator('.ui-avatar')).toBeVisible();
+      const presetCard = page.getByTestId('preset-agent-card-preset-weekly');
+      await expect(presetCard).toBeVisible();
+      await expect(presetCard.locator('[data-agent-logo]')).toHaveCount(0);
+      await expect(presetCard.locator('.ui-avatar')).toBeVisible();
 
       await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '设置', exact: true }).click();
       await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();

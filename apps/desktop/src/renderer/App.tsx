@@ -24,6 +24,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import { TasksPage } from './pages/TasksPage';
 import { InboxPage } from './pages/InboxPage';
 import { AgentsPage } from './pages/AgentsPage';
+import { AgentConfigPage } from './pages/AgentConfigPage';
 import { SessionsPage } from './pages/SessionsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
@@ -227,7 +228,8 @@ function AppShell() {
     );
   }
 
-  const pageLabel = PAGE_LABELS[location.pathname] ?? '总览';
+  const pageLabel =
+    PAGE_LABELS[normalizedPath] ?? (normalizedPath.startsWith('/agents/') ? '智能体' : '总览');
   const ThemeIcon = resolvedTheme === 'dark' ? Sun : Moon;
 
   return (
@@ -348,6 +350,8 @@ export function App() {
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/inbox" element={<InboxPage />} />
         <Route path="/agents" element={<AgentsPage />} />
+        <Route path="/agents/new" element={<AgentConfigPage />} />
+        <Route path="/agents/:agentId/edit" element={<AgentConfigPage />} />
         <Route path="/sessions" element={<SessionsPage />} />
         <Route path="*" element={<Navigate to="/overview" replace />} />
       </Route>
