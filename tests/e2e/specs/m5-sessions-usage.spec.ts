@@ -304,7 +304,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
       await expect(page.getByText('已用上下文包新建会话，并自动关联任务')).toBeVisible();
       await expect(page.locator('.tl-bubble--user').filter({ hasText: editedMarker })).toBeVisible();
       await expect(
-        page.locator('[data-testid^="turn-footer-"]').filter({ hasText: 'stopReason: end_turn' })
+        page.locator('[data-testid^="turn-footer-"][data-stop-reason="end_turn"]')
       ).toBeVisible({ timeout: 25_000 });
       expect(errors).toEqual([]);
     } finally {

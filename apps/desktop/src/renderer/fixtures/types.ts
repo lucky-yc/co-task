@@ -206,7 +206,7 @@ export type TimelineItem =
       scopeNote: string;
       status: PermissionStatus;
     }
-  | { kind: 'turn_footer'; id: string; stopReason: string; durationLabel: string; tokensLabel: string; costLabel?: string }
+  | { kind: 'turn_footer'; id: string; stopReason: string; durationLabel: string; tokensLabel: string; costLabel?: string; timeLabel?: string }
   | { kind: 'system_note'; id: string; text: string; tone: 'info' | 'warning' | 'success' }
   | {
       kind: 'proactive_task';

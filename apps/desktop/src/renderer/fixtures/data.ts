@@ -553,7 +553,8 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
       stopReason: 'end_turn',
       durationLabel: '42.6 秒',
       tokensLabel: '未上报',
-      costLabel: 'Agent 上报 USD 0.18'
+      costLabel: 'Agent 上报 USD 0.18',
+      timeLabel: '2026-12-27 15:42'
     }
   ],
   s_contracts: [
@@ -728,7 +729,8 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
       id: 'ev_comp_footer',
       stopReason: 'end_turn',
       durationLabel: '36.1 秒',
-      tokensLabel: '未上报'
+      tokensLabel: '未上报',
+      timeLabel: '2026-12-26 18:20'
     }
   ],
   s_minutes: [
@@ -743,7 +745,8 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
       id: 'ev_minutes_footer',
       stopReason: 'end_turn',
       durationLabel: '18.4 秒',
-      tokensLabel: '未上报'
+      tokensLabel: '未上报',
+      timeLabel: '2026-12-26 15:10'
     }
   ]
 };
