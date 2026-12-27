@@ -209,12 +209,12 @@ function SettingsDialog({
   const listRef = useRef<HTMLUListElement>(null);
   const mountedRef = useRef(true);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
       mountedRef.current = false;
-    },
-    []
-  );
+    };
+  }, []);
 
   useEffect(() => {
     if (!dropdownOpen) return;
@@ -626,12 +626,12 @@ export function ExternalAgentsSettings() {
   const mountedRef = useRef(true);
   const openingSettingsRef = useRef<string | null>(null);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
       mountedRef.current = false;
-    },
-    []
-  );
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -750,7 +750,6 @@ export function ExternalAgentsSettings() {
         <header className="settings-view__head">
           <div className="settings-view__titles">
             <h2 className="settings-view__title">外部智能体</h2>
-            <p className="settings-view__desc">外部智能体的安装、登录和状态。</p>
           </div>
         </header>
         <section className="settings-card">
@@ -772,7 +771,6 @@ export function ExternalAgentsSettings() {
       <header className="settings-view__head">
         <div className="settings-view__titles">
           <h2 className="settings-view__title">外部智能体</h2>
-          <p className="settings-view__desc">外部智能体的安装、登录和状态。</p>
         </div>
       </header>
 
@@ -910,7 +908,6 @@ export function ExternalAgentsSettings() {
                           className="icon-btn settings-external-icon-btn"
                           aria-label={`${agent.name} 运行设置`}
                           title="运行设置"
-                          disabled={busy !== null}
                           data-testid={`external-agent-settings-${agent.providerId}`}
                           onClick={() => void openRuntimeSettings(agent)}
                         >

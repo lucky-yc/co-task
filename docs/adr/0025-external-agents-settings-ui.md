@@ -19,7 +19,7 @@
 
 ### 1. 设置页导航与旧页签收敛
 
-- `SettingsPage` 的 `SettingsSectionId` 新增 `'external'`，位于「智能体」分组、`agents` 与 `models` 之间，标题「外部智能体」、描述「外部智能体的安装、登录和状态。」；关键词包含“外部智能体 / 外部 CLI / 安装 / 登录 / 状态 / 检测 / 更新 / 运行 / 路径 / 可安装 / 目录 / 入口”，并刻意避开“模型 / 同步 / 待办窗 / 数据库 / 备份”，保持既有设置搜索命中数与语义不变。
+- `SettingsPage` 的 `SettingsSectionId` 新增 `'external'`，位于「智能体」分组、`agents` 与 `models` 之间，标题「外部智能体」、搜索索引描述「外部智能体的安装、登录和状态。」（`description` 仅用于导航搜索匹配，面板头部只显示标题，不渲染 `.settings-view__desc` 说明块）；关键词包含“外部智能体 / 外部 CLI / 安装 / 登录 / 状态 / 检测 / 更新 / 运行 / 路径 / 可安装 / 目录 / 入口”，并刻意避开“模型 / 同步 / 待办窗 / 数据库 / 备份”，保持既有设置搜索命中数与语义不变。
 - 设置页仍由 `AppShell` 在 `/settings` 分支渲染，不新增顶层路由，不持久化当前选中分区（刷新回到外观）。
 - `AgentsPage` 删除外部智能体标签及其状态、导入与渲染分支，仅保留「智能体 / 模型服务」两个标签（`?tab=agents|models`）；`?tab=external` 不再存在。旧「安装 / 代理」子页签与拖拽排序手柄未实现。
 
@@ -32,7 +32,7 @@
   - 展开态显示环境说明行（如「环境已就绪」「环境未就绪：未检测到 CLI」「环境未就绪：请在终端运行 qodercn login」）以及默认折叠的「详情」`<details>`；
   - 「详情」保留并重组原有能力：检查更新、验证 ACP、安装渠道徽标、登录状态（仅布尔与 `qodercn login` 指引，不显示账号/邮箱）、更新状态与升级提示（手动升级命令、不自动执行）、检测结果（CLI 路径、启动参数说明、错误提示）、手动 CLI 路径覆盖/恢复自动检测、安装说明与文档（原有注册表 URL，复制按钮）。
 - 受控 `<details open>` 不使用 `onToggle`（初始占位状态挂载会触发 `toggle` 并把 map 锁为打开），改为在 `<summary>` 的点击中 `preventDefault()` 后按当前状态取反，覆盖「详情」「安装说明与文档」「可安装」三处。
-- 启用开关、路径覆盖、重新检测、验证 ACP、检查更新均沿用原服务层并发/冷却/路径校验逻辑；弹窗与主面板按钮在 `busy` 期间禁用，避免并发写覆盖。
+- 启用开关、路径覆盖、重新检测、验证 ACP、检查更新均沿用原服务层并发/冷却/路径校验逻辑；启用开关与写操作在 `busy` 期间禁用，避免并发写覆盖。运行设置齿轮始终可点击，不随检测 `busy` 禁用，避免刚进入设置时点击无响应；读取与保存由 `openingSettingsRef`、`saving` 及卸载保护控制并发与陈旧结果。
 
 ### 3. 运行设置弹窗
 
@@ -43,7 +43,7 @@
   - 点击面板外区域（`click` 监听，而非 `pointerdown`，避免收缩布局导致随后的取消点击落空）关闭并清空搜索。弹窗顶部固定为 `max(16px, calc(50vh - 355px))` 且仅水平居中，避免内嵌面板展开使弹窗上移、触发器在指针下移位导致误选或取消按钮落空。
   - 模型为固定预设，不联网拉取：`默认`（存 `null`，说明“不指定默认模型，沿用该智能体当前配置”）、`DeepSeek-Flash`（`deepseek-flash`）、`Auto (default)`（`auto`）、`Fast`（`fast`）、`Qwen4-Max`（`qwen4-max`）、`Qwen3.8-Max`（`qwen3.8-max`）、`Qwen3.8-Flash`（`qwen3.8-flash`）、`Step-5`（`step-5`）。
 - 启动超时输入占位「默认」+ 单位「秒」，提示“留空用默认值，本机启动慢时调大。”；留空合法（存 `null`），非空先按 `/^\d+$/` 校验再要求 1–600 的整数秒（拒绝 `1e2` 等科学计数法），否则显示校验错误「请输入 1–600 的整数秒，或留空使用默认值」且不调用保存。说明文案明确“仅在 CoTask 内对新对话、委派和任务生效，不修改该工具的本地配置。”
-- 保存成功关闭弹窗并更新本地状态；保存失败显示错误且保留输入；保存中禁用关闭按钮与动作；异步读取/保存带卸载保护，避免关闭后写状态；打开弹窗不因禁用触发器而丢失焦点，保存/取消后焦点回到齿轮按钮。
+- 保存成功关闭弹窗并更新本地状态；保存失败显示错误且保留输入；保存中禁用关闭按钮与动作；异步读取/保存带卸载保护（`mountedRef` 在 effect setup 中重置为 `true`，兼容 React StrictMode 开发态 effect 双调用，避免读取结果被静默丢弃），避免关闭后写状态；运行设置齿轮不因检测 busy 被禁用，打开弹窗不丢焦点，保存/取消后焦点回到齿轮按钮。
 - 弹窗与外部智能体面板在 1080×680 最小窗口验证无横向溢出，弹窗内展开下拉后可滚动且「取消」始终可点击。
 
 ### 4. 持久化、契约与 ACP 应用
@@ -75,7 +75,7 @@
 
 ### 6. 视觉、可访问性与响应式
 
-- 复用设计令牌与 `.settings-*` 样式，无硬编码颜色；新增样式集中在 `app.css` 的 `.settings-external-*` 段。
+- 复用设计令牌与 `.settings-*` 样式，无硬编码颜色；新增样式集中在 `app.css` 的 `.settings-external-*` 段。设置左栏直接子项（`.settings-sidebar__head` / `.settings-search` / `.settings-sidebar__nav` / `.settings-sidebar__foot`）设置 `flex: none`，窗口高度被压缩（如打开开发者工具）时搜索框保持 34px 高度，超出部分由 `.settings-sidebar` 纵向滚动。
 - 弹窗宽度 `min(520px, calc(100vw - 48px))`，顶部固定且仅水平居中；模型下拉为流内面板，避免溢出弹窗或遮挡 footer；搜索图标左内边距 18px 避免与占位文字重叠；1080×680 下保持双列卡片同排与主面板无横向溢出，弹窗展开下拉后可滚动并验证取消按钮可点击。
 - 可交互控件保留可见焦点与 `aria-label`/`aria-expanded`/`aria-controls`/`aria-activedescendant`/`role="combobox"`/`role="listbox|option"`/`aria-selected`/`role="switch"`/`aria-pressed`；错误信息使用 `role="alert"`；弹窗关闭后焦点归还 `ModalContent`（无可用触发器时回退 `#main-content`）。
 
@@ -91,8 +91,8 @@
   - `session-manager.test.ts` 37 项（新建会话应用 `model=deepseek-flash` 与 `thought_level=max`、恢复/继续 resume、继续 load 回退应用、单配置项失败不阻断、未声明配置项不改动、初始化与继续 load 回放启动超时传播、preflight 提示「设置 → 外部智能体」等）；
   - `packages/acp-host/test/elicitation-models.test.ts` 5 项（env 门控配置项、`setConfigOption` 更新、load/resume 返回配置项断言）。
 - E2E：
-  - `m8-external-agents.spec.ts` 6 项：设置页框架与静态目录（含 WorkBuddy/Codex、无旧页签与配置类型组）；未安装；启动器不受支持；未登录；已就绪（折叠/展开、详情、更新、重新检测、启用、验证 ACP、路径覆盖、旧 AgentsPage 仅两个标签）；运行设置弹窗（combobox ARIA/搜索、方向键/Home/End/Enter、触发器/搜索/思考强度上的 Escape 只关下拉或按预期处理、无效超时 `1e2` 拒绝、保存、重开与刷新后持久化、保存/取消后焦点回齿轮）。
-  - `settings.spec.ts` 5 项：导航项数 5→6、搜索「外部智能体」命中 1 项、1080×680 最小窗口外部智能体面板双列卡片无横向溢出且打开运行设置弹窗/下拉后无横向溢出并可点击取消关闭。
+  - `m8-external-agents.spec.ts` 6 项：设置页框架与静态目录（含面板无 `.settings-view__desc`、运行设置齿轮立即可用、WorkBuddy/Codex、无旧页签与配置类型组）；未安装；启动器不受支持；未登录；已就绪（折叠/展开、详情、更新、重新检测、启用、验证 ACP、路径覆盖、旧 AgentsPage 仅两个标签）；运行设置弹窗（combobox ARIA/搜索、方向键/Home/End/Enter、触发器/搜索/思考强度上的 Escape 只关下拉或按预期处理、无效超时 `1e2` 拒绝、保存、重开与刷新后持久化、保存/取消后焦点回齿轮）。
+  - `settings.spec.ts` 5 项：导航项数 5→6、搜索「外部智能体」命中 1 项、1080×680 最小窗口外部智能体面板双列卡片无横向溢出且打开运行设置弹窗/下拉后无横向溢出并可点击取消关闭；用 CDP 将视口压缩到 1080×300 验证 `.settings-search` 高度 ≥34px 且侧栏滚动。
   - `m8-visual.spec.ts` 5 项：外部智能体浅/深色、新增运行设置弹窗（模型下拉展开）浅色、禅道配置浅/深色。
 - 视觉基线：
   - `external-agents-{light,dark}-visual-win32.png` 随设置页新界面刷新；新增 `external-runtime-settings-light-visual-win32.png`；
@@ -114,6 +114,21 @@
 - 构建：`pnpm -r --if-present build` 通过。
 - 全量 E2E：`pnpm --filter @cotask/e2e test` 通过（46/46，5.0m；含 `m8-external-agents.spec.ts` 6 项与 `settings.spec.ts` 5 项）。
 - 视觉：`pnpm --filter @cotask/e2e test:visual` 通过（16/16，41.3s；先以 `--update-snapshots` 新增 1 张并刷新其余 7 张基线并人工检查，最终复跑无差异）。
+
+### 人工检查反馈修正（2026-12-27）
+
+人工检查发现三项问题，均已在同一分支修正并实机（dev + Playwright CDP）复验：
+
+1. 设置左栏搜索框在打开开发者工具压缩高度时被挤压：侧栏直接子项补 `flex: none`，1080×300 视口下 `.settings-search` 实测 34px（修复前 18px），侧栏 `clientHeight 268 / scrollHeight 501` 改为滚动；E2E 增加 CDP 视口覆盖断言。
+2. 设置 → 外部智能体面板头部移除 `.settings-view__desc` 说明块：无 API 降级态与正常态都不再渲染；导航搜索仍保留 `description` 元数据用于命中；`m8-external-agents.spec.ts` 断言面板内 `.settings-view__desc` 数量为 0。
+3. 外部智能体运行设置齿轮点击无效：① 移除齿轮 `disabled={busy !== null}`，不再因进入设置时的自动检测阻塞点击；② 修复 React StrictMode 下 `mountedRef` 在 effect 首次 cleanup 后永久为 `false` 导致 `getRuntimeSettings` 结果被丢弃（开发态静默无弹窗，生产构建不复现）；父组件与弹窗均改为 effect setup 重置 `true`。实机验证齿轮打开弹窗、取消、保存（保持原值）与展开切换正常；E2E 增加齿轮立即可用断言。
+
+复跑门禁（2026-12-27，本机 Windows 11）：
+
+- typecheck、eslint、contrast（79 enforced / 4 waived / 0 failure）、递归构建通过；
+- Vitest 90 文件 737 项、契约 2 文件 8 项、安全 13 文件 87 项、Mock ACP 6 文件 55 项、DB 冒烟通过；
+- 视觉 16/16（刷新 `external-agents-{light,dark}` 与 `external-runtime-settings-light` 3 张仅反映说明块移除/内容上移，人工查看实际截图确认无布局回退）；
+- 全量 E2E 46/46（3.8m；修复新增的视口压缩用例初版误用窗口最小尺寸导致未生效，改为 CDP 视口覆盖后通过）。
 
 ## 影响与权衡
 
@@ -140,3 +155,4 @@
   - 目录文案改为未来时态，Cursor 改为不可复制安装指引，复制命令增加 `aria-live` 播报；1080×680 补充弹窗展开下拉与点击取消的 E2E 断言；
   - 已安装计数仅统计已检测安装项，但保留 Qoder CN 未安装/不受支持行在列表中用于展示检测与安装指引，为本版本单 provider 检测入口的有意保留（不宣称其已安装）。
 - **复审与验证**：上述修复后完整复跑 typecheck/lint/对比度、mock 6 文件 55 项、Vitest 90 文件 737 项、契约 2 文件 8 项、安全 13 文件 87 项、递归构建、隔离 DB 冒烟、视觉 16/16、全量 E2E 46/46；最终弹窗交互修复（固定顶部、Escape 守卫、外部 click 关闭）后再次复跑 typecheck/lint/对比度、桌面构建、视觉 16/16 与全量 E2E 46/46 均通过。无未关闭的 P0/P1/P2；剩余验证边界为真实 Qoder CN 上运行设置的端到端应用未单独真机验证（由 mock ACP + 单测 + E2E 覆盖），静态目录 7 项未接入检测/安装/启动。
+- **人工检查反馈修正（2026-12-27）**：设置侧栏搜索压缩、面板说明块移除与运行设置齿轮点击无效三项反馈已修正并实机复验，记录见「测试与证据」；复跑全部门禁通过，无新增未关闭问题。

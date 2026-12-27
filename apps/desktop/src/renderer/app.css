@@ -3834,6 +3834,7 @@ ol {
 }
 
 .settings-sidebar__head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3877,6 +3878,7 @@ ol {
 
 .settings-search {
   position: relative;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -3943,6 +3945,7 @@ ol {
 }
 
 .settings-sidebar__nav {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -4043,6 +4046,7 @@ ol {
 }
 
 .settings-sidebar__foot {
+  flex: none;
   margin-top: auto;
   display: flex;
   align-items: center;

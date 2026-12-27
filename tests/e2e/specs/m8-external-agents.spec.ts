@@ -55,6 +55,7 @@ async function openExternalSettings(page: Page): Promise<void> {
   await expect(page.getByTestId('external-agents-panel')).toBeVisible();
   const card = page.getByTestId('external-agent-card-qoder-cn');
   await expect(card).toBeVisible();
+  await expect(page.getByTestId('external-agent-settings-qoder-cn')).toBeEnabled();
 }
 
 async function openAgentDetails(card: Locator): Promise<void> {
@@ -123,7 +124,7 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
 
     const panel = page.getByTestId('settings-panel-external');
     await expect(panel.getByRole('heading', { level: 2, name: '外部智能体', exact: true })).toBeVisible();
-    await expect(panel).toContainText('外部智能体的安装、登录和状态。');
+    await expect(panel.locator('.settings-view__desc')).toHaveCount(0);
     await expect(
       panel.getByRole('heading', { level: 3, name: '这台电脑上的外部智能体', exact: true })
     ).toBeVisible();

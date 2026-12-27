@@ -489,6 +489,28 @@ test.describe('CoTask 设置页独立工作区', () => {
       expect(statusBox!.y + statusBox!.height).toBeGreaterThanOrEqual(679);
       await expect(statusbar).toContainText('数据库正常');
       await expect(statusbar).toContainText('M0 原型 · 本地演示数据');
+
+      // 高度受限（类似打开开发者工具挤压内容区）时侧栏搜索框不被压缩，侧栏改为滚动。
+      // 窗口有最小高度限制，用 CDP 覆盖视口高度模拟渲染区被挤压。
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', {
+          width: 1080,
+          height: 300,
+          deviceScaleFactor: 1,
+          mobile: false
+        });
+        const searchBox = await page.locator('.settings-search').boundingBox();
+        expect(searchBox).not.toBeNull();
+        expect(searchBox!.height).toBeGreaterThanOrEqual(34);
+        const sidebarScroll = await page.locator('.settings-sidebar').evaluate((el) => ({
+          clientHeight: el.clientHeight,
+          scrollHeight: el.scrollHeight
+        }));
+        expect(sidebarScroll.scrollHeight).toBeGreaterThan(sidebarScroll.clientHeight);
+      } finally {
+        await cdp.send('Emulation.clearDeviceMetricsOverride');
+      }
     } finally {
       await app.close().catch(() => {});
       cleanupDataDir(dataDir);
