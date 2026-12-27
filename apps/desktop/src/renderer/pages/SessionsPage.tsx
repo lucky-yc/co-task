@@ -13,6 +13,7 @@ import {
   ArrowUp,
   Bot,
   ChartColumn,
+  Check,
   ChevronDown,
   ChevronRight,
   Circle,
@@ -23,7 +24,9 @@ import {
   CircleX,
   Clock,
   CloudDownload,
+  Copy,
   EyeOff,
+  GitBranch,
   Info,
   Paperclip,
   Plus,
@@ -59,6 +62,7 @@ import { AgentLogo } from '../components/AgentLogo';
 type PermissionItem = Extract<TimelineItem, { kind: 'permission_request' }>;
 type ToolItem = Extract<TimelineItem, { kind: 'tool_call' }>;
 type ProactiveItem = Extract<TimelineItem, { kind: 'proactive_task' }>;
+type TurnFooterItem = Extract<TimelineItem, { kind: 'turn_footer' }>;
 
 const SESSION_STATUS_META: Record<SessionStatus, { label: string; tone: BadgeToneName }> = {
   running: { label: '执行中', tone: 'blue' },
@@ -146,6 +150,24 @@ function buildTimelineSegments(timeline: TimelineItem[]): TimelineSegment[] {
   }
   flush();
   return segments;
+}
+
+function buildTurnCopyTexts(timeline: TimelineItem[]): Map<string, string> {
+  const texts = new Map<string, string>();
+  let parts: string[] = [];
+  for (const item of timeline) {
+    if (item.kind === 'user_message') {
+      parts = [];
+    } else if (item.kind === 'agent_message') {
+      if (item.text.trim()) {
+        parts.push(item.text);
+      }
+    } else if (item.kind === 'turn_footer') {
+      texts.set(item.id, parts.join('\n\n'));
+      parts = [];
+    }
+  }
+  return texts;
 }
 
 function errorText(error: unknown): string {
@@ -532,14 +554,101 @@ function ChainGroup({
 
 /* ------------------------------ Timeline row ----------------------------- */
 
+function copyTextToClipboard(text: string): Promise<void> {
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.top = '-9999px';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    return document.execCommand('copy')
+      ? Promise.resolve()
+      : navigator.clipboard.writeText(text);
+  } finally {
+    textarea.remove();
+  }
+}
+
+function TurnFooter({ item, copyText }: { item: TurnFooterItem; copyText: string }) {
+  const pushToast = usePrototypeStore((state) => state.pushToast);
+  const [copied, setCopied] = useState(false);
+  const resetTimer = useRef<number | null>(null);
+  const canCopy = copyText.length > 0;
+
+  useEffect(
+    () => () => {
+      if (resetTimer.current !== null) {
+        window.clearTimeout(resetTimer.current);
+      }
+    },
+    []
+  );
+
+  const handleCopy = async () => {
+    if (!canCopy) return;
+    try {
+      await copyTextToClipboard(copyText);
+      setCopied(true);
+      if (resetTimer.current !== null) {
+        window.clearTimeout(resetTimer.current);
+      }
+      resetTimer.current = window.setTimeout(() => setCopied(false), 1600);
+      pushToast('已复制模型输出', 'success');
+    } catch {
+      pushToast('复制失败，请稍后重试', 'warning');
+    }
+  };
+
+  return (
+    <div className="tl-turn-footer" data-testid={`turn-footer-${item.id}`} data-stop-reason={item.stopReason}>
+      <div className="tl-turn-footer__actions">
+        <button
+          type="button"
+          className="tl-turn-footer__btn"
+          aria-label={copied ? '已复制' : '复制'}
+          title={copied ? '已复制' : '复制模型输出'}
+          disabled={!canCopy}
+          onClick={() => void handleCopy()}
+        >
+          {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+        </button>
+        <span className="tl-turn-footer__slot" title="从此处创建新的分支任务（暂未开放）">
+          <button
+            type="button"
+            className="tl-turn-footer__btn"
+            aria-label="从此处创建新的分支任务"
+            disabled
+          >
+            <GitBranch size={15} aria-hidden="true" />
+          </button>
+        </span>
+      </div>
+      <div className="tl-turn-footer__meta">
+        {item.timeLabel ? <span className="tl-turn-footer__time">{item.timeLabel}</span> : null}
+        {item.durationLabel ? (
+          <span className="tl-turn-footer__duration">
+            <Clock size={12} aria-hidden="true" />
+            {item.durationLabel}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function TimelineRow({
   item,
   agent,
-  sessionId
+  sessionId,
+  copyText = ''
 }: {
   item: LeafTimelineItem;
   agent?: Agent;
   sessionId: string;
+  copyText?: string;
 }) {
   switch (item.kind) {
     case 'user_message':
@@ -583,18 +692,7 @@ function TimelineRow({
     case 'proactive_task':
       return <ProactiveTaskCard item={item} />;
     case 'turn_footer':
-      return (
-        <div className="tl-turn-footer" data-testid={`turn-footer-${item.id}`}>
-          <span>
-            回合结束 · <code>stopReason: {item.stopReason}</code>
-          </span>
-          <span>
-            <Clock size={12} aria-hidden="true" /> {item.durationLabel}
-          </span>
-          <span>Token：{item.tokensLabel}</span>
-          {item.costLabel ? <span>{item.costLabel}</span> : null}
-        </div>
-      );
+      return <TurnFooter item={item} copyText={copyText} />;
     case 'system_note':
       return (
         <div className={`tl-system tl-system--${item.tone}`} role="note">
@@ -832,6 +930,7 @@ function SessionCenter({
   const sessionsApi = store.liveMode && typeof window !== 'undefined' ? window.api?.sessions : undefined;
   const importState = session.importState;
   const timeline = store.timelines[session.id] ?? [];
+  const turnCopyTexts = buildTurnCopyTexts(timeline);
   const statusMeta = SESSION_STATUS_META[session.status];
   const usage = session.usage;
   const contextRatio =
@@ -1163,6 +1262,7 @@ function SessionCenter({
                   item={segment.item}
                   agent={agent}
                   sessionId={session.id}
+                  copyText={segment.item.kind === 'turn_footer' ? (turnCopyTexts.get(segment.item.id) ?? '') : undefined}
                 />
               );
             }

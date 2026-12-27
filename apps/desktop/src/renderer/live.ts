@@ -15,7 +15,7 @@ import type {
   TaskDto
 } from '@cotask/core';
 import type { AvatarTone } from '@cotask/ui';
-import { formatNumber } from './lib/format';
+import { formatNumber, formatTimestampLabel } from './lib/format';
 import type {
   Agent,
   AuditRecord,
@@ -1026,6 +1026,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         if (!p) break;
         const id = `turn:${p.turnId ?? event.eventId}`;
         const tokenSummary = p.tokenSummary ?? null;
+        const timeLabel = formatTimestampLabel(event.createdAt);
         map.set(id, {
           kind: 'turn_footer',
           id,
@@ -1033,7 +1034,8 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
           durationLabel: formatShortDuration(p.durationMs),
           tokensLabel: tokenSummary
             ? `合计 ${formatNumber(tokenSummary.total)}（输入 ${formatNumber(tokenSummary.input)} · 输出 ${formatNumber(tokenSummary.output)}）`
-            : '未上报'
+            : '未上报',
+          ...(timeLabel ? { timeLabel } : {})
         });
         break;
       }

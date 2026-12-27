@@ -46,6 +46,7 @@ import {
   TODOS,
   buildUsageRecords
 } from './fixtures/data';
+import { formatTimestampLabel } from './lib/format';
 import {
   mapAgentDto,
   mapInboxItemDto,
@@ -881,7 +882,8 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
             id: nextId('ev_footer'),
             stopReason: 'end_turn',
             durationLabel: '回放历史',
-            tokensLabel: '未上报'
+            tokensLabel: '未上报',
+            timeLabel: formatTimestampLabel(new Date())
           }
         ];
       }

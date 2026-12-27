@@ -153,7 +153,7 @@ test.describe('M3 托盘、快捷键与通知', () => {
       await expect(main.getByTestId(cardIds[index] ?? '')).toHaveAttribute('data-status', choice);
     }
     await expect(main.locator(PENDING_PERMISSION)).toHaveCount(0);
-    await expect(main.locator('[data-testid^="turn-footer-"]').filter({ hasText: 'stopReason: end_turn' })).toBeVisible({
+    await expect(main.locator('[data-testid^="turn-footer-"][data-stop-reason="end_turn"]')).toBeVisible({
       timeout: 20_000
     });
     await expect(main.getByTestId('session-status')).toContainText('空闲');

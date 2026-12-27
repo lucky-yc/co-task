@@ -127,7 +127,7 @@ test.describe('CoTask M0 原型端到端走查', () => {
     await page.getByRole('button', { name: '发送', exact: true }).click();
     await expect(page.locator('.tl-bubble--agent').filter({ hasText: 'pong' })).toBeVisible({ timeout: 20_000 });
     await expect(
-      page.locator('[data-testid^="turn-footer-"]').filter({ hasText: 'stopReason: end_turn' })
+      page.locator('[data-testid^="turn-footer-"][data-stop-reason="end_turn"]')
     ).toBeVisible();
 
     // 会话 → 使用统计（M5 起为实时统计：刚完成的回合立即计入）

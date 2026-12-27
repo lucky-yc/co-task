@@ -111,7 +111,7 @@ function agentBubble(page: Page, text: string) {
 }
 
 function turnFooter(page: Page, stopReason: string) {
-  return page.locator('[data-testid^="turn-footer-"]').filter({ hasText: `stopReason: ${stopReason}` });
+  return page.locator(`[data-testid^="turn-footer-"][data-stop-reason="${stopReason}"]`);
 }
 
 async function openSessionFromList(page: Page, title: string): Promise<void> {

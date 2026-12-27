@@ -6566,28 +6566,86 @@ ol {
 }
 
 .tl-turn-footer {
-  align-self: center;
+  align-self: flex-start;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  padding: 2px 8px;
-  font-size: 10.5px;
+  padding: 2px 0;
+  font-size: 11px;
   color: var(--text-tertiary);
 }
 
-.tl-turn-footer > span {
+.tl-turn-footer__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tl-turn-footer__slot {
+  display: inline-flex;
+}
+
+.tl-turn-footer__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.tl-turn-footer__btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.tl-turn-footer__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tl-turn-footer__btn:disabled {
+  color: var(--text-tertiary);
+  opacity: 0.55;
+  cursor: default;
+}
+
+.tl-turn-footer__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 2px;
+}
+
+.tl-turn-footer__time {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tl-turn-footer__duration {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-
-.tl-turn-footer code {
-  padding: 0 4px;
-  border-radius: 4px;
-  background: var(--code-bg);
-  border: 1px solid var(--code-border);
-  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* Tool step detail blocks */

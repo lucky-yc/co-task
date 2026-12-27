@@ -102,7 +102,7 @@ test.describe('M7 §8.4 验收矩阵补充', () => {
     await page.getByLabel('发送消息').fill('ping');
     await page.getByRole('button', { name: '发送', exact: true }).click();
     await expect(page.locator('.tl-bubble--agent').filter({ hasText: 'pong' })).toBeVisible({ timeout: 20_000 });
-    await expect(page.locator('[data-testid^="turn-footer-"]').filter({ hasText: 'stopReason: end_turn' })).toBeVisible();
+    await expect(page.locator('[data-testid^="turn-footer-"][data-stop-reason="end_turn"]')).toBeVisible();
 
     await app.close();
     app = undefined;
