@@ -341,17 +341,14 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     }
     expect(JSON.stringify(readInvocations(fixture))).not.toContain('fixture-account');
 
-    // 原「智能体」页不再保留外部智能体页签
+    // 原「智能体」页不再保留外部智能体页签，只展示预置提示词智能体
     await page.getByTestId('settings-back').click();
     await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
     await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '智能体', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: '智能体', exact: true })).toBeVisible();
-    await expect(page.getByTestId('agent-card-agent_mock')).toBeVisible();
+    await expect(page.getByTestId('preset-agent-card-preset-weekly')).toBeVisible();
     await expect(page.getByRole('button', { name: '外部智能体', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('group', { name: '配置类型' }).getByRole('button')).toHaveText([
-      '智能体',
-      '模型服务'
-    ]);
+    await expect(page.getByRole('group', { name: '配置类型' })).toHaveCount(0);
   });
 
   test('运行设置弹窗：模型搜索与思考强度联动、超时校验、保存及刷新后保持', async () => {

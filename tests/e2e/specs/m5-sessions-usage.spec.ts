@@ -44,11 +44,14 @@ async function openNav(page: Page, label: string, heading: string): Promise<void
 }
 
 async function setMockAgentFullAccess(page: Page): Promise<void> {
-  await openNav(page, '智能体', '智能体');
+  await openNav(page, '设置', '设置');
+  await page.getByTestId('settings-nav-agents').click();
   const select = page.getByLabel(`权限模式：${MOCK_AGENT_NAME}`);
   await expect(select).toBeVisible();
   await select.selectOption('full_access');
   await expect(select).toHaveValue('full_access');
+  await page.getByTestId('settings-back').click();
+  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
 }
 
 async function createTaskAndStartSession(page: Page, title: string): Promise<void> {

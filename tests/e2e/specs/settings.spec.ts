@@ -349,22 +349,20 @@ test.describe('CoTask 设置页独立工作区', () => {
       const agentsPanel = page.getByTestId('settings-panel-agents');
       await expect(agentsPanel).toBeVisible();
       await expect(agentsPanel.getByRole('heading', { level: 2, name: '智能体', exact: true })).toBeVisible();
-      const agentRow = page.getByTestId('settings-agent-agent_mock');
-      await expect(agentRow).toBeVisible();
-      await expect(agentRow).toContainText('本地 Mock ACP 智能体');
-      await expect(agentRow).toContainText('内置模板');
-      await expect(agentRow).toContainText('权限模式：');
-      await expect(agentRow).toContainText('主动建任务：关闭');
+      const agentCard = agentsPanel.getByTestId('agent-card-agent_mock');
+      await expect(agentCard).toBeVisible();
+      await expect(agentCard).toContainText('本地 Mock ACP 智能体');
+      await expect(agentCard).toContainText('内置模板');
+      await expect(agentCard).toContainText('权限模式');
+      await expect(agentCard).toContainText('允许主动建任务');
+      await expect(agentCard).toContainText('默认关闭');
       await expect(page.getByTestId('settings-agent-total').locator('.settings-stat__value')).toHaveText('1');
       await expect(page.getByTestId('settings-agent-connected').locator('.settings-stat__value')).toHaveText('0');
       await expect(page.getByTestId('settings-agent-proactive').locator('.settings-stat__value')).toHaveText('0');
+      await expect.poll(() => currentHash(page)).toBe('#/settings');
+      await expect(page.getByTestId('settings-open-agents')).toHaveCount(0);
+      await expect(page.getByTestId('settings-open-models')).toHaveCount(0);
 
-      await page.getByTestId('settings-open-agents').click();
-      await expect.poll(() => currentHash(page)).toBe('#/agents');
-      await expect(page.getByRole('heading', { level: 1, name: '智能体', exact: true })).toBeVisible();
-      await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
-
-      await openSettingsFromNav(page);
       await page.getByTestId('settings-nav-models').click();
       const modelsPanel = page.getByTestId('settings-panel-models');
       await expect(modelsPanel).toBeVisible();
@@ -375,16 +373,18 @@ test.describe('CoTask 设置页独立工作区', () => {
       await expect(modelsPanel).toContainText('4 秒');
       await expect(page.getByTestId('settings-model-description')).toContainText('本地规则草稿');
       await expect(modelsPanel).toContainText('API Key 不会在此页展示');
-
-      await page.getByTestId('settings-open-models').click();
-      await expect.poll(() => currentHash(page)).toBe('#/agents?tab=models');
-      await expect(page.getByRole('heading', { level: 1, name: '智能体', exact: true })).toBeVisible();
-      await expect(page.locator('.models-grid')).toBeVisible();
+      const modelConfig = page.getByTestId('settings-model-config');
+      await expect(modelConfig).toBeVisible();
+      await expect(modelConfig.getByRole('heading', { level: 3, name: '模型服务配置', exact: true })).toBeVisible();
       await expect(
-        page.getByRole('heading', { level: 2, name: '模型服务（OpenAI 兼容）', exact: true })
+        modelConfig.getByRole('heading', { level: 2, name: '模型服务（OpenAI 兼容）', exact: true })
       ).toBeVisible();
+      await expect(modelConfig.getByLabel('模型服务 Base URL')).toHaveValue('https://api.example.com/v1');
+      await modelConfig.getByRole('button', { name: '测试连接', exact: true }).click();
+      await expect(modelConfig).toContainText('已连通 · qwen-plus');
+      await expect(page.locator('.toast-viewport .toast')).toContainText('模型服务连接正常');
+      await expect.poll(() => currentHash(page)).toBe('#/settings');
 
-      await openSettingsFromNav(page);
       await page.getByTestId('settings-nav-workspace').click();
       const workspacePanel = page.getByTestId('settings-panel-workspace');
       await expect(workspacePanel).toBeVisible();

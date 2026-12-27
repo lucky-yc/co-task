@@ -22,6 +22,7 @@ import {
 import { Button, cn } from '@cotask/ui';
 import type { Agent, Session } from '../fixtures/types';
 import { selectSidebarCounts, usePrototypeStore } from '../store';
+import { countPresetAgents, usePresetAgents } from '../lib/presetAgents';
 import { groupSessionsByWorkspace, hasWorkspaceDirectory, sortSessions } from '../lib/sessionWorkspace';
 import { ModalContent } from './ModalContent';
 import { AgentLogo } from './AgentLogo';
@@ -165,7 +166,11 @@ function SessionRow({
 
 export function SidebarNav({ collapsed }: { collapsed: boolean }) {
   const store = usePrototypeStore();
-  const counts = selectSidebarCounts(store);
+  const presetAgents = usePresetAgents();
+  const counts = {
+    ...selectSidebarCounts(store),
+    agents: countPresetAgents(presetAgents).active
+  };
   const navigate = useNavigate();
   const location = useLocation();
   const [prefs, setPrefs] = useState<SidebarPrefs>(loadPrefs);

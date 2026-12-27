@@ -1,712 +1,243 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import * as Dialog from '@radix-ui/react-dialog';
-import { ModalContent } from '../components/ModalContent';
 import {
-  CircleAlert,
-  CircleCheck,
-  FileText,
-  Info,
-  KeySquare,
-  MessagesSquare,
-  Plug,
-  Plus,
-  RefreshCw,
-  Server,
-  ShieldAlert,
-  TriangleAlert,
-  X
-} from 'lucide-react';
-import { Avatar, Badge, Button, EmptyState, Segmented, Switch } from '@cotask/ui';
-import type { Agent, CapabilityKey, PermissionMode } from '../fixtures/types';
-import { PERMISSION_MODE_OPTIONS } from '../fixtures/data';
-import { formatCurrencySums, formatPercent } from '../lib/format';
-import { summarizeAgentWeek } from '../lib/stats';
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent
+} from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Archive, Bot, Plus, Search, X } from 'lucide-react';
+import { Button, EmptyState } from '@cotask/ui';
+import { PageHeader } from '../components/common';
+import { PresetAgentCard } from '../components/PresetAgentCard';
+import {
+  countPresetAgents,
+  filterPresetAgents,
+  resolvePresetModelLabel,
+  usePresetAgents,
+  type PresetTab
+} from '../lib/presetAgents';
 import { usePrototypeStore } from '../store';
-import { HealthBadge, PageHeader } from '../components/common';
-import { AgentLogo } from '../components/AgentLogo';
 
-const CAPABILITY_KEYS: CapabilityKey[] = ['sessionList', 'loadSession', 'resume', 'usageUpdate', 'tokenUsageDraft'];
-
-const CAPABILITY_META: Record<CapabilityKey, { label: string; title: string }> = {
-  sessionList: { label: '会话列表', title: 'session/list：可列出厂商 Agent 本地会话，由你多选导入' },
-  loadSession: { label: '历史回放', title: 'session/load：导入时回放历史消息，生成只读副本' },
-  resume: { label: '无回放续聊', title: 'session/resume：不导入历史，仅恢复会话上下文继续对话' },
-  usageUpdate: { label: '用量上报', title: 'usage_update：上下文快照 / Token 草稿 / 上报费用' },
-  tokenUsageDraft: { label: 'Token 草稿', title: 'token_usage_draft：Turn 级 Token 明细' }
+const TAB_LABEL: Record<PresetTab, string> = {
+  active: '使用中',
+  archived: '已归档'
 };
-
-const AUDIT_RESULT_META = {
-  auto_allowed: { label: '自动放行', tone: 'green' as const },
-  draft_pending: { label: '待确认草稿', tone: 'amber' as const },
-  confirmed: { label: '已确认创建', tone: 'accent' as const },
-  rejected: { label: '已拒绝', tone: 'neutral' as const },
-  undone: { label: '已撤销', tone: 'neutral' as const },
-  denied: { label: '已拒绝', tone: 'red' as const },
-  error: { label: '执行失败', tone: 'red' as const }
-};
-
-const AUDIT_TOOL_LABEL: Record<string, string> = {
-  task_create: '创建任务',
-  task_update: '更新任务',
-  task_list: '查询任务',
-  todo_add: '添加待办',
-  inbox_list: '读取收件箱',
-  inbox_link_task: '关联任务'
-};
-
-function weekLine(agent: Agent, summary: ReturnType<typeof summarizeAgentWeek>): string {
-  if (agent.usageReporting === 'none') {
-    return '近 7 日：未上报任何用量（不估算，也不按 0 计）';
-  }
-  if (agent.usageReporting === 'metadata_only') {
-    return `近 7 日：${summary.turns} 回合 · 仅元数据（Token 与费用未上报）`;
-  }
-  const parts = [`近 7 日：${summary.turns} 回合`, `上下文快照 ${formatPercent(summary.contextCoverage)}`];
-  if (summary.hasTokens) {
-    parts.push(`Token 明细覆盖 ${formatPercent(summary.tokenCoverage)}`);
-  } else {
-    parts.push('Token 未上报');
-  }
-  if (summary.reportedCosts.length > 0) {
-    parts.push(`上报费用 ${formatCurrencySums(summary.reportedCosts)}`);
-  }
-  return parts.join(' · ');
-}
-
-function AddAgentDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const store = usePrototypeStore();
-  const [name, setName] = useState('');
-  const [command, setCommand] = useState('');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  const reset = () => {
-    setName('');
-    setCommand('');
-    setError('');
-    setSaving(false);
-  };
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!command.trim()) {
-      setError('请填写 ACP 启动命令');
-      return;
-    }
-    setSaving(true);
-    const agentId = await store.addCustomAgent(name, command);
-    setSaving(false);
-    if (!agentId) {
-      return;
-    }
-    reset();
-    onOpenChange(false);
-  };
-
-  return (
-    <Dialog.Root
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) {
-          reset();
-        }
-        onOpenChange(next);
-      }}
-    >
-      <Dialog.Portal>
-        <Dialog.Overlay className="ui-overlay" />
-        <ModalContent className="ui-modal" data-testid="add-agent-dialog">
-          <form onSubmit={handleSubmit}>
-            <div className="ui-modal__header">
-              <div>
-                <div className="ui-modal__eyebrow">自定义接入</div>
-                <Dialog.Title className="ui-modal__title">添加自定义 ACP 命令</Dialog.Title>
-                <Dialog.Description className="ui-modal__desc">
-                  保存后先进行 ACP v1 握手：能力按握手结果协商，未声明能力不会显示为可用；默认权限模式为「询问」，主动建任务默认关闭。
-                </Dialog.Description>
-              </div>
-              <Dialog.Close asChild>
-                <button type="button" className="ui-modal__close" aria-label="关闭弹窗">
-                  <X size={16} aria-hidden="true" />
-                </button>
-              </Dialog.Close>
-            </div>
-            <div className="ui-modal__body form-stack">
-              <label className="field">
-                <span className="field__label">显示名称</span>
-                <input
-                  className="ui-input"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="例如：文档校对助手"
-                  aria-label="智能体名称"
-                  autoFocus
-                />
-              </label>
-              <label className="field">
-                <span className="field__label">
-                  启动命令 <span className="field__required">必填</span>
-                </span>
-                <input
-                  className="ui-input ui-mono"
-                  value={command}
-                  onChange={(event) => {
-                    setCommand(event.target.value);
-                    setError('');
-                  }}
-                  placeholder="例如：my-agent --acp --stdio"
-                  aria-label="启动命令"
-                  aria-invalid={Boolean(error)}
-                  aria-describedby={error ? 'add-agent-error' : undefined}
-                />
-                {error ? (
-                  <span className="field__error" id="add-agent-error" role="alert">
-                    {error}
-                  </span>
-                ) : null}
-                <span className="hint">命令在当前用户的本地环境中运行；子进程不视为 OS 沙箱，权限模式仅约束经客户端代理的操作。</span>
-              </label>
-            </div>
-            <div className="ui-modal__footer">
-              <span className="hint">添加后不会自动登录，需先「测试连接」。</span>
-              <div className="modal-actions">
-                <Dialog.Close asChild>
-                  <Button variant="ghost">取消</Button>
-                </Dialog.Close>
-                <Button type="submit" variant="primary" disabled={saving}>
-                  {saving ? '正在添加…' : '添加智能体'}
-                </Button>
-              </div>
-            </div>
-          </form>
-        </ModalContent>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
-
-function AuditDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const audits = usePrototypeStore((state) => state.audits);
-  const agents = usePrototypeStore((state) => state.agents);
-
-  return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="ui-overlay" />
-        <ModalContent className="ui-modal ui-modal--wide" data-testid="audit-dialog">
-          <div className="ui-modal__header">
-            <div>
-              <div className="ui-modal__eyebrow">智能体 · 主动建任务</div>
-              <Dialog.Title className="ui-modal__title">审计记录</Dialog.Title>
-              <Dialog.Description className="ui-modal__desc">
-                所有 MCP 工具调用（创建/更新/查询任务、添加待办、读取收件箱、关联任务）都会写入本地审计记录；此处展示最近几条。
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <button type="button" className="ui-modal__close" aria-label="关闭弹窗">
-                <X size={16} aria-hidden="true" />
-              </button>
-            </Dialog.Close>
-          </div>
-          <div className="ui-modal__body">
-            <ul className="audit-list">
-              {audits.map((audit) => {
-                const agent = agents.find((item) => item.id === audit.agentId);
-                const resultMeta = AUDIT_RESULT_META[audit.result];
-                return (
-                  <li key={audit.id} className="audit-row">
-                    <Avatar glyph={agent?.glyph ?? '审'} tone={agent?.tone ?? 'slate'} size="sm" />
-                    <div className="audit-row__main">
-                      <div className="audit-row__title">
-                        {agent?.name ?? audit.agentId}
-                        <span className="audit-row__tool ui-mono" title={audit.tool}>
-                          {AUDIT_TOOL_LABEL[audit.tool] ?? audit.tool} · {audit.tool}
-                        </span>
-                      </div>
-                      <div className="audit-row__params">{audit.paramsSummary}</div>
-                      <div className="audit-row__meta">
-                        {audit.atLabel}
-                        {audit.sessionId ? ` · 会话 ${audit.sessionId}` : ''}
-                      </div>
-                    </div>
-                    <Badge tone={resultMeta.tone}>{resultMeta.label}</Badge>
-                  </li>
-                );
-              })}
-            </ul>
-            <div className="callout callout--info">
-              <Info size={15} aria-hidden="true" className="callout__icon" />
-              <div className="callout__body">
-                <div className="callout__text">
-                  主动建任务默认关闭、按设备本地生效。未开启时请求只生成待确认草稿；开启后自动放行，但每次调用都会写审计记录，并受每日上限（默认 50 条）约束。
-                </div>
-              </div>
-            </div>
-          </div>
-          <div className="ui-modal__footer">
-            <span className="hint">审计记录仅存本机，随任务与会话保留。</span>
-            <Dialog.Close asChild>
-              <Button variant="secondary">关闭</Button>
-            </Dialog.Close>
-          </div>
-        </ModalContent>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
-
-function AgentsTab() {
-  const store = usePrototypeStore();
-  const navigate = useNavigate();
-  const [addOpen, setAddOpen] = useState(false);
-  const [auditOpen, setAuditOpen] = useState(false);
-  const [startingAgentId, setStartingAgentId] = useState<string | null>(null);
-
-  const healthCounts = useMemo(() => {
-    let connected = 0;
-    let auth = 0;
-    let stopped = 0;
-    let starting = 0;
-    let error = 0;
-    let unknown = 0;
-    for (const agent of store.agents) {
-      if (agent.health === 'connected') {
-        connected += 1;
-      } else if (agent.health === 'auth_required') {
-        auth += 1;
-      } else if (agent.health === 'stopped') {
-        stopped += 1;
-      } else if (agent.health === 'starting') {
-        starting += 1;
-      } else if (agent.health === 'error') {
-        error += 1;
-      } else {
-        unknown += 1;
-      }
-    }
-    return { connected, auth, stopped, starting, error, unknown };
-  }, [store.agents]);
-
-  const proactiveOn = store.agents.filter((agent) => agent.canCreateTasks).length;
-
-  const handleNewSession = async (agent: Agent) => {
-    if (startingAgentId) {
-      return;
-    }
-    setStartingAgentId(agent.id);
-    const sessionId = await store.startSession(agent.id);
-    setStartingAgentId(null);
-    if (sessionId) {
-      navigate(`/sessions?session=${sessionId}`);
-    }
-  };
-
-  return (
-    <>
-      <div className="agent-summary">
-        <span className="agent-summary__item">
-          <strong>已配置 {store.agents.length} 个智能体</strong>
-        </span>
-        <span className="agent-summary__item">
-          <span className="dot dot--green" aria-hidden="true" />
-          已连接 {healthCounts.connected}
-        </span>
-        {healthCounts.auth > 0 ? (
-          <span className="agent-summary__item">
-            <span className="dot dot--amber" aria-hidden="true" />
-            需认证 {healthCounts.auth}
-          </span>
-        ) : null}
-        {healthCounts.stopped > 0 ? (
-          <span className="agent-summary__item">
-            <span className="dot dot--neutral" aria-hidden="true" />
-            未启动 {healthCounts.stopped}
-          </span>
-        ) : null}
-        {healthCounts.starting > 0 ? (
-          <span className="agent-summary__item">
-            <span className="dot dot--blue" aria-hidden="true" />
-            连接中 {healthCounts.starting}
-          </span>
-        ) : null}
-        {healthCounts.error > 0 ? (
-          <span className="agent-summary__item">
-            <span className="dot dot--red" aria-hidden="true" />
-            连接异常 {healthCounts.error}
-          </span>
-        ) : null}
-        {healthCounts.unknown > 0 ? (
-          <span className="agent-summary__item">
-            <span className="dot dot--neutral" aria-hidden="true" />
-            待检测 {healthCounts.unknown}
-          </span>
-        ) : null}
-        <span className="agent-summary__item">允许主动建任务 {proactiveOn} 个</span>
-        <span className="agent-summary__hint">
-          <Info size={13} aria-hidden="true" />
-          能力徽章只展示握手声明支持的能力；不支持的能力不渲染，也不会调用。
-        </span>
-      </div>
-
-      {store.agents.length === 0 ? (
-        <section className="panel" aria-label="尚无智能体">
-          <EmptyState
-            icon={<Server size={20} aria-hidden="true" />}
-            title="还没有配置智能体"
-            description="添加自定义 ACP 命令或启用内置模板后，可在这里管理连接、权限与主动建任务；能力以握手结果为准。"
-            action={
-              <Button variant="primary" onClick={() => setAddOpen(true)}>
-                <Plus size={15} aria-hidden="true" />
-                添加智能体
-              </Button>
-            }
-          />
-        </section>
-      ) : null}
-
-      <div className="agent-grid">
-        {store.agents.map((agent) => {
-          const modeMeta = PERMISSION_MODE_OPTIONS.find((option) => option.value === agent.permissionMode);
-          const missing = CAPABILITY_KEYS.filter((key) => !agent.capabilities.includes(key));
-          const week = summarizeAgentWeek(store.usageRecords, agent.id);
-          return (
-            <article key={agent.id} className="agent-card" data-testid={`agent-card-${agent.id}`} data-health={agent.health}>
-              <header className="agent-card__head">
-                <AgentLogo
-                  agent={agent}
-                  size="lg"
-                  fallback={<Avatar glyph={agent.glyph} tone={agent.tone} size="lg" />}
-                />
-                <div className="agent-card__identity">
-                  <div className="agent-card__name-row">
-                    <h2 className="agent-card__name">{agent.name}</h2>
-                    <Badge tone={agent.kind === 'builtin' ? 'accent' : 'outline'}>
-                      {agent.kind === 'builtin' ? '内置模板' : '自定义命令'}
-                    </Badge>
-                    <HealthBadge health={agent.health} />
-                  </div>
-                  <div className="agent-card__command ui-mono" title={agent.command}>
-                    {agent.command}
-                  </div>
-                </div>
-              </header>
-
-              <p className="agent-card__desc">{agent.description}</p>
-
-              <div className="agent-card__caps">
-                <div className="agent-card__caps-title">已声明能力</div>
-                <div className="cap-row">
-                  {agent.capabilities.length === 0 ? (
-                    <span className="hint">尚未协商能力（首次连接时握手）</span>
-                  ) : (
-                    agent.capabilities.map((key) => (
-                      <span key={key} className="cap-badge" title={CAPABILITY_META[key].title}>
-                        <CircleCheck size={12} aria-hidden="true" />
-                        {CAPABILITY_META[key].label}
-                      </span>
-                    ))
-                  )}
-                </div>
-                {missing.length > 0 ? (
-                  <div className="agent-card__missing">
-                    未声明：{missing.map((key) => CAPABILITY_META[key].label).join(' / ')}（不显示为可用）
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="agent-card__week">
-                <span className="agent-card__week-label">用量</span>
-                <span>{weekLine(agent, week)}</span>
-              </div>
-
-              <div className="agent-card__setting">
-                <label className="agent-card__setting-row" htmlFor={`perm-${agent.id}`}>
-                  <span className="agent-card__setting-title">权限模式</span>
-                  <select
-                    id={`perm-${agent.id}`}
-                    className="ui-select ui-select--sm"
-                    value={agent.permissionMode}
-                    onChange={(event) => void store.setAgentPermission(agent.id, event.target.value as PermissionMode)}
-                    aria-label={`权限模式：${agent.name}`}
-                  >
-                    {PERMISSION_MODE_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label} · {option.short}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <p className="agent-card__mode-desc">
-                  {modeMeta?.description ?? ''}
-                  {agent.permissionMode === 'full_access' ? (
-                    <span className="warn-inline">
-                      <TriangleAlert size={13} aria-hidden="true" />
-                      全部放行会跳过写入与终端确认，仅用于受信任项目。
-                    </span>
-                  ) : null}
-                </p>
-                <p className="hint">ACP 权限只约束经客户端代理的操作；Agent 子进程不是 OS 沙箱。</p>
-              </div>
-
-              <div className="agent-card__setting agent-card__setting--proactive">
-                <div className="agent-card__setting-row">
-                  <span className="agent-card__setting-title">
-                    允许主动建任务
-                    <Badge tone={agent.canCreateTasks ? 'amber' : 'neutral'}>
-                      {agent.canCreateTasks ? '已开启 · 仅本设备' : '默认关闭'}
-                    </Badge>
-                  </span>
-                  <Switch
-                    checked={agent.canCreateTasks}
-                    onChange={(next) => void store.setAgentCanCreateTasks(agent.id, next)}
-                    label={`允许主动建任务：${agent.name}`}
-                    tone={agent.canCreateTasks ? 'warning' : 'default'}
-                  />
-                </div>
-                <p className="agent-card__mode-desc">
-                  开启后仅自动放行 task_create / todo_add；每次调用写入审计记录；单 Agent 每日上限{' '}
-                  {agent.proactiveDailyLimit} 条。未开启时请求会转为待确认草稿。
-                </p>
-                {agent.canCreateTasks ? (
-                  <div className="warn-inline warn-inline--block">
-                    <ShieldAlert size={13} aria-hidden="true" />
-                    已开启：主动创建的任务带「智能体主动创建」来源标记，可撤销，并受每日上限约束。
-                  </div>
-                ) : null}
-                <button type="button" className="link-btn agent-card__audit" onClick={() => setAuditOpen(true)}>
-                  <FileText size={13} aria-hidden="true" />
-                  查看审计记录
-                </button>
-              </div>
-
-              <footer className="agent-card__foot">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={startingAgentId === agent.id}
-                  onClick={() => void handleNewSession(agent)}
-                >
-                  <MessagesSquare size={14} aria-hidden="true" />
-                  新建会话
-                </Button>
-                <Button variant="secondary" size="sm" onClick={() => navigate(`/sessions?sync=${agent.id}`)}>
-                  <RefreshCw size={14} aria-hidden="true" />
-                  同步厂商会话
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => store.testAgentConnection(agent.id)}
-                  title="探测 ACP v1 握手与能力"
-                >
-                  <Plug size={14} aria-hidden="true" />
-                  测试连接
-                </Button>
-              </footer>
-            </article>
-          );
-        })}
-
-        <button type="button" className="agent-add-card" onClick={() => setAddOpen(true)}>
-          <span className="agent-add-card__icon" aria-hidden="true">
-            <Plus size={20} />
-          </span>
-          <span className="agent-add-card__title">添加自定义 ACP 命令</span>
-          <span className="agent-add-card__desc">
-            按需启动本地 Agent 子进程；能力在握手后协商，未声明能力不渲染。
-          </span>
-        </button>
-      </div>
-
-      <p className="page-footnote">
-        <ShieldAlert size={13} aria-hidden="true" /> 权限与主动建任务配置按设备本地保存；Agent 子进程与任务助手 API Key 由主进程管理，渲染进程不直接持有凭据。
-      </p>
-
-      <AddAgentDialog open={addOpen} onOpenChange={setAddOpen} />
-      <AuditDialog open={auditOpen} onOpenChange={setAuditOpen} />
-    </>
-  );
-}
-
-function ModelsTab() {
-  const store = usePrototypeStore();
-  const navigate = useNavigate();
-  const [baseUrl, setBaseUrl] = useState('https://api.example.com/v1');
-  const [model, setModel] = useState('qwen-plus');
-  const [tested, setTested] = useState(false);
-
-  return (
-    <div className="models-grid">
-      <section className="panel" aria-label="模型服务配置">
-        <div className="panel__head">
-          <div className="panel__titles">
-            <h2 className="panel__title">模型服务（OpenAI 兼容）</h2>
-            <p className="panel__sub">仅用于任务助手（一句话生成草稿）与上下文摘要；不转售额度、不内置固定价格。</p>
-          </div>
-        </div>
-        <div className="form-stack">
-          <label className="field">
-            <span className="field__label">服务名称</span>
-            <input className="ui-input" value="通义千问（示例）" readOnly aria-label="模型服务名称" />
-          </label>
-          <div className="form-row">
-            <label className="field">
-              <span className="field__label">Base URL</span>
-              <input
-                className="ui-input ui-mono"
-                value={baseUrl}
-                onChange={(event) => {
-                  setBaseUrl(event.target.value);
-                  setTested(false);
-                }}
-                aria-label="模型服务 Base URL"
-              />
-            </label>
-            <label className="field">
-              <span className="field__label">默认模型</span>
-              <input
-                className="ui-input ui-mono"
-                value={model}
-                onChange={(event) => {
-                  setModel(event.target.value);
-                  setTested(false);
-                }}
-                aria-label="默认模型"
-              />
-            </label>
-          </div>
-          <label className="field">
-            <span className="field__label">
-              API Key
-              <span className="field__suffix">
-                <KeySquare size={12} aria-hidden="true" />
-                系统安全存储加密
-              </span>
-            </span>
-            <input
-              className="ui-input ui-mono"
-              value="sk-••••••••••••3f2a"
-              readOnly
-              aria-label="API Key（已脱敏）"
-            />
-            <span className="hint">密钥由主进程经 safeStorage 加密保存，永不下发到渲染进程；日志自动脱敏。</span>
-          </label>
-          <div className="model-actions">
-            <Button
-              variant="primary"
-              onClick={() => {
-                setTested(true);
-                store.pushToast('模型服务连接正常（延迟 412 毫秒，原型演示）', 'success');
-              }}
-            >
-              <Plug size={15} aria-hidden="true" />
-              测试连接
-            </Button>
-            {tested ? (
-              <span className="model-status">
-                <CircleCheck size={14} aria-hidden="true" />
-                已连通 · {model}
-              </span>
-            ) : (
-              <span className="hint">未测试。测试连接会发起一次最小补全请求，不发送任何本地数据。</span>
-            )}
-          </div>
-        </div>
-      </section>
-
-      <div className="models-side">
-        <section className="panel" aria-label="数据流向">
-          <div className="panel__head">
-            <div className="panel__titles">
-              <h2 className="panel__title">数据流向与降级</h2>
-            </div>
-          </div>
-          <ul className="spec-list">
-            <li>任务助手只请求你配置的服务端点，不经过 CoTask 中转。</li>
-            <li>发送内容限于：原文、当前时间与时区、项目列表与智能体列表摘要。</li>
-            <li>超时 4 秒或请求失败时，自动降级为本地规则草稿，不阻塞创建任务。</li>
-            <li>模型单价表由你手动维护；未配置单价时估算费用显示「未配置单价」。</li>
-            <li>本原型不发起真实网络请求；这里是配置与状态示意。</li>
-          </ul>
-        </section>
-
-        <section className="panel" aria-label="相关入口">
-          <div className="panel__head">
-            <div className="panel__titles">
-              <h2 className="panel__title">相关入口</h2>
-              <p className="panel__sub">设置页展示只读概况与入口；以下能力位于各自归属页面。</p>
-            </div>
-          </div>
-          <div className="link-cards">
-            <button type="button" className="link-card" onClick={() => navigate('/overview?view=stats')}>
-              <span className="link-card__icon" aria-hidden="true">
-                <Server size={16} />
-              </span>
-              <span className="link-card__text">
-                <span className="link-card__title">模型单价表与清空统计</span>
-                <span className="link-card__desc">总览 → 统计</span>
-              </span>
-            </button>
-            <button type="button" className="link-card" onClick={() => navigate('/inbox')}>
-              <span className="link-card__icon" aria-hidden="true">
-                <CircleAlert size={16} />
-              </span>
-              <span className="link-card__text">
-                <span className="link-card__title">数据源配置与同步</span>
-                <span className="link-card__desc">收件箱 → 数据源管理</span>
-              </span>
-            </button>
-            <button type="button" className="link-card" onClick={() => navigate('/settings')}>
-              <span className="link-card__icon" aria-hidden="true">
-                <CircleCheck size={16} />
-              </span>
-              <span className="link-card__text">
-                <span className="link-card__title">主题与配色</span>
-                <span className="link-card__desc">设置 → 外观</span>
-              </span>
-            </button>
-          </div>
-        </section>
-      </div>
-    </div>
-  );
-}
-
 
 export function AgentsPage() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const rawTab = searchParams.get('tab');
-  const tab: 'agents' | 'models' = rawTab === 'models' ? 'models' : 'agents';
-  const setTab = (next: 'agents' | 'models'): void => {
+  const presets = usePresetAgents();
+  const agents = usePrototypeStore((state) => state.agents);
+  const agentModels = usePrototypeStore((state) => state.agentModels);
+  const loadAgentModels = usePrototypeStore((state) => state.loadAgentModels);
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const tabRefs = useRef<Record<PresetTab, HTMLButtonElement | null>>({
+    active: null,
+    archived: null
+  });
+
+  const tab: PresetTab = searchParams.get('tab') === 'archived' ? 'archived' : 'active';
+  const counts = useMemo(() => countPresetAgents(presets), [presets]);
+  const visiblePresets = useMemo(() => filterPresetAgents(presets, tab, query), [presets, tab, query]);
+  const agentById = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
+
+  const externalAgentIds = useMemo(
+    () => [...new Set(presets.map((preset) => preset.externalAgentId))].sort().join('|'),
+    [presets]
+  );
+
+  useEffect(() => {
+    for (const agentId of externalAgentIds.split('|')) {
+      if (agentId && agents.some((agent) => agent.id === agentId)) {
+        void loadAgentModels(agentId);
+      }
+    }
+  }, [agents, externalAgentIds, loadAgentModels]);
+
+  const setTab = (next: PresetTab): void => {
     const nextParams = new URLSearchParams(searchParams);
-    if (next === 'agents') {
-      nextParams.delete('tab');
+    if (next === 'archived') {
+      nextParams.set('tab', 'archived');
     } else {
-      nextParams.set('tab', next);
+      nextParams.delete('tab');
     }
     setSearchParams(nextParams, { replace: true });
   };
 
+  const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>): void => {
+    let next: PresetTab | null = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      next = tab === 'active' ? 'archived' : 'active';
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      next = tab === 'active' ? 'archived' : 'active';
+    } else if (event.key === 'Home') {
+      next = 'active';
+    } else if (event.key === 'End') {
+      next = 'archived';
+    }
+    if (!next) {
+      return;
+    }
+    event.preventDefault();
+    setTab(next);
+    tabRefs.current[next]?.focus();
+  };
+
+  const clearSearch = (): void => {
+    setQuery('');
+    searchRef.current?.focus();
+  };
+
+  const normalizedQuery = query.trim();
+  const tabLabel = TAB_LABEL[tab];
+  const statusText = normalizedQuery
+    ? `${tabLabel}智能体中，${visiblePresets.length} 个匹配「${normalizedQuery}」`
+    : `${tabLabel}智能体 ${visiblePresets.length} 个`;
+
+  const emptyState = normalizedQuery ? (
+    <EmptyState
+      icon={<Search size={20} aria-hidden="true" />}
+      title="没有找到匹配的智能体"
+      description={`「${normalizedQuery}」没有匹配${tabLabel}智能体的名称或调用说明。换个关键词，或清空搜索查看全部。`}
+      action={
+        <Button variant="secondary" onClick={clearSearch}>
+          清空搜索
+        </Button>
+      }
+    />
+  ) : tab === 'archived' ? (
+    <EmptyState
+      icon={<Archive size={20} aria-hidden="true" />}
+      title="没有已归档的智能体"
+      description="在智能体配置页选择归档后，会收在这里，随时可以恢复使用。"
+      action={
+        <Button variant="secondary" onClick={() => setTab('active')}>
+          查看使用中的智能体
+        </Button>
+      }
+    />
+  ) : (
+    <EmptyState
+      icon={<Bot size={20} aria-hidden="true" />}
+      title="还没有使用中的智能体"
+      description="新建一个智能体，把常用工作指令、外部智能体与模型保存成预设。"
+      action={
+        <Button variant="primary" onClick={() => navigate('/agents/new')}>
+          <Plus size={15} aria-hidden="true" />
+          新建智能体
+        </Button>
+      }
+    />
+  );
+
   return (
-    <div className="page">
+    <div className="page preset-page">
       <PageHeader
-        eyebrow="智能体与模型配置"
+        eyebrow="预置提示词"
         title="智能体"
-        description="通过 ACP v1 接入本地 Agent：按需启动、能力按握手结果展示；权限模式与主动建任务按设备本地生效，所有 MCP 工具调用写入审计。"
+        description="把常用工作指令绑定到外部智能体与模型；每次调用都沿用同一套工作方式。"
         actions={
-          <Segmented
-            ariaLabel="配置类型"
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: 'agents', label: '智能体' },
-              { value: 'models', label: '模型服务' }
-            ]}
-          />
+          <Button
+            variant="primary"
+            onClick={() => navigate('/agents/new')}
+            data-testid="new-preset-agent"
+          >
+            <Plus size={15} aria-hidden="true" />
+            新建智能体
+          </Button>
         }
       />
-      {tab === 'agents' ? <AgentsTab /> : <ModelsTab />}
+
+      <div className="preset-toolbar">
+        <div className="preset-tabs" role="tablist" aria-label="智能体状态">
+          {(['active', 'archived'] as const).map((tabKey) => (
+            <button
+              key={tabKey}
+              ref={(node) => {
+                tabRefs.current[tabKey] = node;
+              }}
+              type="button"
+              role="tab"
+              id={`preset-tab-${tabKey}`}
+              className="preset-tab"
+              aria-selected={tab === tabKey}
+              aria-controls="preset-agent-panel"
+              tabIndex={tab === tabKey ? 0 : -1}
+              onClick={() => setTab(tabKey)}
+              onKeyDown={handleTabKeyDown}
+              data-testid={`preset-tab-${tabKey}`}
+            >
+              {TAB_LABEL[tabKey]}
+              <span className="preset-tab__count" aria-hidden="true">
+                {counts[tabKey]}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="preset-search">
+          <input
+            ref={searchRef}
+            type="search"
+            className="ui-input ui-input--search preset-search__input"
+            placeholder="按名称或调用说明搜索"
+            aria-label="搜索智能体"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && query) {
+                event.preventDefault();
+                clearSearch();
+              }
+            }}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          {query ? (
+            <button
+              type="button"
+              className="preset-search__clear"
+              aria-label="清空搜索"
+              data-testid="preset-search-clear"
+              onClick={clearSearch}
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <p className="ui-sr-only" role="status" aria-live="polite">
+        {statusText}
+      </p>
+
+      <div
+        id="preset-agent-panel"
+        role="tabpanel"
+        aria-labelledby={`preset-tab-${tab}`}
+        className="preset-panel"
+      >
+        {visiblePresets.length > 0 ? (
+          <div className="preset-grid" data-testid="preset-grid">
+            {visiblePresets.map((preset) => (
+              <PresetAgentCard
+                key={preset.id}
+                preset={preset}
+                modelLabel={resolvePresetModelLabel(preset, agentModels[preset.externalAgentId])}
+                externalAgent={agentById.get(preset.externalAgentId)}
+                onConfigure={() => navigate(`/agents/${preset.id}/edit`)}
+                testId={`preset-agent-card-${preset.id}`}
+              />
+            ))}
+          </div>
+        ) : (
+          <section className="panel preset-empty" aria-label={`${tabLabel}智能体为空`}>
+            {emptyState}
+          </section>
+        )}
+      </div>
     </div>
   );
 }
