@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ModalContent } from '../components/ModalContent';
@@ -667,9 +667,19 @@ function SessionComposer({
     PERMISSION_MODE_OPTIONS.find((option) => option.value === permissionMode)?.label ?? permissionMode;
   const modelLabel = options.find((option) => option.id === modelValue)?.label ?? (modelValue || '默认模型');
   const modelSelectDisabled = modelsState?.status === 'loading' && options.every((option) => option.id === '');
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    input.style.height = 'auto';
+    input.style.height = `${input.scrollHeight}px`;
+  }, [draft]);
+
   return (
     <div className="composer composer--card">
       <textarea
+        ref={inputRef}
         className="ui-textarea composer__input"
         rows={2}
         value={draft}
