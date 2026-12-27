@@ -156,7 +156,7 @@ test.describe('M3 托盘、快捷键与通知', () => {
     await expect(main.locator('[data-testid^="turn-footer-"]').filter({ hasText: 'stopReason: end_turn' })).toBeVisible({
       timeout: 20_000
     });
-    await expect(main.locator('.session-head')).toContainText('空闲');
+    await expect(main.getByTestId('session-status')).toContainText('空闲');
 
     await expect
       .poll(() => readNotifications(dataDir).filter((row) => row.type === 'acceptance').length, {

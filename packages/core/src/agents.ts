@@ -84,3 +84,25 @@ export const agentCreateInputSchema = z
   })
   .strict();
 export type AgentCreateInput = z.infer<typeof agentCreateInputSchema>;
+
+export const AGENT_MODEL_ID_MAX_LENGTH = 256;
+export const agentModelOptionSchema = z
+  .object({
+    modelId: z.string().min(1).max(AGENT_MODEL_ID_MAX_LENGTH),
+    name: z.string().min(1).max(256),
+    description: z.string().nullable()
+  })
+  .strict();
+export type AgentModelOption = z.infer<typeof agentModelOptionSchema>;
+
+export const agentModelsInputSchema = z.object({ agentId: nonEmptyString }).strict();
+export type AgentModelsInput = z.infer<typeof agentModelsInputSchema>;
+
+export const agentModelsOutputSchema = z
+  .object({
+    agentId: nonEmptyString,
+    models: z.array(agentModelOptionSchema),
+    currentModelId: z.string().nullable()
+  })
+  .strict();
+export type AgentModelsOutput = z.infer<typeof agentModelsOutputSchema>;

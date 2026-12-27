@@ -102,6 +102,10 @@ export class FakeRuntimeStore implements SessionManagerStore {
       importState: defaultSessionImportState(),
       status: input.status,
       permissionMode: input.permissionMode,
+      model:
+        typeof input.modelModeJson?.['model'] === 'string'
+          ? input.modelModeJson['model']
+          : null,
       summary: null,
       createdAt: iso,
       updatedAt: iso,
@@ -159,6 +163,14 @@ export class FakeRuntimeStore implements SessionManagerStore {
       ...(patch.acpSessionId !== undefined ? { acpSessionId: patch.acpSessionId } : {}),
       ...(patch.summary !== undefined ? { summary: patch.summary } : {}),
       ...(patch.permissionMode !== undefined ? { permissionMode: patch.permissionMode } : {}),
+      ...(patch.modelModeJson !== undefined
+        ? {
+            model:
+              typeof patch.modelModeJson?.['model'] === 'string'
+                ? patch.modelModeJson['model']
+                : null
+          }
+        : {}),
       ...(patch.title !== undefined ? { title: patch.title } : {}),
       ...(patch.projectId !== undefined ? { projectId: patch.projectId } : {}),
       ...(patch.taskId !== undefined ? { taskId: patch.taskId } : {}),

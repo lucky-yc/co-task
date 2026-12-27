@@ -167,8 +167,17 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
   };
 }
 
-async function startSession(h: Harness): Promise<Awaited<ReturnType<SessionManager['startSession']>>> {
-  const session = await h.manager.startSession({ taskId: h.taskId });
+async function startSession(
+  h: Harness,
+  input: {
+    agentId?: string;
+    prompt?: string;
+    cwd?: string | null;
+    permissionMode?: AgentPermissionMode;
+    model?: string;
+  } = {}
+): Promise<Awaited<ReturnType<SessionManager['startSession']>>> {
+  const session = await h.manager.startSession({ taskId: h.taskId, ...input });
   h.store.proactive.addSession({
     id: session.id,
     workspaceId: WORKSPACE_ID,
@@ -478,6 +487,79 @@ describe('SessionManager with the mock ACP agent', () => {
     const projection = reduceSessionEvents(session.id, h.store.eventsOf(session.id));
     expect(projection.sessionUsage?.contextUsed).toBe(420);
     expect(h.changes.some((scopes) => scopes.includes('tasks'))).toBe(true);
+  }, 20000);
+
+  it('lists agent models and applies session-level model and permission overrides', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    await expect(h.manager.listAgentModels('agent-missing')).rejects.toMatchObject({
+      code: 'NOT_FOUND'
+    });
+    await expect(h.manager.listAgentModels(h.agentId)).resolves.toEqual({
+      agentId: h.agentId,
+      currentModelId: 'dfmodel',
+      models: [
+        { modelId: 'auto', name: 'Auto', description: 'Auto select' },
+        { modelId: 'qmodel_latest', name: 'Qwen4-Max', description: 'Reasoning' },
+        { modelId: 'dfmodel', name: 'DeepSeek-Flash', description: 'Fast reasoning' },
+        { modelId: 'mmodel_latest', name: 'MiniMax-M4', description: 'General' }
+      ]
+    });
+
+    const session = await startSession(h, {
+      permissionMode: 'read_only',
+      model: 'qmodel_latest'
+    });
+    expect(session).toMatchObject({ permissionMode: 'read_only', model: 'qmodel_latest' });
+
+    await h.manager.sendMessage(session.id, '试试写入');
+    const deniedTurn = await waitForTurn(h, session.id);
+    expect(deniedTurn.payload).toMatchObject({ stopReason: 'refusal' });
+    expect(payloadsOf(h, session.id, 'permission.resolved')[0]).toMatchObject({
+      decision: 'auto_denied'
+    });
+    expect(payloadsOf(h, session.id, 'fs.write')).toEqual([]);
+
+    const updated = await h.manager.updateSessionSettings(session.id, {
+      permissionMode: 'full_access',
+      model: 'mmodel_latest'
+    });
+    expect(updated).toMatchObject({ permissionMode: 'full_access', model: 'mmodel_latest' });
+    await expect(
+      h.manager.updateSessionSettings(session.id, { model: 'not-a-model' })
+    ).rejects.toMatchObject({ code: 'INTERNAL' });
+    expect(h.store.getSession(session.id)).toMatchObject({
+      permissionMode: 'full_access',
+      model: 'mmodel_latest'
+    });
+
+    await h.manager.sendMessage(session.id, '再来一次');
+    const allowedTurn = await waitForTurn(h, session.id, 1);
+    expect(allowedTurn.payload).toMatchObject({ stopReason: 'end_turn' });
+    expect(payloadsOf(h, session.id, 'fs.write')[0]).toMatchObject({ status: 'allowed' });
+    expect(taskOf(h)?.status).toBe('waiting_acceptance');
+  }, 20000);
+
+  it('updates settings for closed sessions and rejects model switches during a turn', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    const imported = addImportedSession(h, { permissionMode: 'read_only', model: 'dfmodel' });
+    const updatedImported = await h.manager.updateSessionSettings(imported.id, {
+      permissionMode: 'auto_edit',
+      model: 'auto'
+    });
+    expect(updatedImported).toMatchObject({ permissionMode: 'auto_edit', model: 'auto' });
+
+    const session = await startSession(h);
+    await h.manager.sendMessage(session.id, 'slow please');
+    await waitFor(
+      () => h.events.some((e) => e.sessionId === session.id && e.type === 'message.delta'),
+      'slow delta'
+    );
+    await expect(
+      h.manager.updateSessionSettings(session.id, { model: 'qmodel_latest' })
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(h.store.getSession(session.id)?.model).toBeNull();
+    await h.manager.cancelSession(session.id);
+    await waitForTurn(h, session.id);
   }, 20000);
 
   it('prompts in ask mode, honors allow_once/allow_session and reuses the session grant', async () => {

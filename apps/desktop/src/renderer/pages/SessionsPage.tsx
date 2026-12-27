@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ModalContent } from '../components/ModalContent';
@@ -33,9 +33,7 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Settings2,
   ShieldAlert,
-  ShieldCheck,
   Sparkles,
   Square,
   SquareKanban,
@@ -48,6 +46,7 @@ import {
 import { Avatar, Badge, Button, EmptyState, cn } from '@cotask/ui';
 import type {
   Agent,
+  PermissionMode,
   PermissionRisk,
   PermissionStatus,
   ProactiveTaskStatus,
@@ -58,19 +57,10 @@ import type {
   ToolName,
   ToolStatus
 } from '../fixtures/types';
-import { DISCOVERED_SESSIONS, PERMISSION_MODE_LABEL } from '../fixtures/data';
-import {
-  formatCurrencySums,
-  formatNumber,
-  formatPercent,
-  groupCosts,
-  PRIORITY_LABEL,
-  type BadgeToneName
-} from '../lib/format';
-import { usePrototypeStore } from '../store';
-import { PageHeader } from '../components/common';
+import { DISCOVERED_SESSIONS, PERMISSION_MODE_OPTIONS } from '../fixtures/data';
+import { formatPercent, PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
+import { usePrototypeStore, type AgentModelsState } from '../store';
 import { AgentLogo } from '../components/AgentLogo';
-import { workspaceNameFromCwd } from '../lib/sessionWorkspace';
 
 type PermissionItem = Extract<TimelineItem, { kind: 'permission_request' }>;
 type ToolItem = Extract<TimelineItem, { kind: 'tool_call' }>;
@@ -538,6 +528,166 @@ function TimelineRow({
   }
 }
 
+/* ----------------------------- Shared composer -------------------------- */
+
+function SessionComposer({
+  draft,
+  onDraftChange,
+  onSend,
+  onKeyDown,
+  permissionMode,
+  onPermissionChange,
+  modelValue,
+  onModelChange,
+  modelsState,
+  running,
+  cancelling,
+  onCancel,
+  sendDisabled,
+  sendTitle,
+  starting,
+  hint,
+  contextText,
+  contextTitle
+}: {
+  draft: string;
+  onDraftChange: (value: string) => void;
+  onSend: () => void;
+  onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  permissionMode: PermissionMode;
+  onPermissionChange: (mode: PermissionMode) => void;
+  modelValue: string;
+  onModelChange: (modelId: string) => void;
+  modelsState?: AgentModelsState;
+  running?: boolean;
+  cancelling?: boolean;
+  onCancel?: () => void;
+  sendDisabled: boolean;
+  sendTitle?: string;
+  starting?: boolean;
+  hint: string;
+  contextText: string;
+  contextTitle: string;
+}) {
+  const models = modelsState?.models ?? [];
+  const options = models.map((model) => ({ id: model.modelId, label: model.name || model.modelId }));
+  if (modelValue && !options.some((option) => option.id === modelValue)) {
+    options.unshift({ id: modelValue, label: modelValue });
+  }
+  if (options.length === 0) {
+    options.push({
+      id: '',
+      label: modelsState?.status === 'loading' ? '加载模型中…' : '默认模型'
+    });
+  }
+  return (
+    <div className="composer composer--card">
+      <textarea
+        className="ui-textarea composer__input"
+        rows={2}
+        value={draft}
+        onChange={(event) => onDraftChange(event.target.value)}
+        onKeyDown={onKeyDown}
+        placeholder="长按鼠标说话 · / 查命令，@ 添加上下文"
+        aria-label="发送消息"
+      />
+      <div className="composer__toolbar">
+        <div className="composer__tools">
+          <button
+            type="button"
+            className="composer__tool"
+            aria-label="添加附件"
+            title="添加附件（暂未开放）"
+            disabled
+          >
+            <Plus size={15} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="composer__tool"
+            aria-label="添加上下文"
+            title="添加上下文（暂未开放）"
+            disabled
+          >
+            <Paperclip size={15} aria-hidden="true" />
+          </button>
+          <select
+            className="composer__perm"
+            aria-label="会话权限模式"
+            title="本次任务对话的权限选项"
+            value={permissionMode}
+            onChange={(event) => onPermissionChange(event.target.value as PermissionMode)}
+          >
+            {PERMISSION_MODE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="composer__tools">
+          <select
+            className="composer__model ui-mono"
+            aria-label="选择模型"
+            title={modelsState?.error ? `模型加载失败：${modelsState.error}` : '当前模型'}
+            value={modelValue}
+            onChange={(event) => onModelChange(event.target.value)}
+            disabled={modelsState?.status === 'loading' && options.every((option) => option.id === '')}
+          >
+            {options.map((option) => (
+              <option key={option.id || 'default'} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="composer__tool"
+            aria-label="语音输入"
+            title="语音输入（暂未开放）"
+            disabled
+          >
+            <Mic size={15} aria-hidden="true" />
+          </button>
+          {running ? (
+            <button
+              type="button"
+              className="composer__stop"
+              data-testid="cancel-turn"
+              disabled={cancelling}
+              aria-label="停止"
+              title="停止当前回合"
+              onClick={onCancel}
+            >
+              <Square size={11} fill="currentColor" aria-hidden="true" />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="composer__send"
+            aria-label="发送"
+            title={sendTitle ?? '发送（Enter）'}
+            onClick={onSend}
+            disabled={sendDisabled}
+          >
+            <ArrowUp size={16} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+      <div className="composer__foot">
+        <span className="composer__local">
+          <span className="composer__local-dot" aria-hidden="true" />
+          本地
+        </span>
+        <span className="composer__hint">{hint}</span>
+        <span className="composer__context" title={contextTitle}>
+          {starting ? '创建中…' : contextText}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /* ------------------------------ Session center --------------------------- */
 
 function SessionCenter({
@@ -553,6 +703,9 @@ function SessionCenter({
 }) {
   const store = usePrototypeStore();
   const navigate = useNavigate();
+  const loadAgentModels = usePrototypeStore((state) => state.loadAgentModels);
+  const updateSessionSettings = usePrototypeStore((state) => state.updateSessionSettings);
+  const agentModels = usePrototypeStore((state) => state.agentModels[session.agentId]);
   const [draft, setDraft] = useState('');
   const [recovering, setRecovering] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -561,6 +714,10 @@ function SessionCenter({
   const [continueError, setContinueError] = useState<string | null>(null);
   const [removeConfirm, setRemoveConfirm] = useState(false);
   const [removing, setRemoving] = useState(false);
+
+  useEffect(() => {
+    if (session.agentId) void loadAgentModels(session.agentId);
+  }, [session.agentId, loadAgentModels]);
 
   const sessionsApi = store.liveMode && typeof window !== 'undefined' ? window.api?.sessions : undefined;
   const importState = session.importState;
@@ -571,7 +728,6 @@ function SessionCenter({
     usage.contextUsed !== undefined && usage.contextSize && usage.contextSize > 0
       ? Math.min(1, usage.contextUsed / usage.contextSize)
       : null;
-  const ringDash = contextRatio !== null ? Math.max(0, Math.min(100, contextRatio * 100)) : 0;
   const pendingPermission = timeline.some((item) => item.kind === 'permission_request' && item.status === 'pending');
   const canSend = draft.trim().length > 0;
   const quickReplies = session.pendingQuestion?.quickReplies ?? [];
@@ -694,91 +850,33 @@ function SessionCenter({
   };
 
   return (
-    <div className="session-center">
-      <header className="session-head">
-        <div className="session-head__top">
-          <div className="session-head__identity">
-            <AgentLogo
-              agent={agent}
-              size="lg"
-              fallback={<Avatar glyph={agent?.glyph ?? '会'} tone={agent?.tone ?? 'slate'} size="lg" />}
-            />
-            <div className="session-head__text">
-              <div className="session-head__title-row">
-                <h2 className="session-head__title">{session.title}</h2>
-                <Badge tone={statusMeta.tone} dot>
-                  {statusMeta.label}
-                </Badge>
-              </div>
-              <div className="session-head__meta">
-                <span>{agent?.name ?? '未知智能体'}</span>
-                {session.model ? <span className="ui-mono">{session.model}</span> : null}
-                <span className="origin-tag" data-origin={session.origin}>
-                  {session.origin === 'acp_imported' ? (
-                    <RefreshCw size={11} aria-hidden="true" />
-                  ) : (
-                    <Bot size={11} aria-hidden="true" />
-                  )}
-                  {session.origin === 'acp_imported' ? '厂商会话导入副本' : '本工具创建'}
-                </span>
-                {session.resumeMode === 'resume' ? <Badge tone="blue">无回放续聊</Badge> : null}
-                {session.resumeMode === 'load' ? <Badge tone="neutral">历史回放</Badge> : null}
-                {session.truncated || importState?.truncated ? (
-                  <Badge tone="amber">{importState?.truncatedLabel ?? '历史已截断'}</Badge>
-                ) : null}
-                {importState?.historyNotReplayed ? <Badge tone="amber">未回放历史</Badge> : null}
-                {importState?.outsideWorkspaceRoot ? <Badge tone="red">工作区外目录</Badge> : null}
-                {importState?.readOnly ? <Badge tone="neutral">只读副本</Badge> : null}
-                {session.importedAtLabel ? <span className="hint">{session.importedAtLabel}</span> : null}
-                {session.lastReplayAtLabel ? <span className="hint">最近回放 {session.lastReplayAtLabel}</span> : null}
-                {session.sourceUpdatedAtLabel ? (
-                  <span className="hint">厂商更新 {session.sourceUpdatedAtLabel}</span>
-                ) : null}
-                <span className="session-head__perm">
-                  <ShieldCheck size={13} aria-hidden="true" />
-                  权限：{PERMISSION_MODE_LABEL[session.permissionMode]}
-                </span>
-              </div>
-            </div>
-          </div>
-          <div className="session-head__actions">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => navigate(`/overview?view=stats&agent=${encodeURIComponent(session.agentId)}`)}
-            >
-              <ChartColumn size={14} aria-hidden="true" />
-              使用统计
-            </Button>
-            {session.origin === 'acp_imported' ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={removing}
-                title="从本工具移除导入副本，不影响原厂商会话"
-                onClick={() => setRemoveConfirm(true)}
-              >
-                <Trash2 size={14} aria-hidden="true" />
-                从本工具移除
-              </Button>
-            ) : null}
-            <Button
-              variant="primary"
-              size="sm"
-              data-testid="continue-session"
-              disabled={continuing}
-              onClick={handleContinue}
-            >
-              <CirclePlay size={14} aria-hidden="true" />
-              {continuing ? '正在继续…' : '继续会话'}
-            </Button>
-          </div>
-        </div>
-
-        <div className="session-head__sub">
-          <span className="session-head__cwd ui-mono" title={session.cwd}>
+    <div className="session-center" data-testid="session-view">
+      <div className="conversation-bar">
+        <div className="conversation-bar__main">
+          <h2 className="conversation-bar__title">{session.title}</h2>
+          <span className="conversation-bar__status" data-testid="session-status">
+            <span className="conversation-bar__status-dot" data-status={session.status} aria-hidden="true" />
+            {statusMeta.label}
+          </span>
+          {session.origin === 'acp_imported' ? (
+            <span className="origin-tag" data-origin={session.origin}>
+              <RefreshCw size={11} aria-hidden="true" />
+              厂商会话导入副本
+            </span>
+          ) : null}
+          {session.resumeMode === 'resume' ? <Badge tone="blue">无回放续聊</Badge> : null}
+          {session.resumeMode === 'load' ? <Badge tone="neutral">历史回放</Badge> : null}
+          {session.truncated || importState?.truncated ? (
+            <Badge tone="amber">{importState?.truncatedLabel ?? '历史已截断'}</Badge>
+          ) : null}
+          {importState?.historyNotReplayed ? <Badge tone="amber">未回放历史</Badge> : null}
+          {importState?.outsideWorkspaceRoot ? <Badge tone="red">工作区外目录</Badge> : null}
+          {importState?.readOnly ? <Badge tone="neutral">只读副本</Badge> : null}
+          <span className="ui-sr-only" data-testid="session-cwd">
             {session.cwd}
           </span>
+        </div>
+        <div className="conversation-bar__actions">
           {task ? (
             <button
               type="button"
@@ -789,204 +887,153 @@ function SessionCenter({
               <SquareKanban size={12} aria-hidden="true" />
               {task.title}
             </button>
-          ) : (
-            <span className="hint">未关联任务</span>
-          )}
+          ) : null}
+          <button
+            type="button"
+            className="conversation-bar__icon"
+            aria-label="使用统计"
+            title="使用统计"
+            onClick={() => navigate(`/overview?view=stats&agent=${encodeURIComponent(session.agentId)}`)}
+          >
+            <ChartColumn size={15} aria-hidden="true" />
+          </button>
+          {session.origin === 'acp_imported' ? (
+            <button
+              type="button"
+              className="conversation-bar__icon"
+              aria-label="从本工具移除"
+              title="从本工具移除导入副本，不影响原厂商会话"
+              disabled={removing}
+              onClick={() => setRemoveConfirm(true)}
+            >
+              <Trash2 size={15} aria-hidden="true" />
+            </button>
+          ) : null}
+          {session.origin === 'acp_imported' ? (
+            <Button
+              variant="primary"
+              size="sm"
+              data-testid="continue-session"
+              disabled={continuing}
+              onClick={handleContinue}
+            >
+              <CirclePlay size={14} aria-hidden="true" />
+              {continuing ? '正在继续…' : '继续会话'}
+            </Button>
+          ) : null}
         </div>
+      </div>
 
-        {removeConfirm ? (
-          <div className="banner banner--warning" role="alert" data-testid="remove-imported-confirm">
-            <span className="banner__icon" aria-hidden="true">
-              <TriangleAlert size={16} />
-            </span>
-            <div className="banner__body">
-              <div className="banner__title">从本工具移除该导入副本？</div>
-              <div className="banner__text">
-                仅删除 CoTask 本机保存的副本、时间线与会话引用；不会修改或删除原厂商会话，也不影响其他 Agent 的导入副本。
+      {removeConfirm || pendingAuthCwd || continueError || (importState && importState.warnings.length > 0) || session.status === 'error' ? (
+        <div className="conversation-banners">
+          {removeConfirm ? (
+            <div className="banner banner--warning" role="alert" data-testid="remove-imported-confirm">
+              <span className="banner__icon" aria-hidden="true">
+                <TriangleAlert size={16} />
+              </span>
+              <div className="banner__body">
+                <div className="banner__title">从本工具移除该导入副本？</div>
+                <div className="banner__text">
+                  仅删除 CoTask 本机保存的副本、时间线与会话引用；不会修改或删除原厂商会话，也不影响其他 Agent 的导入副本。
+                </div>
               </div>
-            </div>
-            <div className="banner__actions">
-              <Button variant="ghost" size="sm" disabled={removing} onClick={() => setRemoveConfirm(false)}>
-                取消
-              </Button>
-              <Button
-                variant="outline-danger"
-                size="sm"
-                data-testid="confirm-remove-imported"
-                disabled={removing}
-                onClick={() => void handleRemoveImported()}
-              >
-                {removing ? '正在移除…' : '确认移除'}
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        {pendingAuthCwd ? (
-          <div className="banner banner--warning" role="alert" data-testid="continue-authorization">
-            <span className="banner__icon" aria-hidden="true">
-              <ShieldAlert size={16} />
-            </span>
-            <div className="banner__body">
-              <div className="banner__title">需要授权工作区外目录</div>
-              <div className="banner__text">
-                该会话的工作目录 <code className="ui-mono">{pendingAuthCwd}</code>{' '}
-                位于当前已配置工作区根之外。继续会话前需要你显式授权；CoTask 不会在未授权时启动 Agent 或修改该目录。
-              </div>
-            </div>
-            <div className="banner__actions">
-              <Button variant="ghost" size="sm" disabled={continuing} onClick={() => setPendingAuthCwd(null)}>
-                取消
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                data-testid="authorize-continue"
-                disabled={continuing}
-                onClick={() => void runContinue(true)}
-              >
-                {continuing ? '正在继续…' : '授权并继续'}
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        {continueError ? (
-          <div className="banner banner--error" role="alert" data-testid="continue-error">
-            <span className="banner__icon" aria-hidden="true">
-              <CircleAlert size={16} />
-            </span>
-            <div className="banner__body">
-              <div className="banner__title">继续会话失败</div>
-              <div className="banner__text">{continueError}</div>
-            </div>
-          </div>
-        ) : null}
-
-        {importState && importState.warnings.length > 0 ? (
-          <div className="banner banner--warning" role="status" data-testid="import-warnings">
-            <span className="banner__icon" aria-hidden="true">
-              <Info size={16} />
-            </span>
-            <div className="banner__body">
-              <div className="banner__title">导入副本提示</div>
-              <div className="banner__text">{importState.warnings.join('；')}</div>
-            </div>
-          </div>
-        ) : null}
-
-        {session.status === 'error' ? (
-          <div className="banner banner--error" role="alert" data-testid="session-error">
-            <span className="banner__icon" aria-hidden="true">
-              <CircleAlert size={16} />
-            </span>
-            <div className="banner__body">
-              <div className="banner__title">会话异常</div>
-              <div className="banner__text">{session.summary || '会话运行出现异常，可尝试恢复会话。'}</div>
-            </div>
-            {session.origin === 'acp_imported' ? null : (
               <div className="banner__actions">
+                <Button variant="ghost" size="sm" disabled={removing} onClick={() => setRemoveConfirm(false)}>
+                  取消
+                </Button>
                 <Button
-                  variant="secondary"
+                  variant="outline-danger"
                   size="sm"
-                  data-testid="recover-session"
-                  disabled={recovering}
-                  onClick={() => void handleRecover()}
+                  data-testid="confirm-remove-imported"
+                  disabled={removing}
+                  onClick={() => void handleRemoveImported()}
                 >
-                  <RefreshCw size={14} aria-hidden="true" />
-                  恢复会话
+                  {removing ? '正在移除…' : '确认移除'}
                 </Button>
               </div>
-            )}
-          </div>
-        ) : null}
+            </div>
+          ) : null}
 
-        <details className="session-usage session-usage--folded" data-testid="session-usage">
-          <summary className="session-usage__summary">
-            <span
-              className="context-ring context-ring--sm"
-              title={"上下文快照用量"}
-            >
-              <svg viewBox="0 0 36 36" width="26" height="26" aria-hidden="true">
-                <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--border)" strokeWidth="3.5" />
-                {contextRatio !== null ? (
-                  <circle
-                    cx="18"
-                    cy="18"
-                    r="15.5"
-                    fill="none"
-                    stroke="var(--accent)"
-                    strokeWidth="3.5"
-                    strokeLinecap="round"
-                    strokeDasharray={`${ringDash} 100`}
-                    pathLength={100}
-                    transform="rotate(-90 18 18)"
-                  />
-                ) : null}
-              </svg>
-              <span className="context-ring__label">
-                {contextRatio !== null ? formatPercent(contextRatio) : '—'}
+          {pendingAuthCwd ? (
+            <div className="banner banner--warning" role="alert" data-testid="continue-authorization">
+              <span className="banner__icon" aria-hidden="true">
+                <ShieldAlert size={16} />
               </span>
-            </span>
-            <span className="session-usage__summary-text">
-              上下文快照 {contextRatio !== null ? formatPercent(contextRatio) : '未上报'}
-              <span className="session-usage__summary-dot" aria-hidden="true">
-                ·
-              </span>
-              费用 {usage.costs && usage.costs.length > 0 ? formatCurrencySums(groupCosts(usage.costs)) : '未上报'}
-              <span className="session-usage__summary-dot" aria-hidden="true">
-                ·
-              </span>
-              Token {usage.tokens ? '已上报' : '未上报'}
-            </span>
-            <span className="session-usage__summary-hint">用量详情</span>
-            <ChevronRight size={14} aria-hidden="true" className="session-usage__chev" />
-          </summary>
-          <div className="session-usage__grid">
-            <div className="session-usage__item">
-              <span className="session-usage__label">上下文快照</span>
-              <span className="session-usage__value">
-                {usage.contextUsed !== undefined && usage.contextSize
-                  ? `${formatNumber(usage.contextUsed)} / ${formatNumber(usage.contextSize)}`
-                  : '未上报'}
-              </span>
-              <span className="session-usage__sub">
-                {usage.snapshotAtLabel ? `快照时间：${usage.snapshotAtLabel}` : 'Agent 未上报上下文快照'}
-              </span>
+              <div className="banner__body">
+                <div className="banner__title">需要授权工作区外目录</div>
+                <div className="banner__text">
+                  该会话的工作目录 <code className="ui-mono">{pendingAuthCwd}</code>{' '}
+                  位于当前已配置工作区根之外。继续会话前需要你显式授权；CoTask 不会在未授权时启动 Agent 或修改该目录。
+                </div>
+              </div>
+              <div className="banner__actions">
+                <Button variant="ghost" size="sm" disabled={continuing} onClick={() => setPendingAuthCwd(null)}>
+                  取消
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  data-testid="authorize-continue"
+                  disabled={continuing}
+                  onClick={() => void runContinue(true)}
+                >
+                  {continuing ? '正在继续…' : '授权并继续'}
+                </Button>
+              </div>
             </div>
-            <div className="session-usage__item">
-              <span className="session-usage__label">上报费用（本会话）</span>
-              <span className="session-usage__value">
-                {usage.costs && usage.costs.length > 0 ? formatCurrencySums(groupCosts(usage.costs)) : '未上报'}
+          ) : null}
+
+          {continueError ? (
+            <div className="banner banner--error" role="alert" data-testid="continue-error">
+              <span className="banner__icon" aria-hidden="true">
+                <CircleAlert size={16} />
               </span>
-              <span className="session-usage__sub">来自 Agent usage_update.cost，按币种分列</span>
+              <div className="banner__body">
+                <div className="banner__title">继续会话失败</div>
+                <div className="banner__text">{continueError}</div>
+              </div>
             </div>
-            <div className="session-usage__item session-usage__item--wide">
-              <span className="session-usage__label">
-                回合 Token {usage.tokensModel ? <code className="ui-mono">{usage.tokensModel}</code> : null}
+          ) : null}
+
+          {importState && importState.warnings.length > 0 ? (
+            <div className="banner banner--warning" role="status" data-testid="import-warnings">
+              <span className="banner__icon" aria-hidden="true">
+                <Info size={16} />
               </span>
-              {usage.tokens ? (
-                <>
-                  <span className="session-usage__value session-usage__value--wrap">
-                    输入 {formatNumber(usage.tokens.input)} · 输出 {formatNumber(usage.tokens.output)} · 缓存读{' '}
-                    {formatNumber(usage.tokens.cacheRead)} · 缓存写 {formatNumber(usage.tokens.cacheWrite)} · 思考{' '}
-                    {formatNumber(usage.tokens.thought)}
-                  </span>
-                  <span className="session-usage__sub">
-                    上报时间：{usage.tokensReportedAtLabel ?? '—'}；估算费用在「使用统计」中按当前单价表计算。
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="session-usage__value">未上报</span>
-                  <span className="session-usage__sub">该会话尚未上报 Token 明细；不估算，也不按 0 计。</span>
-                </>
+              <div className="banner__body">
+                <div className="banner__title">导入副本提示</div>
+                <div className="banner__text">{importState.warnings.join('；')}</div>
+              </div>
+            </div>
+          ) : null}
+
+          {session.status === 'error' ? (
+            <div className="banner banner--error" role="alert" data-testid="session-error">
+              <span className="banner__icon" aria-hidden="true">
+                <CircleAlert size={16} />
+              </span>
+              <div className="banner__body">
+                <div className="banner__title">会话异常</div>
+                <div className="banner__text">{session.summary || '会话运行出现异常，可尝试恢复会话。'}</div>
+              </div>
+              {session.origin === 'acp_imported' ? null : (
+                <div className="banner__actions">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    data-testid="recover-session"
+                    disabled={recovering}
+                    onClick={() => void handleRecover()}
+                  >
+                    <RefreshCw size={14} aria-hidden="true" />
+                    恢复会话
+                  </Button>
+                </div>
               )}
             </div>
-          </div>
-
-        </details>
-      </header>
+          ) : null}
+        </div>
+      ) : null}
 
       <section className="timeline" role="log" aria-label="会话时间线" aria-live="polite" aria-relevant="additions">
         {timeline.length === 0 ? (
@@ -1094,98 +1141,40 @@ function SessionCenter({
           </div>
         ) : null}
 
-        <div className="composer composer--card">
-          <textarea
-            className="ui-textarea composer__input"
-            rows={2}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="长按鼠标说话 · / 查命令，@ 添加上下文"
-            aria-label="发送消息"
-          />
-          <div className="composer__toolbar">
-            <div className="composer__tools">
-              <button
-                type="button"
-                className="composer__tool"
-                aria-label="添加附件"
-                title="添加附件（暂未开放）"
-                disabled
-              >
-                <Plus size={15} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="composer__tool"
-                aria-label="添加上下文"
-                title="添加上下文（暂未开放）"
-                disabled
-              >
-                <Paperclip size={15} aria-hidden="true" />
-              </button>
-              <span className="composer__perm" title="当前会话权限模式">
-                <ShieldCheck size={13} aria-hidden="true" />
-                {PERMISSION_MODE_LABEL[session.permissionMode]}
-              </span>
-            </div>
-            <div className="composer__tools">
-              <span className="composer__model ui-mono" title="当前模型">
-                {session.model ?? agent?.model ?? '默认模型'}
-              </span>
-              <button
-                type="button"
-                className="composer__tool"
-                aria-label="语音输入"
-                title="语音输入（暂未开放）"
-                disabled
-              >
-                <Mic size={15} aria-hidden="true" />
-              </button>
-              {session.status === 'running' ? (
-                <button
-                  type="button"
-                  className="composer__stop"
-                  data-testid="cancel-turn"
-                  disabled={cancelling}
-                  aria-label="停止"
-                  title="停止当前回合"
-                  onClick={() => void handleCancelTurn()}
-                >
-                  <Square size={11} fill="currentColor" aria-hidden="true" />
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="composer__send"
-                aria-label="发送"
-                title="发送（Enter）"
-                onClick={handleSend}
-                disabled={!canSend}
-              >
-                <ArrowUp size={16} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-          <div className="composer__foot">
-            <span className="composer__local">
-              <span className="composer__local-dot" aria-hidden="true" />
-              本地
-            </span>
-            <span className="composer__hint">
-              {pendingPermission
-                ? '时间线中有待处理的权限请求；授权前智能体不会执行该操作。'
-                : session.status === 'waiting_user'
-                  ? quickReplies.length > 0
-                    ? '智能体在等你回复；可点击快捷回复或直接输入。'
-                    : '智能体在等你回复；请直接输入回复。'
-                  : 'Enter 发送 · Shift+Enter 换行 · 消息仅保存在本地会话记录'}
-            </span>
-            <span className="composer__context" title="上下文快照用量">
-              {contextRatio !== null ? formatPercent(contextRatio) : '—'}
-            </span>
-          </div>
-        </div>
+        <SessionComposer
+          draft={draft}
+          onDraftChange={setDraft}
+          onSend={handleSend}
+          onKeyDown={handleKeyDown}
+          permissionMode={session.permissionMode}
+          onPermissionChange={(mode) => {
+            if (mode !== session.permissionMode) {
+              void updateSessionSettings(session.id, { permissionMode: mode });
+            }
+          }}
+          modelValue={session.model ?? agentModels?.currentModelId ?? ''}
+          onModelChange={(modelId) => {
+            if (modelId && modelId !== session.model) {
+              void updateSessionSettings(session.id, { model: modelId });
+            }
+          }}
+          modelsState={agentModels}
+          running={session.status === 'running'}
+          cancelling={cancelling}
+          onCancel={() => void handleCancelTurn()}
+          sendDisabled={!canSend}
+          hint={
+            pendingPermission
+              ? '时间线中有待处理的权限请求；授权前智能体不会执行该操作。'
+              : session.status === 'waiting_user'
+                ? quickReplies.length > 0
+                  ? '智能体在等你回复；可点击快捷回复或直接输入。'
+                  : '智能体在等你回复；请直接输入回复。'
+                : 'Enter 发送 · Shift+Enter 换行 · 消息仅保存在本地会话记录'
+          }
+          contextText={contextRatio !== null ? formatPercent(contextRatio) : '—'}
+          contextTitle="上下文快照用量"
+        />
       </div>
     </div>
   );
@@ -2027,39 +2016,69 @@ function SyncDialog({
   );
 }
 
-/* ------------------------------- New task view --------------------------- */
+/* --------------------------- New session center ------------------------- */
 
-function NewTaskView({ workspaceCwd }: { workspaceCwd: string | null }) {
-  const store = usePrototypeStore();
+function NewSessionCenter({ workspaceCwd }: { workspaceCwd: string | null }) {
   const navigate = useNavigate();
-  const [agentId, setAgentId] = useState(() => store.agents[0]?.id ?? '');
-  const [prompt, setPrompt] = useState('');
+  const agents = usePrototypeStore((state) => state.agents);
+  const startSession = usePrototypeStore((state) => state.startSession);
+  const loadAgentModels = usePrototypeStore((state) => state.loadAgentModels);
+  const externalAgents = agents.filter((item) => item.id.startsWith('external:') && item.enabled !== false);
+  const availableAgents =
+    externalAgents.length > 0 ? externalAgents : agents.filter((item) => item.enabled !== false);
+  const availableKey = availableAgents.map((item) => item.id).join('|');
+  const [agentId, setAgentId] = useState(() => availableAgents[0]?.id ?? '');
+  const [draft, setDraft] = useState('');
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>(
+    () => availableAgents[0]?.permissionMode ?? 'ask'
+  );
+  const [modelId, setModelId] = useState('');
   const [starting, setStarting] = useState(false);
-  const promptRef = useRef<HTMLTextAreaElement>(null);
-  const agent = store.agents.find((item) => item.id === agentId);
+  const modelsState = usePrototypeStore((state) =>
+    agentId ? state.agentModels[agentId] : undefined
+  );
+  const selectedAgent = availableAgents.find((item) => item.id === agentId) ?? availableAgents[0];
+  const selectedAgentId = selectedAgent?.id ?? '';
+  const selectedPermissionMode = selectedAgent?.permissionMode ?? 'ask';
+  const firstAvailableId = availableAgents[0]?.id ?? '';
 
   useEffect(() => {
-    if (!agentId && store.agents[0]) {
-      setAgentId(store.agents[0].id);
+    if ((!agentId || !availableKey.split('|').includes(agentId)) && firstAvailableId) {
+      setAgentId(firstAvailableId);
     }
-  }, [agentId, store.agents]);
+  }, [agentId, availableKey, firstAvailableId]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => promptRef.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
-  }, []);
+    if (!selectedAgentId) return;
+    setPermissionMode(selectedPermissionMode);
+    setModelId('');
+    void loadAgentModels(selectedAgentId);
+  }, [selectedAgentId, selectedPermissionMode, loadAgentModels]);
 
-  const effectiveAgent = agent ?? store.agents[0];
-  const workspaceLabel = workspaceCwd ? workspaceNameFromCwd(workspaceCwd) : null;
-  const canStart = prompt.trim().length > 0 && !starting;
+  useEffect(() => {
+    if (!modelsState || modelsState.status !== 'ready' || modelsState.models.length === 0) return;
+    const fallback =
+      modelsState.currentModelId &&
+      modelsState.models.some((item) => item.modelId === modelsState.currentModelId)
+        ? modelsState.currentModelId
+        : modelsState.models[0]?.modelId ?? '';
+    setModelId((previous) =>
+      previous && modelsState.models.some((item) => item.modelId === previous) ? previous : fallback
+    );
+  }, [modelsState]);
+
+  const modelValue = modelId || modelsState?.currentModelId || modelsState?.models[0]?.modelId || '';
+  const canStart = draft.trim().length > 0 && Boolean(selectedAgent) && !starting;
 
   const handleStart = async () => {
-    const text = prompt.trim();
-    if (!text || starting) return;
+    const text = draft.trim();
+    if (!text || starting || !selectedAgent) return;
     setStarting(true);
-    const sessionId = await store.startSession(effectiveAgent?.id ?? '', {
+    const sessionId = await startSession(selectedAgent.id, {
       prompt: text,
-      cwd: workspaceCwd
+      cwd: workspaceCwd,
+      permissionMode,
+      ...(modelValue ? { model: modelValue } : {})
     });
     if (sessionId) {
       navigate(`/sessions?session=${encodeURIComponent(sessionId)}`, { replace: true });
@@ -2076,116 +2095,69 @@ function NewTaskView({ workspaceCwd }: { workspaceCwd: string | null }) {
   };
 
   return (
-    <div className="new-task" data-testid="new-task-view">
-      <div className="new-task__inner">
-        <div className="new-task__eyebrow">
-          {workspaceLabel ? (
-            <>
-              <span className="new-task__eyebrow-dot" aria-hidden="true" />
-              工作区 · {workspaceLabel}
-            </>
-          ) : (
-            <>
-              <span className="new-task__eyebrow-dot" aria-hidden="true" />
-              最近任务 · 无工作区目录
-            </>
-          )}
-        </div>
-        <h2 className="new-task__title">今天想让智能体做什么？</h2>
-        <p className="new-task__desc">
-          描述你的问题或任务，首次开始时会自动从提问内容提取不超过 15 个字的会话标题。
-        </p>
-
-        <form
-          className="new-task__form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void handleStart();
-          }}
-        >
-          <div className="new-task__agent-row">
-            <label className="new-task__agent-label" htmlFor="new-task-agent">
-              执行智能体
-            </label>
-            <select
-              id="new-task-agent"
-              className="ui-select ui-select--sm new-task__agent-select"
-              value={agentId}
-              onChange={(event) => setAgentId(event.target.value)}
-              aria-label="选择智能体"
-            >
-              {store.agents.length === 0 ? <option value="">默认智能体</option> : null}
-              {store.agents.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-            {effectiveAgent ? (
-              <span className="new-task__agent-meta">
-                {PERMISSION_MODE_LABEL[effectiveAgent.permissionMode]}
-                {effectiveAgent.model ? ` · ${effectiveAgent.model}` : ''}
-              </span>
-            ) : null}
-          </div>
-
-          <div className="composer composer--card new-task__composer">
-            <textarea
-              ref={promptRef}
-              className="ui-textarea composer__input"
-              rows={4}
-              value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="长按鼠标说话 · / 查命令，@ 添加上下文"
-              aria-label="新任务描述"
-            />
-            <div className="composer__toolbar">
-              <div className="composer__tools">
-                <button type="button" className="composer__tool" aria-label="添加附件" title="添加附件（暂未开放）" disabled>
-                  <Plus size={15} aria-hidden="true" />
-                </button>
-                <button type="button" className="composer__tool" aria-label="添加上下文" title="添加上下文（暂未开放）" disabled>
-                  <Paperclip size={15} aria-hidden="true" />
-                </button>
-                {effectiveAgent ? (
-                  <span className="composer__perm" title="智能体权限模式">
-                    <ShieldCheck size={13} aria-hidden="true" />
-                    {PERMISSION_MODE_LABEL[effectiveAgent.permissionMode]}
-                  </span>
-                ) : null}
-              </div>
-              <div className="composer__tools">
-                <span className="composer__model ui-mono">{effectiveAgent?.model ?? '默认模型'}</span>
-                <button type="button" className="composer__tool" aria-label="语音输入" title="语音输入（暂未开放）" disabled>
-                  <Mic size={15} aria-hidden="true" />
-                </button>
+    <div className="session-center session-center--new" data-testid="new-session-view">
+      <section className="new-session-agents" aria-label="已配置的外部智能体">
+        {availableAgents.length === 0 ? (
+          <EmptyState
+            icon={<Bot size={22} aria-hidden="true" />}
+            title="暂无已配置的外部智能体"
+            description="请先在智能体页面配置外部智能体，再回来开始新会话。"
+          />
+        ) : (
+          <div className="new-session-agents__grid">
+            {availableAgents.map((agent) => {
+              const active = agent.id === selectedAgent?.id;
+              return (
                 <button
-                  type="submit"
-                  className="composer__send"
-                  aria-label="开始任务"
-                  title="开始任务（Enter）"
-                  data-testid="new-task-submit"
-                  disabled={!canStart}
+                  key={agent.id}
+                  type="button"
+                  className={cn('agent-pick-card', active && 'is-active')}
+                  aria-pressed={active}
+                  aria-label={agent.name}
+                  onClick={() => setAgentId(agent.id)}
                 >
-                  <ArrowUp size={16} aria-hidden="true" />
+                  <AgentLogo
+                    agent={agent}
+                    name={agent.name}
+                    size="lg"
+                    fallback={
+                      <span className="agent-pick-card__glyph" aria-hidden="true">
+                        {agent.glyph}
+                      </span>
+                    }
+                  />
+                  <span className="agent-pick-card__body">
+                    <span className="agent-pick-card__name">{agent.name}</span>
+                    <span className="agent-pick-card__desc">{agent.description}</span>
+                  </span>
+                  {active ? (
+                    <CircleCheck size={16} className="agent-pick-card__check" aria-hidden="true" />
+                  ) : null}
                 </button>
-              </div>
-            </div>
-            <div className="composer__foot">
-              <span className="composer__local">
-                <span className="composer__local-dot" aria-hidden="true" />
-                本地
-              </span>
-              <span className="composer__hint">Enter 开始 · Shift+Enter 换行 · 首次开始时自动生成会话标题</span>
-              <span className="composer__context">{starting ? '创建中…' : '新会话'}</span>
-            </div>
+              );
+            })}
           </div>
-        </form>
-        <p className="new-task__footnote">
-          <Info size={13} aria-hidden="true" />
-          会话仅在首次开始时根据提问提取摘要作为标题，已有会话与导入副本的标题不会被覆盖。
-        </p>
+        )}
+      </section>
+
+      <div className="session-foot">
+        <SessionComposer
+          draft={draft}
+          onDraftChange={setDraft}
+          onSend={() => void handleStart()}
+          onKeyDown={handleKeyDown}
+          permissionMode={permissionMode}
+          onPermissionChange={setPermissionMode}
+          modelValue={modelValue}
+          onModelChange={setModelId}
+          modelsState={modelsState}
+          sendDisabled={!canStart}
+          sendTitle={selectedAgent ? `发送给 ${selectedAgent.name}（Enter）` : '发送（Enter）'}
+          starting={starting}
+          hint="Enter 发送 · Shift+Enter 换行 · 首次发送自动生成会话标题"
+          contextText="新会话"
+          contextTitle="新会话"
+        />
       </div>
     </div>
   );
@@ -2196,8 +2168,16 @@ function NewTaskView({ workspaceCwd }: { workspaceCwd: string | null }) {
 export function SessionsPage() {
   const store = usePrototypeStore();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [syncOpen, setSyncOpen] = useState(() => Boolean(searchParams.get('sync')));
-  const [syncAgentId, setSyncAgentId] = useState(() => searchParams.get('sync') ?? '');
+  const syncParam = searchParams.get('sync');
+  const [syncOpen, setSyncOpen] = useState(() => Boolean(syncParam));
+  const [syncAgentId, setSyncAgentId] = useState(() => (syncParam && syncParam !== '1' ? syncParam : ''));
+
+  useEffect(() => {
+    if (syncParam) {
+      setSyncAgentId(syncParam === '1' ? '' : syncParam);
+      setSyncOpen(true);
+    }
+  }, [syncParam]);
 
   const updateParams = (patch: Record<string, string | null>, replace = true) => {
     const next = new URLSearchParams(searchParams);
@@ -2214,18 +2194,19 @@ export function SessionsPage() {
   const isNewTask = searchParams.get('new') === '1';
   const workspaceCwd = searchParams.get('workspace');
   const sessionParam = searchParams.get('session');
-  const selectedId =
-    sessionParam && store.sessions.some((session) => session.id === sessionParam)
-      ? sessionParam
-      : (store.sessions[0]?.id ?? null);
-  const selected = selectedId ? store.sessions.find((session) => session.id === selectedId) : undefined;
+  const taskParam = searchParams.get('task');
+  const resolvedByTask = taskParam
+    ? store.sessions.find(
+        (session) => session.taskId === taskParam || session.id === taskParam
+      )
+    : undefined;
+  const sessionParamMatch = sessionParam
+    ? store.sessions.find((session) => session.id === sessionParam) ??
+      store.sessions.find((session) => session.taskId === sessionParam)
+    : undefined;
+  const selected = isNewTask ? undefined : resolvedByTask ?? sessionParamMatch ?? store.sessions[0];
   const selectedAgent = selected ? store.agents.find((agent) => agent.id === selected.agentId) : undefined;
   const selectedTask = selected?.taskId ? store.tasks.find((task) => task.id === selected.taskId) : undefined;
-
-  const openSync = (agentId?: string) => {
-    setSyncAgentId(agentId ?? '');
-    setSyncOpen(true);
-  };
 
   const closeSync = () => {
     setSyncOpen(false);
@@ -2238,47 +2219,29 @@ export function SessionsPage() {
   const handleImported = (sessionId: string) => {
     setSyncOpen(false);
     setSyncAgentId('');
-    updateParams({ session: sessionId, sync: null, new: null });
+    updateParams({ session: sessionId, sync: null, new: null, task: null });
   };
 
   return (
     <div className="page page--sessions">
-      <PageHeader
-        eyebrow="会话中心"
-        title="会话"
-        description="左侧按工作区与最近任务管理会话，右侧专注对话与执行链路；导入副本仅在本机、仅该 Agent 分组内可见，默认不导入任何历史会话。"
-        actions={
-          <>
-            <Button variant="primary" onClick={() => updateParams({ new: '1', session: null })}>
-              <Plus size={15} aria-hidden="true" />
-              新建会话
-            </Button>
-            <Button variant="secondary" onClick={() => openSync()}>
-              <CloudDownload size={15} aria-hidden="true" />
-              同步厂商会话
-            </Button>
-          </>
-        }
-      />
-
       <div className="sessions-layout sessions-layout--single">
         <section className="session-center-panel" aria-label="会话内容">
           {isNewTask ? (
-            <NewTaskView key={workspaceCwd ?? 'recent'} workspaceCwd={workspaceCwd} />
+            <NewSessionCenter key={workspaceCwd ?? 'recent'} workspaceCwd={workspaceCwd} />
           ) : selected ? (
             <SessionCenter
               key={selected.id}
               session={selected}
               agent={selectedAgent}
               task={selectedTask}
-              onRemoved={() => updateParams({ session: null })}
+              onRemoved={() => updateParams({ session: null, task: null })}
             />
           ) : (
-            <div className="session-center-empty">
+            <div className="session-center session-center-empty">
               <EmptyState
                 icon={<Bot size={22} aria-hidden="true" />}
                 title="还没有会话"
-                description="从左侧「新的任务」开始一次对话，或从「同步厂商会话」导入已有厂商会话副本。"
+                description="从左侧工作区或最近任务的 ＋ 按钮开始一次对话。"
                 action={
                   <Button variant="primary" onClick={() => updateParams({ new: '1', session: null })}>
                     <Plus size={14} aria-hidden="true" />
@@ -2290,10 +2253,6 @@ export function SessionsPage() {
           )}
         </section>
       </div>
-
-      <p className="page-footnote">
-        <Settings2 size={13} aria-hidden="true" /> 会话记录、导入副本与上下文快照仅存本机；首次导入或续聊需要该 Agent 的 ACP 能力声明，未声明能力不会显示为可用。
-      </p>
 
       {syncOpen ? (
         <Dialog.Root

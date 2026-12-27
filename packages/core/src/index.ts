@@ -145,6 +145,7 @@ export {
 
 export {
   AGENT_HEALTH_STATUSES,
+  AGENT_MODEL_ID_MAX_LENGTH,
   AGENT_PERMISSION_MODES,
   AGENT_PERMISSION_MODE_LABELS,
   DEFAULT_AGENT_PERMISSION_MODE,
@@ -153,6 +154,9 @@ export {
   agentCreateInputSchema,
   agentDtoSchema,
   agentHealthSchema,
+  agentModelOptionSchema,
+  agentModelsInputSchema,
+  agentModelsOutputSchema,
   agentPermissionDtoSchema,
   agentPermissionModeSchema,
   agentProbeInputSchema,
@@ -160,6 +164,9 @@ export {
   type AgentCreateInput,
   type AgentDto,
   type AgentHealthStatus,
+  type AgentModelOption,
+  type AgentModelsInput,
+  type AgentModelsOutput,
   type AgentPermissionDto,
   type AgentPermissionMode,
   type AgentProbeInput,
@@ -188,6 +195,7 @@ export {
   sessionStartInputSchema,
   sessionStartOutputSchema,
   sessionStatusSchema,
+  sessionUpdateInputSchema,
   sessionUsageDtoSchema,
   type PermissionDecision,
   type PermissionRespondInput,
@@ -199,6 +207,7 @@ export {
   type SessionSendInput,
   type SessionStartInput,
   type SessionStatus,
+  type SessionUpdateInput,
   type SessionUsageDto
 } from './sessions.js';
 

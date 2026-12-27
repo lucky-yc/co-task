@@ -166,13 +166,15 @@ test.describe('CoTask 设置页独立工作区', () => {
       await expect(homeFoot).toHaveText('设置');
       await expect(page.locator('.sidebar')).not.toContainText('桌面与偏好');
       const sidebarItems = page.locator('.sidebar__nav-list > *');
-      await expect(sidebarItems).toHaveCount(6);
+      await expect(sidebarItems).toHaveCount(5);
       for (const [index, label] of ['总览', '任务', '收件箱', '智能体'].entries()) {
         await expect(sidebarItems.nth(index)).toHaveAttribute('aria-label', label);
       }
       await expect(sidebarItems.nth(4)).toHaveClass(/sidebar__section-label/);
       await expect(sidebarItems.nth(4)).toHaveText('工作区');
-      await expect(sidebarItems.nth(5)).toHaveAttribute('aria-label', '会话');
+      await expect(
+        page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '会话', exact: true })
+      ).toHaveCount(0);
     } finally {
       await app.close().catch(() => {});
       cleanupDataDir(dataDir);

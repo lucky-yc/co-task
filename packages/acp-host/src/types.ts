@@ -318,6 +318,17 @@ export interface AcpNewSessionResult {
   raw: NewSessionResponse;
 }
 
+export interface AcpSetConfigOptionParams extends AcpRequestOptions {
+  sessionId: string;
+  configId: string;
+  value: string | boolean;
+}
+
+export interface AcpSetConfigOptionResult {
+  configOptions: Array<Record<string, unknown>>;
+  raw: unknown;
+}
+
 export type AcpPromptInput =
   | { sessionId: string; text: string; prompt?: never; timeoutMs?: number }
   | { sessionId: string; prompt: ContentBlock[]; text?: never; timeoutMs?: number };

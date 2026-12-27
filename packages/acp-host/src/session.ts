@@ -30,6 +30,8 @@ import type {
   AcpNewSessionResult,
   AcpSessionModelInfo,
   AcpSessionModelsState,
+  AcpSetConfigOptionParams,
+  AcpSetConfigOptionResult,
   AcpNormalizedUpdate,
   AcpPermissionDecision,
   AcpPromptInput,
@@ -775,6 +777,24 @@ export class AcpHostSession {
       sessionId: raw.sessionId,
       models: normalizeSessionModels(rawRecord),
       configOptions: normalizeConfigOptions(rawRecord.configOptions),
+      raw
+    };
+  }
+
+  async setConfigOption(input: AcpSetConfigOptionParams): Promise<AcpSetConfigOptionResult> {
+    const request = {
+      sessionId: input.sessionId,
+      configId: input.configId,
+      value: input.value
+    } as unknown as acp.SetSessionConfigOptionRequest;
+    const raw = await this.requestAgent(
+      'session/set_config_option',
+      (agent) => agent.request(acp.methods.agent.session.setConfigOption, request),
+      { timeoutMs: input.timeoutMs }
+    );
+    const rawRecord = raw as unknown as Record<string, unknown>;
+    return {
+      configOptions: normalizeConfigOptions(rawRecord.configOptions) ?? [],
       raw
     };
   }

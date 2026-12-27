@@ -533,6 +533,7 @@ export async function createCollaborationRuntime(
       return { agent };
     },
     [IPC_CHANNELS.agentsProbe]: async (input) => ({ agent: await sessionManager.probeAgent(input.agentId) }),
+    [IPC_CHANNELS.agentsModels]: (input) => sessionManager.listAgentModels(input.agentId),
     [IPC_CHANNELS.externalAgentsList]: () => externalAgentService.list(),
     [IPC_CHANNELS.externalAgentsDetect]: async (input) => ({
       agent: await externalAgentService.detect(input.providerId, { force: true })
@@ -558,6 +559,12 @@ export async function createCollaborationRuntime(
       return { session, events: listSessionEvents(appDb, session.id) };
     },
     [IPC_CHANNELS.sessionsStart]: async (input) => ({ session: await sessionManager.startSession(input) }),
+    [IPC_CHANNELS.sessionsUpdate]: async (input) => ({
+      session: await sessionManager.updateSessionSettings(input.sessionId, {
+        ...(input.permissionMode !== undefined ? { permissionMode: input.permissionMode } : {}),
+        ...(input.model !== undefined ? { model: input.model } : {})
+      })
+    }),
     [IPC_CHANNELS.sessionsSend]: async (input) => ({
       session: await sessionManager.sendMessage(input.sessionId, input.text)
     }),

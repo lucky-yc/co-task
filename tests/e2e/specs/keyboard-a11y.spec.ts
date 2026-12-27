@@ -217,7 +217,7 @@ test.describe('键盘可达性与焦点管理', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('跳过链接、主导航与六个核心页面可键盘遍历且焦点可见', async () => {
+  test('跳过链接、主导航与核心页面可键盘遍历且焦点可见', async () => {
     test.setTimeout(120_000);
     dataDir = createIsolatedDataDir('cotask-e2e-a11y-main');
     const launched = await launchElectron(dataDir);
@@ -244,7 +244,6 @@ test.describe('键盘可达性与焦点管理', () => {
       { path: '/tasks', label: '任务', heading: '任务' },
       { path: '/inbox', label: '收件箱', heading: '收件箱' },
       { path: '/agents', label: '智能体', heading: '智能体' },
-      { path: '/sessions', label: '会话', heading: '会话' },
       { path: '/overview', label: '总览', heading: '总览' }
     ];
     for (const entry of pages) {
@@ -256,6 +255,26 @@ test.describe('键盘可达性与焦点管理', () => {
       await expect(page.locator('#main-content')).toBeFocused();
       await traverseMainWithKeyboard(page, entry.label);
     }
+
+    // 会话入口移至侧栏「最近任务」的 ＋ 按钮；键盘可进入统一新会话页并遍历
+    const newSessionButton = page
+      .locator('.sb-recent__head')
+      .getByRole('button', { name: '新建会话', exact: true });
+    await newSessionButton.focus();
+    await expectFocusedWithVisibleOutline(page);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => currentHash(page)).toBe('#/sessions?new=1');
+    await expect(page.getByTestId('new-session-view')).toBeVisible();
+    await expect(page.locator('#main-content')).toBeFocused();
+    await traverseMainWithKeyboard(page, '会话');
+
+    const overviewLink = page
+      .getByRole('navigation', { name: '主导航' })
+      .getByRole('link', { name: '总览', exact: true });
+    await overviewLink.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => currentHash(page)).toBe('#/overview');
+    await expect(page.locator('#main-content')).toBeFocused();
 
     // 设置页为独立两栏工作区：主导航让位于设置侧栏，「返回」按钮把焦点交还给原页面
     const settingsLink = page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '设置', exact: true });

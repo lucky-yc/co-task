@@ -68,6 +68,27 @@ function describeRpcError(error) {
   return String(error);
 }
 
+const MOCK_MODELS = Object.freeze([
+  { modelId: 'auto', name: 'Auto', description: 'Auto select' },
+  { modelId: 'qmodel_latest', name: 'Qwen4-Max', description: 'Reasoning' },
+  { modelId: 'dfmodel', name: 'DeepSeek-Flash', description: 'Fast reasoning' },
+  { modelId: 'mmodel_latest', name: 'MiniMax-M4', description: 'General' }
+]);
+const MOCK_DEFAULT_MODEL = 'dfmodel';
+
+function buildModelConfigOptions(currentModel) {
+  return [
+    {
+      type: 'select',
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      currentValue: currentModel,
+      options: MOCK_MODELS.map((model) => ({ value: model.modelId, ...model }))
+    }
+  ];
+}
+
 export class MockAcpAgent {
   constructor({
     profile,
@@ -119,7 +140,8 @@ export class MockAcpAgent {
         closed: false,
         mcpServers: [],
         turn: null,
-        fixture: true
+        fixture: true,
+        configValues: { model: MOCK_DEFAULT_MODEL }
       });
     }
   }
@@ -318,6 +340,8 @@ export class MockAcpAgent {
         return this.handleNewSession(params);
       case 'session/prompt':
         return this.handlePrompt(params);
+      case 'session/set_config_option':
+        return this.handleSetConfigOption(params);
       case 'session/list':
       case 'session/load':
       case 'session/resume':
@@ -443,16 +467,40 @@ export class MockAcpAgent {
       closed: false,
       mcpServers,
       turn: null,
-      fixture: false
+      fixture: false,
+      configValues: { model: MOCK_DEFAULT_MODEL }
     });
     this.log(`session/new -> ${sessionId} (cwd=${cwd}, mcpServers=${mcpServers.length})`);
-    // Qoder CN-like session setup shape: configOptions and an empty models list
-    // (free plans may have no selectable models).
     return {
       sessionId,
-      configOptions: [],
-      models: { availableModels: [], currentModelId: 'auto' }
+      configOptions: buildModelConfigOptions(MOCK_DEFAULT_MODEL),
+      models: {
+        availableModels: MOCK_MODELS.map((model) => ({ ...model })),
+        currentModelId: MOCK_DEFAULT_MODEL
+      }
     };
+  }
+
+  handleSetConfigOption(params) {
+    const sessionId = this.parseSessionId(params, 'session/set_config_option');
+    const session = this.requireKnownSession(sessionId);
+    const configId = typeof params.configId === 'string' && params.configId.length > 0 ? params.configId : null;
+    if (!configId) {
+      throw invalidParams('session/set_config_option requires a non-empty configId');
+    }
+    const value = params.value;
+    if (typeof value !== 'string' && typeof value !== 'boolean') {
+      throw invalidParams('session/set_config_option requires a string or boolean value');
+    }
+    if (configId === 'model') {
+      if (typeof value !== 'string' || !MOCK_MODELS.some((model) => model.modelId === value)) {
+        throw invalidParams(`Unknown model: ${String(value)}`);
+      }
+      session.configValues = { ...(session.configValues ?? {}), model: value };
+      this.log(`session/set_config_option ${sessionId} model=${value}`);
+      return { configOptions: buildModelConfigOptions(value) };
+    }
+    throw methodNotFound(`session/set_config_option ${configId}`);
   }
 
   handleListSessions(params) {

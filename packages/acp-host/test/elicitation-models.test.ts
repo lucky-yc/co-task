@@ -71,10 +71,16 @@ describe('ACP elicitation and Qoder-like session setup', () => {
     const created = await host.newSession();
 
     expect(created.sessionId).toMatch(/^mock-session-/);
-    expect(created.raw).toMatchObject({ configOptions: [] });
+    expect(created.raw).toMatchObject({ configOptions: expect.any(Array) });
     expect(created.raw).toHaveProperty('models');
-    expect(created.models).toEqual({ availableModels: [], currentModelId: 'auto' });
-    expect(created.configOptions).toEqual([]);
+    expect(created.models?.currentModelId).toBe('dfmodel');
+    expect(created.models?.availableModels.map((model) => model.modelId)).toEqual([
+      'auto',
+      'qmodel_latest',
+      'dfmodel',
+      'mmodel_latest'
+    ]);
+    expect(created.configOptions?.[0]).toMatchObject({ id: 'model', category: 'model' });
 
     const result = await host.prompt({ sessionId: created.sessionId, text: '/elicit' });
     expect(result.stopReason).toBe('end_turn');
@@ -99,12 +105,15 @@ describe('ACP elicitation and Qoder-like session setup', () => {
     const { host } = await start();
     await host.initialize();
     const created = await host.newSession();
-    expect(created.models).toEqual({ availableModels: [], currentModelId: 'auto' });
-    expect(created.configOptions).toEqual([]);
-    expect((created.raw as unknown as { models: unknown }).models).toEqual({
-      availableModels: [],
-      currentModelId: 'auto'
+    expect(created.models?.availableModels).toHaveLength(4);
+    expect(created.models?.currentModelId).toBe('dfmodel');
+    expect(created.configOptions).toHaveLength(1);
+    const updated = await host.setConfigOption({
+      sessionId: created.sessionId,
+      configId: 'model',
+      value: 'qmodel_latest'
     });
+    expect(updated.configOptions[0]).toMatchObject({ id: 'model', currentValue: 'qmodel_latest' });
   });
 
   it('keeps explicit client elicitation capabilities intact and normalizes cancel decisions', async () => {

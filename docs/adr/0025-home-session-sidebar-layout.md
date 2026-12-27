@@ -64,19 +64,35 @@
 - 可访问性：侧栏切换/目录/新建会话等均使用原生按钮与 `aria-expanded`/`aria-controls`/`aria-label`；分组菜单使用 `menuitemradio` 与 `aria-checked`；新建工作区使用 Radix Dialog 并聚焦名称输入；折叠链路使用原生 `<details>/<summary>`，键盘可操作。
 - 视觉基线：因左侧栏新增会话树、右侧单列对话区与外部智能体厂商图标，刷新 12 张受影响基线并人工检查；设置 2 张与待办窗预览 1 张保持不变。
 
+
+### 7. 后续调整：精简入口并与会话详情统一为新会话页面（2026-12-27 用户反馈）
+
+按用户反馈修正首版多余入口与展示：
+
+- **侧栏入口精简**：移除主导航中独立的「会话」项（首页不再出现该 `nav-item is-active`）与底部 `.sb-new-task` / `sidebar-new-task` 按钮；新建工作区、最近任务新建会话与目录「新建会话」入口统一使用 `Plus`（＋）图标按钮；目录行悬停保留「更多」与 ＋。点击会话优先导航到 `/sessions?task=<taskId>`，无任务关联时回退 `/sessions?session=<sessionId>`。
+- **会话页面去冗余**：移除会话页的 `page-head`、`session-head`、`page-footnote` 与使用量折叠详情，只保留轻量 `.conversation-bar`（标题、状态、会话标签/任务芯片、使用统计与移除操作）和对话时间线；输入区保留权限与模型选择控件。
+- **新会话与详情共用同一页面**：`/sessions?new=1`（可带 `workspace=<cwd>`）与 `/sessions?session=...`、`/sessions?task=...` 共享 `.session-center` 页面壳与 `SessionComposer`。`SessionsPage` 同时按会话 ID 或任务 ID 解析当前会话，点击不同会话即可加载各自的对话记录；新建会话态中间区域展示已配置且启用的外部智能体卡片（无外部智能体时回退到启用智能体），选中后在底部对话框选择该智能体模型并发送首条消息，成功后替换为对应会话详情 URL。
+- **会话级权限与模型**：
+  - `composer__perm` 为当前任务对话的权限选项（只读 / 询问 / 自动接受编辑 / 全部放行），会话创建时默认取所选智能体权限，可随会话更新；主进程 `SessionManager.effectivePermissionMode` 优先使用会话持久化的 `permissionMode`，再回退智能体默认权限。
+  - `composer__model` 动态加载智能体可选模型：新增核心契约 `agents:models`（`agentModelsInputSchema` / `agentModelsOutputSchema`）、`sessions:update`（`sessionUpdateInputSchema`），`AgentDto` 模型选项由 `SessionManager.listAgentModels` 通过 ACP `newSession` 的 `models.availableModels` / `configOptions` 归一化得到；`SessionManager.updateSessionSettings` 更新权限或模型（会话执行中拒绝切换模型），并通过 ACP `session/set_config_option` 应用到在线会话，模型持久化在会话 `modelModeJson`。
+  - `packages/acp-host` 新增 `AcpHostSession.setConfigOption` 封装 `session/set_config_option`；会话启动、恢复与续聊时按已持久化模型重新应用配置；mock ACP agent 提供 4 个示例模型（默认 `dfmodel`）、`configOptions` 并支持 `session/set_config_option`。
+  - 渲染层 `store` 新增 `loadAgentModels`、`updateSessionSettings`，会话启动入参透传 `permissionMode` / `model`；preload/IPC/contract 同步新增桥接。
+
+测试同步调整：`home-layout.spec.ts` 改为从最近任务/目录 ＋ 进入新会话态，验证无旧头部、外部智能体区域、权限/模型下拉与创建后对话记录；`collaboration`、`m5-sessions-usage`、`settings`、`prototype`、`keyboard-a11y`、`m3-system`、`m7-acceptance-matrix`、`perf-*` 改用侧栏会话入口与 `session-status` 选择器；`session-manager.test.ts` 新增模型列表、会话级权限/模型覆盖、关闭会话更新与执行中拒绝切模型用例；`packages/core/test/collaboration-contracts.test.ts` 补充新契约断言；视觉基线按新侧栏/会话头部刷新并人工检查。
+
 ## 测试与证据
 
 - 分支 `feat/home-session-layout`（基于 `main` `804cac8`）门禁：
   - 类型检查 / lint：`pnpm -r --if-present typecheck`、`pnpm exec eslint .` 通过。
   - 对比度：`node scripts/check-contrast.mjs` 通过（79 enforced pairs / 4 waived / 0 failure）。
   - 契约测试：`pnpm --filter @cotask/contract-tests test` 通过（2 文件 8 项）。
-  - 单元测试：`pnpm exec vitest run --maxWorkers=1` 通过（91 文件 725 项，0 失败）。
+  - 单元测试：`pnpm exec vitest run --maxWorkers=1` 通过（91 文件 727 项，0 失败）。
   - 安全测试：`pnpm --filter @cotask/security-tests test` 通过（13 文件 87 项）。
   - 数据库冒烟：隔离 `COTASK_DATA_DIR` 下 `pnpm --filter @cotask/desktop test:db` 通过（`passed:true`）。
   - 构建：`pnpm --filter @cotask/desktop build` 与 `pnpm -r --if-present build` 通过。
-  - 视觉：刷新 12 张基线并人工检查，`pnpm test:visual` 校验 15/15 通过。
-  - 定向 E2E：`tests/e2e/specs/home-layout.spec.ts` 3/3 通过（25.1s）。
-  - 全量 E2E：`tests/e2e` `pnpm test` 通过（47/47，6.5m；含新增 `home-layout.spec.ts` 3 项及既有设置、M8、协作、M5、键盘无障碍与视觉/原型回归）。
+  - 视觉：刷新 12 张基线并人工检查，`playwright test --project=visual` 校验 15/15 通过（42.0s）。
+  - 定向 E2E（后续调整后复跑）：`home-layout.spec.ts` 3/3、`keyboard-a11y.spec.ts` 4/4 通过（35.2s），`m5-sessions-usage.spec.ts` 5/5 通过（1.0m）。
+  - 全量 E2E：`tests/e2e` `pnpm test` 通过（47/47，6.0m；后续调整后复跑，含新增 `home-layout.spec.ts` 3 项及既有设置、M8、协作、M5、键盘无障碍与视觉/原型回归）。
 - 日志（未入库）：`/tmp/cotask-unit-final.log`、`/tmp/cotask-sec-db.log`、`/tmp/cotask-visual-verify.log`、`/tmp/cotask-fast-latest.log`、`/tmp/cotask-build-latest.log`、`/tmp/cotask-home-latest.log`、`/tmp/cotask-e2e-final.log`。
 
 ## 影响与权衡

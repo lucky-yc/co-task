@@ -1,6 +1,7 @@
 import type {
   AgentCreateInput,
   AgentDto,
+  AgentModelsOutput,
   AgentUpdateInput,
   AppearancePatch,
   AppearanceState,
@@ -37,8 +38,10 @@ import type {
   SessionEventEnvelope,
   SessionImportInput,
   SessionImportOutput,
+  SessionStartInput,
   SessionStartWithContextPackInput,
   SessionImportResultDto,
+  SessionUpdateInput,
   SessionImportRunsInput,
   SessionImportRunsOutput,
   SessionManualImportInput,
@@ -124,6 +127,7 @@ declare global {
     create(input: AgentCreateInput): Promise<{ agent: AgentDto }>;
     update(input: AgentUpdateInput): Promise<{ agent: AgentDto }>;
     probe(input: { agentId: string }): Promise<{ agent: AgentDto }>;
+    models(input: { agentId: string }): Promise<AgentModelsOutput>;
   }
 
   interface CotaskExternalAgentsBridge {
@@ -139,7 +143,8 @@ declare global {
   interface CotaskSessionsBridge {
     list(): Promise<{ sessions: SessionDto[] }>;
     get(input: { sessionId: string }): Promise<{ session: SessionDto; events: SessionEventEnvelope[] }>;
-    start(input: { taskId: string; agentId?: string; prompt?: string }): Promise<{ session: SessionDto }>;
+    start(input: SessionStartInput): Promise<{ session: SessionDto }>;
+    update(input: SessionUpdateInput): Promise<{ session: SessionDto }>;
     send(input: { sessionId: string; text: string }): Promise<{ session: SessionDto }>;
     cancel(input: { sessionId: string }): Promise<{ session: SessionDto }>;
     recover(input: { sessionId: string }): Promise<{ session: SessionDto }>;

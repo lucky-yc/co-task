@@ -88,6 +88,7 @@ export const sessionDtoSchema = z
     importState: sessionImportStateSchema,
     status: sessionStatusSchema,
     permissionMode: agentPermissionModeSchema.nullable(),
+    model: z.string().nullable().optional(),
     summary: z.string().nullable(),
     createdAt: z.string().min(1),
     updatedAt: z.string().min(1),
@@ -113,10 +114,24 @@ export const sessionStartInputSchema = z
     agentId: nonEmptyString.optional(),
     prompt: z.string().min(1).max(20000).optional(),
     /** null = recent task without workspace directory; omitted = agent default workspace. */
-    cwd: z.string().trim().min(1).max(4096).nullable().optional()
+    cwd: z.string().trim().min(1).max(4096).nullable().optional(),
+    permissionMode: agentPermissionModeSchema.optional(),
+    model: z.string().trim().min(1).max(256).optional()
   })
   .strict();
 export type SessionStartInput = z.infer<typeof sessionStartInputSchema>;
+
+export const sessionUpdateInputSchema = z
+  .object({
+    sessionId: nonEmptyString,
+    permissionMode: agentPermissionModeSchema.optional(),
+    model: z.string().trim().min(1).max(256).optional()
+  })
+  .strict()
+  .refine((value) => value.permissionMode !== undefined || value.model !== undefined, {
+    message: '至少需要修改一项会话设置'
+  });
+export type SessionUpdateInput = z.infer<typeof sessionUpdateInputSchema>;
 
 export const sessionSendInputSchema = z
   .object({

@@ -287,7 +287,11 @@ export function mapSessionDto(dto: SessionDto, now = Date.now()): Session {
   const status = mapSessionStatus(dto.status);
   const summary = dto.summary ?? '';
   const usageIn = dto.usage;
-  const model = typeof usageIn.model === 'string' && usageIn.model.trim() ? usageIn.model : undefined;
+  const configuredModel =
+    typeof dto.model === 'string' && dto.model.trim().length > 0 ? dto.model.trim() : undefined;
+  const model =
+    configuredModel ??
+    (typeof usageIn.model === 'string' && usageIn.model.trim() ? usageIn.model : undefined);
   const costs =
     usageIn.costAmount !== null && usageIn.costAmount !== undefined
       ? [{ amount: usageIn.costAmount, currency: usageIn.costCurrency ?? 'USD', source: 'agent_reported' as const }]
@@ -477,6 +481,7 @@ export function mapAgentDto(dto: AgentDto): Agent {
     glyph,
     tone: 'teal',
     kind: dto.id === 'agent_mock' ? 'builtin' : 'configured',
+    enabled: dto.enabled,
     description: dto.id === 'agent_mock' ? '内置 Mock ACP 智能体' : 'ACP v1 智能体',
     command: [dto.command, ...dto.args].join(' '),
     health,

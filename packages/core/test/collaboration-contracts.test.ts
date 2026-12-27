@@ -165,11 +165,13 @@ describe('core: agents and sessions contracts', () => {
       'tasks:transition',
       'projects:list',
       'agents:list',
+      'agents:models',
       'agents:update',
       'agents:probe',
       'sessions:list',
       'sessions:get',
       'sessions:start',
+      'sessions:update',
       'sessions:send',
       'sessions:cancel',
       'sessions:recover',
@@ -203,6 +205,60 @@ describe('core: agents and sessions contracts', () => {
     expect(IPC_CONTRACTS['sessions:start'].input.safeParse({ taskId: 't1', cwd: null }).success).toBe(true);
     expect(IPC_CONTRACTS['sessions:start'].input.safeParse({ taskId: 't1', cwd: 'D:\\Code\\co-task' }).success).toBe(true);
     expect(IPC_CONTRACTS['sessions:start'].input.safeParse({ taskId: 't1', cwd: '   ' }).success).toBe(false);
+    expect(
+      IPC_CONTRACTS['sessions:start'].input.safeParse({
+        taskId: 't1',
+        permissionMode: 'read_only',
+        model: 'qmodel_latest'
+      }).success
+    ).toBe(true);
+    expect(
+      IPC_CONTRACTS['sessions:start'].input.safeParse({ taskId: 't1', permissionMode: 'always' }).success
+    ).toBe(false);
+    expect(IPC_CONTRACTS['sessions:start'].input.safeParse({ taskId: 't1', model: '  ' }).success).toBe(false);
+
+    expect(IPC_CONTRACTS['agents:models'].input.safeParse({ agentId: 'a1' }).success).toBe(true);
+    expect(IPC_CONTRACTS['agents:models'].input.safeParse({ agentId: '' }).success).toBe(false);
+    expect(
+      IPC_CONTRACTS['agents:models'].output.parse({
+        agentId: 'a1',
+        models: [{ modelId: 'auto', name: 'Auto', description: null }],
+        currentModelId: 'auto'
+      })
+    ).toEqual({
+      agentId: 'a1',
+      models: [{ modelId: 'auto', name: 'Auto', description: null }],
+      currentModelId: 'auto'
+    });
+    expect(
+      IPC_CONTRACTS['agents:models'].output.safeParse({
+        agentId: 'a1',
+        models: [{ modelId: 'auto', name: 'Auto', description: null, extra: true }],
+        currentModelId: null
+      }).success
+    ).toBe(false);
+
+    expect(
+      IPC_CONTRACTS['sessions:update'].input.parse({
+        sessionId: 's1',
+        permissionMode: 'auto_edit',
+        model: '  qmodel_latest  '
+      })
+    ).toEqual({ sessionId: 's1', permissionMode: 'auto_edit', model: 'qmodel_latest' });
+    expect(IPC_CONTRACTS['sessions:update'].input.parse({ sessionId: 's1', model: 'auto' })).toEqual({
+      sessionId: 's1',
+      model: 'auto'
+    });
+    expect(IPC_CONTRACTS['sessions:update'].input.safeParse({ sessionId: 's1' }).success).toBe(false);
+    expect(
+      IPC_CONTRACTS['sessions:update'].input.safeParse({ sessionId: 's1', permissionMode: 'always' }).success
+    ).toBe(false);
+    expect(
+      IPC_CONTRACTS['sessions:update'].input.safeParse({ sessionId: 's1', model: '   ' }).success
+    ).toBe(false);
+    expect(
+      IPC_CONTRACTS['sessions:update'].input.safeParse({ sessionId: 's1', model: 'auto', extra: 1 }).success
+    ).toBe(false);
   });
 });
 

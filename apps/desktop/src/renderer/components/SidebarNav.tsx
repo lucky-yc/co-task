@@ -8,16 +8,14 @@ import {
   ChevronsUpDown,
   Copy,
   Folder,
-  FolderPlus,
   Inbox,
   LayoutDashboard,
   ListFilter,
-  MessagesSquare,
   MoreHorizontal,
+  Plus,
   Search,
   Settings,
   SquareKanban,
-  SquarePen,
   Trash2,
   X
 } from 'lucide-react';
@@ -206,13 +204,19 @@ export function SidebarNav({ collapsed }: { collapsed: boolean }) {
   const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
   const onSessionsPage = normalizedPath === '/sessions';
   const sessionParams = new URLSearchParams(location.search);
+  const sessionParam = sessionParams.get('session');
+  const taskParam = sessionParams.get('task');
   const activeSessionId = !onSessionsPage
     ? null
-    : sessionParams.get('session') && store.sessions.some((session) => session.id === sessionParams.get('session'))
-      ? sessionParams.get('session')
-      : sessionParams.get('new') === '1'
-        ? null
-        : (store.sessions[0]?.id ?? null);
+    : sessionParam &&
+        store.sessions.some((session) => session.id === sessionParam || session.taskId === sessionParam)
+      ? (store.sessions.find((session) => session.id === sessionParam || session.taskId === sessionParam)?.id ?? null)
+      : taskParam &&
+          store.sessions.some((session) => session.taskId === taskParam || session.id === taskParam)
+        ? (store.sessions.find((session) => session.taskId === taskParam || session.id === taskParam)?.id ?? null)
+        : sessionParams.get('new') === '1'
+          ? null
+          : (store.sessions[0]?.id ?? null);
 
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase();
@@ -301,8 +305,12 @@ export function SidebarNav({ collapsed }: { collapsed: boolean }) {
     });
   };
 
-  const openSession = (sessionId: string) => {
-    navigate(`/sessions?session=${encodeURIComponent(sessionId)}`);
+  const openSession = (session: { id: string; taskId?: string }) => {
+    if (session.taskId) {
+      navigate(`/sessions?task=${encodeURIComponent(session.taskId)}`);
+    } else {
+      navigate(`/sessions?session=${encodeURIComponent(session.id)}`);
+    }
   };
 
   const openNewSession = (cwd?: string | null) => {
@@ -471,7 +479,7 @@ export function SidebarNav({ collapsed }: { collapsed: boolean }) {
             title="新建会话"
             onClick={() => openNewSession(group.cwd || null)}
           >
-            <SquarePen size={14} aria-hidden="true" />
+            <Plus size={15} aria-hidden="true" />
           </button>
         </div>
         {moreKey === group.key ? (
@@ -491,7 +499,7 @@ export function SidebarNav({ collapsed }: { collapsed: boolean }) {
                 openNewSession(group.cwd || null);
               }}
             >
-              <SquarePen size={13} aria-hidden="true" /> 新建会话
+              <Plus size={13} aria-hidden="true" /> 新建会话
             </button>
             {group.cwd ? (
               <button
@@ -543,7 +551,7 @@ export function SidebarNav({ collapsed }: { collapsed: boolean }) {
                   session={session}
                   agent={store.agents.find((item) => item.id === session.agentId)}
                   active={session.id === activeSessionId}
-                  onOpen={() => openSession(session.id)}
+                  onOpen={() => openSession(session)}
                 />
               ))
             )}
@@ -577,16 +585,6 @@ export function SidebarNav({ collapsed }: { collapsed: boolean }) {
               </NavLink>
             );
           })}
-          <div className="sidebar__section-label">工作区</div>
-          <NavLink
-            to="/sessions"
-            aria-label="会话"
-            title="会话"
-            className={({ isActive }) => cn('nav-item', isActive && 'is-active')}
-          >
-            <MessagesSquare size={18} aria-hidden="true" className="nav-item__icon" />
-            <span className="nav-item__label">会话</span>
-          </NavLink>
         </div>
         <div className="sidebar__sessions" hidden />
         <div className="sidebar__foot">
@@ -694,35 +692,15 @@ export function SidebarNav({ collapsed }: { collapsed: boolean }) {
                 setNewWorkspaceOpen(true);
               }}
             >
-              <FolderPlus size={14} aria-hidden="true" />
+              <Plus size={15} aria-hidden="true" />
             </button>
           </div>
           {openSortMenu === 'workspace' ? renderSortMenu('workspace') : null}
         </div>
 
-        <NavLink
-          to="/sessions"
-          aria-label="会话"
-          className={({ isActive }) => cn('nav-item', isActive && 'is-active')}
-        >
-          <MessagesSquare size={18} aria-hidden="true" className="nav-item__icon" />
-          <span className="nav-item__label">会话</span>
-        </NavLink>
       </div>
 
       <div className="sidebar__sessions">
-        <button
-          type="button"
-          className="sb-new-task"
-          data-testid="sidebar-new-task"
-          onClick={() => openNewSession()}
-        >
-          <span className="sb-new-task__plus" aria-hidden="true">
-            +
-          </span>
-          新的任务
-        </button>
-
         <div className="sb-search">
           <Search size={14} aria-hidden="true" className="sb-search__icon" />
           <input
@@ -807,7 +785,7 @@ export function SidebarNav({ collapsed }: { collapsed: boolean }) {
                 title="新建会话"
                 onClick={() => openNewSession()}
               >
-                <FolderPlus size={14} aria-hidden="true" />
+                <Plus size={15} aria-hidden="true" />
               </button>
             </div>
             {openSortMenu === 'recent' ? renderSortMenu('recent') : null}
@@ -830,7 +808,7 @@ export function SidebarNav({ collapsed }: { collapsed: boolean }) {
                             session={session}
                             agent={store.agents.find((item) => item.id === session.agentId)}
                             active={session.id === activeSessionId}
-                            onOpen={() => openSession(session.id)}
+                            onOpen={() => openSession(session)}
                           />
                         ))
                       : null}

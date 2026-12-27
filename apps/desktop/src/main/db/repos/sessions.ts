@@ -22,6 +22,7 @@ export interface CreateSessionInput {
   summary?: string | null;
   status?: string;
   permissionMode?: string | null;
+  modelModeJson?: Record<string, unknown> | null;
 }
 
 export function createSession(
@@ -46,7 +47,7 @@ export function createSession(
     importStateJson: input.importStateJson ?? null,
     status: input.status ?? 'idle',
     permissionMode: input.permissionMode ?? null,
-    modelModeJson: null,
+    modelModeJson: input.modelModeJson ?? null,
     sourceUpdatedAt: input.sourceUpdatedAt ?? null,
     lastImportedAt: input.lastImportedAt ?? null,
     lastReplayAt: input.lastReplayAt ?? null,
@@ -72,6 +73,7 @@ export interface SessionPatch {
   title?: string;
   acpSessionId?: string | null;
   permissionMode?: string | null;
+  modelModeJson?: Record<string, unknown> | null;
   projectId?: string | null;
   taskId?: string | null;
   cwd?: string | null;
@@ -102,6 +104,7 @@ export function updateSessionRecord(
     ...(patch.title !== undefined ? { title: patch.title } : {}),
     ...(patch.acpSessionId !== undefined ? { acpSessionId: patch.acpSessionId } : {}),
     ...(patch.permissionMode !== undefined ? { permissionMode: patch.permissionMode } : {}),
+    ...(patch.modelModeJson !== undefined ? { modelModeJson: patch.modelModeJson } : {}),
     ...(patch.projectId !== undefined ? { projectId: patch.projectId } : {}),
     ...(patch.taskId !== undefined ? { taskId: patch.taskId } : {}),
     ...(patch.cwd !== undefined ? { cwd: patch.cwd } : {}),
@@ -120,6 +123,7 @@ export function updateSessionRecord(
       title: next.title,
       acpSessionId: next.acpSessionId,
       permissionMode: next.permissionMode,
+      modelModeJson: next.modelModeJson,
       projectId: next.projectId,
       taskId: next.taskId,
       cwd: next.cwd,

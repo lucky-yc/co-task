@@ -9,6 +9,7 @@ import {
   isPlaceholderSessionTitle,
   type AgentDto,
   type AgentHealthStatus,
+  type AgentModelOption,
   type AgentPermissionMode,
   type PermissionDecision,
   type PermissionOption,
@@ -84,6 +85,7 @@ export interface CreateCollabSessionInput {
   cwd: string | null;
   status: SessionStatus;
   permissionMode: AgentPermissionMode | null;
+  modelModeJson?: Record<string, unknown> | null;
 }
 
 export interface SessionStatusPatch {
@@ -92,6 +94,7 @@ export interface SessionStatusPatch {
   acpSessionId?: string | null;
   summary?: string | null;
   permissionMode?: AgentPermissionMode | null;
+  modelModeJson?: Record<string, unknown> | null;
   projectId?: string | null;
   taskId?: string | null;
   cwd?: string | null;
@@ -200,6 +203,7 @@ interface LiveSession {
   sessionApprovedRoots: string[];
   terminalManagers: Map<string, AcpTerminalManager>;
   pendingTitle: boolean;
+  modelConfigId: string | null;
 }
 
 function draftTokenCounts(usage: AcpDraftTokenUsageUpdate['usage']): TokenCountsDto | null {
@@ -292,6 +296,70 @@ function firstLocationPath(locations: unknown): string | null {
     }
   }
   return null;
+}
+
+function resolveModelConfigId(configOptions: Array<Record<string, unknown>> | null): string | null {
+  if (!configOptions) return null;
+  for (const option of configOptions) {
+    const id = typeof option['id'] === 'string' ? option['id'] : null;
+    if (!id) continue;
+    if (option['category'] === 'model' || id === 'model') return id;
+  }
+  return null;
+}
+
+export function extractSessionModelOptions(
+  result: {
+    models?: { availableModels?: Array<{ modelId: string; name: string; description: string | null }>; currentModelId?: string | null } | null;
+    configOptions?: Array<Record<string, unknown>> | null;
+  }
+): { models: AgentModelOption[]; currentModelId: string | null } {
+  const fromModels = result.models?.availableModels ?? [];
+  if (fromModels.length > 0) {
+    return {
+      models: fromModels.map((item) => ({
+        modelId: item.modelId,
+        name: item.name || item.modelId,
+        description: item.description ?? null
+      })),
+      currentModelId: result.models?.currentModelId ?? null
+    };
+  }
+  const configOptions = result.configOptions ?? [];
+  const modelOption =
+    configOptions.find((option) => option['category'] === 'model') ??
+    configOptions.find((option) => option['id'] === 'model') ??
+    null;
+  if (!modelOption) return { models: [], currentModelId: null };
+  const rawOptions = Array.isArray(modelOption['options']) ? modelOption['options'] : [];
+  const models: AgentModelOption[] = [];
+  for (const entry of rawOptions) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    if (Array.isArray(record['options'])) {
+      for (const nested of record['options']) {
+        if (typeof nested !== 'object' || nested === null || Array.isArray(nested)) continue;
+        const item = nested as Record<string, unknown>;
+        const value = typeof item['value'] === 'string' ? item['value'] : null;
+        if (!value) continue;
+        models.push({
+          modelId: value,
+          name: typeof item['name'] === 'string' && item['name'].length > 0 ? item['name'] : value,
+          description: typeof item['description'] === 'string' ? item['description'] : null
+        });
+      }
+      continue;
+    }
+    const value = typeof record['value'] === 'string' ? record['value'] : null;
+    if (!value) continue;
+    models.push({
+      modelId: value,
+      name: typeof record['name'] === 'string' && record['name'].length > 0 ? record['name'] : value,
+      description: typeof record['description'] === 'string' ? record['description'] : null
+    });
+  }
+  const current = modelOption['currentValue'];
+  return { models, currentModelId: typeof current === 'string' ? current : null };
 }
 
 export interface CotaskMcpServerConfigInput {
@@ -450,6 +518,8 @@ export class SessionManager {
     agentId?: string;
     prompt?: string;
     cwd?: string | null;
+    permissionMode?: AgentPermissionMode;
+    model?: string;
   }): Promise<SessionDto> {
     const task = this.store.getTask(input.taskId, this.workspaceId);
     if (!task) {
@@ -463,7 +533,14 @@ export class SessionManager {
     }
     this.startingTasks.add(task.id);
     try {
-      return await this.doStartSession(task, input.agentId, input.prompt, input.cwd);
+      return await this.doStartSession(
+        task,
+        input.agentId,
+        input.prompt,
+        input.cwd,
+        input.permissionMode,
+        input.model
+      );
     } finally {
       this.startingTasks.delete(task.id);
     }
@@ -473,7 +550,9 @@ export class SessionManager {
     task: TaskDto,
     agentIdInput: string | undefined,
     prompt: string | undefined,
-    cwdInput?: string | null
+    cwdInput?: string | null,
+    permissionModeInput?: AgentPermissionMode,
+    modelInput?: string
   ): Promise<SessionDto> {
     const agent = this.resolveAgent(agentIdInput, task);
     const defaultWorkspaceRoot = path.resolve(this.workspaceRootForAgent(agent.id));
@@ -505,7 +584,8 @@ export class SessionManager {
       title: sessionTitle,
       cwd: persistedCwd,
       status: 'starting',
-      permissionMode: agent.permission.mode
+      permissionMode: permissionModeInput ?? agent.permission.mode,
+      modelModeJson: modelInput ? { model: modelInput } : null
     });
     try {
       this.store.updateTask(task.id, this.workspaceId, { sessionId: session.id });
@@ -537,6 +617,14 @@ export class SessionManager {
       const mcpServers = this.buildMcpServers(live);
       const created = await host.newSession({ cwd: workspaceRoot, mcpServers });
       live.acpSessionId = created.sessionId;
+      live.modelConfigId = resolveModelConfigId(created.configOptions);
+      if (modelInput) {
+        await host.setConfigOption({
+          sessionId: created.sessionId,
+          configId: live.modelConfigId ?? 'model',
+          value: modelInput
+        });
+      }
       this.live.set(session.id, live);
       this.setSession(live, { status: 'idle', acpSessionId: created.sessionId, summary: null });
       this.broadcast(['tasks', 'sessions', 'agents']);
@@ -686,6 +774,18 @@ export class SessionManager {
       if (!resumed) {
         const created = await host.newSession({ cwd: workspaceRoot, mcpServers });
         acpSessionId = created.sessionId;
+        live.modelConfigId = resolveModelConfigId(created.configOptions);
+      }
+      if (existing.model && acpSessionId) {
+        try {
+          await host.setConfigOption({
+            sessionId: acpSessionId,
+            configId: live.modelConfigId ?? 'model',
+            value: existing.model
+          });
+        } catch (error) {
+          this.onLog?.(`apply session model failed after recover: ${describeError(error)}`);
+        }
       }
       live.acpSessionId = acpSessionId;
       this.live.set(existing.id, live);
@@ -854,6 +954,17 @@ export class SessionManager {
       const current = this.store.getSession(existing.id);
       if (!current || current.workspaceId !== this.workspaceId) {
         throw new AppError('CONFLICT', '会话已被移除，无法继续');
+      }
+      if (existing.model) {
+        try {
+          await host.setConfigOption({
+            sessionId: acpSessionId,
+            configId: 'model',
+            value: existing.model
+          });
+        } catch (error) {
+          this.onLog?.(`apply session model failed after continue: ${describeError(error)}`);
+        }
       }
       this.attachHost(live, host);
       this.live.set(existing.id, live);
@@ -1181,6 +1292,78 @@ export class SessionManager {
     }
   }
 
+  async listAgentModels(agentId: string): Promise<{
+    agentId: string;
+    models: AgentModelOption[];
+    currentModelId: string | null;
+  }> {
+    const agent = this.store.getAgent(agentId);
+    if (!agent || agent.workspaceId !== this.workspaceId) {
+      throw new AppError('NOT_FOUND', '智能体不存在');
+    }
+    this.assertAgentRunnable(agent);
+    const workspaceRoot = path.resolve(this.workspaceRootForAgent(agent.id));
+    mkdirSync(workspaceRoot, { recursive: true });
+    const env: Record<string, string> = {};
+    if (agent.command === process.execPath) env['ELECTRON_RUN_AS_NODE'] = '1';
+    let host: AcpHostSession | null = null;
+    try {
+      host = await spawnAcpAgent({
+        command: agent.command,
+        args: agent.args,
+        cwd: workspaceRoot,
+        workspaceRoot,
+        env
+      });
+      await host.initialize();
+      const created = await host.newSession({ cwd: workspaceRoot, mcpServers: [] });
+      const { models, currentModelId } = extractSessionModelOptions(created);
+      return { agentId: agent.id, models, currentModelId };
+    } catch (error) {
+      throw new AppError(
+        'INTERNAL',
+        `获取模型列表失败：${this.withAgentAuthHint(agent.id, describeError(error))}`,
+        { cause: error }
+      );
+    } finally {
+      if (host) await host.dispose().catch(() => undefined);
+    }
+  }
+
+  async updateSessionSettings(
+    sessionId: string,
+    patch: { permissionMode?: AgentPermissionMode; model?: string }
+  ): Promise<SessionDto> {
+    const existing = this.requireSession(sessionId);
+    const live = this.live.get(sessionId);
+    if (patch.model !== undefined && patch.model !== existing.model) {
+      if (live?.busy) {
+        throw new AppError('CONFLICT', '当前会话正在执行中，暂不能切换模型');
+      }
+      if (live && live.host && live.acpSessionId && !live.crashed) {
+        try {
+          await live.host.setConfigOption({
+            sessionId: live.acpSessionId,
+            configId: live.modelConfigId ?? 'model',
+            value: patch.model
+          });
+        } catch (error) {
+          throw new AppError(
+            'INTERNAL',
+            `切换模型失败：${this.withAgentAuthHint(existing.agentId ?? '', describeError(error))}`,
+            { cause: error }
+          );
+        }
+      }
+    }
+    this.store.updateSession(sessionId, {
+      ...(patch.permissionMode !== undefined ? { permissionMode: patch.permissionMode } : {}),
+      ...(patch.model !== undefined ? { modelModeJson: { model: patch.model } } : {})
+    });
+    this.broadcast(['sessions']);
+    return this.requireSession(sessionId);
+  }
+
   appendExternalEvent(sessionId: string, input: SessionEventInput): void {
     try {
       const envelopes = this.store.appendEvents(sessionId, [input]);
@@ -1347,7 +1530,8 @@ export class SessionManager {
       closing: false,
       sessionApprovedRoots: [],
       terminalManagers: new Map<string, AcpTerminalManager>(),
-      pendingTitle: false
+      pendingTitle: false,
+      modelConfigId: null
     };
   }
 
@@ -1810,6 +1994,16 @@ export class SessionManager {
     });
   }
 
+  private effectivePermissionMode(live: LiveSession): AgentPermissionMode {
+    try {
+      const session = this.store.getSession(live.sessionId);
+      if (session?.permissionMode) return session.permissionMode;
+    } catch {
+      // Fall back to agent-level permission mode.
+    }
+    return this.currentAgent(live).permission.mode;
+  }
+
   private async authorize(
     live: LiveSession,
     kind: ToolActionKind,
@@ -1819,7 +2013,7 @@ export class SessionManager {
   ): Promise<{ outcome: 'allow'; extraRoots: string[] } | { outcome: 'deny'; reason: string }> {
     const agent = this.currentAgent(live);
     const location = this.classifyPath(live, agent, resolvedPath);
-    const decision = decideToolAction(agent.permission.mode, kind, location);
+    const decision = decideToolAction(this.effectivePermissionMode(live), kind, location);
     if (decision === 'deny') {
       return { outcome: 'deny', reason: 'policy' };
     }
@@ -1966,7 +2160,7 @@ export class SessionManager {
       description,
       target: targetPath ?? live.workspaceRoot
     };
-    const decision = decideToolAction(agent.permission.mode, kind, location);
+    const decision = decideToolAction(this.effectivePermissionMode(live), kind, location);
     if (decision === 'allow') {
       this.emitAutoPermission(live, autoInput, 'auto_allowed');
       return select(allowOption);

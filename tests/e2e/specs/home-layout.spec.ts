@@ -115,6 +115,7 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
         'title',
         '新建会话'
       );
+      await expect(dirActions.locator('svg.lucide-plus')).toHaveCount(1);
       await dirToggle.click();
       await expect(workspaceTree.getByRole('button', { name: '展开：demo-ws', exact: true })).toBeVisible();
       await expect(workspaceTree).not.toContainText('暂无任务 :)');
@@ -169,8 +170,19 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await page.keyboard.press('Escape');
       await expect(recentMenu).toHaveCount(0);
 
-      // 搜索入口仍位于侧栏会话区
+      // 搜索入口仍位于侧栏会话区；主导航不再包含独立「会话」项与底部新建按钮
       await expect(page.getByLabel('搜索会话')).toBeVisible();
+      await expect(
+        page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '会话', exact: true })
+      ).toHaveCount(0);
+      await expect(page.locator('.sb-new-task')).toHaveCount(0);
+      await expect(page.getByTestId('sidebar-new-task')).toHaveCount(0);
+      await expect(
+        workspaceHead.getByRole('button', { name: '新建工作区', exact: true }).locator('svg.lucide-plus')
+      ).toBeVisible();
+      await expect(
+        recentHead.getByRole('button', { name: '新建会话', exact: true }).locator('svg.lucide-plus')
+      ).toBeVisible();
       expect(errors).toEqual([]);
     } finally {
       await closeHarness(harness, dataDir);
@@ -186,26 +198,41 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
     try {
       const { page, errors } = harness;
 
-      // 最近任务 → 新的任务
-      await page.getByTestId('sidebar-new-task').click();
-      await expect(page.getByTestId('new-task-view')).toBeVisible();
-      await expect(page.getByRole('heading', { level: 2, name: '今天想让智能体做什么？', exact: true })).toBeVisible();
-      await expect(page.locator('.new-task__eyebrow')).toContainText('最近任务 · 无工作区目录');
-      await expect(page.getByLabel('选择智能体')).toHaveValue('agent_mock');
-      await expect(page.getByLabel('新任务描述')).toBeFocused();
-      const submit = page.getByTestId('new-task-submit');
+      // 最近任务右侧 ＋ 打开统一的新会话页面：展示已配置外部智能体与底部对话框
+      const recentHead = page.locator('.sb-recent__head');
+      await recentHead.getByRole('button', { name: '新建会话', exact: true }).click();
+      const newView = page.getByTestId('new-session-view');
+      await expect(newView).toBeVisible();
+      await expect(page.locator('.page-head')).toHaveCount(0);
+      await expect(page.locator('.session-head')).toHaveCount(0);
+      await expect(page.locator('.page-footnote')).toHaveCount(0);
+      await expect(page.locator('.new-task-view')).toHaveCount(0);
+      await expect(page.getByRole('region', { name: '已配置的外部智能体' })).toBeVisible();
+      const agentCards = newView.locator('.agent-pick-card');
+      await expect(agentCards.first()).toBeVisible();
+      await expect(agentCards.first()).toHaveAttribute('aria-pressed', 'true');
+      await expect(newView.getByLabel('发送消息')).toBeVisible();
+      const submit = newView.getByRole('button', { name: '发送', exact: true });
       await expect(submit).toBeDisabled();
-      await expect(page.locator('.new-task__composer .composer__local')).toContainText('本地');
-      await expect(page.locator('.new-task__composer .composer__perm')).toBeVisible();
-      await expect(page.locator('.new-task__composer .composer__hint')).toContainText('Enter 开始');
-      await expect(page.locator('.new-task__composer').getByRole('button', { name: '添加附件', exact: true })).toBeDisabled();
-      await expect(page.locator('.new-task__composer').getByRole('button', { name: '语音输入', exact: true })).toBeDisabled();
+      const permSelect = newView.locator('.composer__perm');
+      await expect(permSelect).toBeVisible();
+      await expect(permSelect.locator('option')).toHaveText(['只读', '询问', '自动接受编辑', '全部放行']);
+      await permSelect.selectOption('ask');
+      const modelSelect = newView.locator('.composer__model');
+      await expect(modelSelect).toBeVisible();
+      await expect(modelSelect.locator('option')).toHaveCount(4);
+      await modelSelect.selectOption('qmodel_latest');
+      await expect(modelSelect).toHaveValue('qmodel_latest');
+      await expect(newView.locator('.composer__local')).toContainText('本地');
+      await expect(newView.locator('.composer__hint')).toContainText('Enter 发送');
+      await expect(newView.getByRole('button', { name: '添加附件', exact: true })).toBeDisabled();
+      await expect(newView.getByRole('button', { name: '语音输入', exact: true })).toBeDisabled();
 
-      await page.getByLabel('新任务描述').fill(LONG_PROMPT);
+      await page.getByLabel('发送消息').fill(LONG_PROMPT);
       await expect(submit).toBeEnabled();
       await submit.click();
 
-      // 首次开始即按提问摘要生成 ≤15 字标题
+      // 首次开始即按提问摘要生成 ≤15 字标题，并进入同一会话详情页
       await expect(page.getByRole('heading', { level: 2, name: LONG_TITLE, exact: true })).toBeVisible({
         timeout: 20_000
       });
@@ -214,8 +241,10 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await expect(agentBubble).toBeVisible({ timeout: 20_000 });
       const pendingPermission = page.locator('[data-testid^="permission-card-"][data-status="pending"]');
       await expect(pendingPermission).toBeVisible({ timeout: 20_000 });
-      await expect(page.locator('.session-head')).toContainText('等你回复');
-      await expect(page.locator('.session-head')).toContainText('本工具创建');
+      await expect(page.getByTestId('session-status')).toContainText('等你回复');
+      await expect(page.locator('.origin-tag')).toHaveCount(0);
+      await expect(page.locator('.session-foot .composer__model')).toHaveValue('qmodel_latest');
+      await expect(page.locator('.session-foot .composer__perm')).toHaveValue('ask');
 
       // 侧栏最近任务出现该会话并选中，工作区目录不包含它
       const recentTree = page.locator('#sidebar-recent-tree');
@@ -226,14 +255,7 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await expect(recentRow.locator('[data-agent-logo]')).toHaveCount(0);
       await expect(page.locator('#sidebar-workspace-tree')).not.toContainText(LONG_TITLE);
 
-      // 对话区域：用量折叠、链路默认折叠、思考/工具在折叠体内
-      const usage = page.getByTestId('session-usage');
-      await expect(usage).toBeVisible();
-      await expect(usage).toHaveJSProperty('open', false);
-      await usage.locator('summary').click();
-      await expect(usage).toHaveJSProperty('open', true);
-      await expect(usage.getByText('回合 Token', { exact: false })).toBeVisible();
-
+      // 对话区域：链路默认折叠、思考/工具在折叠体内
       const chains = page.locator('details.chain-group');
       await expect(chains).toHaveCount(2);
       await expect(chains.nth(0)).toHaveJSProperty('open', false);
@@ -273,14 +295,13 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       const customDir = workspaceTree.locator('.sb-dir').filter({ hasText: 'custom-ws' });
       await customDir.hover();
       await customDir.getByRole('button', { name: '在 custom-ws 新建会话', exact: true }).click();
-      await expect(page.getByTestId('new-task-view')).toBeVisible();
-      await expect(page.locator('.new-task__eyebrow')).toContainText('工作区 · custom-ws');
-      await page.getByLabel('新任务描述').fill('修复构建脚本');
-      await page.getByTestId('new-task-submit').click();
+      await expect(page.getByTestId('new-session-view')).toBeVisible();
+      await page.getByLabel('发送消息').fill('修复构建脚本');
+      await page.getByTestId('new-session-view').getByRole('button', { name: '发送', exact: true }).click();
       await expect(page.getByRole('heading', { level: 2, name: '修复构建脚本', exact: true })).toBeVisible({
         timeout: 20_000
       });
-      await expect(page.locator('.session-head__cwd')).toContainText('custom-ws');
+      await expect(page.getByTestId('session-cwd')).toContainText('custom-ws');
       const workspaceRow = workspaceTree.getByRole('button', { name: '打开会话：修复构建脚本', exact: true });
       await expect(workspaceRow).toBeVisible();
       await expect(workspaceRow).toHaveAttribute('aria-current', 'true');
