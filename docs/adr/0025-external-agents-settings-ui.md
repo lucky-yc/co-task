@@ -1,6 +1,6 @@
 # ADR-0025：外部智能体设置迁入设置页、运行设置与静态可安装目录
 
-- 状态：已接受（2026-12-27；基准 `main` `804cac8`；独立分支 `feat/settings-external-agents`）
+- 状态：已接受（2026-12-27；基准 `main` `804cac8`；独立分支 `feat/settings-external-agents`；已以 `--no-ff` 合并 main `5e3f6d3` 并完成主线复跑）
 - 相关：ADR-0020（Qoder CN 发现与更新检测）、ADR-0021（Qoder CN ACP）、ADR-0023（设置页两栏工作区）、ADR-0024（共享状态栏与设置导航）、`docs/privacy.md`、`docs/user-guide.md` §10、`docs/plan/m8-verification-matrix.md`、`docs/plan/status.md`、`tests/e2e/specs/m8-external-agents.spec.ts`、`tests/e2e/specs/m8-visual.spec.ts`、`tests/e2e/specs/settings.spec.ts`
 
 ## 背景
@@ -146,6 +146,13 @@
 - 复跑门禁（2026-12-27，本机 Windows 11）：typecheck/lint 通过；对比度 79 enforced / 4 waived / 0 failure；mock ACP Agent 6 文件 55 项；Vitest 串行 91 文件 746 项（`external-agent-service.test.ts` 26 项、`model-options.test.ts` 4 项、`session-manager.test.ts` 38 项）；契约 2 文件 8 项；安全 13 文件 87 项（含 `external-agents:list-models` 主窗口限定断言）；递归构建通过；隔离 DB 冒烟通过（`passed:true`）；视觉 16/16（35.4s，`external-runtime-settings-light-visual-win32.png` 在等待列表加载完 16 项后重新生成并人工检查，其余基线无差异）；全量 E2E 46/46（4.6m；含运行设置用例断言 16 项动态模型、搜索、选择与 `dfmodel` 持久化；`settings.spec.ts` 最小窗口用例改用受控 Qoder fixture 与隔离环境变量）。
 - 实机核对（2026-12-27，dev + Playwright CDP）：打开设置 → 外部智能体 → Qoder CN 运行设置，模型下拉加载出真实 Qoder CN CLI 1.2.6 的 15 个模型（加默认共 16 项）；搜索 `deepseek` 命中 DeepSeek-V4-Pro 与 DeepSeek-Flash，选择 DeepSeek-Flash 保存后重开，列表加载完成显示 `DeepSeek-Flash · 高`；随后恢复「默认 · 高」并关闭弹窗。
 
+### 主线合并与复跑（2026-12-27）
+
+- 合并：按用户「合并主分支」要求，在 worktree 内切换 `main`，以 `--no-ff` 合入 `feat/settings-external-agents`（分支最新 `633b76e`），生成合并提交 `5e3f6d3`；仅本地合并，未 push；主工作区 `feat/home-session-layout` 未触碰。
+- 主线复跑（`5e3f6d3`，本机 Windows 11）：类型检查 / lint 通过；对比度 79 enforced / 4 waived / 0 failure；mock ACP Agent 6 文件 55 项通过；Vitest 串行 91 文件 746 项通过（首次整套运行中既有 `session-sync-service.test.ts > imports manually supplied session ids...` 单个计时用例 5000ms 超时，该文件隔离复跑 24/24 通过，整套 `--maxWorkers=1` 复跑 91 文件 746 项通过，耗时 133.83s）；契约 2 文件 8 项通过；安全 13 文件 87 项通过；递归构建通过；隔离 `COTASK_DATA_DIR` 下 DB 冒烟通过（`passed:true`）；视觉 16/16 通过（37.2s，无基线变化）；全量 E2E 46/46 通过（4.0m）。
+- 日志（未入库）：分支 `/tmp/cotask-ext-*.log`；主线 `/tmp/cotask-main-fast.log`、`/tmp/cotask-main-eslint.log`、`/tmp/cotask-main-unit-w1.log`、`/tmp/cotask-main-sync-test.log`、`/tmp/cotask-main-unit-w2.log`、`/tmp/cotask-main-db.log`、`/tmp/cotask-main-visual.log`、`/tmp/cotask-main-e2e.log`。
+- 本次主线复跑未重跑 `perf` / `m0:smoke` / 打包；不移动 `milestone-*`，不改变 RC 未通过结论。
+
 ## 影响与权衡
 
 - **设置页迁入而保留服务层**：只改渲染层入口与交互，不重写检测/更新/ACP 验证；旧 `AgentsPage` 标签彻底移除，避免双入口漂移。
@@ -173,3 +180,4 @@
 - **复审与验证**：上述修复后完整复跑 typecheck/lint/对比度、mock 6 文件 55 项、Vitest 90 文件 737 项、契约 2 文件 8 项、安全 13 文件 87 项、递归构建、隔离 DB 冒烟、视觉 16/16、全量 E2E 46/46；最终弹窗交互修复（固定顶部、Escape 守卫、外部 click 关闭）后再次复跑 typecheck/lint/对比度、桌面构建、视觉 16/16 与全量 E2E 46/46 均通过。无未关闭的 P0/P1/P2；剩余验证边界为真实 Qoder CN 上运行设置的端到端应用未单独真机验证（由 mock ACP + 单测 + E2E 覆盖），静态目录 7 项未接入检测/安装/启动。
 - **人工检查反馈修正（2026-12-27）**：设置侧栏搜索压缩、面板说明块移除与运行设置齿轮点击无效三项反馈已修正并实机复验，记录见「测试与证据」；复跑全部门禁通过，无新增未关闭问题。
 - **人工检查反馈修正之二（2026-12-27）**：运行设置默认模型改为通过 ACP 模型列表接口动态读取、移除硬编码预设，并完成真实 Qoder CN CLI 列表读取与开发态实测，记录见「测试与证据」；复跑全部门禁通过，无新增未关闭问题。
+- **主线合并（2026-12-27）**：已以 `--no-ff` 合并 main `5e3f6d3` 并完成主线复跑（见「测试与证据」）；无新增未关闭问题。
