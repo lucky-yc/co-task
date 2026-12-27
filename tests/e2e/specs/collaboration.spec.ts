@@ -115,7 +115,6 @@ function turnFooter(page: Page, stopReason: string) {
 }
 
 async function openSessionFromList(page: Page, title: string): Promise<void> {
-  await openNav(page, '会话', '会话');
   const entry = page.getByRole('button', { name: `打开会话：${title}`, exact: true });
   await expect(entry).toBeVisible();
   await entry.click();
@@ -136,7 +135,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await sendMessage(page, 'ping');
       await expect(agentBubble(page, 'pong')).toBeVisible({ timeout: 20_000 });
       await expect(turnFooter(page, 'end_turn')).toBeVisible();
-      await expect(page.locator('.session-head')).toContainText('空闲');
+      await expect(page.getByTestId('session-status')).toContainText('空闲');
 
       await page.locator('.task-chip').filter({ hasText: title }).click();
       const dialog = page.getByTestId('task-detail-dialog');
@@ -182,7 +181,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await expect(page.getByTestId(cardIds[0] ?? '')).toHaveAttribute('data-status', 'allowed_once');
       await expect(page.getByTestId(cardIds[1] ?? '')).toHaveAttribute('data-status', 'allowed_session');
       await expect(page.getByTestId(cardIds[2] ?? '')).toHaveAttribute('data-status', 'allowed_once');
-      await expect(page.locator('.session-head')).toContainText('空闲');
+      await expect(page.getByTestId('session-status')).toContainText('空闲');
 
       // 拒绝路径：拒绝首个权限请求后智能体拒绝执行，任务停在「等你回复」
       await openNav(page, '任务', '任务');
@@ -195,7 +194,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await firstPending.getByRole('button', { name: '拒绝', exact: true }).click();
       await expect(page.getByTestId(rejectedId as string)).toHaveAttribute('data-status', 'rejected');
       await expect(turnFooter(page, 'refusal')).toBeVisible({ timeout: 20_000 });
-      await expect(page.locator('.session-head')).toContainText('等你回复');
+      await expect(page.getByTestId('session-status')).toContainText('等你回复');
       await expect(page.getByTestId('pending-question')).toContainText('智能体拒绝了请求');
 
       await openNav(page, '任务', '任务');
@@ -323,7 +322,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await expect(agentBubble(page, 'mock agent 收到慢速请求')).toBeVisible({ timeout: 15_000 });
       await stopButton.click();
       await expect(turnFooter(page, 'cancelled')).toBeVisible({ timeout: 20_000 });
-      await expect(page.locator('.session-head')).toContainText('空闲');
+      await expect(page.getByTestId('session-status')).toContainText('空闲');
 
       await sendMessage(page, '/crash');
       const errorBanner = page.getByTestId('session-error');
@@ -333,7 +332,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await expect(recoverButton).toBeVisible();
       await recoverButton.click();
       await expect(errorBanner).toBeHidden({ timeout: 20_000 });
-      await expect(page.locator('.session-head')).toContainText('空闲');
+      await expect(page.getByTestId('session-status')).toContainText('空闲');
       await expect(page.locator('.tl-system').filter({ hasText: '会话已恢复。' })).toBeVisible();
 
       await sendMessage(page, 'ping');

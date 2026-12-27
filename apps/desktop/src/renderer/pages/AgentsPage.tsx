@@ -24,6 +24,7 @@ import { formatCurrencySums, formatPercent } from '../lib/format';
 import { summarizeAgentWeek } from '../lib/stats';
 import { usePrototypeStore } from '../store';
 import { HealthBadge, PageHeader } from '../components/common';
+import { AgentLogo } from '../components/AgentLogo';
 
 const CAPABILITY_KEYS: CapabilityKey[] = ['sessionList', 'loadSession', 'resume', 'usageUpdate', 'tokenUsageDraft'];
 
@@ -372,7 +373,11 @@ function AgentsTab() {
           return (
             <article key={agent.id} className="agent-card" data-testid={`agent-card-${agent.id}`} data-health={agent.health}>
               <header className="agent-card__head">
-                <Avatar glyph={agent.glyph} tone={agent.tone} size="lg" />
+                <AgentLogo
+                  agent={agent}
+                  size="lg"
+                  fallback={<Avatar glyph={agent.glyph} tone={agent.tone} size="lg" />}
+                />
                 <div className="agent-card__identity">
                   <div className="agent-card__name-row">
                     <h2 className="agent-card__name">{agent.name}</h2>

@@ -2,6 +2,8 @@ import { z } from 'zod';
 import {
   agentCreateInputSchema,
   agentDtoSchema,
+  agentModelsInputSchema,
+  agentModelsOutputSchema,
   agentProbeInputSchema,
   agentUpdateInputSchema
 } from './agents.js';
@@ -28,7 +30,8 @@ import {
   sessionGetInputSchema,
   sessionIdInputSchema,
   sessionSendInputSchema,
-  sessionStartInputSchema
+  sessionStartInputSchema,
+  sessionUpdateInputSchema
 } from './sessions.js';
 import {
   createTaskInputSchema,
@@ -121,6 +124,7 @@ export const IPC_CHANNELS = {
   agentsCreate: 'agents:create',
   agentsUpdate: 'agents:update',
   agentsProbe: 'agents:probe',
+  agentsModels: 'agents:models',
   externalAgentsList: 'external-agents:list',
   externalAgentsDetect: 'external-agents:detect',
   externalAgentsCheckUpdates: 'external-agents:check-updates',
@@ -134,6 +138,7 @@ export const IPC_CHANNELS = {
   sessionsList: 'sessions:list',
   sessionsGet: 'sessions:get',
   sessionsStart: 'sessions:start',
+  sessionsUpdate: 'sessions:update',
   sessionsSend: 'sessions:send',
   sessionsCancel: 'sessions:cancel',
   sessionsRecover: 'sessions:recover',
@@ -241,6 +246,10 @@ export const IPC_CONTRACTS = {
     input: agentProbeInputSchema,
     output: z.object({ agent: agentDtoSchema }).strict()
   },
+  [IPC_CHANNELS.agentsModels]: {
+    input: agentModelsInputSchema,
+    output: agentModelsOutputSchema
+  },
   [IPC_CHANNELS.externalAgentsList]: {
     input: z.undefined(),
     output: externalAgentListOutputSchema
@@ -293,6 +302,10 @@ export const IPC_CONTRACTS = {
   },
   [IPC_CHANNELS.sessionsStart]: {
     input: sessionStartInputSchema,
+    output: z.object({ session: sessionDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.sessionsUpdate]: {
+    input: sessionUpdateInputSchema,
     output: z.object({ session: sessionDtoSchema }).strict()
   },
   [IPC_CHANNELS.sessionsSend]: {

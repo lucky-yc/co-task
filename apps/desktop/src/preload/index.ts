@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type {
   AgentCreateInput,
   AgentDto,
+  AgentModelsOutput,
   AgentPermissionMode,
   AgentUpdateInput,
   CreateTaskInput,
@@ -47,6 +48,7 @@ import type {
   SessionSendInput,
   SessionStartInput,
   SessionStartWithContextPackInput,
+  SessionUpdateInput,
   SourceDto,
   SourceSyncMode,
   SourceSyncOutput,
@@ -126,6 +128,7 @@ const CHANNELS = {
   agentsCreate: 'agents:create',
   agentsUpdate: 'agents:update',
   agentsProbe: 'agents:probe',
+  agentsModels: 'agents:models',
   externalAgentsList: 'external-agents:list',
   externalAgentsDetect: 'external-agents:detect',
   externalAgentsCheckUpdates: 'external-agents:check-updates',
@@ -139,6 +142,7 @@ const CHANNELS = {
   sessionsList: 'sessions:list',
   sessionsGet: 'sessions:get',
   sessionsStart: 'sessions:start',
+  sessionsUpdate: 'sessions:update',
   sessionsSend: 'sessions:send',
   sessionsCancel: 'sessions:cancel',
   sessionsRecover: 'sessions:recover',
@@ -257,7 +261,9 @@ const agents = Object.freeze({
   update: (input: AgentUpdateInput): Promise<{ agent: AgentDto }> =>
     invoke<{ agent: AgentDto }>(CHANNELS.agentsUpdate, input),
   probe: (input: { agentId: string }): Promise<{ agent: AgentDto }> =>
-    invoke<{ agent: AgentDto }>(CHANNELS.agentsProbe, input)
+    invoke<{ agent: AgentDto }>(CHANNELS.agentsProbe, input),
+  models: (input: { agentId: string }): Promise<AgentModelsOutput> =>
+    invoke<AgentModelsOutput>(CHANNELS.agentsModels, input)
 });
 
 const externalAgents = Object.freeze({
@@ -292,6 +298,8 @@ const sessions = Object.freeze({
     invoke<{ session: SessionDto; events: SessionEventEnvelope[] }>(CHANNELS.sessionsGet, input),
   start: (input: SessionStartInput): Promise<{ session: SessionDto }> =>
     invoke<{ session: SessionDto }>(CHANNELS.sessionsStart, input),
+  update: (input: SessionUpdateInput): Promise<{ session: SessionDto }> =>
+    invoke<{ session: SessionDto }>(CHANNELS.sessionsUpdate, input),
   send: (input: SessionSendInput): Promise<{ session: SessionDto }> =>
     invoke<{ session: SessionDto }>(CHANNELS.sessionsSend, input),
   cancel: (input: { sessionId: string }): Promise<{ session: SessionDto }> =>

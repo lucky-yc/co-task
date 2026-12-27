@@ -56,11 +56,6 @@ async function focusMainWindow(app: ElectronApplication, page: Page): Promise<vo
   await page.bringToFront();
 }
 
-async function openNav(page: Page, label: string, heading: string): Promise<void> {
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: label, exact: true }).click();
-  await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
-}
-
 function percentile(sorted: number[], ratio: number): number {
   if (sorted.length === 0) return 0;
   const index = Math.min(sorted.length - 1, Math.floor(sorted.length * ratio));
@@ -81,7 +76,6 @@ test.describe('CoTask M7 回放导入性能 @perf', () => {
       const page = launched.page;
       await resizeContent(app, 1440, 900);
       await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
-      await openNav(page, '会话', '会话');
 
       const selection = await page.evaluate(async (acpSessionId) => {
         const api = (
@@ -213,7 +207,6 @@ test.describe('CoTask M7 回放导入性能 @perf', () => {
       const frameP95GapMs = percentile(sortedGaps, 0.95);
       const longFramesOver100Ms = pendingGaps.filter((gap) => gap > 100).length;
 
-      await openNav(page, '会话', '会话');
       await page.getByLabel('搜索会话').fill(IMPORTED_SESSION_TITLE);
       const openButton = page.getByRole('button', { name: `打开会话：${IMPORTED_SESSION_TITLE}`, exact: true });
       await expect(openButton).toBeVisible({ timeout: 20_000 });

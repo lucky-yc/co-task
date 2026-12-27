@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import {
+  deriveSessionTitle,
   describeDraftDate,
+  isPlaceholderSessionTitle,
   type SessionDto,
   type SessionEventEnvelope,
   type TaskDraft,
@@ -80,6 +82,34 @@ export interface SourceConfigInput {
   pollIntervalSec?: number;
 }
 
+export interface StartSessionOptions {
+  prompt?: string;
+  /** `undefined` keeps the agent workspace cwd; `null`/empty creates a session without workspace directory. */
+  cwd?: string | null;
+  permissionMode?: PermissionMode;
+  model?: string;
+}
+
+export interface AgentModelOption {
+  modelId: string;
+  name: string;
+  description?: string | null;
+}
+
+export interface AgentModelsState {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  models: AgentModelOption[];
+  currentModelId?: string;
+  error?: string;
+}
+
+const DEFAULT_FIXTURE_MODELS: AgentModelOption[] = [
+  { modelId: 'auto', name: 'Auto', description: 'Auto select' },
+  { modelId: 'qmodel_latest', name: 'Qwen4-Max', description: 'Reasoning' },
+  { modelId: 'dfmodel', name: 'DeepSeek-Flash', description: 'Fast reasoning' },
+  { modelId: 'mmodel_latest', name: 'MiniMax-M4', description: 'General' }
+];
+
 export interface AddTaskInput {
   title: string;
   description?: string;
@@ -106,6 +136,7 @@ export interface PrototypeState {
   inboxItems: InboxItem[];
   sources: InboxSource[];
   agents: Agent[];
+  agentModels: Record<string, AgentModelsState>;
   drafts: ProactiveDraft[];
   audits: AuditRecord[];
   todos: TodoItem[];
@@ -126,8 +157,13 @@ export interface PrototypeState {
   resolvePermission: (sessionId: string, eventId: string, decision: UiPermissionDecision) => Promise<void>;
   replyToQuestion: (sessionId: string, text: string) => Promise<void>;
   sendMessage: (sessionId: string, text: string) => Promise<void>;
-  startSession: (agentId: string) => Promise<string>;
+  startSession: (agentId: string, options?: StartSessionOptions) => Promise<string>;
   recoverSession: (sessionId: string) => Promise<void>;
+  updateSessionSettings: (
+    sessionId: string,
+    patch: { permissionMode?: PermissionMode; model?: string }
+  ) => Promise<void>;
+  loadAgentModels: (agentId: string) => Promise<void>;
   cancelTurn: (sessionId: string) => Promise<void>;
   importDiscoveredSessions: (agentId: string, discoveredIds: string[]) => string[];
 
@@ -264,6 +300,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     inboxItems: cloneInitial(INBOX_ITEMS),
     sources: cloneInitial(INBOX_SOURCES),
     agents: cloneInitial(AGENTS),
+    agentModels: {},
     drafts: cloneInitial(PROACTIVE_DRAFTS),
     audits: cloneInitial(AUDIT_RECORDS),
     todos: cloneInitial(TODOS),
@@ -614,26 +651,40 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         await get().replyToQuestion(sessionId, trimmed);
         return;
       }
+      const existingTimeline = state.timelines[sessionId] ?? [];
+      const isFirstPrompt =
+        !existingTimeline.some((item) => item.kind === 'user_message') &&
+        isPlaceholderSessionTitle(session.title);
       patchTimeline(sessionId, (items) => [
         ...items,
         { kind: 'user_message', id: nextId('ev_user'), text: trimmed }
       ]);
       patchSession(sessionId, (item) => ({
         ...item,
+        ...(isFirstPrompt ? { title: deriveSessionTitle(trimmed) } : {}),
         status: 'running',
         updatedLabel: '刚刚'
       }));
     },
 
-    startSession: async (agentId) => {
+    startSession: async (agentId, options) => {
+      const prompt = options?.prompt?.trim() ?? '';
       const api = getApi();
       if (api) {
         try {
+          const title = prompt ? deriveSessionTitle(prompt) : '新会话';
           const created = await api.tasks.create({
-            title: '新会话',
+            title,
             ...(agentId ? { assigneeAgentId: agentId } : {})
           });
-          const started = await api.sessions.start({ taskId: created.task.id });
+          const started = await api.sessions.start({
+            taskId: created.task.id,
+            ...(agentId ? { agentId } : {}),
+            ...(prompt ? { prompt } : {}),
+            ...(options && 'cwd' in options ? { cwd: options.cwd && options.cwd.trim() ? options.cwd : null } : {}),
+            ...(options?.permissionMode ? { permissionMode: options.permissionMode } : {}),
+            ...(options?.model ? { model: options.model } : {})
+          });
           await refreshScopes(api, ['tasks', 'sessions', 'agents']);
           const agent = get().agents.find((item) => item.id === agentId);
           get().pushToast(agent ? `已为「${agent.name}」新建会话` : '已新建会话', 'success');
@@ -647,16 +698,21 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       const state = get();
       const agent = state.agents.find((item) => item.id === agentId);
       const id = nextId('s');
+      const workspaceCwd =
+        options?.cwd === undefined
+          ? `D:\\CoTask\\workspaces\\${agentId.replace('agent_', '')}`
+          : (options.cwd ?? '');
+      const title = prompt ? deriveSessionTitle(prompt) : agent ? `新会话 · ${agent.name}` : '新会话';
       const session: Session = {
         id,
-        title: agent ? `新会话 · ${agent.name}` : '新会话',
+        title,
         agentId,
         origin: 'local',
-        status: 'idle',
-        permissionMode: agent?.permissionMode ?? 'ask',
-        cwd: `D:\\CoTask\\workspaces\\${agentId.replace('agent_', '')}`,
-        model: agent?.model,
-        summary: '新建会话，等待你的第一条消息。',
+        status: prompt ? 'running' : 'idle',
+        permissionMode: options?.permissionMode ?? agent?.permissionMode ?? 'ask',
+        cwd: workspaceCwd,
+        model: options?.model ?? agent?.model,
+        summary: prompt ? prompt.slice(0, 120) : '新建会话，等待你的第一条消息。',
         updatedLabel: '刚刚',
         usage: {
           contextUsed: 0,
@@ -664,9 +720,12 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
           snapshotAtLabel: '刚刚'
         }
       };
+      const timeline: TimelineItem[] = prompt
+        ? [{ kind: 'user_message', id: nextId('ev_user'), text: prompt }]
+        : [];
       set((current) => ({
         sessions: [session, ...current.sessions],
-        timelines: { ...current.timelines, [id]: [] }
+        timelines: { ...current.timelines, [id]: timeline }
       }));
       pushToast(agent ? `已为「${agent.name}」新建会话` : '已新建会话', 'success');
       return id;
@@ -685,6 +744,60 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         get().pushToast(errorMessage(error), 'error');
         await refreshScopes(api, ['tasks', 'sessions']);
       }
+    },
+
+    updateSessionSettings: async (sessionId, patch) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.sessions.update({ sessionId, ...patch });
+          await refreshScopes(api, ['sessions']);
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['sessions']);
+        }
+        return;
+      }
+      patchSession(sessionId, (session) => ({
+        ...session,
+        ...(patch.permissionMode ? { permissionMode: patch.permissionMode } : {}),
+        ...(patch.model ? { model: patch.model } : {})
+      }));
+    },
+
+    loadAgentModels: async (agentId) => {
+      if (!agentId) return;
+      const existing = get().agentModels[agentId];
+      if (existing && (existing.status === 'loading' || existing.status === 'ready')) return;
+      const setState = (state: AgentModelsState): void => {
+        set((current) => ({ agentModels: { ...current.agentModels, [agentId]: state } }));
+      };
+      setState({ status: 'loading', models: [] });
+      const api = getApi();
+      if (api) {
+        try {
+          const result = await api.agents.models({ agentId });
+          setState({
+            status: 'ready',
+            models: result.models.map((model) => ({
+              modelId: model.modelId,
+              name: model.name,
+              description: model.description
+            })),
+            ...(result.currentModelId ? { currentModelId: result.currentModelId } : {})
+          });
+        } catch (error) {
+          setState({ status: 'error', models: [], error: errorMessage(error) });
+        }
+        return;
+      }
+      const agent = get().agents.find((item) => item.id === agentId);
+      const current = agent?.model ?? 'dfmodel';
+      setState({
+        status: 'ready',
+        models: DEFAULT_FIXTURE_MODELS,
+        currentModelId: current
+      });
     },
 
     cancelTurn: async (sessionId) => {

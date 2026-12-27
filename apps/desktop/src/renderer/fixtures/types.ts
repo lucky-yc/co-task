@@ -57,6 +57,7 @@ export interface Agent {
   glyph: string;
   tone: Tone;
   kind: 'builtin' | 'configured';
+  enabled?: boolean;
   description: string;
   command: string;
   health: HealthStatus;

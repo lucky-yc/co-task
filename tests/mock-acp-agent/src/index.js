@@ -21,7 +21,7 @@ const USAGE = [
   '  MOCK_ACP_DEFAULT_CWD        cwd reported by session/list when no cwd was supplied yet',
   '  MOCK_ACP_REPLAY_EXTRA_MESSAGES  Extra bulk agent_message_chunk updates appended during session/load',
   '                              (integer 0-50000, default 0; for large replay perf fixtures)',
-  '  MOCK_ACP_SESSION_CONFIG_OPTIONS  "1" enables env-gated model/thought_level config options',
+  '  MOCK_ACP_SESSION_CONFIG_OPTIONS  Config options mode: "1" Qoder-style model/thought_level, "0" disabled, unset default mock model',
   '  MOCK_ACP_CONFIG_LOG         Append successful session/set_config_option changes as JSON lines',
   '  MOCK_ACP_CONFIG_REJECT_IDS  Comma-separated config ids that fail set_config_option with -32603',
   '  MOCK_ACP_CONFIG_NULL_CATEGORY  "1" returns config options with category null (matched by id)',

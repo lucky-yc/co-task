@@ -63,6 +63,7 @@ export type {
   AcpSessionModelInfo,
   AcpSessionModelsState,
   AcpSetConfigOptionParams,
+  AcpSetConfigOptionResult,
   AcpTokenCounts,
   AcpToolCallUpdate,
   AcpUnknownUpdate,

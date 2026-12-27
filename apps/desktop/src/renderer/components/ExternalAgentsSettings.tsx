@@ -25,6 +25,7 @@ import {
   X
 } from 'lucide-react';
 import { Badge, Button, EmptyState, Segmented, Switch, cn } from '@cotask/ui';
+import { AgentLogo } from './AgentLogo';
 import { ModalContent } from './ModalContent';
 
 const STATUS_META: Record<
@@ -989,9 +990,17 @@ export function ExternalAgentsSettings() {
                   >
                     <div className="settings-external-row__head">
                       <div className="settings-external-row__identity">
-                        <span className="settings-external-logo" aria-hidden="true">
-                          <Bot size={18} />
-                        </span>
+                        <AgentLogo
+                          providerId={agent.providerId}
+                          name={agent.name}
+                          size="md"
+                          testId={`external-agent-logo-${agent.providerId}`}
+                          fallback={
+                            <span className="settings-external-logo" aria-hidden="true">
+                              <Bot size={18} />
+                            </span>
+                          }
+                        />
                         <div className="settings-external-row__titles">
                           <div className="settings-external-row__name-line">
                             <span className="settings-external-row__name">{agent.name}</span>

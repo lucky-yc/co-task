@@ -82,7 +82,7 @@ async function sendMessage(page: Page, text: string): Promise<void> {
 
 async function waitForTurnEnd(page: Page, turnCount: number): Promise<void> {
   await expect(page.locator('[data-testid^="turn-footer-"]')).toHaveCount(turnCount, { timeout: 25_000 });
-  await expect(page.locator('.session-head')).toContainText('空闲', { timeout: 25_000 });
+  await expect(page.getByTestId('session-status')).toContainText('空闲', { timeout: 25_000 });
 }
 
 async function openStats(page: Page): Promise<void> {
@@ -126,10 +126,9 @@ function syncDialog(page: Page) {
 }
 
 async function openSyncDialog(page: Page) {
-  await page
-    .locator('header')
-    .getByRole('button', { name: '同步厂商会话', exact: true })
-    .click();
+  await page.evaluate(() => {
+    (globalThis as unknown as { location: { hash: string } }).location.hash = '#/sessions?sync=agent_mock';
+  });
   const dialog = syncDialog(page);
   await expect(dialog).toBeVisible();
   await expect(dialog.getByTestId('sync-capability')).toBeVisible({ timeout: 20_000 });
@@ -143,7 +142,6 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
     const harness = await launchHarness(dataDir, { MOCK_ACP_PROFILE: 'full' });
     try {
       const { page, errors } = harness;
-      await openNav(page, '会话', '会话');
       const dialog = await openSyncDialog(page);
 
       await expect(dialog.getByTestId('sync-capability')).toContainText('会话列表 支持');
@@ -178,10 +176,10 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
       await expect(page.getByText('已通过 session/resume 恢复会话（无回放），可直接发送消息继续')).toBeVisible({
         timeout: 20_000
       });
-      await expect(page.locator('.session-head')).toContainText('无回放续聊');
+      await expect(page.locator('.conversation-bar')).toContainText('无回放续聊');
       await sendMessage(page, 'ping');
       await expect(page.locator('.tl-bubble--agent').filter({ hasText: 'pong' })).toBeVisible({ timeout: 20_000 });
-      await expect(page.locator('.session-head')).toContainText('空闲', { timeout: 20_000 });
+      await expect(page.getByTestId('session-status')).toContainText('空闲', { timeout: 20_000 });
 
       await page.getByLabel('搜索会话').fill('登录问题排查');
       await expect(page.getByRole('button', { name: '打开会话：登录问题排查', exact: true })).toBeVisible();
@@ -274,7 +272,6 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
       });
       expect(discovered.batch.candidates).toHaveLength(0);
 
-      await openNav(page, '会话', '会话');
       const dialog = await openSyncDialog(page);
       await expect(dialog.getByTestId('sync-capability')).toContainText('会话列表 缺失');
       await expect(dialog.getByTestId('sync-capability')).toContainText('历史加载 缺失');
@@ -300,7 +297,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
       await expect(preview).toHaveValue(new RegExp(editedMarker));
       await dialog.getByTestId('start-with-context-pack').click();
       await expect(dialog).toBeHidden({ timeout: 20_000 });
-      await expect(page.locator('.origin-tag')).toContainText('本工具创建');
+      await expect(page.locator('.origin-tag')).toHaveCount(0);
       await expect(page.getByText('已用上下文包新建会话，并自动关联任务')).toBeVisible();
       await expect(page.locator('.tl-bubble--user').filter({ hasText: editedMarker })).toBeVisible();
       await expect(
@@ -319,7 +316,6 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
     const harness = await launchHarness(dataDir, { MOCK_ACP_PROFILE: 'load-only' });
     try {
       const { page, errors } = harness;
-      await openNav(page, '会话', '会话');
       const dialog = await openSyncDialog(page);
       await expect(dialog.getByTestId('sync-capability')).toContainText('会话列表 缺失');
       await expect(dialog.getByTestId('sync-capability')).toContainText('历史加载 支持');
@@ -334,7 +330,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
       await expect(dialog).toBeHidden({ timeout: 20_000 });
       await expect(page.getByRole('heading', { level: 2, name: '外部目录会话', exact: true })).toBeVisible();
       await expect(page.locator('.origin-tag')).toContainText('厂商会话导入副本');
-      await expect(page.locator('.session-head')).toContainText('工作区外目录');
+      await expect(page.locator('.conversation-bar')).toContainText('工作区外目录');
       await expect(page.getByTestId('import-warnings')).toBeVisible();
       const agentBubbles = page.locator('.tl-bubble--agent');
       await expect(agentBubbles.filter({ hasText: '好的，我来整理本周评审待办。' })).toHaveCount(1);
@@ -347,12 +343,12 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
         timeout: 20_000
       });
       await expect(page.getByTestId('continue-authorization')).toHaveCount(0);
-      await expect(page.locator('.session-head')).toContainText('历史回放');
+      await expect(page.locator('.conversation-bar')).toContainText('历史回放');
       await expect(agentBubbles.filter({ hasText: '好的，我来整理本周评审待办。' })).toHaveCount(1);
       await expect(agentBubbles.filter({ hasText: '已整理出 3 条待办' })).toHaveCount(1);
       await sendMessage(page, 'ping');
       await expect(page.locator('.tl-bubble--agent').filter({ hasText: 'pong' })).toBeVisible({ timeout: 20_000 });
-      await expect(page.locator('.session-head')).toContainText('空闲', { timeout: 20_000 });
+      await expect(page.getByTestId('session-status')).toContainText('空闲', { timeout: 20_000 });
 
       const repeatDialog = await openSyncDialog(page);
       await repeatDialog.getByLabel('厂商会话 ID').fill('mock-session-1');
@@ -601,7 +597,6 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
       });
       expect(afterClear).toMatchObject({ turns: 0, tokens: null, reportedCosts: [], estimatedCosts: [] });
 
-      await openNav(page, '会话', '会话');
       await expect(page.getByRole('button', { name: `打开会话：${title}`, exact: true })).toBeVisible();
       await openNav(page, '任务', '任务');
       await expect(page.locator('.task-card').filter({ hasText: title })).toBeVisible();

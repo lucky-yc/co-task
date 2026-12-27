@@ -11,7 +11,6 @@ const NAV_ITEMS: ReadonlyArray<{ label: string; heading: string }> = [
   { label: '任务', heading: '任务' },
   { label: '收件箱', heading: '收件箱' },
   { label: '智能体', heading: '智能体' },
-  { label: '会话', heading: '会话' },
   { label: '设置', heading: '设置' }
 ];
 
@@ -65,7 +64,7 @@ test.describe('CoTask M0 原型端到端走查', () => {
     if (dataDir) cleanupDataDir(dataDir);
   });
 
-  test('打开应用并切换六个主导航页面', async () => {
+  test('打开应用并切换主导航页面', async () => {
     await expect(page).toHaveTitle('CoTask');
     const nav = page.getByRole('navigation', { name: '主导航' });
 
@@ -80,7 +79,7 @@ test.describe('CoTask M0 原型端到端走查', () => {
     await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0);
     await expect(page.getByRole('navigation', { name: '设置导航' })).toBeVisible();
     await page.getByTestId('settings-back').click();
-    await expect(page.getByRole('heading', { level: 1, name: '会话', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: '智能体', exact: true })).toBeVisible();
     await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
   });
 

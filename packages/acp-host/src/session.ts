@@ -31,6 +31,8 @@ import type {
   AcpNewSessionResult,
   AcpSessionModelInfo,
   AcpSessionModelsState,
+  AcpSetConfigOptionParams,
+  AcpSetConfigOptionResult,
   AcpNormalizedUpdate,
   AcpPermissionDecision,
   AcpPromptInput,
@@ -39,7 +41,6 @@ import type {
   AcpResumeSessionParams,
   AcpResumeSessionResult,
   AcpSessionInfo,
-  AcpSetConfigOptionParams,
   AcpUpdateListener,
   AcpUsageSnapshot,
   MaybePromise,
@@ -782,6 +783,24 @@ export class AcpHostSession {
     };
   }
 
+  async setConfigOption(input: AcpSetConfigOptionParams): Promise<AcpSetConfigOptionResult> {
+    const request = {
+      sessionId: input.sessionId,
+      configId: input.configId,
+      value: input.value
+    } as unknown as acp.SetSessionConfigOptionRequest;
+    const raw = await this.requestAgent(
+      'session/set_config_option',
+      (agent) => agent.request(acp.methods.agent.session.setConfigOption, request),
+      { timeoutMs: input.timeoutMs }
+    );
+    const rawRecord = raw as unknown as Record<string, unknown>;
+    return {
+      configOptions: normalizeConfigOptions(rawRecord.configOptions) ?? [],
+      raw
+    };
+  }
+
   async prompt(input: AcpPromptInput): Promise<AcpPromptResult> {
     let promptBlocks: acp.ContentBlock[];
     if (typeof input.text === 'string') {
@@ -885,23 +904,6 @@ export class AcpHostSession {
       configOptions: normalizeConfigOptions(rawRecord.configOptions),
       raw
     };
-  }
-
-  async setConfigOption(
-    params: AcpSetConfigOptionParams
-  ): Promise<Array<Record<string, unknown>> | null> {
-    const request: acp.SetSessionConfigOptionRequest = {
-      sessionId: params.sessionId,
-      configId: params.configId,
-      value: params.value
-    };
-    const raw = await this.requestAgent(
-      'session/set_config_option',
-      (agent) => agent.request(acp.methods.agent.session.setConfigOption, request),
-      { timeoutMs: params.timeoutMs }
-    );
-    const rawRecord = raw as unknown as Record<string, unknown>;
-    return normalizeConfigOptions(rawRecord.configOptions);
   }
 
   async closeSession(sessionId: string, options: AcpRequestOptions = {}): Promise<void> {

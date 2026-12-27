@@ -107,6 +107,11 @@ function parseResumeMode(raw: string | null): SessionResumeMode | null {
   return raw === 'load' || raw === 'resume' ? raw : null;
 }
 
+function parseSessionModel(raw: Record<string, unknown> | null): string | null {
+  const model = raw?.['model'];
+  return typeof model === 'string' && model.trim().length > 0 ? model : null;
+}
+
 function toSessionDto(appDb: AppDatabase, row: SessionRecord): SessionDto {
   const events = listSessionEvents(appDb, row.id);
   const projection = buildImportedSessionProjection(row.id, events, readReplayEventPrefix(row.importStateJson));
@@ -129,6 +134,7 @@ function toSessionDto(appDb: AppDatabase, row: SessionRecord): SessionDto {
     importState: parseImportState(row.importStateJson),
     status: row.status as SessionStatus,
     permissionMode: (row.permissionMode as AgentPermissionMode | null) ?? null,
+    model: parseSessionModel(row.modelModeJson),
     summary: row.summary,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -196,7 +202,8 @@ export class DbCollabStore implements SessionManagerStore {
       title: input.title,
       cwd: input.cwd,
       status: input.status,
-      permissionMode: input.permissionMode
+      permissionMode: input.permissionMode,
+      modelModeJson: input.modelModeJson
     });
     return toSessionDto(this.appDb, row);
   }

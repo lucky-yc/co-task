@@ -112,8 +112,6 @@ test.describe('M7 §8.4 验收矩阵补充', () => {
     const restarted = second.page;
     restarted.on('pageerror', (error) => pageErrors.push(error.message));
     await expect(restarted.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
-    await restarted.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '会话', exact: true }).click();
-    await expect(restarted.getByRole('heading', { level: 1, name: '会话', exact: true })).toBeVisible();
     await restarted.getByRole('button', { name: `打开会话：${title}`, exact: true }).click();
     await expect(restarted.getByRole('heading', { level: 2, name: title, exact: true })).toBeVisible();
     await expect(restarted.locator('.tl-bubble--user').filter({ hasText: 'ping' })).toBeVisible();

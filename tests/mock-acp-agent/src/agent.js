@@ -69,8 +69,36 @@ function describeRpcError(error) {
   return String(error);
 }
 
+const MOCK_MODELS = Object.freeze([
+  { modelId: 'auto', name: 'Auto', description: 'Auto select' },
+  { modelId: 'qmodel_latest', name: 'Qwen4-Max', description: 'Reasoning' },
+  { modelId: 'dfmodel', name: 'DeepSeek-Flash', description: 'Fast reasoning' },
+  { modelId: 'mmodel_latest', name: 'MiniMax-M4', description: 'General' }
+]);
+const MOCK_DEFAULT_MODEL = 'dfmodel';
+
+function buildModelConfigOptions(currentModel) {
+  return [
+    {
+      type: 'select',
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      currentValue: currentModel,
+      options: MOCK_MODELS.map((model) => ({ value: model.modelId, ...model }))
+    }
+  ];
+}
+
+function sessionConfigOptionsMode() {
+  const raw = process.env.MOCK_ACP_SESSION_CONFIG_OPTIONS;
+  if (raw === '1') return 'qoder';
+  if (raw === '0') return 'none';
+  return 'default';
+}
+
 function sessionConfigOptionsEnabled() {
-  return process.env.MOCK_ACP_SESSION_CONFIG_OPTIONS === '1';
+  return sessionConfigOptionsMode() === 'qoder';
 }
 
 function defaultSessionConfigValues() {
@@ -262,7 +290,13 @@ export class MockAcpAgent {
         closed: false,
         mcpServers: [],
         turn: null,
-        fixture: true
+        fixture: true,
+        configValues:
+          sessionConfigOptionsMode() === 'qoder'
+            ? defaultSessionConfigValues()
+            : sessionConfigOptionsMode() === 'default'
+              ? { model: MOCK_DEFAULT_MODEL }
+              : null
       });
     }
   }
@@ -579,7 +613,12 @@ export class MockAcpAgent {
     const number = this.nextSessionNumber;
     this.nextSessionNumber += 1;
     const sessionId = `mock-session-${number}`;
-    const configValues = sessionConfigOptionsEnabled() ? defaultSessionConfigValues() : null;
+    const configValues =
+      sessionConfigOptionsMode() === 'qoder'
+        ? defaultSessionConfigValues()
+        : sessionConfigOptionsMode() === 'default'
+          ? { model: MOCK_DEFAULT_MODEL }
+          : null;
     this.sessions.set(sessionId, {
       sessionId,
       cwd,
@@ -593,17 +632,30 @@ export class MockAcpAgent {
       configValues
     });
     this.log(`session/new -> ${sessionId} (cwd=${cwd}, mcpServers=${mcpServers.length})`);
-    // Qoder CN-like session setup shape: configOptions and an empty models list
-    // (free plans may have no selectable models).
     return {
       sessionId,
-      configOptions: configValues ? buildSessionConfigOptions(configValues) : [],
-      models: { availableModels: [], currentModelId: 'auto' }
+      ...(sessionConfigOptionsMode() === 'qoder'
+        ? {
+            configOptions: buildSessionConfigOptions(configValues),
+            models: { availableModels: [], currentModelId: 'auto' }
+          }
+        : sessionConfigOptionsMode() === 'default'
+          ? {
+              configOptions: buildModelConfigOptions(MOCK_DEFAULT_MODEL),
+              models: {
+                availableModels: MOCK_MODELS.map((model) => ({ ...model })),
+                currentModelId: MOCK_DEFAULT_MODEL
+              }
+            }
+          : {
+              configOptions: [],
+              models: { availableModels: [], currentModelId: 'auto' }
+            })
     };
   }
 
   handleSetConfigOption(params) {
-    if (!sessionConfigOptionsEnabled()) {
+    if (sessionConfigOptionsMode() === 'none') {
       throw methodNotFound('session/set_config_option');
     }
     if (params === null || typeof params !== 'object' || Array.isArray(params)) {
@@ -614,6 +666,20 @@ export class MockAcpAgent {
     const { configId, value } = params;
     if (typeof configId !== 'string' || configId.length === 0) {
       throw invalidParams('session/set_config_option requires a non-empty configId');
+    }
+    if (sessionConfigOptionsMode() === 'default') {
+      if (typeof value !== 'string' && typeof value !== 'boolean') {
+        throw invalidParams('session/set_config_option requires a string or boolean value');
+      }
+      if (configId === 'model') {
+        if (typeof value !== 'string' || !MOCK_MODELS.some((model) => model.modelId === value)) {
+          throw invalidParams(`Unknown model: ${String(value)}`);
+        }
+        session.configValues = { ...(session.configValues ?? {}), model: value };
+        this.log(`session/set_config_option ${sessionId} model=${value}`);
+        return { configOptions: buildModelConfigOptions(value) };
+      }
+      throw methodNotFound(`session/set_config_option ${configId}`);
     }
     if (typeof value !== 'string' || value.length === 0) {
       throw invalidParams('session/set_config_option requires a non-empty value');

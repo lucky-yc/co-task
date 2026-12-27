@@ -19,8 +19,12 @@ afterEach(async () => {
 });
 
 describe('env-gated session config options', () => {
-  it('omits config options and rejects session/set_config_option by default', async () => {
-    const { agent } = await startInitialized({ profile: 'full', clientCapabilities: {} });
+  it('omits config options and rejects session/set_config_option when disabled', async () => {
+    const { agent } = await startInitialized({
+      profile: 'full',
+      clientCapabilities: {},
+      env: { MOCK_ACP_SESSION_CONFIG_OPTIONS: '0' }
+    });
     track(agent);
     const created = await agent.request('session/new', { cwd: TEST_CWD, mcpServers: [] });
     expect(created.configOptions).toEqual([]);

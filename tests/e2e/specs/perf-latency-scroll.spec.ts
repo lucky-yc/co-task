@@ -196,7 +196,7 @@ test.describe('CoTask M7 性能补测 @perf', () => {
         await input.fill('ping');
         await sendButton.click();
         await expect(page.locator('[data-testid^="turn-footer-"]')).toHaveCount(index + 1, { timeout: 20_000 });
-        await expect(page.locator('.session-head')).toContainText('空闲');
+        await expect(page.getByTestId('session-status')).toContainText('空闲');
       }
 
       const marks = await page.evaluate(
@@ -268,7 +268,6 @@ test.describe('CoTask M7 性能补测 @perf', () => {
       const page = launched.page;
       await resizeContent(app, 1440, 900);
       await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
-      await openNav(page, '会话', '会话');
       await page.getByLabel('搜索会话').fill('性能滚动');
       await page.getByRole('button', { name: `打开会话：${SEEDED_TITLE}`, exact: true }).click();
       await expect(page.getByRole('heading', { level: 2, name: SEEDED_TITLE, exact: true })).toBeVisible();
