@@ -226,7 +226,7 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await expect(newView.locator('.composer__local')).toContainText('本地');
       await expect(newView.locator('.composer__hint')).toContainText('Enter 发送');
       await expect(newView.getByRole('button', { name: '添加附件', exact: true })).toBeDisabled();
-      await expect(newView.getByRole('button', { name: '语音输入', exact: true })).toBeDisabled();
+      await expect(newView.getByRole('button', { name: '语音输入', exact: true })).toHaveCount(0);
 
       await page.getByLabel('发送消息').fill(LONG_PROMPT);
       await expect(submit).toBeEnabled();
@@ -239,6 +239,12 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       expect(Array.from(LONG_TITLE).length).toBeLessThanOrEqual(15);
       const agentBubble = page.locator('.tl-bubble--agent').filter({ hasText: 'mock agent 收到消息' });
       await expect(agentBubble).toBeVisible({ timeout: 20_000 });
+      const userBubble = page.locator('.tl-bubble--user').filter({ hasText: LONG_PROMPT });
+      await expect(userBubble).toBeVisible();
+      await expect(userBubble.locator('.tl-bubble__role')).toHaveCount(0);
+      expect((await userBubble.boundingBox())?.width ?? 0).toBeGreaterThan(160);
+      await expect(page.locator('.session-center-panel')).toHaveCSS('border-top-width', '0px');
+      expect((await page.locator('.conversation-bar').boundingBox())?.width ?? 0).toBeLessThanOrEqual(882);
       const pendingPermission = page.locator('[data-testid^="permission-card-"][data-status="pending"]');
       await expect(pendingPermission).toBeVisible({ timeout: 20_000 });
       await expect(page.getByTestId('session-status')).toContainText('等你回复');
@@ -265,7 +271,14 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await expect(page.locator('.timeline').getByText('记录 mock 请求', { exact: true })).toBeHidden();
       await chains.nth(1).locator('.chain-group__summary').click();
       await expect(chains.nth(1)).toHaveJSProperty('open', true);
+      const toolStep = chains.nth(1).locator('.chain-step[data-kind="tool_call"]');
+      await expect(toolStep.locator('.chain-step__summary')).toContainText('工具调用');
+      await expect(toolStep.locator('.chain-step__summary')).toContainText('已运行');
+      await expect(toolStep.locator('.chain-step__preview')).toHaveText('记录 mock 请求');
       await expect(page.locator('.timeline').getByText('记录 mock 请求', { exact: true })).toBeVisible();
+      await chains.nth(0).locator('.chain-group__summary').click();
+      await expect(chains.nth(0).locator('.chain-step__kind')).toHaveText('已思考');
+      await chains.nth(0).locator('.chain-group__summary').click();
       await chains.nth(1).locator('.chain-group__summary').click();
       await expect(chains.nth(1)).toHaveJSProperty('open', false);
       await expect(page.locator('.timeline').getByText('记录 mock 请求', { exact: true })).toBeHidden();

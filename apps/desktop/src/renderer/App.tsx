@@ -311,7 +311,12 @@ function AppShell() {
             </div>
           ) : null}
 
-          <main id="main-content" ref={mainRef} tabIndex={-1} className="app-content">
+          <main
+            id="main-content"
+            ref={mainRef}
+            tabIndex={-1}
+            className={cn('app-content', normalizedPath === '/sessions' && 'app-content--sessions')}
+          >
             <Outlet />
           </main>
         </div>

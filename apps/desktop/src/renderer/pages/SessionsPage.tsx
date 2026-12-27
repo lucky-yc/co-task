@@ -13,6 +13,7 @@ import {
   ArrowUp,
   Bot,
   ChartColumn,
+  ChevronDown,
   ChevronRight,
   Circle,
   CircleAlert,
@@ -23,27 +24,20 @@ import {
   Clock,
   CloudDownload,
   EyeOff,
-  FileEdit,
-  FileText,
   Info,
-  Inbox,
-  ListChecks,
-  Mic,
   Paperclip,
   Plus,
   RefreshCw,
-  Search,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Square,
   SquareKanban,
-  SquareTerminal,
   Trash2,
   TriangleAlert,
-  Wrench,
   X
 } from 'lucide-react';
-import { Avatar, Badge, Button, EmptyState, cn } from '@cotask/ui';
+import { Badge, Button, EmptyState, cn } from '@cotask/ui';
 import type {
   Agent,
   PermissionMode,
@@ -101,31 +95,32 @@ const PROACTIVE_STATUS_META: Record<ProactiveTaskStatus, { label: string; tone: 
   error: { label: '失败', tone: 'red' }
 };
 
-const TOOL_STATUS_META: Record<ToolStatus, { label: string; tone: BadgeToneName }> = {
-  completed: { label: '已完成', tone: 'green' },
-  running: { label: '运行中', tone: 'blue' },
-  failed: { label: '失败', tone: 'red' },
-  pending: { label: '待处理', tone: 'amber' }
+const TOOL_STEP_STATUS_LABEL: Record<ToolStatus, string> = {
+  completed: '已运行',
+  running: '运行中',
+  failed: '失败',
+  pending: '待处理'
 };
 
-const TOOL_ICON: Record<ToolName, typeof FileText> = {
-  read_file: FileText,
-  write_file: FileEdit,
-  terminal: SquareTerminal,
-  search: Search,
-  mcp_task_update: Wrench,
-  mcp_task_create: Sparkles,
-  mcp_inbox_list: Inbox,
-  fs_read: FileText,
-  fs_write: FileEdit,
-  terminal_exec: SquareTerminal,
-  other: Wrench
+const TOOL_KIND_LABEL: Record<ToolName, string> = {
+  read_file: '读取文件',
+  write_file: '写入文件',
+  terminal: '终端命令',
+  search: '搜索',
+  mcp_task_update: '更新任务',
+  mcp_task_create: '创建任务',
+  mcp_inbox_list: '查看收件箱',
+  fs_read: '读取文件',
+  fs_write: '写入文件',
+  terminal_exec: '终端命令',
+  other: '工具调用'
 };
 
 type ChainItem = Extract<TimelineItem, { kind: 'thought' | 'tool_call' | 'plan' }>;
+type LeafTimelineItem = Exclude<TimelineItem, ChainItem>;
 
 type TimelineSegment =
-  | { type: 'item'; item: TimelineItem }
+  | { type: 'item'; item: LeafTimelineItem }
   | { type: 'chain'; key: string; items: ChainItem[] };
 
 function isChainItem(item: TimelineItem): item is ChainItem {
@@ -146,7 +141,7 @@ function buildTimelineSegments(timeline: TimelineItem[]): TimelineSegment[] {
       run.push(item);
     } else {
       flush();
-      segments.push({ type: 'item', item });
+      segments.push({ type: 'item', item: item as LeafTimelineItem });
     }
   }
   flush();
@@ -334,30 +329,115 @@ function ProactiveTaskCard({ item }: { item: ProactiveItem }) {
   );
 }
 
-/* ------------------------------- Tool card ------------------------------ */
+/* ------------------------------- Chain steps ----------------------------- */
 
-function ToolCard({ item, onOpenDraft }: { item: ToolItem; onOpenDraft: () => void }) {
-  const Icon = TOOL_ICON[item.tool] ?? Wrench;
-  const statusMeta = TOOL_STATUS_META[item.status];
-  return (
-    <details className="tool-card" data-status={item.status} data-testid={`tool-card-${item.id}`}>
-      <summary className="tool-card__summary">
-        <span className="tool-card__icon" aria-hidden="true">
-          <Icon size={15} />
-        </span>
-        <span className="tool-card__main">
-          <span className="tool-card__title">
-            {item.title}
-            {item.replay ? <Badge tone="neutral">回放 · 未重新执行</Badge> : null}
+function firstLine(text: string): string {
+  const line = text.split(/\r?\n/, 1)[0]?.trim() ?? '';
+  return line || text.trim();
+}
+
+function useElapsedLabel(active: boolean): string {
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  useEffect(() => {
+    if (!active) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+  if (!active) {
+    return '';
+  }
+  return `${Math.floor(elapsedSeconds / 60)}分${String(elapsedSeconds % 60).padStart(2, '0')}秒`;
+}
+
+function ChainStep({ item, onOpenDraft }: { item: ChainItem; onOpenDraft: () => void }) {
+  if (item.kind === 'thought') {
+    return (
+      <details className="chain-step" data-kind="thought" data-testid={`chain-step-${item.id}`}>
+        <summary className="chain-step__summary">
+          <span className="chain-step__icon" data-status="completed" aria-hidden="true">
+            <CircleCheck size={14} />
           </span>
-          <span className="tool-card__sub">{item.summary}</span>
+          <span className="chain-step__kind">已思考</span>
+          <span className="chain-step__preview">{firstLine(item.text)}</span>
+        </summary>
+        <div className="chain-step__body">
+          <pre className="chain-step__text">{item.text}</pre>
+        </div>
+      </details>
+    );
+  }
+
+  if (item.kind === 'plan') {
+    const total = item.steps.length;
+    const done = item.steps.filter((step) => step.done).length;
+    const allDone = total > 0 && done === total;
+    const current = item.steps.find((step) => !step.done) ?? item.steps[total - 1];
+    return (
+      <details className="chain-step" data-kind="plan" data-testid={`chain-step-${item.id}`}>
+        <summary className="chain-step__summary">
+          <span className="chain-step__icon" data-status={allDone ? 'completed' : 'pending'} aria-hidden="true">
+            {allDone ? <CircleCheck size={14} /> : <Circle size={14} />}
+          </span>
+          <span className="chain-step__kind">执行计划</span>
+          <span className="chain-step__status">{allDone ? '已完成' : '进行中'}</span>
+          <span className="chain-step__preview">
+            {done}/{total}
+            {current ? ` · ${current.text}` : ''}
+          </span>
+        </summary>
+        <div className="chain-step__body">
+          <div className="chain-step__plan">
+            <ul className="check-list check-list--tight">
+              {item.steps.map((step) => (
+                <li key={step.text} className={cn('check-list__item', step.done && 'is-done')}>
+                  {step.done ? (
+                    <CircleCheck size={14} aria-hidden="true" className="check-list__icon" />
+                  ) : (
+                    <Circle size={14} aria-hidden="true" />
+                  )}
+                  <span>{step.text}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </details>
+    );
+  }
+
+  const status = item.status;
+  return (
+    <details
+      className="chain-step"
+      data-kind="tool_call"
+      data-status={status}
+      data-testid={`tool-card-${item.id}`}
+    >
+      <summary className="chain-step__summary">
+        <span className="chain-step__icon" data-status={status} aria-hidden="true">
+          {status === 'completed' ? (
+            <CircleCheck size={14} />
+          ) : status === 'running' ? (
+            <RefreshCw size={13} className="spin" />
+          ) : status === 'failed' ? (
+            <CircleX size={14} />
+          ) : (
+            <Circle size={14} />
+          )}
         </span>
-        <Badge tone={statusMeta.tone} dot>
-          {statusMeta.label}
-        </Badge>
-        <ChevronRight size={14} aria-hidden="true" className="tool-card__chev" />
+        <span className="chain-step__kind">{TOOL_KIND_LABEL[item.tool] ?? '工具调用'}</span>
+        <span className="chain-step__status">{TOOL_STEP_STATUS_LABEL[status]}</span>
+        <span className="chain-step__preview">{item.title}</span>
+        {item.replay ? <Badge tone="neutral">回放 · 未重新执行</Badge> : null}
       </summary>
       <div className="tool-card__body">
+        {item.summary ? <p className="tool-card__summary-text">{item.summary}</p> : null}
         {item.params ? (
           <div className="tool-card__block">
             <div className="tool-card__label">参数</div>
@@ -411,25 +491,62 @@ function ToolCard({ item, onOpenDraft }: { item: ToolItem; onOpenDraft: () => vo
   );
 }
 
+function ChainGroup({
+  segment,
+  onOpenDraft
+}: {
+  segment: Extract<TimelineSegment, { type: 'chain' }>;
+  onOpenDraft: () => void;
+}) {
+  const toolItems = segment.items.filter((item): item is ToolItem => item.kind === 'tool_call');
+  const failedTools = toolItems.filter((item) => item.status === 'failed').length;
+  const running = toolItems.some((item) => item.status === 'running');
+  const elapsed = useElapsedLabel(running);
+  const label = running ? '正在执行中' : toolItems.length > 0 ? `执行工具 ${toolItems.length} 次` : '已处理';
+  return (
+    <details
+      className="chain-group"
+      data-testid={`chain-group-${segment.key}`}
+      data-running={running ? 'true' : undefined}
+    >
+      <summary className="chain-group__summary">
+        <span className="chain-group__chev" aria-hidden="true">
+          <ChevronRight size={13} />
+        </span>
+        <span className="chain-group__label">{label}</span>
+        {failedTools > 0 ? <span className="chain-group__failed">{failedTools} 次失败</span> : null}
+        {running ? (
+          <span className="chain-group__pulse" role="status">
+            <span className="stream-caret" aria-hidden="true" />
+            {elapsed}
+          </span>
+        ) : null}
+      </summary>
+      <div className="chain-group__body">
+        {segment.items.map((item) => (
+          <ChainStep key={item.id} item={item} onOpenDraft={onOpenDraft} />
+        ))}
+      </div>
+    </details>
+  );
+}
+
 /* ------------------------------ Timeline row ----------------------------- */
 
 function TimelineRow({
   item,
   agent,
-  sessionId,
-  onOpenDraft
+  sessionId
 }: {
-  item: TimelineItem;
+  item: LeafTimelineItem;
   agent?: Agent;
   sessionId: string;
-  onOpenDraft: () => void;
 }) {
   switch (item.kind) {
     case 'user_message':
       return (
         <div className="tl-row tl-row--user">
-          <div className="tl-bubble tl-bubble--user">
-            <div className="tl-bubble__role">我</div>
+          <div className="tl-bubble tl-bubble--user" role="group" aria-label="我">
             <div className="tl-bubble__text">{item.text}</div>
           </div>
         </div>
@@ -437,18 +554,19 @@ function TimelineRow({
     case 'agent_message':
       return (
         <div className="tl-row tl-row--agent">
-          <Avatar glyph={agent?.glyph ?? '智'} tone={agent?.tone ?? 'slate'} size="sm" />
           <div className="tl-bubble tl-bubble--agent">
-            <div className="tl-bubble__role">
-              <span>{agent?.name ?? '智能体'}</span>
-              {item.untrusted ? <Badge tone="neutral">回放内容</Badge> : null}
-              {item.streaming ? (
-                <span className="tl-streaming" role="status">
-                  <span className="stream-caret" aria-hidden="true" />
-                  正在生成…
-                </span>
-              ) : null}
-            </div>
+            {item.untrusted || item.streaming ? (
+              <div className="tl-bubble__role">
+                {item.streaming ? <span>{agent?.name ?? '智能体'}</span> : null}
+                {item.untrusted ? <Badge tone="neutral">回放内容</Badge> : null}
+                {item.streaming ? (
+                  <span className="tl-streaming" role="status">
+                    <span className="stream-caret" aria-hidden="true" />
+                    正在生成…
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             {item.untrusted ? (
               <div className="tl-untrusted">
                 <EyeOff size={12} aria-hidden="true" />
@@ -461,40 +579,6 @@ function TimelineRow({
           </div>
         </div>
       );
-    case 'thought':
-      return (
-        <details className="tl-thought">
-          <summary>
-            <ChevronRight size={14} aria-hidden="true" className="tl-thought__chev" />
-            <span>{item.title}</span>
-            <span className="hint">过程可折叠，不进入后续上下文</span>
-          </summary>
-          <pre className="tl-thought__body">{item.text}</pre>
-        </details>
-      );
-    case 'plan':
-      return (
-        <div className="tl-plan">
-          <div className="tl-plan__title">
-            <ListChecks size={15} aria-hidden="true" />
-            {item.title}
-          </div>
-          <ul className="check-list check-list--tight">
-            {item.steps.map((step) => (
-              <li key={step.text} className={cn('check-list__item', step.done && 'is-done')}>
-                {step.done ? (
-                  <CircleCheck size={14} aria-hidden="true" className="check-list__icon" />
-                ) : (
-                  <Circle size={14} aria-hidden="true" />
-                )}
-                <span>{step.text}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      );
-    case 'tool_call':
-      return <ToolCard item={item} onOpenDraft={onOpenDraft} />;
     case 'permission_request':
       return <PermissionCard item={item} sessionId={sessionId} />;
     case 'proactive_task':
@@ -580,6 +664,10 @@ function SessionComposer({
       label: modelsState?.status === 'loading' ? '加载模型中…' : '默认模型'
     });
   }
+  const permissionLabel =
+    PERMISSION_MODE_OPTIONS.find((option) => option.value === permissionMode)?.label ?? permissionMode;
+  const modelLabel = options.find((option) => option.id === modelValue)?.label ?? (modelValue || '默认模型');
+  const modelSelectDisabled = modelsState?.status === 'loading' && options.every((option) => option.id === '');
   return (
     <div className="composer composer--card">
       <textarea
@@ -611,44 +699,57 @@ function SessionComposer({
           >
             <Paperclip size={15} aria-hidden="true" />
           </button>
-          <select
-            className="composer__perm"
-            aria-label="会话权限模式"
-            title="本次任务对话的权限选项"
-            value={permissionMode}
-            onChange={(event) => onPermissionChange(event.target.value as PermissionMode)}
-          >
-            {PERMISSION_MODE_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+          <label className="composer__select" data-kind="perm" data-mode={permissionMode}>
+            <ShieldCheck size={13} className="composer__select-icon" aria-hidden="true" />
+            <span className="composer__select-control">
+              <span className="composer__select-label" aria-hidden="true">
+                {permissionLabel}
+              </span>
+              <select
+                className="composer__perm"
+                aria-label="会话权限模式"
+                title="本次任务对话的权限选项"
+                value={permissionMode}
+                onChange={(event) => onPermissionChange(event.target.value as PermissionMode)}
+              >
+                {PERMISSION_MODE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </span>
+            <ChevronDown size={12} className="composer__select-chev" aria-hidden="true" />
+          </label>
         </div>
         <div className="composer__tools">
-          <select
-            className="composer__model ui-mono"
-            aria-label="选择模型"
-            title={modelsState?.error ? `模型加载失败：${modelsState.error}` : '当前模型'}
-            value={modelValue}
-            onChange={(event) => onModelChange(event.target.value)}
-            disabled={modelsState?.status === 'loading' && options.every((option) => option.id === '')}
+          <label
+            className="composer__select"
+            data-kind="model"
+            data-disabled={modelSelectDisabled ? 'true' : undefined}
           >
-            {options.map((option) => (
-              <option key={option.id || 'default'} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="composer__tool"
-            aria-label="语音输入"
-            title="语音输入（暂未开放）"
-            disabled
-          >
-            <Mic size={15} aria-hidden="true" />
-          </button>
+            <Sparkles size={13} className="composer__select-icon" aria-hidden="true" />
+            <span className="composer__select-control">
+              <span className="composer__select-label ui-mono" aria-hidden="true">
+                {modelLabel}
+              </span>
+              <select
+                className="composer__model ui-mono"
+                aria-label="选择模型"
+                title={modelsState?.error ? `模型加载失败：${modelsState.error}` : '当前模型'}
+                value={modelValue}
+                onChange={(event) => onModelChange(event.target.value)}
+                disabled={modelSelectDisabled}
+              >
+                {options.map((option) => (
+                  <option key={option.id || 'default'} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </span>
+            <ChevronDown size={12} className="composer__select-chev" aria-hidden="true" />
+          </label>
           {running ? (
             <button
               type="button"
@@ -1053,54 +1154,15 @@ function SessionCenter({
                   item={segment.item}
                   agent={agent}
                   sessionId={session.id}
-                  onOpenDraft={() => navigate('/overview')}
                 />
               );
             }
-            const toolItems = segment.items.filter(
-              (item): item is ToolItem => item.kind === 'tool_call'
-            );
-            const failedTools = toolItems.filter((item) => item.status === 'failed').length;
-            const running = toolItems.some((item) => item.status === 'running');
-            const steps = segment.items.length - toolItems.length;
-            const mainLabel = running ? '正在执行中' : '已处理';
-            const toolLabel =
-              toolItems.length > 0
-                ? `执行工具 ${toolItems.length} 次${failedTools > 0 ? `，其中 ${failedTools} 次失败` : ''}`
-                : null;
             return (
-              <details
+              <ChainGroup
                 key={`chain-${segment.key}`}
-                className="chain-group"
-                data-testid={`chain-group-${segment.key}`}
-                data-running={running ? 'true' : undefined}
-              >
-                <summary className="chain-group__summary">
-                  <ChevronRight size={14} aria-hidden="true" className="chain-group__chev" />
-                  <span className="chain-group__label">{mainLabel}</span>
-                  {running ? (
-                    <span className="chain-group__pulse" role="status">
-                      <span className="stream-caret" aria-hidden="true" />
-                      执行中
-                    </span>
-                  ) : null}
-                  <span className="chain-group__meta">
-                    {toolLabel ?? (steps > 0 ? `共 ${steps} 步` : '')}
-                    {toolLabel && steps > 0 ? ` · 已处理 ${steps} 步` : ''}
-                  </span>
-                </summary>
-                <div className="chain-group__body">
-                  {segment.items.map((item) => (
-                    <TimelineRow
-                      key={item.id}
-                      item={item}
-                      agent={agent}
-                      sessionId={session.id}
-                      onOpenDraft={() => navigate('/overview')}
-                    />
-                  ))}
-                </div>
-              </details>
+                segment={segment}
+                onOpenDraft={() => navigate('/overview')}
+              />
             );
           })
         )}
