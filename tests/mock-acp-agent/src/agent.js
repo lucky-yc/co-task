@@ -101,14 +101,83 @@ function modelChoicesFilter() {
 function buildSessionConfigOptions(values) {
   const categoriesNull = process.env.MOCK_ACP_CONFIG_NULL_CATEGORY === '1';
   const choices = modelChoicesFilter();
+  // Mirrors the model select returned by Qoder CN CLI 1.2.6 ACP session/new.
   const modelOptions = [
-    { value: 'deepseek-flash', name: 'DeepSeek-Flash' },
-    { value: 'auto', name: 'Auto (default)' },
-    { value: 'fast', name: 'Fast' },
-    { value: 'qwen4-max', name: 'Qwen4-Max' },
-    { value: 'qwen3.8-max', name: 'Qwen3.8-Max' },
-    { value: 'qwen3.8-flash', name: 'Qwen3.8-Flash' },
-    { value: 'step-5', name: 'Step-5' }
+    {
+      value: 'auto',
+      name: 'Auto (default)',
+      description: 'Reasoning · Vision · 0.30x Credit'
+    },
+    {
+      value: 'qmodel_latest',
+      name: 'Qwen4-Max',
+      description: 'Reasoning · Vision · New · 0.40x Credit'
+    },
+    {
+      value: 'qmodel_38max',
+      name: 'Qwen3.8-Max',
+      description: 'Reasoning · Vision · New · 0.50x Credit'
+    },
+    {
+      value: 'qfmodel',
+      name: 'Qwen3.8-Flash',
+      description: 'Reasoning · Vision · New · 0.10x Credit'
+    },
+    {
+      value: 'jmodel',
+      name: 'Step-5',
+      description: 'Reasoning · Vision · New · 0.18x Credit'
+    },
+    {
+      value: 'gmodel_latest',
+      name: 'GLM-5.4',
+      description: 'Reasoning · Vision · New · 0.80x Credit'
+    },
+    {
+      value: 'gmodel',
+      name: 'GLM-5.3',
+      description: 'Reasoning · Vision · New · 0.80x Credit'
+    },
+    {
+      value: 'gfmodel',
+      name: 'GLM-5.3-Flash',
+      description: 'Reasoning · Vision · New · 0.10x Credit'
+    },
+    {
+      value: 'kmodel_latest',
+      name: 'Kimi-K3.1-Pro',
+      description: 'Reasoning · Vision · New · 1.00x Credit'
+    },
+    {
+      value: 'kmodel',
+      name: 'Kimi-K3.2-Flash',
+      description: 'Reasoning · Vision · New · 0.10x Credit'
+    },
+    {
+      value: 'dmodel',
+      name: 'DeepSeek-V4-Pro',
+      description: 'Reasoning · Vision · New · 0.50x Credit'
+    },
+    {
+      value: 'dfmodel',
+      name: 'DeepSeek-Flash',
+      description: 'Reasoning · Vision · New · 0.10x Credit'
+    },
+    {
+      value: 'mmodel_latest',
+      name: 'MiniMax-M4',
+      description: 'Reasoning · Vision · New · 0.20x Credit'
+    },
+    {
+      value: 'mmodel',
+      name: 'MiniMax-M3.1-Flash',
+      description: 'Reasoning · Vision · New · 0.10x Credit'
+    },
+    {
+      value: 'xmodel',
+      name: 'MiMo-V2.6-Pro',
+      description: 'Reasoning · Vision · New · 0.10x Credit'
+    }
   ].filter((item) => choices === null || choices.has(item.value));
   return [
     {

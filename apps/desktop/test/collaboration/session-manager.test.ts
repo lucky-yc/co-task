@@ -402,7 +402,7 @@ function externalRuntimeSettings(
 ): ExternalAgentRuntimeSettings {
   return {
     providerId: 'qoder-cn',
-    defaultModel: 'deepseek-flash',
+    defaultModel: 'dfmodel',
     effort: 'max',
     startupTimeoutSeconds: 15,
     ...overrides
@@ -1296,7 +1296,7 @@ describe('SessionManager with the mock ACP agent', () => {
           agentId === 'external:qoder-cn'
             ? {
                 providerId: 'qoder-cn',
-                defaultModel: 'deepseek-flash',
+                defaultModel: 'dfmodel',
                 effort: 'max',
                 startupTimeoutSeconds: 15
               }
@@ -1325,7 +1325,7 @@ describe('SessionManager with the mock ACP agent', () => {
         .split('\n')
         .map((line) => JSON.parse(line) as { configId: string; value: string });
       expect(lines).toEqual([
-        expect.objectContaining({ configId: 'model', value: 'deepseek-flash' }),
+        expect.objectContaining({ configId: 'model', value: 'dfmodel' }),
         expect.objectContaining({ configId: 'thought_level', value: 'max' })
       ]);
     } finally {
@@ -1333,6 +1333,41 @@ describe('SessionManager with the mock ACP agent', () => {
       else process.env['MOCK_ACP_SESSION_CONFIG_OPTIONS'] = previousEnv.options;
       if (previousEnv.log === undefined) delete process.env['MOCK_ACP_CONFIG_LOG'];
       else process.env['MOCK_ACP_CONFIG_LOG'] = previousEnv.log;
+      rmSync(configLog, { force: true });
+    }
+  }, 20000);
+
+  it('maps a legacy saved model display name to the ACP option value', async () => {
+    const configLog = path.join(os.tmpdir(), `cotask-runtime-legacy-${Date.now()}-${Math.random().toString(36).slice(2)}.log`);
+    try {
+      const h = await createHarness({
+        externalAgentPreflight: () => ({ ok: true }),
+        externalAgentRuntime: (agentId) =>
+          agentId === 'external:qoder-cn'
+            ? externalRuntimeSettings({ defaultModel: 'deepseek-flash' })
+            : null
+      });
+      await withMockEnv(
+        { MOCK_ACP_SESSION_CONFIG_OPTIONS: '1', MOCK_ACP_CONFIG_LOG: configLog },
+        async () => {
+          addExternalAgent(h);
+          const task = h.store.proactive.createTask(
+            {
+              workspaceId: WORKSPACE_ID,
+              projectId: PROJECT_ID,
+              title: '外部智能体旧模型名兼容',
+              assigneeAgentId: 'external:qoder-cn'
+            },
+            { type: 'user' }
+          );
+          await h.manager.startSession({ taskId: task.id });
+          expect(readConfigLog(configLog)).toEqual([
+            expect.objectContaining({ configId: 'model', value: 'dfmodel' }),
+            expect.objectContaining({ configId: 'thought_level', value: 'max' })
+          ]);
+        }
+      );
+    } finally {
       rmSync(configLog, { force: true });
     }
   }, 20000);
@@ -1358,7 +1393,7 @@ describe('SessionManager with the mock ACP agent', () => {
         const recovered = await h.manager.recoverSession(imported.id);
         expect(recovered).toMatchObject({ status: 'idle', acpSessionId: 'mock-session-1' });
         expect(readConfigLog(configLog)).toEqual([
-          { sessionId: 'mock-session-1', configId: 'model', value: 'deepseek-flash' },
+          { sessionId: 'mock-session-1', configId: 'model', value: 'dfmodel' },
           { sessionId: 'mock-session-1', configId: 'thought_level', value: 'max' }
         ]);
       }
@@ -1384,7 +1419,7 @@ describe('SessionManager with the mock ACP agent', () => {
         const result = await h.manager.continueSession(imported.id);
         expect(result).toMatchObject({ method: 'resume', historyReplayed: false });
         expect(readConfigLog(configLog)).toEqual([
-          { sessionId: 'mock-session-1', configId: 'model', value: 'deepseek-flash' },
+          { sessionId: 'mock-session-1', configId: 'model', value: 'dfmodel' },
           { sessionId: 'mock-session-1', configId: 'thought_level', value: 'max' }
         ]);
       }
@@ -1410,7 +1445,7 @@ describe('SessionManager with the mock ACP agent', () => {
         const result = await h.manager.continueSession(imported.id);
         expect(result).toMatchObject({ method: 'load', historyReplayed: true });
         expect(readConfigLog(configLog)).toEqual([
-          { sessionId: 'mock-session-1', configId: 'model', value: 'deepseek-flash' },
+          { sessionId: 'mock-session-1', configId: 'model', value: 'dfmodel' },
           { sessionId: 'mock-session-1', configId: 'thought_level', value: 'max' }
         ]);
       }
@@ -1445,7 +1480,7 @@ describe('SessionManager with the mock ACP agent', () => {
         expect(session.status).toBe('idle');
         expect(h.manager.hasLiveSession(session.id)).toBe(true);
         expect(readConfigLog(configLog)).toEqual([
-          expect.objectContaining({ configId: 'model', value: 'deepseek-flash' })
+          expect.objectContaining({ configId: 'model', value: 'dfmodel' })
         ]);
       }
     );
@@ -1491,7 +1526,7 @@ describe('SessionManager with the mock ACP agent', () => {
         MOCK_ACP_SESSION_CONFIG_OPTIONS: '1',
         MOCK_ACP_CONFIG_LOG: configLog,
         MOCK_ACP_CONFIG_NULL_CATEGORY: '1',
-        MOCK_ACP_CONFIG_MODEL_CHOICES: 'auto,fast'
+        MOCK_ACP_CONFIG_MODEL_CHOICES: 'auto,qfmodel'
       },
       async () => {
         addExternalAgent(h);

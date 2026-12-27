@@ -403,9 +403,15 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     await expect(modelSearch).toHaveAttribute('aria-expanded', 'true');
     await expect(modelSearch).toHaveAttribute('aria-controls', 'external-model-listbox');
     await expect(modelSearch).toHaveAttribute('aria-activedescendant', 'external-model-option-default');
-    await expect(modelPanel.getByRole('listbox', { name: '默认模型' }).getByRole('option')).toHaveCount(8);
+    const modelListbox = modelPanel.getByRole('listbox', { name: '默认模型' });
+    await expect(modelListbox.getByRole('option')).toHaveCount(16);
     await expect(dialog.getByTestId('external-model-option-default')).toContainText('默认');
     await expect(dialog.getByTestId('external-model-option-auto')).toContainText('Auto (default)');
+    await expect(dialog.getByTestId('external-model-option-auto')).toContainText(
+      'Reasoning · Vision · 0.30x Credit'
+    );
+    await expect(dialog.getByTestId('external-model-option-dfmodel')).toContainText('DeepSeek-Flash');
+    await expect(dialog.getByTestId('external-model-option-qmodel_latest')).toContainText('Qwen4-Max');
     const effortGroup = modelPanel.getByRole('group', { name: '思考强度' });
     await expect(effortGroup.getByRole('button', { name: '高', exact: true })).toHaveAttribute(
       'aria-pressed',
@@ -425,10 +431,10 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     await expect(modelPanel).toBeVisible();
     await expect(modelSearch).toBeFocused();
     await modelSearch.press('ArrowDown');
-    await expect(modelSearch).toHaveAttribute('aria-activedescendant', 'external-model-option-deepseek-flash');
+    await expect(modelSearch).toHaveAttribute('aria-activedescendant', 'external-model-option-auto');
     await modelSearch.press('Enter');
     await expect(modelPanel).toBeHidden();
-    await expect(trigger).toContainText('DeepSeek-Flash · 高');
+    await expect(trigger).toContainText('Auto (default) · 高');
     await expect(trigger).toBeFocused();
 
     await trigger.press('ArrowDown');
@@ -439,17 +445,18 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     await expect(modelPanel).toBeHidden();
     await expect(dialog).toBeVisible();
     await expect(trigger).toBeFocused();
-    await expect(trigger).toContainText('DeepSeek-Flash · 高');
+    await expect(trigger).toContainText('Auto (default) · 高');
 
     await trigger.click();
     await expect(modelPanel).toBeVisible();
     await modelSearch.fill('deepseek');
-    await expect(dialog.getByTestId('external-model-option-deepseek-flash')).toBeVisible();
-    await expect(dialog.getByTestId('external-model-option-fast')).toHaveCount(0);
+    await expect(dialog.getByTestId('external-model-option-dfmodel')).toBeVisible();
+    await expect(dialog.getByTestId('external-model-option-dmodel')).toBeVisible();
+    await expect(dialog.getByTestId('external-model-option-qmodel_latest')).toHaveCount(0);
     await modelSearch.fill('没有这个模型');
     await expect(modelPanel.getByText('没有匹配的模型', { exact: true })).toBeVisible();
     await modelSearch.fill('deepseek');
-    await dialog.getByTestId('external-model-option-deepseek-flash').click();
+    await dialog.getByTestId('external-model-option-dfmodel').click();
     await expect(modelPanel).toBeHidden();
     await expect(trigger).toContainText('DeepSeek-Flash · 高');
 

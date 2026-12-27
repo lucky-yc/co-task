@@ -211,6 +211,9 @@ test.describe('@visual M8 外部智能体与禅道配置视觉基线', () => {
     await expect(dialog).toBeVisible();
     await dialog.getByTestId('external-model-trigger').click();
     await expect(dialog.getByTestId('external-model-panel')).toBeVisible();
+    await expect(
+      dialog.getByRole('listbox', { name: '默认模型' }).getByRole('option')
+    ).toHaveCount(16);
     await freezeViewport();
     await expect(page).toHaveScreenshot('external-runtime-settings-light.png', SCREENSHOT_OPTIONS);
   });

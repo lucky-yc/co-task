@@ -9,6 +9,7 @@ import { appearancePatchSchema, appearanceStateSchema } from './appearance.js';
 import {
   externalAgentInputSchema,
   externalAgentListOutputSchema,
+  externalAgentModelListOutputSchema,
   externalAgentOutputSchema,
   externalAgentRuntimeSettingsInputSchema,
   externalAgentRuntimeSettingsOutputSchema,
@@ -127,6 +128,7 @@ export const IPC_CHANNELS = {
   externalAgentsSetExecutablePath: 'external-agents:set-executable-path',
   externalAgentsResetExecutablePath: 'external-agents:reset-executable-path',
   externalAgentsVerify: 'external-agents:verify',
+  externalAgentsListModels: 'external-agents:list-models',
   externalAgentsGetRuntimeSettings: 'external-agents:get-runtime-settings',
   externalAgentsSetRuntimeSettings: 'external-agents:set-runtime-settings',
   sessionsList: 'sessions:list',
@@ -266,6 +268,10 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.externalAgentsVerify]: {
     input: externalAgentInputSchema,
     output: externalAgentOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsListModels]: {
+    input: externalAgentInputSchema,
+    output: externalAgentModelListOutputSchema
   },
   [IPC_CHANNELS.externalAgentsGetRuntimeSettings]: {
     input: externalAgentInputSchema,

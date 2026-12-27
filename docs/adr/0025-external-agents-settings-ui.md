@@ -39,9 +39,11 @@
 - 点击每行齿轮打开对应 provider 的 Radix Dialog（标题 `{name} 运行设置`，说明“选择默认模型与思考强度，并设置启动超时；仅在 CoTask 内生效。”），复用 `ModalContent` 焦点归还。
 - 默认模型控件展示 `{模型标签} · {思考强度}`（初始 `默认 · 高`）：
   - 展开后为**文档流内**面板（非绝对定位浮层，避免覆盖弹窗底部按钮），包含搜索框占位「搜索模型...」（按标签或值大小写不敏感过滤；无匹配显示「没有匹配的模型」）、`role="listbox"` 选项列表（`role="option"` + `aria-selected`，选项本身可聚焦，不嵌套按钮）与底部固定思考强度 `Segmented`（高 / 最高 / 低 / 无，默认高）。
-  - 触发器为 `role="combobox"`，带 `aria-expanded`、`aria-controls` 与 `aria-activedescendant`；展开时聚焦搜索框，支持 `ArrowUp`/`ArrowDown`/`Home`/`End` 切换高亮、`Enter` 选择、`Escape` 仅关闭下拉并阻止冒泡（由 `ModalContent` 的 `onEscapeKeyDown` 在 `dropdownOpen` 时 `preventDefault()`，触发器/选项/搜索聚焦时均生效）。
+  - 触发器为带 `aria-haspopup="listbox"`、`aria-expanded`、`aria-controls` 的按钮，展开后的搜索框为 `role="combobox"` 并带 `aria-activedescendant`；展开时聚焦搜索框，支持 `ArrowUp`/`ArrowDown`/`Home`/`End` 切换高亮、`Enter` 选择、`Escape` 仅关闭下拉并阻止冒泡（由 `ModalContent` 的 `onEscapeKeyDown` 在 `dropdownOpen` 时 `preventDefault()`，触发器/选项/搜索聚焦时均生效）。
   - 点击面板外区域（`click` 监听，而非 `pointerdown`，避免收缩布局导致随后的取消点击落空）关闭并清空搜索。弹窗顶部固定为 `max(16px, calc(50vh - 355px))` 且仅水平居中，避免内嵌面板展开使弹窗上移、触发器在指针下移位导致误选或取消按钮落空。
-  - 模型为固定预设，不联网拉取：`默认`（存 `null`，说明“不指定默认模型，沿用该智能体当前配置”）、`DeepSeek-Flash`（`deepseek-flash`）、`Auto (default)`（`auto`）、`Fast`（`fast`）、`Qwen4-Max`（`qwen4-max`）、`Qwen3.8-Max`（`qwen3.8-max`）、`Qwen3.8-Flash`（`qwen3.8-flash`）、`Step-5`（`step-5`）。
+  - 模型列表从模型列表接口动态读取（`external-agents:list-models`，见 §4）：打开弹窗时调用 `listModels`，主进程启动该外部智能体的 ACP 临时会话（`initialize` + `session/new`），优先读取 `configOptions` 中 `type === 'select'` 且 `category === 'model'`（或 `category` 为空且 `id === 'model'`）选项的 choices（支持分组展平），若无可选值则回退到 `models.availableModels`；保留返回顺序、按 value 去重，过滤空值、控制字符与超长值（value ≤128、name ≤200、description ≤500、最多 200 项），规范化空白后在 UI 展示名称与说明。不再内置任何硬编码模型预设。
+  - 下拉列表始终以 `默认`（存 `null`，说明“不指定默认模型，沿用该智能体当前配置”）为首项，其后为接口返回的模型（显示 name 与 description，搜索同时匹配名称、value 与说明，无匹配显示“没有匹配的模型”）。加载中显示“正在读取模型列表…”，失败显示错误信息与「重试」按钮（可重新请求），成功但未声明任何模型时显示“智能体未声明可选模型，仅可使用默认设置”并仅保留默认项。加载/失败/空列表状态不阻止保存思考强度、超时与默认项。
+  - 已保存值映射：加载完成后若当前 `defaultModel` 等于某个选项 value 直接保留；否则按展示名大小写不敏感匹配（兼容旧版本保存的展示名别名，例如 `deepseek-flash` → `dfmodel`、`qwen4-max` → `qmodel_latest`）。仍无法匹配时把当前保存值作为附加选项显示（说明“当前保存值；智能体返回的模型列表未包含该项”），不静默丢弃或改写。
 - 启动超时输入占位「默认」+ 单位「秒」，提示“留空用默认值，本机启动慢时调大。”；留空合法（存 `null`），非空先按 `/^\d+$/` 校验再要求 1–600 的整数秒（拒绝 `1e2` 等科学计数法），否则显示校验错误「请输入 1–600 的整数秒，或留空使用默认值」且不调用保存。说明文案明确“仅在 CoTask 内对新对话、委派和任务生效，不修改该工具的本地配置。”
 - 保存成功关闭弹窗并更新本地状态；保存失败显示错误且保留输入；保存中禁用关闭按钮与动作；异步读取/保存带卸载保护（`mountedRef` 在 effect setup 中重置为 `true`，兼容 React StrictMode 开发态 effect 双调用，避免读取结果被静默丢弃），避免关闭后写状态；运行设置齿轮不因检测 busy 被禁用，打开弹窗不丢焦点，保存/取消后焦点回到齿轮按钮。
 - 弹窗与外部智能体面板在 1080×680 最小窗口验证无横向溢出，弹窗内展开下拉后可滚动且「取消」始终可点击。
@@ -50,18 +52,21 @@
 
 - 契约（`packages/core`）：
   - `EXTERNAL_AGENT_EFFORT_IDS = ['high', 'max', 'low', 'none']` 与 `ExternalAgentEffort`；
-  - `EXTERNAL_AGENT_DEFAULT_MODEL_IDS = ['deepseek-flash', 'auto', 'fast', 'qwen4-max', 'qwen3.8-max', 'qwen3.8-flash', 'step-5']` 与 `ExternalAgentDefaultModel`（IPC 与设置库只接受该固定预设或 `null`，不接受任意模型字符串）；
-  - `externalAgentRuntimeSettingsSchema` 严格校验 `{ providerId: enum(['qoder-cn']), defaultModel: enum(预设)|null, effort: enum, startupTimeoutSeconds: int 1..600|null }`；输入/输出 schema 复用同一约束；
-  - IPC 新增 `external-agents:get-runtime-settings`、`external-agents:set-runtime-settings`，均加入 `MAIN_WINDOW_ONLY_CHANNELS`；preload 与渲染层类型同步暴露 `getRuntimeSettings` / `setRuntimeSettings`。
+  - `EXTERNAL_AGENT_MODEL_VALUE_MAX_LENGTH = 128`；`externalAgentModelOptionSchema` 校验 `{ value: 去空白后 1–128 字符且不含控制字符, name: 1–200 字符, description: ≤500 字符或 null }`；`externalAgentModelListOutputSchema = { models: option[] }`（最多 200 项）；`ExternalAgentDefaultModel` 保留为受约束模型值字符串的别名（可为 `null` 表示默认）；
+  - `externalAgentRuntimeSettingsSchema` 严格校验 `{ providerId: enum(['qoder-cn']), defaultModel: 动态模型值（去空白 1–128 字符且不含控制字符）|null, effort: enum, startupTimeoutSeconds: int 1..600|null }`；输入/输出 schema 复用同一约束；模型值不再限定固定枚举，以便保存各智能体 ACP 返回的不透明模型 ID；
+  - IPC 新增 `external-agents:list-models`（输入 `{ providerId }`，输出 `{ models: ExternalAgentModelOption[] }`）以及 `external-agents:get-runtime-settings`、`external-agents:set-runtime-settings`，均加入 `MAIN_WINDOW_ONLY_CHANNELS`；preload 与渲染层类型同步暴露 `listModels` / `getRuntimeSettings` / `setRuntimeSettings`。
 - 主进程 `ExternalAgentService`：
   - 存储键 `external-agent-runtime-settings`，数据库 `settings` 表形状 `{ providers: { [providerId]: { defaultModel, effort, startupTimeoutSeconds } } }`；`getRuntimeSettings` 未保存或存量条目非法/结构损坏时回退默认 `{ defaultModel: null, effort: 'high', startupTimeoutSeconds: null }`，`getStoredRuntimeSettings`（供会话应用）未保存/非法时返回 `null`（不改变既有会话行为）；
   - 读取以 `appDb.db` 是否可用为准：只读模式下可读取已保存值；数据库不可用时读取回退默认值；写入经 settings 仓库在只读/不可用时分别抛出 `DB_READ_ONLY` / `DB_UNAVAILABLE`；
   - `setRuntimeSettings` 校验失败抛 `AppError('VALIDATION_FAILED', '外部智能体运行设置校验失败')`；注册表未知 provider 抛 `AppError('VALIDATION_FAILED', '未知的外部智能体')`；
-  - `collaboration-runtime` 注入 `externalAgentRuntime` 查询，并把两个新 IPC 分发到服务。
+  - `collaboration-runtime` 注入 `externalAgentRuntime` 查询，并把列表、读取与保存运行设置的三个 IPC 分发到服务；
+  - `listModels(providerId)` 为模型列表接口：按 provider 单飞去重；若尚无已检测记录或已检测记录缺少启动器，先执行一次非强制检测；无受支持启动器时抛 `AppError('CONFLICT', '…无法读取模型列表')`；以 `cacheDir/models`（无缓存目录时用系统临时目录下的 `cotask-external-agent-models`）为临时工作区，通过 `spawnAcpAgent` 启动该智能体 ACP 进程，调用 `initialize` + `session/new`，用 `extractModelOptions` 读取配置项/可用模型，探测完成后尽力 `session/close` 并在 `finally` 销毁宿主进程；探测初始化、新会话与关闭沿用已保存启动超时秒数（未保存时使用宿主默认），失败包装为 `AppError('INTERNAL', '读取模型列表失败：…')` 并附带登录提示（如适用）；
+  - `extractModelOptions` 优先读取 `session/new` 返回的 `configOptions` 中 `category === 'model'`（或 `category == null && id === 'model'`）的 select 选项并递归展平分组选项，否则回退到 `models.availableModels`；按 value 去重、过滤非法值/控制字符并截断超长名称与说明（上限 200 项）；
+  - `getRuntimeSettings` 的损坏存量条目回退仅针对结构性非法值（空/控制字符/超长默认模型、非法 effort 或超时）；任意合法受约束字符串作为动态模型值可读写。
 - ACP 侧：
   - `@cotask/acp-host` `AcpHostSession.setConfigOption({ sessionId, configId, value, timeoutMs? })` 调用标准方法 `session/set_config_option` 并规范化返回的 `configOptions`；`newSession` / `resumeSession` / `load`（同步与回放捕获）返回规范化 `configOptions`（可能为 `null`/空）；
   - `SessionManager` 的 `startupOptionsFor` 将 `startupTimeoutSeconds * 1000` 作为 `timeoutMs` 传给 `initialize`、`newSession`、恢复/继续的 `resumeSession`、`probeAgent`、`setConfigOption` 以及继续会话的 `load` 回放 `captureContinueReplay`；未配置启动超时时沿用既有默认/replay 超时；
-  - 在新建 ACP 会话、恢复既有会话（`recoverSession` 的 resume 或回退新建）、继续导入会话（`continueSession` 的 resume 或 load 回退）之后按 provider 运行设置应用配置：仅当 `configOptions` 中存在 `type === 'select'` 且 `category` 为 `model` / `thought_level`（或 `category` 为 `null`/未声明时 `id` 同名）时发送 `session/set_config_option`；支持分组选项；模型仅用预设值匹配，思考强度按值或展示名匹配（`high: [high, 高]`、`max: [max, 最高]`、`low: [low, 低]`、`none: [none, 无]`），均先精确值后展示名且大小写不敏感，重复展示名取首个匹配；`defaultModel === null` 时不发送模型设置；
+  - 在新建 ACP 会话、恢复既有会话（`recoverSession` 的 resume 或回退新建）、继续导入会话（`continueSession` 的 resume 或 load 回退）之后按 provider 运行设置应用配置：仅当 `configOptions` 中存在 `type === 'select'` 且 `category` 为 `model` / `thought_level`（或 `category` 为 `null`/未声明时 `id` 同名）时发送 `session/set_config_option`；支持分组选项；模型先按选项 value 精确匹配，未命中再按展示名大小写不敏感匹配（兼容旧版本保存的展示名别名，例如 `deepseek-flash` 映射到真实返回的 `dfmodel` / `DeepSeek-Flash`），思考强度按值或展示名匹配（`high: [high, 高]`、`max: [max, 最高]`、`low: [low, 低]`、`none: [none, 无]`），均先精确值后展示名且大小写不敏感，重复展示名取首个匹配；`defaultModel === null` 时不发送模型设置；
   - 该应用为尽力而为：单个配置项失败仅记录日志，不阻断会话；未声明对应配置项的智能体不会被写入；不修改外部工具本地配置文件。恢复/继续会话会按当前保存的运行设置尽力应用（不再保留旧模型/强度）；仅探测流程不应用模型/强度（只使用启动超时）。
 
 ### 5. 静态可安装目录
@@ -82,14 +87,15 @@
 ### 7. Mock ACP Agent 与测试
 
 - `tests/mock-acp-agent` 默认行为不变（`configOptions: []`、`session/set_config_option` 返回 `-32601`）；新增环境变量门控（均用 `MOCK_ACP_*` 前缀，避免宿主剥离 `COTASK_*` 与敏感变量）：
-  - `MOCK_ACP_SESSION_CONFIG_OPTIONS=1` 开启 `model` 与 `thought_level` select 选项并支持 `session/set_config_option`；
+  - `MOCK_ACP_SESSION_CONFIG_OPTIONS=1` 开启 `model`（15 个选项，与 Qoder CN CLI 1.2.6 真实 `session/new` 返回值一致：`auto` / `qmodel_latest` / `qmodel_38max` / `qfmodel` / `jmodel` / `gmodel_latest` / `gmodel` / `gfmodel` / `kmodel_latest` / `kmodel` / `dmodel` / `dfmodel` / `mmodel_latest` / `mmodel` / `xmodel`，含展示名与 description）与 `thought_level` select 选项并支持 `session/set_config_option`；
   - `MOCK_ACP_CONFIG_LOG` 记录成功写入的 `{sessionId, configId, value}`；
   - `MOCK_ACP_CONFIG_REJECT_IDS` 指定拒绝写入的配置 id（不记日志、不改状态）；`MOCK_ACP_CONFIG_NULL_CATEGORY=1` 返回 `category: null` 选项；`MOCK_ACP_CONFIG_MODEL_CHOICES` 限定模型选项子集；`MOCK_ACP_LOAD_DELAY_MS` 延迟 `session/load` 以验证回放超时。
 - 新增 `tests/mock-acp-agent/test/session-config.test.mjs` 6 项（较原 2 项新增 4 项：默认关闭/拒绝；开启后选项、写入、日志与非法值拒绝；`session/load` 与 `session/resume` 返回配置项；`category: null` 与受限模型子集；指定配置 id 拒绝不记日志/不改状态；`MOCK_ACP_LOAD_DELAY_MS` 延迟；合计 mock 套件 6 文件 55 项）；`helpers.mjs` 清除继承的新环境变量；README 与环境变量表更新。
 - 单测：
-  - `external-agent-service.test.ts` 22 项（运行设置默认与跨实例持久化、非法输入不覆盖、未知 provider 与非预设模型拒绝、数据库不可用回退/写入 `DB_UNAVAILABLE`、只读读取/写入 `DB_READ_ONLY`、损坏存量条目回退默认值等）；
-  - `session-manager.test.ts` 37 项（新建会话应用 `model=deepseek-flash` 与 `thought_level=max`、恢复/继续 resume、继续 load 回退应用、单配置项失败不阻断、未声明配置项不改动、初始化与继续 load 回放启动超时传播、preflight 提示「设置 → 外部智能体」等）；
-  - `packages/acp-host/test/elicitation-models.test.ts` 5 项（env 门控配置项、`setConfigOption` 更新、load/resume 返回配置项断言）。
+  - `external-agent-service.test.ts` 26 项（运行设置默认与跨实例持久化、非法输入不覆盖、未知 provider 与结构性非法默认模型拒绝/动态模型值接受、数据库不可用回退/写入 `DB_UNAVAILABLE`、只读读取/写入 `DB_READ_ONLY`、损坏存量条目回退默认值、ACP 模型列表探测/并发单飞/空列表/无启动器冲突/探查失败包装等）；
+  - `model-options.test.ts` 4 项（配置项优先与字段规范化/去重/过滤、`category: null` 与分组展平、`availableModels` 回退、空声明）；
+  - `session-manager.test.ts` 38 项（新建会话应用 `model=dfmodel` 与 `thought_level=max`、旧展示名 `deepseek-flash` 映射到 `dfmodel`、恢复/继续 resume、继续 load 回退应用、单配置项失败不阻断、未声明配置项不改动、初始化与继续 load 回放启动超时传播、preflight 提示「设置 → 外部智能体」等）；
+  - `packages/acp-host/test/elicitation-models.test.ts` 5 项（env 门控配置项、`setConfigOption` 更新、load/resume 返回配置项断言，使用真实模型值 `dfmodel`）。
 - E2E：
   - `m8-external-agents.spec.ts` 6 项：设置页框架与静态目录（含面板无 `.settings-view__desc`、运行设置齿轮立即可用、WorkBuddy/Codex、无旧页签与配置类型组）；未安装；启动器不受支持；未登录；已就绪（折叠/展开、详情、更新、重新检测、启用、验证 ACP、路径覆盖、旧 AgentsPage 仅两个标签）；运行设置弹窗（combobox ARIA/搜索、方向键/Home/End/Enter、触发器/搜索/思考强度上的 Escape 只关下拉或按预期处理、无效超时 `1e2` 拒绝、保存、重开与刷新后持久化、保存/取消后焦点回齿轮）。
   - `settings.spec.ts` 5 项：导航项数 5→6、搜索「外部智能体」命中 1 项、1080×680 最小窗口外部智能体面板双列卡片无横向溢出且打开运行设置弹窗/下拉后无横向溢出并可点击取消关闭；用 CDP 将视口压缩到 1080×300 验证 `.settings-search` 高度 ≥34px 且侧栏滚动。
@@ -130,6 +136,16 @@
 - 视觉 16/16（刷新 `external-agents-{light,dark}` 与 `external-runtime-settings-light` 3 张仅反映说明块移除/内容上移，人工查看实际截图确认无布局回退）；
 - 全量 E2E 46/46（3.8m；修复新增的视口压缩用例初版误用窗口最小尺寸导致未生效，改为 CDP 视口覆盖后通过）。
 
+### 人工检查反馈修正之二（模型列表读取，2026-12-27）
+
+人工检查指出运行设置下拉展示的模型来自旧的硬编码预设，而非模型列表接口。核查发现旧预设中除 `auto` 外的模型 ID 与真实 Qoder CN CLI 返回不符（真实 ACP `session/new` 的 `model` select 选项 value 为 `qmodel_latest` / `qmodel_38max` / `qfmodel` / `dfmodel` 等，展示名为 `Qwen4-Max` / `Qwen3.8-Max` / `DeepSeek-Flash` 等，且带 `description`）。
+
+- 修正：新增 `external-agents:list-models` IPC 与 `ExternalAgentService.listModels`；每次打开运行设置弹窗通过 ACP 临时会话读取真实模型列表（`configOptions` 模型 select 优先，`models.availableModels` 回退）；移除硬编码预设；渲染层展示加载/失败重试/未声明空态，支持动态名称、说明搜索与动态安全 test id；已保存旧展示名别名在加载后按展示名映射到真实 value，无法匹配的当前值保留为附加项并明确标注；契约放宽默认模型为受约束动态字符串（长度 ≤128、无控制字符）。
+- 测试：`external-agent-service.test.ts` 新增 4 项模型列表探测/单飞/空列表/无启动器/探查失败；新增 `model-options.test.ts` 4 项；`session-manager.test.ts` 更新真实值并新增旧展示名映射 1 项；`mock-acp-agent` 模型配置更新为真实 Qoder CN 1.2.6 的 15 个值/名称/说明；E2E 运行设置用例改为等待 16 项（默认 + 15 个接口模型）并断言动态搜索、选择与 `dfmodel` 持久化；视觉基线在加载完整 15 项后重新生成。
+- 边界：模型列表来自真实 ACP 模型列表接口，不调用 `--list-models`（该 CLI 输出仅含展示名与表头，缺少 ACP 选项 value/description）；打开弹窗会启动一次短暂 ACP 进程读取列表，探测失败不阻断用户保存思考强度/超时/默认项。
+- 复跑门禁（2026-12-27，本机 Windows 11）：typecheck/lint 通过；对比度 79 enforced / 4 waived / 0 failure；mock ACP Agent 6 文件 55 项；Vitest 串行 91 文件 746 项（`external-agent-service.test.ts` 26 项、`model-options.test.ts` 4 项、`session-manager.test.ts` 38 项）；契约 2 文件 8 项；安全 13 文件 87 项（含 `external-agents:list-models` 主窗口限定断言）；递归构建通过；隔离 DB 冒烟通过（`passed:true`）；视觉 16/16（35.4s，`external-runtime-settings-light-visual-win32.png` 在等待列表加载完 16 项后重新生成并人工检查，其余基线无差异）；全量 E2E 46/46（4.6m；含运行设置用例断言 16 项动态模型、搜索、选择与 `dfmodel` 持久化；`settings.spec.ts` 最小窗口用例改用受控 Qoder fixture 与隔离环境变量）。
+- 实机核对（2026-12-27，dev + Playwright CDP）：打开设置 → 外部智能体 → Qoder CN 运行设置，模型下拉加载出真实 Qoder CN CLI 1.2.6 的 15 个模型（加默认共 16 项）；搜索 `deepseek` 命中 DeepSeek-V4-Pro 与 DeepSeek-Flash，选择 DeepSeek-Flash 保存后重开，列表加载完成显示 `DeepSeek-Flash · 高`；随后恢复「默认 · 高」并关闭弹窗。
+
 ## 影响与权衡
 
 - **设置页迁入而保留服务层**：只改渲染层入口与交互，不重写检测/更新/ACP 验证；旧 `AgentsPage` 标签彻底移除，避免双入口漂移。
@@ -151,8 +167,9 @@
   4. 缺失测试：补非致命失败、启动超时传播、未声明选项、恢复/继续、未知 provider、DB 不可用/只读/损坏条目以及安全测试主窗口限定通道断言。
 - **P3（已修复/处理）**：
   - 超时校验改为 `/^\d+$/` + 1–600；打开弹窗焦点不再丢失，保存/取消后归还齿轮，异步增加卸载/陈旧保护；
-  - 读取按 `appDb.db` 判断支持只读读取；契约收紧为固定模型预设；补充未知 provider/只读/损坏条目测试；
+  - 读取按 `appDb.db` 判断支持只读读取；补充未知 provider/只读/损坏条目测试（模型预设契约后续按人工反馈改为动态模型列表，见「人工检查反馈修正之二」）；
   - 目录文案改为未来时态，Cursor 改为不可复制安装指引，复制命令增加 `aria-live` 播报；1080×680 补充弹窗展开下拉与点击取消的 E2E 断言；
   - 已安装计数仅统计已检测安装项，但保留 Qoder CN 未安装/不受支持行在列表中用于展示检测与安装指引，为本版本单 provider 检测入口的有意保留（不宣称其已安装）。
 - **复审与验证**：上述修复后完整复跑 typecheck/lint/对比度、mock 6 文件 55 项、Vitest 90 文件 737 项、契约 2 文件 8 项、安全 13 文件 87 项、递归构建、隔离 DB 冒烟、视觉 16/16、全量 E2E 46/46；最终弹窗交互修复（固定顶部、Escape 守卫、外部 click 关闭）后再次复跑 typecheck/lint/对比度、桌面构建、视觉 16/16 与全量 E2E 46/46 均通过。无未关闭的 P0/P1/P2；剩余验证边界为真实 Qoder CN 上运行设置的端到端应用未单独真机验证（由 mock ACP + 单测 + E2E 覆盖），静态目录 7 项未接入检测/安装/启动。
 - **人工检查反馈修正（2026-12-27）**：设置侧栏搜索压缩、面板说明块移除与运行设置齿轮点击无效三项反馈已修正并实机复验，记录见「测试与证据」；复跑全部门禁通过，无新增未关闭问题。
+- **人工检查反馈修正之二（2026-12-27）**：运行设置默认模型改为通过 ACP 模型列表接口动态读取、移除硬编码预设，并完成真实 Qoder CN CLI 列表读取与开发态实测，记录见「测试与证据」；复跑全部门禁通过，无新增未关闭问题。

@@ -136,10 +136,10 @@ describe('ACP elicitation and Qoder-like session setup', () => {
     const modelUpdated = await host.setConfigOption({
       sessionId: created.sessionId,
       configId: 'model',
-      value: 'deepseek-flash'
+      value: 'dfmodel'
     });
     expect(modelUpdated?.find((option) => option['id'] === 'model')).toMatchObject({
-      currentValue: 'deepseek-flash'
+      currentValue: 'dfmodel'
     });
 
     const effortUpdated = await host.setConfigOption({
@@ -148,7 +148,7 @@ describe('ACP elicitation and Qoder-like session setup', () => {
       value: 'max'
     });
     expect(effortUpdated?.find((option) => option['id'] === 'model')).toMatchObject({
-      currentValue: 'deepseek-flash'
+      currentValue: 'dfmodel'
     });
     expect(effortUpdated?.find((option) => option['id'] === 'thought_level')).toMatchObject({
       currentValue: 'max'

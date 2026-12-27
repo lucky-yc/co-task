@@ -563,6 +563,8 @@ export async function createCollaborationRuntime(
     [IPC_CHANNELS.externalAgentsVerify]: async (input) => ({
       agent: await externalAgentService.verify(input.providerId)
     }),
+    [IPC_CHANNELS.externalAgentsListModels]: (input) =>
+      externalAgentService.listModels(input.providerId),
     [IPC_CHANNELS.externalAgentsGetRuntimeSettings]: (input) => ({
       settings: externalAgentService.getRuntimeSettings(input.providerId)
     }),

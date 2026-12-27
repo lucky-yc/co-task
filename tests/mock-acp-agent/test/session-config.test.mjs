@@ -29,7 +29,7 @@ describe('env-gated session config options', () => {
       agent.request('session/set_config_option', {
         sessionId: created.sessionId,
         configId: 'model',
-        value: 'fast'
+        value: 'qmodel_latest'
       })
     ).rejects.toMatchObject({ code: -32601 });
     expect(agent.stdoutNoise).toEqual([]);
@@ -50,8 +50,18 @@ describe('env-gated session config options', () => {
       expect(created.configOptions.map((option) => option.id)).toEqual(['model', 'thought_level']);
       expect(created.configOptions[0]).toMatchObject({
         type: 'select',
-        currentValue: 'auto',
-        options: expect.arrayContaining([{ value: 'deepseek-flash', name: 'DeepSeek-Flash' }])
+        currentValue: 'auto'
+      });
+      expect(created.configOptions[0].options).toHaveLength(15);
+      expect(created.configOptions[0].options[0]).toEqual({
+        value: 'auto',
+        name: 'Auto (default)',
+        description: 'Reasoning · Vision · 0.30x Credit'
+      });
+      expect(created.configOptions[0].options).toContainEqual({
+        value: 'dfmodel',
+        name: 'DeepSeek-Flash',
+        description: 'Reasoning · Vision · New · 0.10x Credit'
       });
       expect(created.configOptions[1]).toMatchObject({
         type: 'select',
@@ -67,9 +77,9 @@ describe('env-gated session config options', () => {
       const updatedModel = await agent.request('session/set_config_option', {
         sessionId: created.sessionId,
         configId: 'model',
-        value: 'deepseek-flash'
+        value: 'dfmodel'
       });
-      expect(updatedModel.configOptions[0].currentValue).toBe('deepseek-flash');
+      expect(updatedModel.configOptions[0].currentValue).toBe('dfmodel');
       const updatedEffort = await agent.request('session/set_config_option', {
         sessionId: created.sessionId,
         configId: 'thought_level',
@@ -82,7 +92,7 @@ describe('env-gated session config options', () => {
         .split('\n')
         .map((line) => JSON.parse(line));
       expect(logged).toEqual([
-        { sessionId: created.sessionId, configId: 'model', value: 'deepseek-flash' },
+        { sessionId: created.sessionId, configId: 'model', value: 'dfmodel' },
         { sessionId: created.sessionId, configId: 'thought_level', value: 'max' }
       ]);
 
@@ -97,7 +107,7 @@ describe('env-gated session config options', () => {
         agent.request('session/set_config_option', {
           sessionId: created.sessionId,
           configId: 'unknown_option',
-          value: 'fast'
+          value: 'qmodel_latest'
         })
       ).rejects.toMatchObject({ code: -32602 });
       expect(agent.stdoutNoise).toEqual([]);
@@ -129,21 +139,23 @@ describe('env-gated session config options', () => {
       await agent.request('session/set_config_option', {
         sessionId: 'mock-session-1',
         configId: 'model',
-        value: 'fast'
+        value: 'qmodel_latest'
       });
       const resumed = await agent.request('session/resume', {
         sessionId: 'mock-session-1',
         cwd: TEST_CWD,
         mcpServers: []
       });
-      expect(resumed.configOptions[0].currentValue).toBe('fast');
+      expect(resumed.configOptions[0].currentValue).toBe('qmodel_latest');
       expect(resumed.configOptions[1].currentValue).toBe('high');
 
       const logged = readFileSync(logPath, 'utf8')
         .trim()
         .split('\n')
         .map((line) => JSON.parse(line));
-      expect(logged).toEqual([{ sessionId: 'mock-session-1', configId: 'model', value: 'fast' }]);
+      expect(logged).toEqual([
+        { sessionId: 'mock-session-1', configId: 'model', value: 'qmodel_latest' }
+      ]);
       expect(agent.stdoutNoise).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -157,26 +169,29 @@ describe('env-gated session config options', () => {
       env: {
         MOCK_ACP_SESSION_CONFIG_OPTIONS: '1',
         MOCK_ACP_CONFIG_NULL_CATEGORY: '1',
-        MOCK_ACP_CONFIG_MODEL_CHOICES: 'auto,fast'
+        MOCK_ACP_CONFIG_MODEL_CHOICES: 'auto,qfmodel'
       }
     });
     track(agent);
     const created = await agent.request('session/new', { cwd: TEST_CWD, mcpServers: [] });
     expect(created.configOptions[0]).toMatchObject({ id: 'model', category: null });
     expect(created.configOptions[1]).toMatchObject({ id: 'thought_level', category: null });
-    expect(created.configOptions[0].options.map((item) => item.value)).toEqual(['auto', 'fast']);
+    expect(created.configOptions[0].options.map((item) => item.value)).toEqual([
+      'auto',
+      'qfmodel'
+    ]);
 
     const updated = await agent.request('session/set_config_option', {
       sessionId: created.sessionId,
       configId: 'model',
-      value: 'fast'
+      value: 'qfmodel'
     });
-    expect(updated.configOptions[0].currentValue).toBe('fast');
+    expect(updated.configOptions[0].currentValue).toBe('qfmodel');
     await expect(
       agent.request('session/set_config_option', {
         sessionId: created.sessionId,
         configId: 'model',
-        value: 'deepseek-flash'
+        value: 'dfmodel'
       })
     ).rejects.toMatchObject({ code: -32602 });
     expect(agent.stdoutNoise).toEqual([]);
@@ -209,9 +224,9 @@ describe('env-gated session config options', () => {
       const updated = await agent.request('session/set_config_option', {
         sessionId: created.sessionId,
         configId: 'model',
-        value: 'deepseek-flash'
+        value: 'dfmodel'
       });
-      expect(updated.configOptions[0].currentValue).toBe('deepseek-flash');
+      expect(updated.configOptions[0].currentValue).toBe('dfmodel');
       expect(updated.configOptions[1].currentValue).toBe('high');
 
       const logged = readFileSync(logPath, 'utf8')
@@ -219,7 +234,7 @@ describe('env-gated session config options', () => {
         .split('\n')
         .map((line) => JSON.parse(line));
       expect(logged).toEqual([
-        { sessionId: created.sessionId, configId: 'model', value: 'deepseek-flash' }
+        { sessionId: created.sessionId, configId: 'model', value: 'dfmodel' }
       ]);
       expect(agent.stdoutNoise).toEqual([]);
     } finally {

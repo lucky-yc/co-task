@@ -33,7 +33,13 @@ interface QoderFixture {
   logPath: string;
 }
 
-function makeQoderFixture(root: string, options: { loggedIn?: boolean } = {}): QoderFixture {
+function makeQoderFixture(
+  root: string,
+  options: { loggedIn?: boolean; acpEnv?: Record<string, string>; failAcp?: boolean } = {}
+): QoderFixture {
+  const mockAgentPath = fileURLToPath(
+    new URL('../../../../tests/mock-acp-agent/src/index.js', import.meta.url)
+  );
   const prefix = path.join(root, 'npm-prefix');
   const packageRoot = path.join(prefix, 'node_modules', '@qodercn-ai', 'qoderclicn');
   mkdirSync(path.join(packageRoot, 'bundle'), { recursive: true });
@@ -45,14 +51,31 @@ function makeQoderFixture(root: string, options: { loggedIn?: boolean } = {}): Q
   const logPath = path.join(root, 'invocations.log');
   const entryPath = path.join(packageRoot, 'bundle', 'qodercn-npm-dispatcher.cjs');
   const loggedIn = options.loggedIn ?? true;
+  const acpEnvOverrides = options.acpEnv ?? {};
+  const acpBranch = options.failAcp
+    ? [
+        `  process.stderr.write('fixture acp failed');`,
+        `  process.exit(1);`
+      ]
+    : [
+        `  const env = Object.assign({}, process.env, { MOCK_ACP_SESSION_CONFIG_OPTIONS: '1' }, ${JSON.stringify(acpEnvOverrides)});`,
+        `  const child = spawn(process.execPath, [${JSON.stringify(mockAgentPath)}, '--profile', 'full'], { stdio: 'inherit', env });`,
+        `  child.on('exit', (code) => process.exit(code ?? 0));`,
+        `  process.on('SIGTERM', () => { try { child.kill(); } catch {} });`,
+        `  return;`
+      ];
   writeFileSync(
     entryPath,
     [
       `const fs = require('node:fs');`,
+      `const { spawn } = require('node:child_process');`,
       `const args = process.argv.slice(2);`,
       `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args }) + '\\n');`,
       `if (args.includes('--version')) { process.stdout.write('qodercn 1.2.6\\n'); process.exit(0); }`,
       `if (args.includes('status')) { process.stdout.write(JSON.stringify({ logged_in: ${loggedIn}, username: 'fixture-account', email: 'fixture@example.test' })); process.exit(0); }`,
+      `if (args.includes('--acp')) {`,
+      ...acpBranch,
+      `}`,
       `process.stderr.write('unexpected args'); process.exit(1);`
     ].join('\n'),
     'utf8'
@@ -160,6 +183,7 @@ describe('ExternalAgentService', () => {
       platform: 'win32',
       now: () => clock,
       startupDelayMs: 5,
+      cacheDir: path.join(tempDir, 'external-agent-cache'),
       log: () => undefined,
       ...options
     });
@@ -648,13 +672,13 @@ describe('ExternalAgentService', () => {
 
     const saved = svc.setRuntimeSettings({
       providerId: 'qoder-cn',
-      defaultModel: 'deepseek-flash',
+      defaultModel: 'dfmodel',
       effort: 'max',
       startupTimeoutSeconds: 45
     });
     expect(saved).toEqual({
       providerId: 'qoder-cn',
-      defaultModel: 'deepseek-flash',
+      defaultModel: 'dfmodel',
       effort: 'max',
       startupTimeoutSeconds: 45
     });
@@ -714,7 +738,7 @@ describe('ExternalAgentService', () => {
     });
   });
 
-  it('rejects unknown providers and non-preset default models', () => {
+  it('rejects unknown providers and structurally invalid default models while accepting dynamic model ids', () => {
     const svc = createService();
     expect(() =>
       svc.setRuntimeSettings({
@@ -724,14 +748,16 @@ describe('ExternalAgentService', () => {
         startupTimeoutSeconds: null
       })
     ).toThrowError(/外部智能体运行设置校验失败/);
-    expect(() =>
-      svc.setRuntimeSettings({
-        providerId: 'qoder-cn',
-        defaultModel: 'made-up-model' as never,
-        effort: 'high',
-        startupTimeoutSeconds: null
-      })
-    ).toThrowError(/外部智能体运行设置校验失败/);
+    for (const invalid of ['   ', 'bad\u0000model', 'm'.repeat(129)]) {
+      expect(() =>
+        svc.setRuntimeSettings({
+          providerId: 'qoder-cn',
+          defaultModel: invalid as never,
+          effort: 'high',
+          startupTimeoutSeconds: null
+        })
+      ).toThrowError(/外部智能体运行设置校验失败/);
+    }
     expect(() => svc.getRuntimeSettings('other-agent' as never)).toThrowError(
       /未知的外部智能体/
     );
@@ -739,6 +765,15 @@ describe('ExternalAgentService', () => {
       /未知的外部智能体/
     );
     expect(svc.getStoredRuntimeSettings('qoder-cn')).toBeNull();
+
+    const dynamic = svc.setRuntimeSettings({
+      providerId: 'qoder-cn',
+      defaultModel: 'future-model-id',
+      effort: 'high',
+      startupTimeoutSeconds: null
+    });
+    expect(dynamic.defaultModel).toBe('future-model-id');
+    expect(svc.getStoredRuntimeSettings('qoder-cn')).toEqual(dynamic);
   });
 
   it('returns defaults when database is unavailable and rejects writes with DB_UNAVAILABLE', () => {
@@ -782,7 +817,7 @@ describe('ExternalAgentService', () => {
     const writable = createService();
     const saved = writable.setRuntimeSettings({
       providerId: 'qoder-cn',
-      defaultModel: 'qwen4-max',
+      defaultModel: 'qmodel_latest',
       effort: 'low',
       startupTimeoutSeconds: 30
     });
@@ -824,7 +859,7 @@ describe('ExternalAgentService', () => {
     createSettingsRepo(appDb).set('external-agent-runtime-settings', {
       providers: {
         'qoder-cn': {
-          defaultModel: 'made-up-model',
+          defaultModel: 'bad\nmodel',
           effort: 'invalid',
           startupTimeoutSeconds: 999
         }
@@ -846,6 +881,83 @@ describe('ExternalAgentService', () => {
       effort: 'high',
       startupTimeoutSeconds: null
     });
+  });
+
+  it('reads model options through an ACP session/new probe and dedupes concurrent requests', async () => {
+    const svc = createService();
+    const [first, second] = await Promise.all([
+      svc.listModels('qoder-cn'),
+      svc.listModels('qoder-cn')
+    ]);
+    expect(first.models).toHaveLength(15);
+    expect(first.models[0]).toEqual({
+      value: 'auto',
+      name: 'Auto (default)',
+      description: 'Reasoning · Vision · 0.30x Credit'
+    });
+    expect(first.models).toContainEqual({
+      value: 'dfmodel',
+      name: 'DeepSeek-Flash',
+      description: 'Reasoning · Vision · New · 0.10x Credit'
+    });
+    expect(second).toEqual(first);
+    expect(getExternalAgentRecord(appDb, 'qoder-cn')?.status).toBe('ready');
+    expect(existsSync(path.join(tempDir, 'external-agent-cache', 'models'))).toBe(true);
+
+    const invocations = readFileSync(fixture.logPath, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { args: string[] });
+    expect(invocations.filter((entry) => entry.args.includes('--acp'))).toHaveLength(1);
+  });
+
+  it('returns an empty model list when the agent declares no session config options', async () => {
+    const emptyFixture = makeQoderFixture(path.join(tempDir, 'empty-models'), {
+      acpEnv: { MOCK_ACP_SESSION_CONFIG_OPTIONS: '0' }
+    });
+    const svc = createService({ env: baseEnv(emptyFixture.prefix) });
+    const result = await svc.listModels('qoder-cn');
+    expect(result).toEqual({ models: [] });
+  });
+
+  it('reports a conflict when no supported launcher exists to read models', async () => {
+    const svc = createService({
+      detect: async () => ({
+        status: 'not_installed',
+        executablePath: null,
+        launcher: null,
+        version: null,
+        installChannel: 'unknown',
+        loggedIn: null,
+        lastError: null,
+        detectedAt: '2026-12-26T09:00:00.000Z'
+      })
+    });
+    let thrown: unknown;
+    try {
+      await svc.listModels('qoder-cn');
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AppError);
+    expect((thrown as AppError).code).toBe('CONFLICT');
+    expect((thrown as AppError).message).toContain('无法读取模型列表');
+  });
+
+  it('wraps ACP probe failures as a model list read error', async () => {
+    const failingFixture = makeQoderFixture(path.join(tempDir, 'failing-acp'), {
+      failAcp: true
+    });
+    const svc = createService({ env: baseEnv(failingFixture.prefix) });
+    let thrown: unknown;
+    try {
+      await svc.listModels('qoder-cn');
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AppError);
+    expect((thrown as AppError).code).toBe('INTERNAL');
+    expect((thrown as AppError).message).toContain('读取模型列表失败');
   });
 
   it('reloads persisted state into a new service instance', async () => {

@@ -1,15 +1,20 @@
+import { mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import {
   AppError,
   type AgentDto,
   externalAgentRuntimeSettingsSchema,
   type ExternalAgentDto,
   type ExternalAgentLauncherKind,
+  type ExternalAgentModelOption,
   type ExternalAgentProviderId,
   type ExternalAgentRuntimeSettings,
   type ExternalAgentStatus,
   type ExternalAgentUpdateStatus,
   type WorkspaceChangeScope
 } from '@cotask/core';
+import { spawnAcpAgent, type AcpHostSession } from '@cotask/acp-host';
 import type { AppDatabase } from '../../db/database';
 import {
   getExternalAgentRecord,
@@ -25,6 +30,7 @@ import {
 } from './qodercn-detector';
 import { checkQoderCnUpdate } from './update-checker';
 import { buildQoderCnSpawnSpec, withQoderCnAuthHint } from './qodercn-acp';
+import { extractModelOptions } from './model-options';
 import {
   externalAgentsAgentId,
   getExternalAgentProvider,
@@ -184,6 +190,10 @@ export class ExternalAgentService {
   private readonly settingsRepo: ReturnType<typeof createSettingsRepo>;
   private readonly detectInFlight = new Map<string, DetectInFlightEntry>();
   private readonly updateInFlight = new Map<string, Promise<ExternalAgentDto>>();
+  private readonly modelListInFlight = new Map<
+    string,
+    Promise<{ models: ExternalAgentModelOption[] }>
+  >();
   private readonly lastDetectedAt = new Map<string, number>();
   private startupTimer: NodeJS.Timeout | null = null;
   private disposed = false;
@@ -231,6 +241,88 @@ export class ExternalAgentService {
     const parsed = runtimeEntrySchema.safeParse(raw);
     if (!parsed.success) return null;
     return { providerId: provider.id, ...parsed.data };
+  }
+
+  async listModels(
+    providerId: ExternalAgentProviderId
+  ): Promise<{ models: ExternalAgentModelOption[] }> {
+    const provider = this.provider(providerId);
+    const inFlight = this.modelListInFlight.get(provider.id);
+    if (inFlight) return inFlight;
+    const task = this.runListModels(provider);
+    const tracked = task.finally(() => {
+      if (this.modelListInFlight.get(provider.id) === tracked) {
+        this.modelListInFlight.delete(provider.id);
+      }
+    });
+    this.modelListInFlight.set(provider.id, tracked);
+    return tracked;
+  }
+
+  private async runListModels(
+    provider: ExternalAgentProviderDefinition
+  ): Promise<{ models: ExternalAgentModelOption[] }> {
+    let record = this.recordOrNull(provider.id);
+    if (!record || record.detectedAt === null) {
+      await this.detect(provider.id, { force: false });
+      record = this.recordOrNull(provider.id);
+    }
+    const launcher = record ? parseLauncher(record.launcherJson) : null;
+    if (!launcher) {
+      const reason =
+        record?.status === 'unsupported'
+          ? `${provider.name} 启动器不受支持`
+          : `未检测到可用的 ${provider.name} CLI`;
+      throw new AppError('CONFLICT', `${reason}，无法读取模型列表`);
+    }
+    const cwd = this.cacheDir
+      ? path.join(this.cacheDir, 'models')
+      : path.join(tmpdir(), 'cotask-external-agent-models');
+    const settings = this.getStoredRuntimeSettings(provider.id);
+    const timeoutMs =
+      settings?.startupTimeoutSeconds != null
+        ? settings.startupTimeoutSeconds * 1000
+        : undefined;
+    let host: AcpHostSession | null = null;
+    try {
+      mkdirSync(cwd, { recursive: true });
+      const spec = buildQoderCnSpawnSpec(launcher);
+      host = await spawnAcpAgent({
+        command: spec.command,
+        args: spec.args,
+        cwd,
+        workspaceRoot: cwd,
+        env: spec.env,
+        ...(timeoutMs !== undefined ? { requestTimeoutMs: timeoutMs } : {})
+      });
+      const snapshot = await host.initialize(timeoutMs !== undefined ? { timeoutMs } : {});
+      const created = await host.newSession({
+        cwd,
+        mcpServers: [],
+        ...(timeoutMs !== undefined ? { timeoutMs } : {})
+      });
+      const models = extractModelOptions(created);
+      if (snapshot.sessionCapabilities.close) {
+        try {
+          await host.closeSession(created.sessionId, timeoutMs !== undefined ? { timeoutMs } : {});
+        } catch {
+          // Closing the temporary probe session is best-effort.
+        }
+      }
+      return { models };
+    } catch (error) {
+      const detail =
+        error instanceof AppError
+          ? error.message
+          : error instanceof Error
+            ? error.message
+            : String(error);
+      throw new AppError('INTERNAL', `读取模型列表失败：${sanitizeFailureMessage(detail)}`, {
+        cause: error
+      });
+    } finally {
+      if (host) await host.dispose().catch(() => undefined);
+    }
   }
 
   setRuntimeSettings(input: ExternalAgentRuntimeSettings): ExternalAgentRuntimeSettings {

@@ -3,6 +3,7 @@ import type {
   ExternalAgentDefaultModel,
   ExternalAgentDto,
   ExternalAgentEffort,
+  ExternalAgentModelOption,
   ExternalAgentRuntimeSettings
 } from '@cotask/core';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -82,22 +83,17 @@ const EFFORT_LABEL: Record<ExternalAgentEffort, string> = {
   none: '无'
 };
 
-interface ModelPreset {
+interface ModelChoice {
   value: ExternalAgentDefaultModel | null;
   label: string;
-  description?: string;
+  description: string | null;
 }
 
-const MODEL_PRESETS: ReadonlyArray<ModelPreset> = [
-  { value: null, label: '默认', description: '不指定默认模型，沿用该智能体当前配置' },
-  { value: 'deepseek-flash', label: 'DeepSeek-Flash' },
-  { value: 'auto', label: 'Auto (default)' },
-  { value: 'fast', label: 'Fast' },
-  { value: 'qwen4-max', label: 'Qwen4-Max' },
-  { value: 'qwen3.8-max', label: 'Qwen3.8-Max' },
-  { value: 'qwen3.8-flash', label: 'Qwen3.8-Flash' },
-  { value: 'step-5', label: 'Step-5' }
-];
+const DEFAULT_MODEL_CHOICE: ModelChoice = {
+  value: null,
+  label: '默认',
+  description: '不指定默认模型，沿用该智能体当前配置'
+};
 
 interface CatalogEntry {
   id: string;
@@ -168,13 +164,46 @@ function formatExternalTime(value: string | null): string {
   return date.toLocaleString('zh-CN', { hour12: false });
 }
 
-function modelLabelFor(value: ExternalAgentDefaultModel | null): string {
-  if (value === null) return '默认';
-  return MODEL_PRESETS.find((preset) => preset.value === value)?.label ?? value;
+function resolveModelValue(
+  value: ExternalAgentDefaultModel | null,
+  models: ReadonlyArray<ExternalAgentModelOption>
+): ExternalAgentDefaultModel | null {
+  if (value === null) return null;
+  if (models.some((model) => model.value === value)) return value;
+  const normalized = value.trim().toLowerCase();
+  const byName = models.find((model) => model.name.trim().toLowerCase() === normalized);
+  return byName ? byName.value : value;
+}
+
+function buildModelChoices(
+  models: ReadonlyArray<ExternalAgentModelOption>,
+  currentValue: ExternalAgentDefaultModel | null
+): ModelChoice[] {
+  const choices: ModelChoice[] = [
+    DEFAULT_MODEL_CHOICE,
+    ...models.map((model) => ({
+      value: model.value,
+      label: model.name,
+      description: model.description
+    }))
+  ];
+  if (currentValue !== null && !models.some((model) => model.value === currentValue)) {
+    choices.push({
+      value: currentValue,
+      label: currentValue,
+      description: '当前保存值；智能体返回的模型列表未包含该项'
+    });
+  }
+  return choices;
 }
 
 function modelOptionId(value: ExternalAgentDefaultModel | null): string {
-  return `external-model-option-${value ?? 'default'}`;
+  if (value === null) return 'external-model-option-default';
+  const encoded = encodeURIComponent(value).replace(
+    /[^A-Za-z0-9_-]/g,
+    (char) => `_${char.charCodeAt(0).toString(16)}_`
+  );
+  return `external-model-option-${encoded}`;
 }
 
 function SettingsDialog({
@@ -203,6 +232,10 @@ function SettingsDialog({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [models, setModels] = useState<ExternalAgentModelOption[]>([]);
+  const [modelsStatus, setModelsStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [modelsReloadToken, setModelsReloadToken] = useState(0);
   const modelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -215,6 +248,36 @@ function SettingsDialog({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    const api = window.api?.externalAgents;
+    if (!api) {
+      setModels([]);
+      setModelsStatus('error');
+      setModelsError('外部智能体模型列表仅在桌面应用中可用');
+      return;
+    }
+    let active = true;
+    setModelsStatus('loading');
+    setModelsError(null);
+    void (async () => {
+      try {
+        const result = await api.listModels({ providerId: agent.providerId });
+        if (!active) return;
+        setModels(result.models);
+        setModelsStatus('ready');
+        setDefaultModel((current) => resolveModelValue(current, result.models));
+      } catch (error) {
+        if (!active) return;
+        setModels([]);
+        setModelsStatus('error');
+        setModelsError(error instanceof Error ? error.message : '读取模型列表失败');
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [agent.providerId, modelsReloadToken]);
 
   useEffect(() => {
     if (!dropdownOpen) return;
@@ -238,26 +301,34 @@ function SettingsDialog({
     return () => document.removeEventListener('click', handleClick);
   }, [dropdownOpen]);
 
-  const filteredPresets = useMemo(() => {
+  const modelChoices = useMemo(
+    () => buildModelChoices(models, defaultModel),
+    [models, defaultModel]
+  );
+
+  const filteredChoices = useMemo(() => {
     const query = modelQuery.trim().toLowerCase();
-    if (!query) return MODEL_PRESETS;
-    return MODEL_PRESETS.filter(
-      (preset) =>
-        preset.label.toLowerCase().includes(query) ||
-        (preset.value ?? '').toLowerCase().includes(query)
+    if (!query) return modelChoices;
+    return modelChoices.filter(
+      (choice) =>
+        choice.label.toLowerCase().includes(query) ||
+        (choice.value ?? '').toLowerCase().includes(query) ||
+        (choice.description ?? '').toLowerCase().includes(query)
     );
-  }, [modelQuery]);
+  }, [modelChoices, modelQuery]);
+
+  const selectedChoice = modelChoices.find((choice) => choice.value === defaultModel);
 
   useEffect(() => {
     if (!dropdownOpen) return;
-    if (filteredPresets.length === 0) {
+    if (filteredChoices.length === 0) {
       setActiveIndex(-1);
       return;
     }
     setActiveIndex((current) =>
-      current < 0 || current >= filteredPresets.length ? 0 : current
+      current < 0 || current >= filteredChoices.length ? 0 : current
     );
-  }, [dropdownOpen, filteredPresets]);
+  }, [dropdownOpen, filteredChoices]);
 
   useEffect(() => {
     if (!dropdownOpen || activeIndex < 0) return;
@@ -275,7 +346,7 @@ function SettingsDialog({
   const openDropdown = () => {
     setDropdownOpen(true);
     setModelQuery('');
-    const selectedIndex = MODEL_PRESETS.findIndex((preset) => preset.value === defaultModel);
+    const selectedIndex = modelChoices.findIndex((choice) => choice.value === defaultModel);
     setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
   };
 
@@ -325,8 +396,8 @@ function SettingsDialog({
   };
 
   const activeDescendant =
-    dropdownOpen && activeIndex >= 0 && filteredPresets[activeIndex]
-      ? modelOptionId(filteredPresets[activeIndex].value)
+    dropdownOpen && activeIndex >= 0 && filteredChoices[activeIndex]
+      ? modelOptionId(filteredChoices[activeIndex].value)
       : undefined;
 
   return (
@@ -402,7 +473,7 @@ function SettingsDialog({
                   }}
                 >
                   <span className="settings-external-model__value" id="external-model-value">
-                    {modelLabelFor(defaultModel)} · {EFFORT_LABEL[effort]}
+                    {selectedChoice?.label ?? defaultModel ?? '默认'} · {EFFORT_LABEL[effort]}
                   </span>
                   <ChevronDown
                     size={15}
@@ -437,7 +508,7 @@ function SettingsDialog({
                           setActiveIndex(0);
                         }}
                         onKeyDown={(event) => {
-                          const count = filteredPresets.length;
+                          const count = filteredChoices.length;
                           if (event.key === 'ArrowDown') {
                             event.preventDefault();
                             if (count > 0) {
@@ -468,25 +539,65 @@ function SettingsDialog({
                           }
                           if (event.key === 'Enter') {
                             event.preventDefault();
-                            const preset = filteredPresets[activeIndex];
-                            if (preset) selectModel(preset.value);
+                            const choice = filteredChoices[activeIndex];
+                            if (choice) selectModel(choice.value);
                           }
                         }}
                       />
                     </div>
+                    {modelsStatus === 'loading' ? (
+                      <div
+                        className="settings-external-model__status"
+                        role="status"
+                        data-testid="external-model-loading"
+                      >
+                        <RefreshCw size={14} aria-hidden="true" className="is-spinning" />
+                        正在读取模型列表…
+                      </div>
+                    ) : null}
+                    {modelsStatus === 'error' ? (
+                      <div
+                        className="settings-external-model__status settings-external-model__status--error"
+                        role="alert"
+                        data-testid="external-model-error"
+                      >
+                        <span className="settings-external-model__status-text">
+                          <CircleAlert size={14} aria-hidden="true" />
+                          {modelsError ?? '读取模型列表失败'}
+                        </span>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setModelsReloadToken((token) => token + 1)}
+                          data-testid="external-model-retry"
+                        >
+                          重试
+                        </Button>
+                      </div>
+                    ) : null}
+                    {modelsStatus === 'ready' && models.length === 0 ? (
+                      <div
+                        className="settings-external-model__status"
+                        role="status"
+                        data-testid="external-model-empty"
+                      >
+                        智能体未声明可选模型，仅可使用默认设置
+                      </div>
+                    ) : null}
                     <ul
                       ref={listRef}
                       id="external-model-listbox"
                       className="settings-external-model__list"
                       role="listbox"
                       aria-label="默认模型"
+                      aria-busy={modelsStatus === 'loading'}
                     >
-                      {filteredPresets.map((preset, index) => {
-                        const selected = preset.value === defaultModel;
+                      {filteredChoices.map((choice, index) => {
+                        const selected = choice.value === defaultModel;
                         return (
                           <li
-                            key={preset.value ?? 'default'}
-                            id={modelOptionId(preset.value)}
+                            key={choice.value ?? 'default'}
+                            id={modelOptionId(choice.value)}
                             role="option"
                             aria-selected={selected}
                             data-index={index}
@@ -495,18 +606,18 @@ function SettingsDialog({
                               activeIndex === index && 'is-active',
                               selected && 'is-selected'
                             )}
-                            data-testid={modelOptionId(preset.value)}
+                            data-testid={modelOptionId(choice.value)}
                             onMouseDown={(event) => event.preventDefault()}
                             onMouseEnter={() => setActiveIndex(index)}
-                            onClick={() => selectModel(preset.value)}
+                            onClick={() => selectModel(choice.value)}
                           >
                             <span className="settings-external-model__option-text">
                               <span className="settings-external-model__option-label">
-                                {preset.label}
+                                {choice.label}
                               </span>
-                              {preset.description ? (
+                              {choice.description ? (
                                 <span className="settings-external-model__option-desc">
-                                  {preset.description}
+                                  {choice.description}
                                 </span>
                               ) : null}
                             </span>
@@ -516,7 +627,7 @@ function SettingsDialog({
                           </li>
                         );
                       })}
-                      {filteredPresets.length === 0 ? (
+                      {filteredChoices.length === 0 ? (
                         <li className="settings-external-model__empty">没有匹配的模型</li>
                       ) : null}
                     </ul>

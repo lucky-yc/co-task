@@ -14,6 +14,7 @@ import type {
   ExternalAgentSetEnabledInput,
   ExternalAgentSetExecutablePathInput,
   ExternalAgentListOutput,
+  ExternalAgentModelListOutput,
   ExternalAgentRuntimeSettingsInput,
   ExternalAgentRuntimeSettingsOutput,
   InboxConvertInput,
@@ -136,6 +137,7 @@ declare global {
     setExecutablePath(input: ExternalAgentSetExecutablePathInput): Promise<ExternalAgentOutput>;
     resetExecutablePath(input: ExternalAgentInput): Promise<ExternalAgentOutput>;
     verify(input: ExternalAgentInput): Promise<ExternalAgentOutput>;
+    listModels(input: ExternalAgentInput): Promise<ExternalAgentModelListOutput>;
     getRuntimeSettings(input: ExternalAgentInput): Promise<ExternalAgentRuntimeSettingsOutput>;
     setRuntimeSettings(input: ExternalAgentRuntimeSettingsInput): Promise<ExternalAgentRuntimeSettingsOutput>;
   }

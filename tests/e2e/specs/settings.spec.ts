@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
+import { controlledQoderEnv, createQoderFixture } from './support/qoder-fixture';
 
 /** 以下类型只在 page.evaluate 回调内使用，编译后被擦除，不依赖 DOM lib。 */
 interface RendererSurface {
@@ -415,8 +419,10 @@ test.describe('CoTask 设置页独立工作区', () => {
   });
 
   test('最小窗口 1080×680 下保持两栏骨架、预览纵向堆叠且无横向溢出', async () => {
+    const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-settings-narrow-fixture-'));
+    const fixture = createQoderFixture(fixtureRoot);
     const dataDir = createIsolatedDataDir('cotask-e2e-settings-narrow');
-    const { app, page } = await launchElectron(dataDir);
+    const { app, page } = await launchElectron(dataDir, controlledQoderEnv(fixtureRoot, fixture.prefix));
     try {
       await resizeContent(app, 1080, 680);
       await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
@@ -469,6 +475,9 @@ test.describe('CoTask 设置页独立工作区', () => {
       expect(runtimeBox!.x + runtimeBox!.width).toBeLessThanOrEqual(1081);
       await runtimeDialog.getByTestId('external-model-trigger').click();
       await expect(runtimeDialog.getByTestId('external-model-panel')).toBeVisible();
+      await expect(
+        runtimeDialog.getByRole('listbox', { name: '默认模型' }).getByRole('option')
+      ).toHaveCount(16);
       const runtimeMetrics = await layoutMetrics(page);
       expect(runtimeMetrics.docOverflow).toBeLessThanOrEqual(0);
       expect(runtimeMetrics.mainOverflow).toBeLessThanOrEqual(0);
@@ -514,6 +523,7 @@ test.describe('CoTask 设置页独立工作区', () => {
     } finally {
       await app.close().catch(() => {});
       cleanupDataDir(dataDir);
+      rmSync(fixtureRoot, { recursive: true, force: true });
     }
   });
 });
