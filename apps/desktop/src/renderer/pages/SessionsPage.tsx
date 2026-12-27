@@ -336,30 +336,33 @@ function firstLine(text: string): string {
   return line || text.trim();
 }
 
-function useElapsedLabel(active: boolean): string {
+function useElapsedLabel(): string {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   useEffect(() => {
-    if (!active) {
-      setElapsedSeconds(0);
-      return;
-    }
     const startedAt = Date.now();
     const timer = window.setInterval(() => {
       setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [active]);
-  if (!active) {
-    return '';
-  }
+  }, []);
   return `${Math.floor(elapsedSeconds / 60)}分${String(elapsedSeconds % 60).padStart(2, '0')}秒`;
+}
+
+function ChainElapsed() {
+  const elapsed = useElapsedLabel();
+  return (
+    <span className="chain-group__pulse" aria-hidden="true">
+      <span className="stream-caret" aria-hidden="true" />
+      {elapsed}
+    </span>
+  );
 }
 
 function ChainStep({ item, onOpenDraft }: { item: ChainItem; onOpenDraft: () => void }) {
   if (item.kind === 'thought') {
     return (
       <details className="chain-step" data-kind="thought" data-testid={`chain-step-${item.id}`}>
-        <summary className="chain-step__summary">
+        <summary className="chain-step__summary" title="思考过程可折叠，不进入后续上下文">
           <span className="chain-step__icon" data-status="completed" aria-hidden="true">
             <CircleCheck size={14} />
           </span>
@@ -501,7 +504,6 @@ function ChainGroup({
   const toolItems = segment.items.filter((item): item is ToolItem => item.kind === 'tool_call');
   const failedTools = toolItems.filter((item) => item.status === 'failed').length;
   const running = toolItems.some((item) => item.status === 'running');
-  const elapsed = useElapsedLabel(running);
   const label = running ? '正在执行中' : toolItems.length > 0 ? `执行工具 ${toolItems.length} 次` : '已处理';
   return (
     <details
@@ -513,14 +515,11 @@ function ChainGroup({
         <span className="chain-group__chev" aria-hidden="true">
           <ChevronRight size={13} />
         </span>
-        <span className="chain-group__label">{label}</span>
+        <span className="chain-group__label" role={running ? 'status' : undefined}>
+          {label}
+        </span>
         {failedTools > 0 ? <span className="chain-group__failed">{failedTools} 次失败</span> : null}
-        {running ? (
-          <span className="chain-group__pulse" role="status">
-            <span className="stream-caret" aria-hidden="true" />
-            {elapsed}
-          </span>
-        ) : null}
+        {running ? <ChainElapsed /> : null}
       </summary>
       <div className="chain-group__body">
         {segment.items.map((item) => (
@@ -554,7 +553,7 @@ function TimelineRow({
     case 'agent_message':
       return (
         <div className="tl-row tl-row--agent">
-          <div className="tl-bubble tl-bubble--agent">
+          <div className="tl-bubble tl-bubble--agent" role="group" aria-label={agent?.name ?? '智能体'}>
             {item.untrusted || item.streaming ? (
               <div className="tl-bubble__role">
                 {item.streaming ? <span>{agent?.name ?? '智能体'}</span> : null}
@@ -676,7 +675,7 @@ function SessionComposer({
         value={draft}
         onChange={(event) => onDraftChange(event.target.value)}
         onKeyDown={onKeyDown}
-        placeholder="长按鼠标说话 · / 查命令，@ 添加上下文"
+        placeholder="输入消息 · / 查命令，@ 添加上下文"
         aria-label="发送消息"
       />
       <div className="composer__toolbar">

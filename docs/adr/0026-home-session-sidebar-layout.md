@@ -91,6 +91,8 @@
 
 测试同步调整：`home-layout.spec.ts` 断言语音输入按钮不存在、用户气泡无可见角色行且宽度不再被压窄、会话面板无边框、会话顶栏宽度限制在 880px 列内，并断言展开工具步骤显示「工具调用」「已运行」与精确预览「记录 mock 请求」以及思考步骤类型「已思考」；刷新会话页浅色视觉基线并人工检查。
 
+审查修正（P2，合并前关闭）：① 输入框占位文案移除语音措辞，改为「输入消息 · / 查命令，@ 添加上下文」并同步 E2E；② 运行链路不再把每秒变化的计时数字放入 `role="status"`，实时状态仅由静态「正在执行中」标签承担，计时器拆为独立子组件且对读屏隐藏；③ 智能体气泡补充 `role="group"` 与智能体名称标签，与用户气泡语义对齐；④ 思考步骤通过 `title` 保留「过程可折叠，不进入后续上下文」提示；⑤ 禁用状态模型选择不再触发悬停高亮并显示默认光标。
+
 ## 测试与证据
 
 - 分支 `feat/home-session-layout`（基于 `main` `804cac8`）门禁：
@@ -104,7 +106,7 @@
   - 视觉：刷新 12 张基线并人工检查，`playwright test --project=visual` 校验 15/15 通过（42.0s）。
   - 定向 E2E（后续调整后复跑）：`home-layout.spec.ts` 3/3、`keyboard-a11y.spec.ts` 4/4 通过（35.2s），`m5-sessions-usage.spec.ts` 5/5 通过（1.0m）。
   - 全量 E2E：`tests/e2e` `pnpm test` 通过（47/47，6.0m；后续调整后复跑，含新增 `home-layout.spec.ts` 3 项及既有设置、M8、协作、M5、键盘无障碍与视觉/原型回归）。
-  - 分支 `feat/session-ui-refine`（基于 `2b676fe`，已含主线 `f2fbfb3` 合并）门禁：typecheck / lint 通过；对比度 79 enforced / 4 waived / 0 failure；Vitest 串行 93 文件 758 项、契约 2 文件 8 项、安全 13 文件 87 项、DB 冒烟（`passed:true`）、桌面构建通过；视觉 16/16（刷新并人工检查会话页浅色基线）；全量 E2E 49/49（含键盘无障碍遍历选择控件焦点环）；定向性能：ACP 上屏中位数 19ms / 最大 35ms（目标 ≤100ms），10k 滚动 60.32fps / p95 17ms / 0 长帧（目标 ≥55fps）。未宣称全量 `perf` 全绿：既有 `perf.spec.ts` 严格内存项仍超阈值，`perf-replay-import.spec.ts` 的 p95 在 33.33ms 阈值附近受本机负载偶发抖动；已移除全部 `:has()` 与高开销渲染属性（`content-visibility` / `contain` / `will-change`），焦点轮廓改由 `.composer__select:focus-within` 提供。
+  - 分支 `feat/session-ui-refine`（基于 `2b676fe`，已含主线 `f2fbfb3` 合并）门禁：typecheck / lint 通过；对比度 79 enforced / 4 waived / 0 failure；Vitest 串行 93 文件 758 项、契约 2 文件 8 项、安全 13 文件 87 项、DB 冒烟（`passed:true`）、桌面构建通过；视觉 16/16（刷新并人工检查会话页浅色基线）；全量 E2E 49/49（审查修正后复跑 5.8m，含键盘无障碍遍历选择控件焦点环）；定向性能：ACP 上屏中位数 19ms / 最大 35ms（目标 ≤100ms），10k 滚动 60.32fps / p95 17ms / 0 长帧（目标 ≥55fps）。未宣称全量 `perf` 全绿：既有 `perf.spec.ts` 严格内存项仍超阈值，`perf-replay-import.spec.ts` 的 p95 在 33.33ms 阈值附近受本机负载偶发抖动；已移除全部 `:has()` 与高开销渲染属性（`content-visibility` / `contain` / `will-change`），焦点轮廓改由 `.composer__select:focus-within` 提供。
 - 日志（未入库）：`/tmp/cotask-unit-final.log`、`/tmp/cotask-sec-db.log`、`/tmp/cotask-visual-verify.log`、`/tmp/cotask-fast-latest.log`、`/tmp/cotask-build-latest.log`、`/tmp/cotask-home-latest.log`、`/tmp/cotask-e2e-final.log`。
 
 ## 影响与权衡

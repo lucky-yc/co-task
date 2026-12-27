@@ -288,7 +288,7 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await expect(composer.getByLabel('发送消息')).toBeVisible();
       await expect(composer.getByLabel('发送消息')).toHaveAttribute(
         'placeholder',
-        '长按鼠标说话 · / 查命令，@ 添加上下文'
+        '输入消息 · / 查命令，@ 添加上下文'
       );
       await expect(composer.getByRole('button', { name: '发送', exact: true })).toBeVisible();
       await expect(composer.locator('.composer__perm')).toBeVisible();

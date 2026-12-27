@@ -8313,6 +8313,7 @@ ol {
   border-radius: 8px;
   background: transparent;
   color: var(--text-secondary);
+  cursor: pointer;
   transition:
     background var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
@@ -8323,7 +8324,7 @@ ol {
   margin-left: 2px;
 }
 
-.composer__select:hover {
+.composer__select:not([data-disabled='true']):hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
@@ -8423,6 +8424,7 @@ ol {
 
 .composer__select[data-disabled='true'] {
   opacity: 0.6;
+  cursor: default;
 }
 
 .composer__perm:disabled,
