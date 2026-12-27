@@ -164,7 +164,7 @@ function SessionRow({
   );
 }
 
-export function SidebarNav({ collapsed }: { collapsed: boolean }) {
+export function SidebarNav() {
   const store = usePrototypeStore();
   const presetAgents = usePresetAgents();
   const counts = {
@@ -570,43 +570,6 @@ export function SidebarNav({ collapsed }: { collapsed: boolean }) {
   const recentKeys = recentGroups.map((group) => group.key);
   const recentHeadingId = 'sidebar-recent-heading';
   const recentToggleLabel = prefs.recentOpen ? '折叠最近任务' : '展开最近任务';
-
-  if (collapsed) {
-    return (
-      <nav className="sidebar__nav" aria-label="主导航">
-        <div className="sidebar__nav-list">
-          {NAV_COUNTS.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                aria-label={item.label}
-                title={item.label}
-                className={({ isActive }) => cn('nav-item', isActive && 'is-active')}
-              >
-                <Icon size={18} aria-hidden="true" className="nav-item__icon" />
-                <span className="nav-item__label">{item.label}</span>
-              </NavLink>
-            );
-          })}
-        </div>
-        <div className="sidebar__sessions" hidden />
-        <div className="sidebar__foot">
-          <NavLink
-            to="/settings"
-            aria-label="设置"
-            title="设置"
-            className={({ isActive }) => cn('nav-item', isActive && 'is-active')}
-            data-testid="sidebar-settings-link"
-          >
-            <Settings size={18} aria-hidden="true" className="nav-item__icon" />
-            <span className="nav-item__label">设置</span>
-          </NavLink>
-        </div>
-      </nav>
-    );
-  }
 
   return (
     <nav className="sidebar__nav" aria-label="主导航">

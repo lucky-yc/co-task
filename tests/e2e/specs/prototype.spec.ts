@@ -83,7 +83,7 @@ test.describe('CoTask M0 原型端到端走查', () => {
     await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
   });
 
-  test('点击链路：总览 → 看板 → 新建任务 → 启动会话 → 流式回复 → 验收 → 统计 → 主题 → 配色 → 待办窗', async () => {
+  test('点击链路：总览 → 看板 → 新建任务 → 启动会话 → 流式回复 → 验收 → 统计 → 配色 → 待办窗', async () => {
     const nav = page.getByRole('navigation', { name: '主导航' });
     const html = page.locator('html');
 
@@ -153,12 +153,6 @@ test.describe('CoTask M0 原型端到端走查', () => {
     ).toBeVisible();
     await taskDialog.getByRole('button', { name: '关闭', exact: true }).click();
     await expect(taskDialog).toBeHidden();
-
-    // 主题切换
-    const themeBefore = await html.getAttribute('data-theme');
-    expect(themeBefore === 'light' || themeBefore === 'dark').toBe(true);
-    await page.getByRole('button', { name: '切换主题', exact: true }).click();
-    await expect(html).toHaveAttribute('data-theme', themeBefore === 'dark' ? 'light' : 'dark');
 
     // 设置 → 更换配色（实时预览随之更新）
     await nav.getByRole('link', { name: '设置', exact: true }).click();

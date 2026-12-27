@@ -1,17 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import {
-  CircleCheck,
-  CircleX,
-  Info,
-  Moon,
-  PanelLeft,
-  PanelLeftClose,
-  Sun,
-  TriangleAlert,
-  X
-} from 'lucide-react';
-import { Button, cn, useTheme } from '@cotask/ui';
+import { CircleCheck, CircleX, Info, TriangleAlert, X } from 'lucide-react';
+import { Button, cn } from '@cotask/ui';
 import type { OnboardingState } from '@cotask/core';
 import { hydrateFromIpc, teardownIpcSubscriptions, usePrototypeStore } from './store';
 import type { ToastMessage } from './store';
@@ -27,15 +17,6 @@ import { AgentsPage } from './pages/AgentsPage';
 import { AgentConfigPage } from './pages/AgentConfigPage';
 import { SessionsPage } from './pages/SessionsPage';
 import { SettingsPage } from './pages/SettingsPage';
-
-const PAGE_LABELS: Record<string, string> = {
-  '/overview': '总览',
-  '/tasks': '任务',
-  '/inbox': '收件箱',
-  '/agents': '智能体',
-  '/sessions': '会话',
-  '/settings': '设置'
-};
 
 const TOAST_DURATION_MS = 4200;
 
@@ -107,10 +88,8 @@ function ToastViewport() {
 }
 
 function AppShell() {
-  const { resolvedTheme, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
-  const [collapsed, setCollapsed] = useState(false);
   const [widgetOpen, setWidgetOpen] = useState(false);
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
   const hydrateError = usePrototypeStore((state) => state.hydrateError);
@@ -228,10 +207,6 @@ function AppShell() {
     );
   }
 
-  const pageLabel =
-    PAGE_LABELS[normalizedPath] ?? (normalizedPath.startsWith('/agents/') ? '智能体' : '总览');
-  const ThemeIcon = resolvedTheme === 'dark' ? Sun : Moon;
-
   return (
     <div className="app-shell">
       <a
@@ -245,59 +220,11 @@ function AppShell() {
         跳到主要内容
       </a>
       <div className="app-shell__main">
-        <aside className={cn('sidebar', collapsed && 'is-collapsed')} aria-label="侧边栏">
-          <div className="sidebar__head">
-            <div className="brand">
-              <span className="brand__mark" aria-hidden="true">
-                <span className="brand__mark-dot" />
-              </span>
-              <span className="brand__text">
-                <span className="brand__name">CoTask</span>
-                <span className="brand__sub">本地工作台</span>
-              </span>
-            </div>
-          </div>
-
-          <SidebarNav collapsed={collapsed} />
+        <aside className="sidebar" aria-label="侧边栏">
+          <SidebarNav />
         </aside>
 
         <div className="app-body">
-          <header className="topbar">
-            <div className="topbar__left">
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
-                title={collapsed ? '展开侧栏' : '折叠侧栏'}
-                onClick={() => setCollapsed((prev) => !prev)}
-              >
-                {collapsed ? <PanelLeft size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}
-              </button>
-              <nav className="crumbs" aria-label="当前位置">
-                <span className="crumbs__root">个人工作区</span>
-                <span className="crumbs__sep" aria-hidden="true">
-                  /
-                </span>
-                <span className="crumbs__current">{pageLabel}</span>
-              </nav>
-            </div>
-            <div className="topbar__right">
-              <span className="local-pill" title="原型使用本地演示数据，不发起任何网络请求">
-                <span className="local-pill__dot" aria-hidden="true" />
-                本地原型 · 无网络
-              </span>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="切换主题"
-                title={`切换到${resolvedTheme === 'dark' ? '浅色' : '深色'}主题`}
-                onClick={toggleTheme}
-              >
-                <ThemeIcon size={18} aria-hidden="true" />
-              </button>
-            </div>
-          </header>
-
           {hydrateError ? (
             <div className="banner banner--error app-hydrate-banner" role="alert" data-testid="hydrate-error">
               <TriangleAlert size={16} aria-hidden="true" className="banner__icon" />
