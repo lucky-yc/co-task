@@ -38,7 +38,7 @@
 ### 5. 安装指引与 IPC/UI
 - 未安装时展示官方脚本命令（Windows PowerShell `irm https://static.qoder.com.cn/qoder-cli-cn/install.ps1 | iex`；macOS/Linux `curl -fsSL https://static.qoder.com.cn/qoder-cli-cn/install.sh | bash`）与 npm 备选 `npm install -g @qodercn-ai/qoderclicn`，每行可复制并附官方文档链接。
 - 新增 IPC：`externalAgents:list/detect/checkUpdates/setEnabled/setExecutablePath/resetPath/verify`，全部限制为主窗口受信帧；设置路径/启用状态仅主进程改库。
-- `AgentsPage` 新增「外部智能体」页签，明确文案“仅检测与提示更新，不会自动安装或升级”。
+- `AgentsPage` 新增「外部智能体」页签，明确文案“仅检测与提示更新，不会自动安装或升级”。（后续变更见 ADR-0025：外部智能体设置已迁入「设置 → 智能体 → 外部智能体」，`AgentsPage` 不再保留该页签。）
 
 ## 影响与取舍
 - 兼容官方原生二进制与 npm 全局安装；不支持 shell 包装器，牺牲极少见安装方式换取无 shell 注入面。

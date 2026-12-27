@@ -15,6 +15,9 @@ import type {
   ExternalAgentSetEnabledInput,
   ExternalAgentSetExecutablePathInput,
   ExternalAgentListOutput,
+  ExternalAgentModelListOutput,
+  ExternalAgentRuntimeSettingsInput,
+  ExternalAgentRuntimeSettingsOutput,
   InboxConvertInput,
   InboxConvertOutput,
   InboxFieldMapping,
@@ -133,6 +136,9 @@ const CHANNELS = {
   externalAgentsSetExecutablePath: 'external-agents:set-executable-path',
   externalAgentsResetExecutablePath: 'external-agents:reset-executable-path',
   externalAgentsVerify: 'external-agents:verify',
+  externalAgentsListModels: 'external-agents:list-models',
+  externalAgentsGetRuntimeSettings: 'external-agents:get-runtime-settings',
+  externalAgentsSetRuntimeSettings: 'external-agents:set-runtime-settings',
   sessionsList: 'sessions:list',
   sessionsGet: 'sessions:get',
   sessionsStart: 'sessions:start',
@@ -274,7 +280,15 @@ const externalAgents = Object.freeze({
   resetExecutablePath: (input: ExternalAgentInput): Promise<ExternalAgentOutput> =>
     invoke<ExternalAgentOutput>(CHANNELS.externalAgentsResetExecutablePath, input),
   verify: (input: ExternalAgentInput): Promise<ExternalAgentOutput> =>
-    invoke<ExternalAgentOutput>(CHANNELS.externalAgentsVerify, input)
+    invoke<ExternalAgentOutput>(CHANNELS.externalAgentsVerify, input),
+  listModels: (input: ExternalAgentInput): Promise<ExternalAgentModelListOutput> =>
+    invoke<ExternalAgentModelListOutput>(CHANNELS.externalAgentsListModels, input),
+  getRuntimeSettings: (input: ExternalAgentInput): Promise<ExternalAgentRuntimeSettingsOutput> =>
+    invoke<ExternalAgentRuntimeSettingsOutput>(CHANNELS.externalAgentsGetRuntimeSettings, input),
+  setRuntimeSettings: (
+    input: ExternalAgentRuntimeSettingsInput
+  ): Promise<ExternalAgentRuntimeSettingsOutput> =>
+    invoke<ExternalAgentRuntimeSettingsOutput>(CHANNELS.externalAgentsSetRuntimeSettings, input)
 });
 
 const sessions = Object.freeze({

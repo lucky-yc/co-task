@@ -1,6 +1,6 @@
 # M8.2 Qoder CN 真机验证证据（脱敏）
 
-- 日期：2026-12-26
+- 日期：2026-12-26（2026-12-27 补测真实模型列表读取）
 - 环境：Windows 11，Node 24.16.0，pnpm 12.30.1；本机已安装 Qoder CN（原生 CLI `qoderclicn.exe` 1.2.1；npm 全局包 `@qodercn-ai/qoderclicn` 1.2.6，提供 `qodercn.cmd` / `qoderclicn.cmd`）。
 - 被测生产路径：`detectExternalAgent`、`buildQoderCnSpawnSpec`、`spawnAcpAgent` / `AcpHost`（与桌面 `SessionManager` 相同的 ACP 宿主）、`checkQoderCnUpdate`、`isQoderCnAuthError` / `withQoderCnAuthHint`。
 - 安全边界：未读取 `~/.qoder-cn/.auth/`；未输出账号、邮箱、Token、会话 ID 或含用户名的绝对路径；未传入 `--yolo` 或危险权限参数；未自动安装、升级或修改 CLI；未改变用户既有登录态。所有探测脚本与临时工作区仅在运行期使用并在验证后删除，仓库与证据中不含凭据。
@@ -24,7 +24,7 @@
 | 提示能力（prompt capabilities） | `image: true`、`audio: false`、`embeddedContext: true` |
 | MCP 能力 | `http: true`、`sse: true` |
 | 会话能力 | `list`/`resume`/`close`/`delete`/`additionalDirectories` 为 `true`；`systemPrompt`/`options`/`title` 为 `false` |
-| `newSession` | 返回会话 ID（长度 36，不记录值）；可选模型 15 个；存在当前模型；`configOptions` 3 项 |
+| `newSession` | 返回会话 ID（长度 36，不记录值）；可选模型 15 个；存在当前模型；`configOptions` 3 项（`model` select 15 项详情见 §2.1） |
 | 普通提示词流式 | `stopReason: end_turn`，约 3.7s；更新类型含 `available_commands_update`、`agent_thought_chunk`、`agent_message_chunk`；收到期望文本 `COTASK_ACP_OK`（agent 文本块 1、思考块 2） |
 | 权限询问 · 允许 | 收到 1 次 `requestPermission`（`toolKind: execute`，选项 `allow_always`/`allow_once`/`reject_once`，标题为写入 `permission-allow.txt` 的 echo 命令）；选择允许后文件创建成功且内容匹配 `COTASK_ALLOW_OK`；`stopReason: end_turn`；共 16 条更新 |
 | 权限询问 · 拒绝 | 收到 1 次权限请求；选择拒绝后文件未创建；`stopReason: end_turn`；文本包含 `Permission denied by the ACP client` |
@@ -38,6 +38,33 @@
 - `newSession`：会话 ID 存在（长度 36，不记录值）；模型 15 个；当前模型存在；`configOptions` 3 项。
 - 普通提示词：`stopReason: end_turn`，约 4.6s；更新类型含 `available_commands_update`、`agent_thought_chunk`、`agent_message_chunk`；返回期望文本 `COTASK_ACP_OK`；权限请求 0 次。
 
+## 2.1 真实模型列表读取（2026-12-27 补测）
+
+- 被测路径：本机原生 CLI `qoderclicn.exe --version` 输出 1.2.6；使用 `initialize` + `session/new`（临时工作区）读取真实模型列表，与 `ExternalAgentService.listModels` 的读取逻辑一致。未读取 `~/.qoder-cn/.auth/`，未输出会话 ID 或账号信息。
+- `session/new` 返回 `configOptions` 含 `model` select（`category: model`、`currentValue: dfmodel`）与 `thought_level` select（`currentValue: high`，选项 `high/max/low/none` 展示名 `高/最高/低/无`）；`models.availableModels` 返回相同 15 项。
+- `model` select 选项按真实顺序（value / name / description）：
+
+| # | value | name | description |
+|---|---|---|---|
+| 1 | `auto` | Auto (default) | Reasoning · Vision · 0.30x Credit |
+| 2 | `qmodel_latest` | Qwen4-Max | Reasoning · Vision · New · 0.40x Credit |
+| 3 | `qmodel_38max` | Qwen3.8-Max | Reasoning · Vision · New · 0.50x Credit |
+| 4 | `qfmodel` | Qwen3.8-Flash | Reasoning · Vision · New · 0.10x Credit |
+| 5 | `jmodel` | Step-5 | Reasoning · Vision · New · 0.18x Credit |
+| 6 | `gmodel_latest` | GLM-5.4 | Reasoning · Vision · New · 0.80x Credit |
+| 7 | `gmodel` | GLM-5.3 | Reasoning · Vision · New · 0.80x Credit |
+| 8 | `gfmodel` | GLM-5.3-Flash | Reasoning · Vision · New · 0.10x Credit |
+| 9 | `kmodel_latest` | Kimi-K3.1-Pro | Reasoning · Vision · New · 1.00x Credit |
+| 10 | `kmodel` | Kimi-K3.2-Flash | Reasoning · Vision · New · 0.10x Credit |
+| 11 | `dmodel` | DeepSeek-V4-Pro | Reasoning · Vision · New · 0.50x Credit |
+| 12 | `dfmodel` | DeepSeek-Flash | Reasoning · Vision · New · 0.10x Credit |
+| 13 | `mmodel_latest` | MiniMax-M4 | Reasoning · Vision · New · 0.20x Credit |
+| 14 | `mmodel` | MiniMax-M3.1-Flash | Reasoning · Vision · New · 0.10x Credit |
+| 15 | `xmodel` | MiMo-V2.6-Pro | Reasoning · Vision · New · 0.10x Credit |
+
+- 结论：模型列表接口为 ACP `session/new` 返回的 `configOptions`（模型 select，回退 `models.availableModels`）；`qoderclicn --list-models` 仅输出去空白后的展示名（MODEL 表头），不含 ACP 选项 value 与 description，不能作为持久化默认模型值的来源。本次据此移除旧硬编码预设，mock ACP agent 的模型选项同步为以上 15 项。
+- 限制：仅读取列表并核对字段，未在该探针中调用 `session/set_config_option` 修改真实会话模型（真实会话应用由 mock ACP + 单测覆盖）。
+
 ## 3. 只读更新检查
 
 | 场景 | 结果 |
@@ -50,7 +77,7 @@
 
 ## 4. 与计划要求的对照与限制
 
-- 已真机验证：自动检测/版本/登录态、原生与 npm 通道、手动路径覆盖、安装通道与 spawn 参数（无 `--yolo`、无 shell）、ACP 握手/能力/新会话/流式/权限允许与拒绝/取消/重启恢复/认证失败提示、非 npm 安装不联网检查更新。
+- 已真机验证：自动检测/版本/登录态、原生与 npm 通道、手动路径覆盖、安装通道与 spawn 参数（无 `--yolo`、无 shell）、ACP 握手/能力/新会话/流式/权限允许与拒绝/取消/重启恢复/认证失败提示、模型列表读取（15 个真实 value/name/description）、非 npm 安装不联网检查更新。
 - 未验证/限制：
   1. 真实在线 npm 版本比较受本机 TLS 吊销检查离线影响返回 `check_failed`；更新可用/已最新提示仅 mock/单测覆盖。
   2. 桌面目前不提供 `elicitation/create` 表单 UI，也不注册 `createElicitation` 处理器；`acp-host` 对该协议方法的表单能力与默认安全拒绝由单测覆盖（`packages/acp-host/test/elicitation-models.test.ts`），桌面未声明该能力并默认拒绝。真实 Qoder 流程若依赖表单 elicitation 未验证。

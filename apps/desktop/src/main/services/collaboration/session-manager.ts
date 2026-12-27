@@ -11,6 +11,7 @@ import {
   type AgentHealthStatus,
   type AgentModelOption,
   type AgentPermissionMode,
+  type ExternalAgentRuntimeSettings,
   type PermissionDecision,
   type PermissionOption,
   type SessionContinueOutput,
@@ -171,6 +172,7 @@ export interface SessionManagerOptions {
   cancelGraceMs?: number;
   replayTimeoutMs?: number;
   externalAgentPreflight?: (agent: AgentDto) => ExternalAgentPreflightResult;
+  externalAgentRuntime?: (agentId: string) => ExternalAgentRuntimeSettings | null;
   now?: () => Date;
 }
 
@@ -235,6 +237,70 @@ function existingDirectory(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+const EXTERNAL_EFFORT_LABELS: Record<string, string[]> = {
+  high: ['high', '高'],
+  max: ['max', '最高'],
+  low: ['low', '低'],
+  none: ['none', '无']
+};
+
+function findSelectConfigOption(
+  options: Array<Record<string, unknown>> | null,
+  category: 'model' | 'thought_level'
+): Record<string, unknown> | null {
+  if (!options) return null;
+  for (const option of options) {
+    if (option.type !== 'select') continue;
+    if (option.category === category) return option;
+    if (option.category == null && option.id === category) return option;
+  }
+  return null;
+}
+
+function listSelectChoices(option: Record<string, unknown>): Array<{ value: string; name: string }> {
+  const raw = Array.isArray(option.options) ? option.options : [];
+  const choices: Array<{ value: string; name: string }> = [];
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null) continue;
+    const record = item as Record<string, unknown>;
+    if (Array.isArray(record.options)) {
+      for (const nested of record.options) {
+        if (typeof nested !== 'object' || nested === null) continue;
+        const choice = nested as Record<string, unknown>;
+        if (typeof choice.value === 'string') {
+          choices.push({
+            value: choice.value,
+            name: typeof choice.name === 'string' ? choice.name : choice.value
+          });
+        }
+      }
+      continue;
+    }
+    if (typeof record.value === 'string') {
+      choices.push({
+        value: record.value,
+        name: typeof record.name === 'string' ? record.name : record.value
+      });
+    }
+  }
+  return choices;
+}
+
+function matchSelectChoice(option: Record<string, unknown>, candidates: string[]): string | null {
+  const wanted = candidates
+    .map((candidate) => candidate.trim().toLowerCase())
+    .filter((candidate) => candidate.length > 0);
+  if (wanted.length === 0) return null;
+  const choices = listSelectChoices(option);
+  for (const choice of choices) {
+    if (wanted.includes(choice.value.trim().toLowerCase())) return choice.value;
+  }
+  for (const choice of choices) {
+    if (wanted.includes(choice.name.trim().toLowerCase())) return choice.value;
+  }
+  return null;
 }
 
 function describeError(error: unknown): string {
@@ -417,6 +483,9 @@ export class SessionManager {
   private readonly externalAgentPreflight:
     | ((agent: AgentDto) => ExternalAgentPreflightResult)
     | undefined;
+  private readonly externalAgentRuntime:
+    | ((agentId: string) => ExternalAgentRuntimeSettings | null)
+    | undefined;
   private readonly now: () => Date;
   private readonly cancelGraceMs: number;
   private readonly replayTimeoutMs: number;
@@ -440,6 +509,7 @@ export class SessionManager {
     this.usageRecorder = options.usageRecorder;
     this.onReplayCaptured = options.onReplayCaptured;
     this.externalAgentPreflight = options.externalAgentPreflight;
+    this.externalAgentRuntime = options.externalAgentRuntime;
     this.now = options.now ?? ((): Date => new Date());
     this.cancelGraceMs = options.cancelGraceMs ?? 2000;
     this.replayTimeoutMs =
@@ -609,13 +679,23 @@ export class SessionManager {
       const host = await this.spawnHostFor(live, agent);
       live.host = host;
       this.attachHost(live, host);
-      const snapshot = await host.initialize();
+      const snapshot = await host.initialize(this.startupOptionsFor(agent.id));
       this.store.updateAgentRuntime(agent.id, {
         health: 'connected',
         capabilitiesSnapshot: persistableCapabilities(snapshot)
       });
       const mcpServers = this.buildMcpServers(live);
-      const created = await host.newSession({ cwd: workspaceRoot, mcpServers });
+      const created = await host.newSession({
+        cwd: workspaceRoot,
+        mcpServers,
+        ...this.startupOptionsFor(agent.id)
+      });
+      await this.applyExternalRuntimeSettings(
+        host,
+        agent.id,
+        created.sessionId,
+        created.configOptions
+      );
       live.acpSessionId = created.sessionId;
       live.modelConfigId = resolveModelConfigId(created.configOptions);
       if (modelInput) {
@@ -752,7 +832,7 @@ export class SessionManager {
       const host = await this.spawnHostFor(live, agent);
       live.host = host;
       this.attachHost(live, host);
-      const snapshot = await host.initialize();
+      const snapshot = await host.initialize(this.startupOptionsFor(agent.id));
       this.store.updateAgentRuntime(agent.id, {
         health: 'connected',
         capabilitiesSnapshot: persistableCapabilities(snapshot)
@@ -760,9 +840,16 @@ export class SessionManager {
       const mcpServers = this.buildMcpServers(live);
       let acpSessionId: string | null = existing.acpSessionId;
       let resumed = false;
+      let configOptions: Array<Record<string, unknown>> | null = null;
       if (acpSessionId && snapshot.sessionCapabilities.resume) {
         try {
-          await host.resumeSession({ sessionId: acpSessionId, cwd: workspaceRoot, mcpServers });
+          const resumeResult = await host.resumeSession({
+            sessionId: acpSessionId,
+            cwd: workspaceRoot,
+            mcpServers,
+            ...this.startupOptionsFor(agent.id)
+          });
+          configOptions = resumeResult.configOptions;
           resumed = true;
         } catch (error) {
           this.onLog?.(`session/resume failed, creating a new ACP session: ${describeError(error)}`);
@@ -772,9 +859,17 @@ export class SessionManager {
         acpSessionId = null;
       }
       if (!resumed) {
-        const created = await host.newSession({ cwd: workspaceRoot, mcpServers });
+        const created = await host.newSession({
+          cwd: workspaceRoot,
+          mcpServers,
+          ...this.startupOptionsFor(agent.id)
+        });
         acpSessionId = created.sessionId;
-        live.modelConfigId = resolveModelConfigId(created.configOptions);
+        configOptions = created.configOptions;
+      }
+      live.modelConfigId = resolveModelConfigId(configOptions);
+      if (acpSessionId) {
+        await this.applyExternalRuntimeSettings(host, agent.id, acpSessionId, configOptions);
       }
       if (existing.model && acpSessionId) {
         try {
@@ -900,7 +995,7 @@ export class SessionManager {
     try {
       host = await this.spawnHostFor(live, agent);
       live.host = host;
-      const snapshot = await host.initialize();
+      const snapshot = await host.initialize(this.startupOptionsFor(agent.id));
       this.store.updateAgentRuntime(agent.id, {
         health: 'connected',
         capabilitiesSnapshot: persistableCapabilities(snapshot)
@@ -918,18 +1013,22 @@ export class SessionManager {
       let method: SessionResumeMode = 'resume';
       let historyReplayed = false;
       let resumed = false;
+      let configOptions: Array<Record<string, unknown>> | null = null;
       if (supportResume) {
         try {
-          await this.withTimeout(
+          const resumeTimeoutMs =
+            this.startupOptionsFor(agent.id).timeoutMs ?? this.replayTimeoutMs;
+          const resumeResult = await this.withTimeout(
             host.resumeSession({
               sessionId: acpSessionId,
               cwd,
               mcpServers,
-              timeoutMs: this.replayTimeoutMs
+              timeoutMs: resumeTimeoutMs
             }),
-            this.replayTimeoutMs,
+            resumeTimeoutMs,
             '继续会话超时'
           );
+          configOptions = resumeResult.configOptions;
           resumed = true;
           method = 'resume';
         } catch (error) {
@@ -940,7 +1039,7 @@ export class SessionManager {
       if (!resumed) {
         method = 'load';
         historyReplayed = true;
-        await this.captureContinueReplay(
+        configOptions = await this.captureContinueReplay(
           host,
           existing,
           agent,
@@ -955,6 +1054,7 @@ export class SessionManager {
       if (!current || current.workspaceId !== this.workspaceId) {
         throw new AppError('CONFLICT', '会话已被移除，无法继续');
       }
+      await this.applyExternalRuntimeSettings(host, agent.id, acpSessionId, configOptions);
       if (existing.model) {
         try {
           await host.setConfigOption({
@@ -1016,7 +1116,7 @@ export class SessionManager {
     mcpServers: unknown[],
     supportResume: boolean,
     outsideWorkspaceRoot: boolean
-  ): Promise<void> {
+  ): Promise<Array<Record<string, unknown>> | null> {
     const collector = new ReplayCollector({ sessionId: acpSessionId });
     let collectError: unknown = null;
     const unsub = host.onUpdate((normalized: AcpNormalizedUpdate) => {
@@ -1028,17 +1128,20 @@ export class SessionManager {
       }
     });
     const sync = createSessionSync(host);
+    const replayTimeoutMs = this.startupOptionsFor(agent.id).timeoutMs ?? this.replayTimeoutMs;
+    let configOptions: Array<Record<string, unknown>> | null;
     try {
-      await this.withTimeout(
+      const loaded = await this.withTimeout(
         sync.loadSession({
           sessionId: acpSessionId,
           cwd,
           mcpServers: mcpServers as never[],
-          timeoutMs: this.replayTimeoutMs
+          timeoutMs: replayTimeoutMs
         }),
-        this.replayTimeoutMs,
+        replayTimeoutMs,
         '会话历史回放超时'
       );
+      configOptions = loaded.configOptions;
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
     } finally {
       unsub();
@@ -1061,6 +1164,7 @@ export class SessionManager {
     } else {
       this.onLog?.('未配置会话回放提交回调，继续会话的回放内容不会写入本地副本');
     }
+    return configOptions;
   }
 
   private observeTurnUpdate(live: LiveSession, update: AcpNormalizedUpdate): void {
@@ -1233,6 +1337,71 @@ export class SessionManager {
     });
   }
 
+  private runtimeSettingsFor(agentId: string): ExternalAgentRuntimeSettings | null {
+    if (!this.externalAgentRuntime || !isExternalAgentId(agentId)) return null;
+    try {
+      return this.externalAgentRuntime(agentId);
+    } catch (error) {
+      this.onLog?.(`read external agent runtime settings failed: ${describeError(error)}`);
+      return null;
+    }
+  }
+
+  private startupOptionsFor(agentId: string): { timeoutMs?: number } {
+    const seconds = this.runtimeSettingsFor(agentId)?.startupTimeoutSeconds ?? null;
+    return seconds !== null && seconds > 0 ? { timeoutMs: seconds * 1000 } : {};
+  }
+
+  private async applyRuntimeConfig(
+    host: AcpHostSession,
+    agentId: string,
+    sessionId: string,
+    configOptions: Array<Record<string, unknown>> | null,
+    category: 'model' | 'thought_level',
+    candidates: string[]
+  ): Promise<void> {
+    const option = findSelectConfigOption(configOptions, category);
+    if (!option || typeof option.id !== 'string') return;
+    const value = matchSelectChoice(option, candidates);
+    if (value === null) return;
+    try {
+      await host.setConfigOption({
+        sessionId,
+        configId: option.id,
+        value,
+        ...this.startupOptionsFor(agentId)
+      });
+    } catch (error) {
+      this.onLog?.(
+        `apply external agent ${category} config failed (${option.id}=${value}): ${describeError(error)}`
+      );
+    }
+  }
+
+  private async applyExternalRuntimeSettings(
+    host: AcpHostSession,
+    agentId: string,
+    sessionId: string,
+    configOptions: Array<Record<string, unknown>> | null
+  ): Promise<void> {
+    const settings = this.runtimeSettingsFor(agentId);
+    if (!settings) return;
+    if (settings.defaultModel !== null) {
+      await this.applyRuntimeConfig(host, agentId, sessionId, configOptions, 'model', [
+        settings.defaultModel
+      ]);
+    }
+    const effortLabels = EXTERNAL_EFFORT_LABELS[settings.effort] ?? [settings.effort];
+    await this.applyRuntimeConfig(
+      host,
+      agentId,
+      sessionId,
+      configOptions,
+      'thought_level',
+      effortLabels
+    );
+  }
+
   async probeAgent(agentId: string): Promise<AgentDto> {
     const agent = this.store.getAgent(agentId);
     if (!agent || agent.workspaceId !== this.workspaceId) {
@@ -1267,7 +1436,7 @@ export class SessionManager {
         env
       });
       try {
-        const snapshot = await host.initialize();
+        const snapshot = await host.initialize(this.startupOptionsFor(agent.id));
         const updated = this.store.updateAgentRuntime(agent.id, {
           health: 'connected',
           capabilitiesSnapshot: persistableCapabilities(snapshot)

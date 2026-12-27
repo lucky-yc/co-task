@@ -1,4 +1,4 @@
-# ADR-0025：首页会话侧栏布局、会话标题摘要、折叠对话链路与智能体厂商图标
+# ADR-0026：首页会话侧栏布局、会话标题摘要、折叠对话链路与智能体厂商图标
 
 - 状态：已接受（2026-12-27；首页会话侧栏与对话区布局；独立分支 `feat/home-session-layout`，基于 `main` `804cac8`）
 - 相关：`docs/项目方案书.md` §1.4 / §4.6.2 / §4.6.5、`docs/plan/m7-acceptance-matrix.md` #10、`docs/user-guide.md` §5 / §7 / §10、`packages/core/src/sessions.ts`、`apps/desktop/src/renderer/components/SidebarNav.tsx`、`apps/desktop/src/renderer/components/AgentLogo.tsx`、`tests/e2e/specs/home-layout.spec.ts`

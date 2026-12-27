@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ import {
   reduceSessionEvents,
   type AgentDto,
   type AgentPermissionMode,
+  type ExternalAgentRuntimeSettings,
   type SessionDto,
   type SessionEventEnvelope,
   type TaskDto,
@@ -50,6 +51,7 @@ interface HarnessOptions {
     code?: 'CONFLICT' | 'VALIDATION_FAILED';
     message?: string;
   };
+  externalAgentRuntime?: (agentId: string) => ExternalAgentRuntimeSettings | null;
 }
 
 interface Harness {
@@ -142,7 +144,8 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
     ...(options.usageRecorder ? { usageRecorder: options.usageRecorder } : {}),
     ...(options.onReplayCaptured ? { onReplayCaptured: options.onReplayCaptured } : {}),
     ...(options.cancelGraceMs !== undefined ? { cancelGraceMs: options.cancelGraceMs } : {}),
-    ...(options.externalAgentPreflight ? { externalAgentPreflight: options.externalAgentPreflight } : {})
+    ...(options.externalAgentPreflight ? { externalAgentPreflight: options.externalAgentPreflight } : {}),
+    ...(options.externalAgentRuntime ? { externalAgentRuntime: options.externalAgentRuntime } : {})
   });
   cleanups.push(() => {
     rmSync(tempRoot, { recursive: true, force: true });
@@ -352,6 +355,67 @@ function addProfileAgent(h: Harness, id: string, profile: string): void {
       }
     })
   );
+}
+
+function addExternalAgent(h: Harness, args: string[] = [MOCK_AGENT_PATH]): void {
+  h.store.proactive.addAgent(
+    makeAgent({
+      id: 'external:qoder-cn',
+      name: 'Qoder CN',
+      workspaceId: WORKSPACE_ID,
+      command: process.execPath,
+      args,
+      permission: {
+        mode: 'full_access',
+        canCreateTasks: false,
+        allowedRoots: [],
+        proactiveDailyLimit: 50
+      }
+    })
+  );
+}
+
+async function withMockEnv<T>(
+  vars: Record<string, string | undefined>,
+  fn: () => Promise<T>
+): Promise<T> {
+  const previous = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(vars)) {
+    previous.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+function readConfigLog(logPath: string): Array<{
+  sessionId: string;
+  configId: string;
+  value: string;
+}> {
+  return readFileSync(logPath, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as { sessionId: string; configId: string; value: string });
+}
+
+function externalRuntimeSettings(
+  overrides: Partial<ExternalAgentRuntimeSettings> = {}
+): ExternalAgentRuntimeSettings {
+  return {
+    providerId: 'qoder-cn',
+    defaultModel: 'dfmodel',
+    effort: 'max',
+    startupTimeoutSeconds: 15,
+    ...overrides
+  };
 }
 
 describe('MCP bridge server config', () => {
@@ -1178,7 +1242,7 @@ describe('SessionManager with the mock ACP agent', () => {
 
   it('preflights external agents before start and probe with actionable guidance', async () => {
     const message =
-      '未检测到可用的外部智能体「Qoder CN」，请前往「智能体 → 外部智能体」查看安装指引并重新检测。';
+      '未检测到可用的外部智能体「Qoder CN」，请前往「设置 → 外部智能体」查看安装指引并重新检测。';
     const h = await createHarness({
       externalAgentPreflight: () => ({ ok: false, code: 'CONFLICT', message })
     });
@@ -1196,11 +1260,11 @@ describe('SessionManager with the mock ACP agent', () => {
     );
     await expect(h.manager.startSession({ taskId: externalTask.id })).rejects.toMatchObject({
       code: 'CONFLICT',
-      message: expect.stringContaining('智能体 → 外部智能体')
+      message: expect.stringContaining('设置 → 外部智能体')
     });
     await expect(h.manager.probeAgent('external:qoder-cn')).rejects.toMatchObject({
       code: 'CONFLICT',
-      message: expect.stringContaining('智能体 → 外部智能体')
+      message: expect.stringContaining('设置 → 外部智能体')
     });
     expect(h.store.getAgent('external:qoder-cn')?.health).toBe('error');
 
@@ -1219,7 +1283,7 @@ describe('SessionManager with the mock ACP agent', () => {
     );
     await expect(h.manager.startSession({ taskId: disabledTask.id })).rejects.toMatchObject({
       code: 'CONFLICT',
-      message: expect.stringContaining('智能体 → 外部智能体')
+      message: expect.stringContaining('设置 → 外部智能体')
     });
 
     const noCallback = await createHarness();
@@ -1237,7 +1301,7 @@ describe('SessionManager with the mock ACP agent', () => {
     );
     await expect(noCallback.manager.startSession({ taskId: missingTask.id })).rejects.toMatchObject({
       code: 'CONFLICT',
-      message: expect.stringContaining('智能体 → 外部智能体')
+      message: expect.stringContaining('设置 → 外部智能体')
     });
 
     const recoverBlocked = addImportedSession(h, {
@@ -1251,7 +1315,7 @@ describe('SessionManager with the mock ACP agent', () => {
     });
     await expect(h.manager.recoverSession(recoverBlocked.id)).rejects.toMatchObject({
       code: 'CONFLICT',
-      message: expect.stringContaining('智能体 → 外部智能体')
+      message: expect.stringContaining('设置 → 外部智能体')
     });
     const continueBlocked = addImportedSession(h, {
       id: 'sess-preflight-continue',
@@ -1263,7 +1327,7 @@ describe('SessionManager with the mock ACP agent', () => {
     });
     await expect(h.manager.continueSession(continueBlocked.id)).rejects.toMatchObject({
       code: 'CONFLICT',
-      message: expect.stringContaining('智能体 → 外部智能体')
+      message: expect.stringContaining('设置 → 外部智能体')
     });
   }, 20000);
 
@@ -1297,6 +1361,349 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(externalFailure).toMatchObject({ code: 'INTERNAL' });
     expect((externalFailure as Error).message).toContain('HTTP 401 Unauthorized');
     expect((externalFailure as Error).message).toContain('qodercn login');
+  }, 20000);
+
+  it('applies external agent runtime model, effort and startup timeout settings to new ACP sessions', async () => {
+    const configLog = path.join(os.tmpdir(), `cotask-runtime-config-${Date.now()}-${Math.random().toString(36).slice(2)}.log`);
+    const previousEnv = {
+      options: process.env['MOCK_ACP_SESSION_CONFIG_OPTIONS'],
+      log: process.env['MOCK_ACP_CONFIG_LOG']
+    };
+    process.env['MOCK_ACP_SESSION_CONFIG_OPTIONS'] = '1';
+    process.env['MOCK_ACP_CONFIG_LOG'] = configLog;
+    try {
+      const h = await createHarness({
+        externalAgentPreflight: () => ({ ok: true }),
+        externalAgentRuntime: (agentId) =>
+          agentId === 'external:qoder-cn'
+            ? {
+                providerId: 'qoder-cn',
+                defaultModel: 'dfmodel',
+                effort: 'max',
+                startupTimeoutSeconds: 15
+              }
+            : null
+      });
+      h.store.proactive.addAgent(
+        makeAgent({
+          id: 'external:qoder-cn',
+          name: 'Qoder CN',
+          command: process.execPath,
+          args: [MOCK_AGENT_PATH]
+        })
+      );
+      const task = h.store.proactive.createTask(
+        {
+          workspaceId: WORKSPACE_ID,
+          projectId: PROJECT_ID,
+          title: '外部智能体运行设置任务',
+          assigneeAgentId: 'external:qoder-cn'
+        },
+        { type: 'user' }
+      );
+      await h.manager.startSession({ taskId: task.id });
+      const lines = readFileSync(configLog, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { configId: string; value: string });
+      expect(lines).toEqual([
+        expect.objectContaining({ configId: 'model', value: 'dfmodel' }),
+        expect.objectContaining({ configId: 'thought_level', value: 'max' })
+      ]);
+    } finally {
+      if (previousEnv.options === undefined) delete process.env['MOCK_ACP_SESSION_CONFIG_OPTIONS'];
+      else process.env['MOCK_ACP_SESSION_CONFIG_OPTIONS'] = previousEnv.options;
+      if (previousEnv.log === undefined) delete process.env['MOCK_ACP_CONFIG_LOG'];
+      else process.env['MOCK_ACP_CONFIG_LOG'] = previousEnv.log;
+      rmSync(configLog, { force: true });
+    }
+  }, 20000);
+
+  it('maps a legacy saved model display name to the ACP option value', async () => {
+    const configLog = path.join(os.tmpdir(), `cotask-runtime-legacy-${Date.now()}-${Math.random().toString(36).slice(2)}.log`);
+    try {
+      const h = await createHarness({
+        externalAgentPreflight: () => ({ ok: true }),
+        externalAgentRuntime: (agentId) =>
+          agentId === 'external:qoder-cn'
+            ? externalRuntimeSettings({ defaultModel: 'deepseek-flash' })
+            : null
+      });
+      await withMockEnv(
+        { MOCK_ACP_SESSION_CONFIG_OPTIONS: '1', MOCK_ACP_CONFIG_LOG: configLog },
+        async () => {
+          addExternalAgent(h);
+          const task = h.store.proactive.createTask(
+            {
+              workspaceId: WORKSPACE_ID,
+              projectId: PROJECT_ID,
+              title: '外部智能体旧模型名兼容',
+              assigneeAgentId: 'external:qoder-cn'
+            },
+            { type: 'user' }
+          );
+          await h.manager.startSession({ taskId: task.id });
+          expect(readConfigLog(configLog)).toEqual([
+            expect.objectContaining({ configId: 'model', value: 'dfmodel' }),
+            expect.objectContaining({ configId: 'thought_level', value: 'max' })
+          ]);
+        }
+      );
+    } finally {
+      rmSync(configLog, { force: true });
+    }
+  }, 20000);
+
+  it('reapplies external agent runtime settings when recovering a resumed session', async () => {
+    const h = await createHarness({
+      externalAgentPreflight: () => ({ ok: true }),
+      externalAgentRuntime: (agentId) =>
+        agentId === 'external:qoder-cn' ? externalRuntimeSettings() : null
+    });
+    const configLog = path.join(h.tempRoot, 'config.log');
+    await withMockEnv(
+      { MOCK_ACP_SESSION_CONFIG_OPTIONS: '1', MOCK_ACP_CONFIG_LOG: configLog },
+      async () => {
+        addExternalAgent(h);
+        const imported = addImportedSession(h, {
+          id: 'sess-recover-runtime',
+          origin: 'local',
+          status: 'error',
+          agentId: 'external:qoder-cn',
+          acpSessionId: 'mock-session-1'
+        });
+        const recovered = await h.manager.recoverSession(imported.id);
+        expect(recovered).toMatchObject({ status: 'idle', acpSessionId: 'mock-session-1' });
+        expect(readConfigLog(configLog)).toEqual([
+          { sessionId: 'mock-session-1', configId: 'model', value: 'dfmodel' },
+          { sessionId: 'mock-session-1', configId: 'thought_level', value: 'max' }
+        ]);
+      }
+    );
+  }, 20000);
+
+  it('reapplies external agent runtime settings when continuing a resumed imported session', async () => {
+    const h = await createHarness({
+      externalAgentPreflight: () => ({ ok: true }),
+      externalAgentRuntime: (agentId) =>
+        agentId === 'external:qoder-cn' ? externalRuntimeSettings() : null
+    });
+    const configLog = path.join(h.tempRoot, 'config.log');
+    await withMockEnv(
+      { MOCK_ACP_SESSION_CONFIG_OPTIONS: '1', MOCK_ACP_CONFIG_LOG: configLog },
+      async () => {
+        addExternalAgent(h);
+        const imported = addImportedSession(h, {
+          id: 'sess-continue-resume-runtime',
+          agentId: 'external:qoder-cn',
+          acpSessionId: 'mock-session-1'
+        });
+        const result = await h.manager.continueSession(imported.id);
+        expect(result).toMatchObject({ method: 'resume', historyReplayed: false });
+        expect(readConfigLog(configLog)).toEqual([
+          { sessionId: 'mock-session-1', configId: 'model', value: 'dfmodel' },
+          { sessionId: 'mock-session-1', configId: 'thought_level', value: 'max' }
+        ]);
+      }
+    );
+  }, 20000);
+
+  it('applies external agent runtime settings after continuing through load fallback', async () => {
+    const h = await createHarness({
+      externalAgentPreflight: () => ({ ok: true }),
+      externalAgentRuntime: (agentId) =>
+        agentId === 'external:qoder-cn' ? externalRuntimeSettings() : null
+    });
+    const configLog = path.join(h.tempRoot, 'config.log');
+    await withMockEnv(
+      { MOCK_ACP_SESSION_CONFIG_OPTIONS: '1', MOCK_ACP_CONFIG_LOG: configLog },
+      async () => {
+        addExternalAgent(h, [MOCK_AGENT_PATH, '--profile', 'load-only']);
+        const imported = addImportedSession(h, {
+          id: 'sess-continue-load-runtime',
+          agentId: 'external:qoder-cn',
+          acpSessionId: 'mock-session-1'
+        });
+        const result = await h.manager.continueSession(imported.id);
+        expect(result).toMatchObject({ method: 'load', historyReplayed: true });
+        expect(readConfigLog(configLog)).toEqual([
+          { sessionId: 'mock-session-1', configId: 'model', value: 'dfmodel' },
+          { sessionId: 'mock-session-1', configId: 'thought_level', value: 'max' }
+        ]);
+      }
+    );
+  }, 20000);
+
+  it('keeps the session runnable when applying one runtime config option fails', async () => {
+    const h = await createHarness({
+      externalAgentPreflight: () => ({ ok: true }),
+      externalAgentRuntime: (agentId) =>
+        agentId === 'external:qoder-cn' ? externalRuntimeSettings() : null
+    });
+    const configLog = path.join(h.tempRoot, 'config.log');
+    await withMockEnv(
+      {
+        MOCK_ACP_SESSION_CONFIG_OPTIONS: '1',
+        MOCK_ACP_CONFIG_LOG: configLog,
+        MOCK_ACP_CONFIG_REJECT_IDS: 'thought_level'
+      },
+      async () => {
+        addExternalAgent(h);
+        const task = h.store.proactive.createTask(
+          {
+            workspaceId: WORKSPACE_ID,
+            projectId: PROJECT_ID,
+            title: '外部智能体配置失败不阻断',
+            assigneeAgentId: 'external:qoder-cn'
+          },
+          { type: 'user' }
+        );
+        const session = await h.manager.startSession({ taskId: task.id });
+        expect(session.status).toBe('idle');
+        expect(h.manager.hasLiveSession(session.id)).toBe(true);
+        expect(readConfigLog(configLog)).toEqual([
+          expect.objectContaining({ configId: 'model', value: 'dfmodel' })
+        ]);
+      }
+    );
+  }, 20000);
+
+  it('leaves sessions untouched when the agent declares no config options', async () => {
+    const h = await createHarness({
+      externalAgentPreflight: () => ({ ok: true }),
+      externalAgentRuntime: (agentId) =>
+        agentId === 'external:qoder-cn' ? externalRuntimeSettings() : null
+    });
+    const configLog = path.join(h.tempRoot, 'config.log');
+    await withMockEnv(
+      { MOCK_ACP_SESSION_CONFIG_OPTIONS: '0', MOCK_ACP_CONFIG_LOG: configLog },
+      async () => {
+        addExternalAgent(h);
+        const task = h.store.proactive.createTask(
+          {
+            workspaceId: WORKSPACE_ID,
+            projectId: PROJECT_ID,
+            title: '外部智能体无配置项',
+            assigneeAgentId: 'external:qoder-cn'
+          },
+          { type: 'user' }
+        );
+        const session = await h.manager.startSession({ taskId: task.id });
+        expect(session.status).toBe('idle');
+        expect(h.manager.hasLiveSession(session.id)).toBe(true);
+        expect(existsSync(configLog)).toBe(false);
+      }
+    );
+  }, 20000);
+
+  it('matches category-null options by id and skips unmatched models', async () => {
+    const h = await createHarness({
+      externalAgentPreflight: () => ({ ok: true }),
+      externalAgentRuntime: (agentId) =>
+        agentId === 'external:qoder-cn' ? externalRuntimeSettings() : null
+    });
+    const configLog = path.join(h.tempRoot, 'config.log');
+    await withMockEnv(
+      {
+        MOCK_ACP_SESSION_CONFIG_OPTIONS: '1',
+        MOCK_ACP_CONFIG_LOG: configLog,
+        MOCK_ACP_CONFIG_NULL_CATEGORY: '1',
+        MOCK_ACP_CONFIG_MODEL_CHOICES: 'auto,qfmodel'
+      },
+      async () => {
+        addExternalAgent(h);
+        const task = h.store.proactive.createTask(
+          {
+            workspaceId: WORKSPACE_ID,
+            projectId: PROJECT_ID,
+            title: '外部智能体空分类匹配',
+            assigneeAgentId: 'external:qoder-cn'
+          },
+          { type: 'user' }
+        );
+        const session = await h.manager.startSession({ taskId: task.id });
+        expect(session.status).toBe('idle');
+        expect(readConfigLog(configLog)).toEqual([
+          expect.objectContaining({ configId: 'thought_level', value: 'max' })
+        ]);
+      }
+    );
+  }, 20000);
+
+  it('propagates startup timeout to initialize', async () => {
+    const h = await createHarness({
+      externalAgentPreflight: () => ({ ok: true }),
+      externalAgentRuntime: (agentId) =>
+        agentId === 'external:qoder-cn'
+          ? externalRuntimeSettings({ startupTimeoutSeconds: 1 })
+          : null
+    });
+    const slowAgentPath = path.join(h.tempRoot, 'slow-initialize.cjs');
+    writeFileSync(
+      slowAgentPath,
+      [
+        "const readline = require('node:readline');",
+        "const rl = readline.createInterface({ input: process.stdin });",
+        "rl.on('line', (line) => {",
+        "  let msg; try { msg = JSON.parse(line); } catch { return; }",
+        "  if (msg && msg.method === 'initialize' && msg.id !== undefined) {",
+        '    setTimeout(() => {',
+        "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: 'slow-init' } } }) + '\\n');",
+        '    }, 3000);',
+        '  }',
+        '});'
+      ].join('\n'),
+      'utf8'
+    );
+    addExternalAgent(h, [slowAgentPath]);
+    const task = h.store.proactive.createTask(
+      {
+        workspaceId: WORKSPACE_ID,
+        projectId: PROJECT_ID,
+        title: '外部智能体启动超时',
+        assigneeAgentId: 'external:qoder-cn'
+      },
+      { type: 'user' }
+    );
+    const startedAt = Date.now();
+    const failure = await h.manager.startSession({ taskId: task.id }).catch((error: unknown) => error);
+    const elapsed = Date.now() - startedAt;
+    expect(failure).toMatchObject({ code: 'INTERNAL' });
+    expect((failure as Error).message).toContain('启动智能体会话失败');
+    expect((failure as Error).message).toContain('1000ms');
+    expect(elapsed).toBeGreaterThanOrEqual(800);
+    expect(elapsed).toBeLessThan(2500);
+  }, 20000);
+
+  it('propagates startup timeout to session/load fallback when continuing', async () => {
+    const h = await createHarness({
+      externalAgentPreflight: () => ({ ok: true }),
+      externalAgentRuntime: (agentId) =>
+        agentId === 'external:qoder-cn'
+          ? externalRuntimeSettings({ startupTimeoutSeconds: 1 })
+          : null
+    });
+    await withMockEnv(
+      { MOCK_ACP_SESSION_CONFIG_OPTIONS: undefined, MOCK_ACP_LOAD_DELAY_MS: '3000' },
+      async () => {
+        addExternalAgent(h, [MOCK_AGENT_PATH, '--profile', 'load-only']);
+        const imported = addImportedSession(h, {
+          id: 'sess-continue-load-timeout',
+          agentId: 'external:qoder-cn',
+          acpSessionId: 'mock-session-1'
+        });
+        const startedAt = Date.now();
+        const failure = await h.manager
+          .continueSession(imported.id)
+          .catch((error: unknown) => error);
+        const elapsed = Date.now() - startedAt;
+        expect(failure).toMatchObject({ code: 'INTERNAL' });
+        expect((failure as Error).message).toContain('继续会话失败');
+        expect((failure as Error).message).toMatch(/超时|timed out/);
+        expect(elapsed).toBeGreaterThanOrEqual(800);
+        expect(elapsed).toBeLessThan(2500);
+      }
+    );
   }, 20000);
 
   it('appends the qodercn login hint on recover and continue failures only for Qoder CN', async () => {

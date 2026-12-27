@@ -11,6 +11,7 @@ import type {
   KillTerminalRequest,
   KillTerminalResponse,
   ListSessionsResponse,
+  LoadSessionResponse,
   NewSessionResponse,
   PromptResponse,
   ReadTextFileRequest,
@@ -20,6 +21,7 @@ import type {
   RequestPermissionOutcome,
   RequestPermissionRequest,
   RequestPermissionResponse,
+  ResumeSessionResponse,
   SessionInfo,
   TerminalOutputRequest,
   TerminalOutputResponse,
@@ -364,10 +366,22 @@ export interface AcpLoadSessionParams extends AcpRequestOptions {
   mcpServers?: unknown[];
 }
 
+export interface AcpLoadSessionResult {
+  /** Dynamic session config options returned by `session/load`; may be empty or absent. */
+  configOptions: Array<Record<string, unknown>> | null;
+  raw: LoadSessionResponse;
+}
+
 export interface AcpResumeSessionParams extends AcpRequestOptions {
   sessionId: string;
   cwd?: string;
   mcpServers?: unknown[];
+}
+
+export interface AcpResumeSessionResult {
+  /** Dynamic session config options returned by `session/resume`; may be empty or absent. */
+  configOptions: Array<Record<string, unknown>> | null;
+  raw: ResumeSessionResponse;
 }
 
 /** Re-exported SDK shapes used by client handlers. */
@@ -388,6 +402,7 @@ export type {
   RequestPermissionOutcome,
   RequestPermissionRequest,
   RequestPermissionResponse,
+  ResumeSessionResponse,
   SessionInfo,
   TerminalOutputRequest,
   TerminalOutputResponse,

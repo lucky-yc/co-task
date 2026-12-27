@@ -103,3 +103,61 @@ export const externalAgentSetExecutablePathInputSchema = z
 export type ExternalAgentSetExecutablePathInput = z.infer<
   typeof externalAgentSetExecutablePathInputSchema
 >;
+
+export const EXTERNAL_AGENT_EFFORT_IDS = ['high', 'max', 'low', 'none'] as const;
+export type ExternalAgentEffort = (typeof EXTERNAL_AGENT_EFFORT_IDS)[number];
+
+export const EXTERNAL_AGENT_MODEL_VALUE_MAX_LENGTH = 128;
+function hasControlCharacters(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+const externalAgentModelValueSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(EXTERNAL_AGENT_MODEL_VALUE_MAX_LENGTH)
+  .refine((value) => !hasControlCharacters(value), {
+    message: '模型标识不能包含控制字符'
+  });
+
+export const externalAgentModelOptionSchema = z
+  .object({
+    value: externalAgentModelValueSchema,
+    name: z.string().trim().min(1).max(200),
+    description: z.string().max(500).nullable()
+  })
+  .strict();
+export type ExternalAgentModelOption = z.infer<typeof externalAgentModelOptionSchema>;
+
+export const externalAgentModelListOutputSchema = z
+  .object({
+    models: z.array(externalAgentModelOptionSchema).max(200)
+  })
+  .strict();
+export type ExternalAgentModelListOutput = z.infer<typeof externalAgentModelListOutputSchema>;
+
+export const externalAgentRuntimeSettingsSchema = z
+  .object({
+    providerId: externalAgentProviderIdSchema,
+    defaultModel: externalAgentModelValueSchema.nullable(),
+    effort: z.enum(EXTERNAL_AGENT_EFFORT_IDS),
+    startupTimeoutSeconds: z.number().int().min(1).max(600).nullable()
+  })
+  .strict();
+export type ExternalAgentRuntimeSettings = z.infer<typeof externalAgentRuntimeSettingsSchema>;
+export type ExternalAgentDefaultModel = NonNullable<ExternalAgentRuntimeSettings['defaultModel']>;
+
+export const externalAgentRuntimeSettingsOutputSchema = z
+  .object({ settings: externalAgentRuntimeSettingsSchema })
+  .strict();
+export type ExternalAgentRuntimeSettingsOutput = z.infer<
+  typeof externalAgentRuntimeSettingsOutputSchema
+>;
+
+export const externalAgentRuntimeSettingsInputSchema = externalAgentRuntimeSettingsSchema;
+export type ExternalAgentRuntimeSettingsInput = ExternalAgentRuntimeSettings;

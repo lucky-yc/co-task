@@ -22,6 +22,7 @@ import {
   Monitor,
   Moon,
   Palette,
+  Plug,
   Search,
   Server,
   ShieldCheck,
@@ -51,11 +52,12 @@ import { PERMISSION_MODE_LABEL, PROTOTYPE_VERSION_LABEL } from '../fixtures/data
 import type { Agent } from '../fixtures/types';
 import { HealthBadge } from '../components/common';
 import { AppStatusBar, resolveDbStatus, type StatusTone } from '../components/AppStatusBar';
+import { ExternalAgentsSettings } from '../components/ExternalAgentsSettings';
 import { requestWidgetPreview } from '../lib/widgetPreview';
 import { usePrototypeStore } from '../store';
 
 type SettingsGroup = '界面' | '智能体' | '工作区';
-type SettingsSectionId = 'appearance' | 'widget' | 'agents' | 'models' | 'workspace';
+type SettingsSectionId = 'appearance' | 'widget' | 'agents' | 'external' | 'models' | 'workspace';
 
 interface SettingsSectionDef {
   id: SettingsSectionId;
@@ -92,6 +94,14 @@ const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionDef> = [
     description: 'ACP 连接 · 权限模式 · 主动建任务',
     keywords: '智能体 Agent ACP 连接 权限 模式 主动建任务 审计 能力 认证 内置 自定义',
     icon: Bot
+  },
+  {
+    id: 'external',
+    group: '智能体',
+    title: '外部智能体',
+    description: '外部智能体的安装、登录和状态。',
+    keywords: '外部智能体 外部 CLI 安装 登录 状态 检测 更新 运行 路径 可安装 目录 入口',
+    icon: Plug
   },
   {
     id: 'models',
@@ -1156,6 +1166,8 @@ export function SettingsPage({
       panel = <WidgetSection pendingTodos={todosCount} onOpenPreview={requestWidgetPreview} />;
     } else if (visibleActiveId === 'agents') {
       panel = <AgentsSection agents={agents} onOpenAgents={() => navigate('/agents')} />;
+    } else if (visibleActiveId === 'external') {
+      panel = <ExternalAgentsSettings />;
     } else if (visibleActiveId === 'models') {
       panel = <ModelsSection onOpenModels={() => navigate('/agents?tab=models')} />;
     } else if (visibleActiveId === 'workspace') {

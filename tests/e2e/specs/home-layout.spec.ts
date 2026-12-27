@@ -353,7 +353,10 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await expect(builtin.locator('[data-agent-logo]')).toHaveCount(0);
       await expect(builtin.locator('.ui-avatar')).toBeVisible();
 
-      await page.getByRole('group', { name: '配置类型' }).getByRole('button', { name: '外部智能体', exact: true }).click();
+      await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '设置', exact: true }).click();
+      await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
+      await page.getByTestId('settings-nav-external').click();
+      await expect(page.getByTestId('settings-panel-external')).toBeVisible();
       const externalCard = page.getByTestId('external-agent-card-qoder-cn');
       await expect(externalCard).toBeVisible();
       const logo = page.getByTestId('external-agent-logo-qoder-cn');

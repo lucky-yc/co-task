@@ -15,7 +15,7 @@ CoTask 已具备 ACP v1 宿主（`packages/acp-host`）与会话管理器（`app
   - npm shim：`{ command: nodeAbs, args: [entryJs, '--acp'] }`；若使用 Electron 可执行文件作为 Node，会话启动器保留 `ELECTRON_RUN_AS_NODE=1`（沿用现有机制）。
 - 始终 `shell: false`，argv 固定以 `--acp` 结尾；**不注入 `--yolo`、`--dangerously-skip-permissions` 或任何默认放行参数**。
 - 保留用户默认的 `QODERCN_CONFIG_DIR` / `~/.qoder-cn` 登录态；不读取、不复制、不注入 `.auth/` 凭据；不自动拉起浏览器登录。
-- 启动器写入 `agents.command/args`，现有 `SessionManager.spawnHostFor` 与 `probeAgent` 直接复用，避免第二套会话实现；会话创建/探测前 preflight 检查外部 Agent 行存在、enabled、可执行文件/入口仍存在，失败给出中文可操作提示并指向「智能体 → 外部智能体」。
+- 启动器写入 `agents.command/args`，现有 `SessionManager.spawnHostFor` 与 `probeAgent` 直接复用，避免第二套会话实现；会话创建/探测前 preflight 检查外部 Agent 行存在、enabled、可执行文件/入口仍存在，失败给出中文可操作提示并指向「设置 → 外部智能体」（ADR-0025 起由原「智能体 → 外部智能体」迁移）。
 - 进程退出/取消/超时沿用 `@cotask/acp-host` 的进程树终止（Windows `taskkill /T /F`，POSIX 进程组信号）。
 
 ### 2. 权限映射与诚实降级

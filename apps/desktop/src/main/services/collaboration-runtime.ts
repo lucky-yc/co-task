@@ -5,6 +5,8 @@ import {
   IPC_CHANNELS,
   applyTaskTransition,
   type AgentDto,
+  type ExternalAgentProviderId,
+  type ExternalAgentRuntimeSettings,
   type McpAuditRecord,
   type ProjectDto,
   type SessionDto,
@@ -258,6 +260,9 @@ export async function createCollaborationRuntime(
   }
   const usageService = new UsageService({ appDb, workspaceId, onLog: log });
   let sessionSyncService: SessionSyncService | null = null;
+  let externalAgentRuntimeLookup:
+    | ((providerId: ExternalAgentProviderId) => ExternalAgentRuntimeSettings | null)
+    | null = null;
   const sessionManager = new SessionManager({
     store: collabStore,
     workspaceId,
@@ -277,6 +282,10 @@ export async function createCollaborationRuntime(
         agent,
         getExternalAgentRecord(appDb, agent.id.slice('external:'.length))
       );
+    },
+    externalAgentRuntime: (agentId) => {
+      if (!appDb.db || !agentId.startsWith('external:')) return null;
+      return externalAgentRuntimeLookup?.(agentId.slice('external:'.length) as ExternalAgentProviderId) ?? null;
     },
     onLog: log
   });
@@ -354,6 +363,8 @@ export async function createCollaborationRuntime(
     ...(externalAgentUpdateUrl ? { latestVersionUrl: externalAgentUpdateUrl } : {}),
     ...(process.env['COTASK_LOG_LEVEL'] === 'silent' ? {} : { log })
   });
+  externalAgentRuntimeLookup = (providerId) =>
+    externalAgentService.getStoredRuntimeSettings(providerId);
   if (ready && process.env['COTASK_DISABLE_EXTERNAL_AGENTS_STARTUP'] !== '1') {
     externalAgentService.scheduleStartupTasks();
   }
@@ -552,6 +563,14 @@ export async function createCollaborationRuntime(
     }),
     [IPC_CHANNELS.externalAgentsVerify]: async (input) => ({
       agent: await externalAgentService.verify(input.providerId)
+    }),
+    [IPC_CHANNELS.externalAgentsListModels]: (input) =>
+      externalAgentService.listModels(input.providerId),
+    [IPC_CHANNELS.externalAgentsGetRuntimeSettings]: (input) => ({
+      settings: externalAgentService.getRuntimeSettings(input.providerId)
+    }),
+    [IPC_CHANNELS.externalAgentsSetRuntimeSettings]: (input) => ({
+      settings: externalAgentService.setRuntimeSettings(input)
     }),
     [IPC_CHANNELS.sessionsList]: () => ({ sessions: collabStore.listSessions(workspaceId) }),
     [IPC_CHANNELS.sessionsGet]: (input) => {
