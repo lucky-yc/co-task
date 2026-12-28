@@ -2,6 +2,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
+import { startTaskAndWaitForAnalysis } from './support/session';
 
 const LATENCY_TARGET_MS = 100;
 const FRAME_BUDGET_MS = 1000 / 60;
@@ -70,13 +71,7 @@ async function createTaskAndStartSession(page: Page, title: string): Promise<voi
   await card.click();
   const detail = page.getByTestId('task-detail-dialog');
   await expect(detail).toBeVisible();
-  await detail.getByRole('button', { name: '开始执行', exact: true }).click();
-  const openButton = detail.getByRole('button', { name: '打开会话', exact: true });
-  await expect(openButton).toBeVisible({ timeout: 20_000 });
-  await openButton.click();
-  await expect(detail).toBeHidden();
-  await expect(page.getByRole('heading', { level: 2, name: title, exact: true })).toBeVisible();
-  await expect(page.getByLabel('发送消息')).toBeVisible();
+  await startTaskAndWaitForAnalysis(page, detail, title);
 }
 
 async function installPongBubbleMarks(page: Page): Promise<void> {
@@ -192,10 +187,14 @@ test.describe('CoTask M7 性能补测 @perf', () => {
 
       const input = page.getByLabel('发送消息');
       const sendButton = page.getByRole('button', { name: '发送', exact: true });
+      const baseTurnCount = await page.locator('[data-testid^="turn-footer-"]').count();
+      expect(baseTurnCount).toBe(1);
       for (let index = 0; index < LATENCY_SAMPLES; index += 1) {
         await input.fill('ping');
         await sendButton.click();
-        await expect(page.locator('[data-testid^="turn-footer-"]')).toHaveCount(index + 1, { timeout: 20_000 });
+        await expect(page.locator('[data-testid^="turn-footer-"]')).toHaveCount(baseTurnCount + index + 1, {
+          timeout: 20_000
+        });
         await expect(page.getByTestId('session-status')).toContainText('空闲');
       }
 

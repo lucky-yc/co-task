@@ -2232,10 +2232,14 @@ describe('SessionManager with the mock ACP agent', () => {
     });
   }, 30000);
 
-  it('derives the initial session title from the first prompt, capped at 15 characters', async () => {
+  it('derives the initial session title from the first prompt for placeholder tasks, capped at 15 characters', async () => {
     const h = await createHarness({ mode: 'full_access' });
+    const placeholderTask = h.store.proactive.createTask(
+      { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, title: '新会话 · 待补充', assigneeAgentId: h.agentId },
+      { type: 'user' }
+    );
     const prompt = '请帮我把登录页面的空白问题排查一下并补上回归测试用例';
-    const session = await h.manager.startSession({ taskId: h.taskId, agentId: h.agentId, prompt });
+    const session = await h.manager.startSession({ taskId: placeholderTask.id, agentId: h.agentId, prompt });
     expect(Array.from(session.title).length).toBeLessThanOrEqual(15);
     expect(session.title.endsWith('…')).toBe(true);
     await waitForTurn(h, session.id);
@@ -2259,7 +2263,7 @@ describe('SessionManager with the mock ACP agent', () => {
       { type: 'user' }
     );
     const named = await h.manager.startSession({ taskId: namedTask.id, prompt: '这是一段新的提问内容' });
-    expect(named.title).toBe('这是一段新的提问内容');
+    expect(named.title).toBe('保留任务标题');
     await waitForTurn(h, named.id);
 
     const noPrompt = await h.manager.startSession({ taskId: h.taskId });

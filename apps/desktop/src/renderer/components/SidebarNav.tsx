@@ -1,7 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject
+} from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
+  Archive,
   Bot,
   Check,
   ChevronRight,
@@ -12,6 +21,7 @@ import {
   LayoutDashboard,
   ListFilter,
   MoreHorizontal,
+  Pencil,
   Plus,
   Search,
   Settings,
@@ -26,6 +36,7 @@ import { countPresetAgents, usePresetAgents } from '../lib/presetAgents';
 import { groupSessionsByWorkspace, hasWorkspaceDirectory, sortSessions } from '../lib/sessionWorkspace';
 import { ModalContent } from './ModalContent';
 import { AgentLogo } from './AgentLogo';
+import '../sidebar-extra.css';
 
 type SortMode = 'recent' | 'name';
 type GroupMode = 'workspace' | 'agent';
@@ -139,28 +150,101 @@ function SessionRow({
   session,
   agent,
   active,
-  onOpen
+  onOpen,
+  menuOpen,
+  menuRef,
+  onToggleMenu,
+  onMenuKeyDown,
+  onRequestRename,
+  onRequestDelete,
+  onArchive
 }: {
   session: Session;
   agent?: Agent;
   active: boolean;
   onOpen: () => void;
+  menuOpen: boolean;
+  menuRef: RefObject<HTMLDivElement | null>;
+  onToggleMenu: (session: Session, trigger: HTMLButtonElement) => void;
+  onMenuKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
+  onRequestRename: (session: Session) => void;
+  onRequestDelete: (session: Session) => void;
+  onArchive: (session: Session) => void;
 }) {
   return (
-    <button
-      type="button"
-      className={cn('sb-session', active && 'is-active')}
-      aria-current={active ? 'true' : undefined}
-      aria-label={`打开会话：${session.title}`}
-      onClick={onOpen}
+    <div
+      className={cn(
+        'sb-session-row',
+        active && 'is-active',
+        menuOpen && 'is-menu-open'
+      )}
     >
-      <AgentLogo
-        agent={agent}
-        size="sm"
-        fallback={<span className="sb-session__dot" data-status={session.status} aria-hidden="true" />}
-      />
-      <span className="sb-session__title">{session.title}</span>
-    </button>
+      <button
+        type="button"
+        className={cn('sb-session', active && 'is-active')}
+        aria-current={active ? 'true' : undefined}
+        aria-label={`打开会话：${session.title}`}
+        onClick={onOpen}
+      >
+        <AgentLogo
+          agent={agent}
+          size="sm"
+          fallback={<span className="sb-session__dot" data-status={session.status} aria-hidden="true" />}
+        />
+        <span className="sb-session__title">{session.title}</span>
+      </button>
+      <button
+        type="button"
+        className="sb-icon-btn sb-session__more"
+        aria-label={`${session.title} 更多操作`}
+        title="更多"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggleMenu(session, event.currentTarget);
+        }}
+      >
+        <MoreHorizontal size={15} aria-hidden="true" />
+      </button>
+      {menuOpen ? (
+        <div
+          ref={menuRef}
+          className="sb-menu sb-session__menu"
+          role="menu"
+          aria-label={`${session.title} 更多操作`}
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={onMenuKeyDown}
+          data-sb-menu-root="true"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="sb-menu__item"
+            onClick={() => onRequestRename(session)}
+          >
+            <Pencil size={13} aria-hidden="true" /> 修改名称
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="sb-menu__item"
+            onClick={() => onArchive(session)}
+          >
+            <Archive size={13} aria-hidden="true" /> 归档
+          </button>
+          <div className="sb-menu__sep" aria-hidden="true" />
+          <button
+            type="button"
+            role="menuitem"
+            className="sb-menu__item sb-menu__item--danger"
+            onClick={() => onRequestDelete(session)}
+          >
+            <Trash2 size={13} aria-hidden="true" /> 删除
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -177,25 +261,43 @@ export function SidebarNav() {
   const [query, setQuery] = useState('');
   const [openSortMenu, setOpenSortMenu] = useState<'workspace' | 'recent' | null>(null);
   const [moreKey, setMoreKey] = useState<string | null>(null);
+  const [sessionMenuId, setSessionMenuId] = useState<string | null>(null);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = useState(false);
   const [workspaceName, setWorkspaceName] = useState('');
   const [workspacePath, setWorkspacePath] = useState('');
+  const [renameTarget, setRenameTarget] = useState<Session | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [renameTouched, setRenameTouched] = useState(false);
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const sessionMenuRef = useRef<HTMLDivElement>(null);
+  const sessionMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     savePrefs(prefs);
   }, [prefs]);
 
   useEffect(() => {
-    if (!openSortMenu && !moreKey) return;
+    if (!openSortMenu && !moreKey && !sessionMenuId) return;
     const onDocumentClick = () => {
       setOpenSortMenu(null);
       setMoreKey(null);
+      setSessionMenuId(null);
     };
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         setOpenSortMenu(null);
         setMoreKey(null);
+        if (sessionMenuId) {
+          setSessionMenuId(null);
+          const trigger = sessionMenuTriggerRef.current;
+          window.requestAnimationFrame(() => {
+            if (trigger?.isConnected) trigger.focus();
+          });
+        }
       }
     };
     document.addEventListener('click', onDocumentClick);
@@ -204,32 +306,113 @@ export function SidebarNav() {
       document.removeEventListener('click', onDocumentClick);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [openSortMenu, moreKey]);
+  }, [openSortMenu, moreKey, sessionMenuId]);
+
+  useEffect(() => {
+    if (!sessionMenuId) return;
+    const firstItem = sessionMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+    firstItem?.focus();
+  }, [sessionMenuId]);
+
+  const visibleSessions = useMemo(
+    () => store.sessions.filter((session) => session.archived !== true),
+    [store.sessions]
+  );
+
+  const closeSessionMenu = (restoreFocus = false) => {
+    setSessionMenuId(null);
+    if (restoreFocus) {
+      const trigger = sessionMenuTriggerRef.current;
+      window.requestAnimationFrame(() => {
+        if (trigger?.isConnected) trigger.focus();
+      });
+    }
+  };
+
+  const handleToggleSessionMenu = (session: Session, trigger: HTMLButtonElement) => {
+    sessionMenuTriggerRef.current = trigger;
+    setOpenSortMenu(null);
+    setMoreKey(null);
+    setSessionMenuId((current) => (current === session.id ? null : session.id));
+  };
+
+  const handleSessionMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    );
+    if (items.length === 0) return;
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowDown') {
+      nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+    } else if (event.key === 'ArrowUp') {
+      nextIndex = currentIndex <= 0 ? items.length - 1 : currentIndex - 1;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = items.length - 1;
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSessionMenu(true);
+      return;
+    } else if (event.key === 'Tab') {
+      closeSessionMenu();
+      return;
+    }
+    if (nextIndex !== null) {
+      event.preventDefault();
+      items[nextIndex]?.focus();
+    }
+  };
+
+  const handleRequestRename = (session: Session) => {
+    closeSessionMenu();
+    setRenameTarget(session);
+    setRenameValue(session.title);
+    setRenameTouched(false);
+  };
+
+  const handleRequestDelete = (session: Session) => {
+    closeSessionMenu();
+    setDeleteTarget(session);
+  };
+
+  const handleArchiveSession = async (session: Session) => {
+    closeSessionMenu();
+    await store.archiveSession(session.id);
+    const archived =
+      usePrototypeStore.getState().sessions.find((item) => item.id === session.id)?.archived === true;
+    if (archived && activeSessionId === session.id) {
+      navigate('/sessions', { replace: true });
+    }
+  };
 
   const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
   const onSessionsPage = normalizedPath === '/sessions';
   const sessionParams = new URLSearchParams(location.search);
   const sessionParam = sessionParams.get('session');
   const taskParam = sessionParams.get('task');
+  const findVisibleSession = (value: string | null) =>
+    value
+      ? visibleSessions.find((session) => session.id === value || session.taskId === value)
+      : undefined;
+  const parameterSession = findVisibleSession(sessionParam) ?? findVisibleSession(taskParam);
   const activeSessionId = !onSessionsPage
     ? null
-    : sessionParam &&
-        store.sessions.some((session) => session.id === sessionParam || session.taskId === sessionParam)
-      ? (store.sessions.find((session) => session.id === sessionParam || session.taskId === sessionParam)?.id ?? null)
-      : taskParam &&
-          store.sessions.some((session) => session.taskId === taskParam || session.id === taskParam)
-        ? (store.sessions.find((session) => session.taskId === taskParam || session.id === taskParam)?.id ?? null)
-        : sessionParams.get('new') === '1'
-          ? null
-          : (store.sessions[0]?.id ?? null);
+    : parameterSession
+      ? parameterSession.id
+      : sessionParams.get('new') === '1'
+        ? null
+        : (visibleSessions[0]?.id ?? null);
 
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase();
-    if (!keyword) return store.sessions;
-    return store.sessions.filter((session) =>
+    if (!keyword) return visibleSessions;
+    return visibleSessions.filter((session) =>
       `${session.title} ${session.summary}`.toLowerCase().includes(keyword)
     );
-  }, [store.sessions, query]);
+  }, [visibleSessions, query]);
 
   const workspaceSessions = useMemo(
     () => filtered.filter((session) => hasWorkspaceDirectory(session)),
@@ -369,6 +552,58 @@ export function SidebarNav() {
     store.pushToast(`已新建工作区「${name}」`, 'success');
   };
 
+  const handleRenameSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!renameTarget || renameBusy) return;
+    const title = renameValue.trim();
+    if (!title) {
+      setRenameTouched(true);
+      return;
+    }
+    const target = renameTarget;
+    setRenameBusy(true);
+    try {
+      await store.renameSession(target.id, title);
+      const updated = usePrototypeStore.getState().sessions.find((item) => item.id === target.id);
+      if (updated && updated.title.trim() === title) {
+        setRenameTarget(null);
+        setRenameTouched(false);
+      }
+    } finally {
+      setRenameBusy(false);
+    }
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget || deleteBusy) return;
+    const target = deleteTarget;
+    setDeleteBusy(true);
+    try {
+      await store.deleteSession(target.id);
+      const stillExists = usePrototypeStore.getState().sessions.some((item) => item.id === target.id);
+      if (stillExists) return;
+      if (activeSessionId === target.id) {
+        navigate('/sessions', { replace: true });
+      }
+      setDeleteTarget(null);
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const handleSessionDialogCloseAutoFocus = (event: Event) => {
+    event.preventDefault();
+    const trigger = sessionMenuTriggerRef.current;
+    if (trigger?.isConnected) {
+      trigger.focus();
+      return;
+    }
+    const main = document.getElementById('main-content');
+    if (main instanceof HTMLElement) {
+      main.focus();
+    }
+  };
+
   const renderSortMenu = (section: 'workspace' | 'recent') => (
     <div
       className="sb-menu sb-sort-menu"
@@ -472,6 +707,7 @@ export function SidebarNav() {
             aria-expanded={moreKey === group.key}
             onClick={() => {
               setOpenSortMenu(null);
+              setSessionMenuId(null);
               setMoreKey((current) => (current === group.key ? null : group.key));
             }}
           >
@@ -482,7 +718,10 @@ export function SidebarNav() {
             className="sb-icon-btn"
             aria-label={`在 ${group.name} 新建会话`}
             title="新建会话"
-            onClick={() => openNewSession(group.cwd || null)}
+            onClick={() => {
+              setSessionMenuId(null);
+              openNewSession(group.cwd || null);
+            }}
           >
             <Plus size={15} aria-hidden="true" />
           </button>
@@ -557,6 +796,13 @@ export function SidebarNav() {
                   agent={store.agents.find((item) => item.id === session.agentId)}
                   active={session.id === activeSessionId}
                   onOpen={() => openSession(session)}
+                  menuOpen={sessionMenuId === session.id}
+                  menuRef={sessionMenuRef}
+                  onToggleMenu={handleToggleSessionMenu}
+                  onMenuKeyDown={handleSessionMenuKeyDown}
+                  onRequestRename={handleRequestRename}
+                  onRequestDelete={handleRequestDelete}
+                  onArchive={(item) => void handleArchiveSession(item)}
                 />
               ))
             )}
@@ -631,6 +877,7 @@ export function SidebarNav() {
               aria-expanded={openSortMenu === 'workspace'}
               onClick={() => {
                 setMoreKey(null);
+                setSessionMenuId(null);
                 setOpenSortMenu((current) => (current === 'workspace' ? null : 'workspace'));
               }}
             >
@@ -657,6 +904,7 @@ export function SidebarNav() {
               onClick={() => {
                 setWorkspaceName('');
                 setWorkspacePath('');
+                setSessionMenuId(null);
                 setNewWorkspaceOpen(true);
               }}
             >
@@ -728,6 +976,7 @@ export function SidebarNav() {
                 aria-expanded={openSortMenu === 'recent'}
                 onClick={() => {
                   setMoreKey(null);
+                  setSessionMenuId(null);
                   setOpenSortMenu((current) => (current === 'recent' ? null : 'recent'));
                 }}
               >
@@ -751,7 +1000,10 @@ export function SidebarNav() {
                 className="sb-icon-btn"
                 aria-label="新建会话"
                 title="新建会话"
-                onClick={() => openNewSession()}
+                onClick={() => {
+                  setSessionMenuId(null);
+                  openNewSession();
+                }}
               >
                 <Plus size={15} aria-hidden="true" />
               </button>
@@ -777,6 +1029,13 @@ export function SidebarNav() {
                             agent={store.agents.find((item) => item.id === session.agentId)}
                             active={session.id === activeSessionId}
                             onOpen={() => openSession(session)}
+                            menuOpen={sessionMenuId === session.id}
+                            menuRef={sessionMenuRef}
+                            onToggleMenu={handleToggleSessionMenu}
+                            onMenuKeyDown={handleSessionMenuKeyDown}
+                            onRequestRename={handleRequestRename}
+                            onRequestDelete={handleRequestDelete}
+                            onArchive={(item) => void handleArchiveSession(item)}
                           />
                         ))
                       : null}
@@ -869,6 +1128,151 @@ export function SidebarNav() {
                 </Button>
               </div>
             </form>
+          </ModalContent>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <Dialog.Root
+        open={renameTarget !== null}
+        onOpenChange={(next) => {
+          if (!next && renameBusy) return;
+          setRenameTarget(next ? renameTarget : null);
+          if (!next) setRenameTouched(false);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="ui-overlay" />
+          <ModalContent
+            className="ui-modal ui-modal--sm"
+            data-testid="rename-session-dialog"
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              renameInputRef.current?.focus();
+              renameInputRef.current?.select();
+            }}
+            onCloseAutoFocus={handleSessionDialogCloseAutoFocus}
+          >
+            <div className="ui-modal__header">
+              <div className="ui-modal__heading">
+                <div className="ui-modal__eyebrow">会话管理</div>
+                <Dialog.Title className="ui-modal__title">修改会话名称</Dialog.Title>
+                <Dialog.Description className="ui-modal__desc">
+                  修改会话的显示名称，不会影响会话内容与消息记录。
+                </Dialog.Description>
+              </div>
+              <Dialog.Close asChild>
+                <button type="button" className="ui-modal__close" aria-label="关闭">
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <form className="sb-ws-form" onSubmit={handleRenameSubmit}>
+              <div className="ui-modal__body sb-ws-form__body">
+                <label className="field">
+                  <span className="field__label">会话名称</span>
+                  <input
+                    ref={renameInputRef}
+                    className="ui-input"
+                    value={renameValue}
+                    onChange={(event) => {
+                      setRenameValue(event.target.value);
+                      setRenameTouched(true);
+                    }}
+                    placeholder="输入会话名称"
+                    aria-label="会话名称"
+                    aria-invalid={
+                      renameTouched && renameValue.trim().length === 0 ? true : undefined
+                    }
+                    aria-describedby={
+                      renameTouched && renameValue.trim().length === 0
+                        ? 'rename-session-error'
+                        : undefined
+                    }
+                    maxLength={120}
+                    autoComplete="off"
+                  />
+                  {renameTouched && renameValue.trim().length === 0 ? (
+                    <span id="rename-session-error" className="field__error" role="alert">
+                      会话名称不能为空
+                    </span>
+                  ) : null}
+                </label>
+              </div>
+              <div className="ui-modal__footer sb-ws-form__actions">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={renameBusy}
+                  onClick={() => {
+                    setRenameTarget(null);
+                    setRenameTouched(false);
+                  }}
+                >
+                  取消
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={renameBusy || renameValue.trim().length === 0}
+                >
+                  {renameBusy ? '保存中…' : '保存'}
+                </Button>
+              </div>
+            </form>
+          </ModalContent>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <Dialog.Root
+        open={deleteTarget !== null}
+        onOpenChange={(next) => {
+          if (!next && deleteBusy) return;
+          if (!next) setDeleteTarget(null);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="ui-overlay" />
+          <ModalContent
+            className="ui-modal ui-modal--sm"
+            data-testid="delete-session-dialog"
+            onCloseAutoFocus={handleSessionDialogCloseAutoFocus}
+          >
+            <div className="ui-modal__header">
+              <div className="ui-modal__heading">
+                <div className="ui-modal__eyebrow">危险操作</div>
+                <Dialog.Title className="ui-modal__title">删除会话</Dialog.Title>
+                <Dialog.Description className="ui-modal__desc">
+                  将移除会话「{deleteTarget?.title ?? ''}」及其全部消息记录，关联任务会解除与该会话的关联，任务本身保留。此操作不可撤销。
+                </Dialog.Description>
+              </div>
+              <Dialog.Close asChild>
+                <button type="button" className="ui-modal__close" aria-label="关闭">
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <div className="ui-modal__body">
+              <p className="hint">确认删除后，该会话无法恢复。</p>
+            </div>
+            <div className="ui-modal__footer sb-ws-form__actions">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={deleteBusy}
+                autoFocus
+                onClick={() => setDeleteTarget(null)}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={deleteBusy}
+                onClick={() => void handleDeleteConfirm()}
+              >
+                {deleteBusy ? '删除中…' : '确认删除'}
+              </Button>
+            </div>
           </ModalContent>
         </Dialog.Portal>
       </Dialog.Root>

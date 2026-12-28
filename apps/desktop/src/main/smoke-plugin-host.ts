@@ -165,7 +165,7 @@ async function run(): Promise<void> {
       const ids = zentao.result?.items.map((item) => item.externalId) ?? [];
       record(
         'zentao-full-paginated',
-        zentao.ok && zentao.result?.pages === 3 && zentao.result?.items.length === 7 && new Set(ids).size === 7 && zentao.result?.hasMore === false,
+        zentao.ok && zentao.result?.pages === 3 && zentao.result?.items.length === 5 && new Set(ids).size === 5 && zentao.result?.hasMore === false,
         { pages: zentao.result?.pages, count: ids.length, ids, error: zentao.error }
       );
 
@@ -195,7 +195,7 @@ async function run(): Promise<void> {
       const zentaoIds = zentaoInc.result?.items.map((item) => item.externalId) ?? [];
       record(
         'zentao-incremental',
-        zentaoInc.ok && zentaoIds.includes('zentao:task:108') && zentaoIds.includes('zentao:task:102') && zentaoIds.length === 2,
+        zentaoInc.ok && zentaoIds.includes('zentao:task:108') && zentaoIds.includes('zentao:task:102') && zentaoIds.length === 2 && !zentaoIds.includes('zentao:task:104'),
         { ids: zentaoIds, error: zentaoInc.error, note: 'ZenTao local wall-clock assumed +08:00' }
       );
 

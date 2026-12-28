@@ -18,6 +18,7 @@ import {
 } from '@cotask/core';
 import {
   createSession,
+  deleteSessionRecord,
   getSession,
   listSessionsByWorkspace,
   updateSessionRecord,
@@ -135,6 +136,7 @@ function toSessionDto(appDb: AppDatabase, row: SessionRecord): SessionDto {
     status: row.status as SessionStatus,
     permissionMode: (row.permissionMode as AgentPermissionMode | null) ?? null,
     model: parseSessionModel(row.modelModeJson),
+    archived: row.archivedAt !== null,
     summary: row.summary,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -218,8 +220,16 @@ export class DbCollabStore implements SessionManagerStore {
   }
 
   updateSession(sessionId: string, patch: SessionStatusPatch): SessionDto {
-    const row = updateSessionRecord(this.appDb, sessionId, patch);
+    const { archived, ...rest } = patch;
+    const row = updateSessionRecord(this.appDb, sessionId, {
+      ...rest,
+      ...(archived !== undefined ? { archivedAt: archived ? new Date().toISOString() : null } : {})
+    });
     return toSessionDto(this.appDb, row);
+  }
+
+  deleteSession(sessionId: string): boolean {
+    return deleteSessionRecord(this.appDb, sessionId);
   }
 
   listOpenSessions(workspaceId: string): SessionDto[] {

@@ -29,6 +29,14 @@ describe('renderer: session workspace helpers', () => {
     expect(workspaceNameFromCwd('   ')).toBe('');
   });
 
+  it('decodes encoded external agent workspace directories and maps provider labels', () => {
+    expect(workspaceNameFromCwd('C:\\cotask\\workspaces\\external%3aqoder-cn')).toBe('Qoder CN');
+    expect(workspaceNameFromCwd('/data/workspaces/external%3aworkbuddy')).toBe('WorkBuddy');
+    expect(workspaceNameFromCwd('/data/workspaces/external%3adoubao')).toBe('豆包');
+    expect(workspaceNameFromCwd('/data/workspaces/%E4%B8%AD%E6%96%87')).toBe('中文');
+    expect(workspaceNameFromCwd('/data/workspaces/%E0%A4%A')).toBe('%E0%A4%A');
+  });
+
   it('separates recent tasks (empty cwd) from workspace groups', () => {
     const sessions = [
       session('a', '整理会议纪要', 'D:\\Code\\co-task'),

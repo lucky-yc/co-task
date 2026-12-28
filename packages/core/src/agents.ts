@@ -9,7 +9,7 @@ export const MAX_PROACTIVE_DAILY_LIMIT = 500;
 
 export const AGENT_PERMISSION_MODE_LABELS: Record<AgentPermissionMode, string> = {
   read_only: '只读',
-  ask: '询问（默认）',
+  ask: '询问',
   auto_edit: '自动接受编辑',
   full_access: '全部放行'
 };

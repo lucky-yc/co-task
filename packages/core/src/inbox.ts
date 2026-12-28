@@ -188,6 +188,8 @@ export const inboxConvertInputSchema = z
     priority: taskPrioritySchema.optional(),
     projectId: z.string().min(1).optional(),
     assigneeAgentId: z.string().min(1).optional(),
+    workspaceCwd: z.string().trim().min(1).max(4096).optional(),
+    model: z.string().trim().min(1).max(256).optional(),
     dueAt: isoDateTimeStringSchema.optional()
   })
   .strict();

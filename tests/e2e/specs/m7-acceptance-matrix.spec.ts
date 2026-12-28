@@ -1,5 +1,6 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
+import { startTaskAndWaitForAnalysis } from './support/session';
 
 async function waitForWidgetPage(app: ElectronApplication): Promise<Page> {
   const deadline = Date.now() + 15_000;
@@ -93,16 +94,11 @@ test.describe('M7 §8.4 验收矩阵补充', () => {
     await card.click();
     const detail = page.getByTestId('task-detail-dialog');
     await expect(detail).toBeVisible();
-    await detail.getByRole('button', { name: '开始执行', exact: true }).click();
-    const openSession = detail.getByRole('button', { name: '打开会话', exact: true });
-    await expect(openSession).toBeVisible({ timeout: 20_000 });
-    await openSession.click();
-    await expect(detail).toBeHidden();
-    await expect(page.getByLabel('发送消息')).toBeVisible();
+    await startTaskAndWaitForAnalysis(page, detail, title);
     await page.getByLabel('发送消息').fill('ping');
     await page.getByRole('button', { name: '发送', exact: true }).click();
     await expect(page.locator('.tl-bubble--agent').filter({ hasText: 'pong' })).toBeVisible({ timeout: 20_000 });
-    await expect(page.locator('[data-testid^="turn-footer-"][data-stop-reason="end_turn"]')).toBeVisible();
+    await expect(page.locator('[data-testid^="turn-footer-"]')).toHaveCount(2, { timeout: 20_000 });
 
     await app.close();
     app = undefined;

@@ -909,7 +909,8 @@ try {
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(qoderCard).toContainText('环境已就绪');
+  await expect(qoderCard.locator('#external-agent-body-qoder-cn')).toBeVisible();
+  await expect(qoderCard.locator('#external-agent-body-qoder-cn')).toContainText('CLI 路径');
   await dismissToasts(page);
   await redactDrivePaths(page);
   await freezeViewport(page);

@@ -94,9 +94,9 @@ test.describe('CoTask 预置提示词智能体', () => {
       await expect(weekly).toContainText('DeepSeek-Flash');
       await expect(weekly).toContainText('调用说明');
       await expect(weekly).toContainText('汇总本周任务进展、风险与待办');
-      await expect(weekly.getByRole('button')).toHaveCount(1);
-      await expect(weekly.getByRole('button')).toHaveText('配置');
-      await expect(weekly.getByRole('button')).toHaveAccessibleName('配置 周报整理');
+      await expect(weekly.getByRole('button')).toHaveCount(2);
+      await expect(weekly.getByRole('button', { name: '使用 周报整理 新建会话' })).toBeEnabled();
+      await expect(weekly.getByRole('button', { name: '配置 周报整理' })).toHaveText('配置');
 
       // 搜索同时匹配名称与调用说明，支持多词与清空
       await search.fill('周报');
@@ -228,7 +228,8 @@ test.describe('CoTask 预置提示词智能体', () => {
       await expect(createdCard).toBeVisible();
       await expect(createdCard).toContainText('DeepSeek-Flash');
       await expect(createdCard).toContainText('发版前检查关键路径与回归项。');
-      await expect(createdCard.getByRole('button')).toHaveCount(1);
+      await expect(createdCard.getByRole('button')).toHaveCount(2);
+      await expect(createdCard.getByRole('button', { name: /^使用 .+ 新建会话$/ })).toBeEnabled();
 
       // 重新加载后仍保留新建结果
       await page.reload({ waitUntil: 'domcontentloaded' });
@@ -236,7 +237,7 @@ test.describe('CoTask 预置提示词智能体', () => {
       await expect(page.locator('.preset-card').filter({ hasText: '发布检查' })).toBeVisible();
 
       // 编辑：回填字段、保存修改
-      await page.locator('.preset-card').filter({ hasText: '发布检查' }).getByRole('button').click();
+      await page.locator('.preset-card').filter({ hasText: '发布检查' }).getByRole('button', { name: /^配置 / }).click();
       await expect(page.getByRole('heading', { level: 1, name: '编辑智能体', exact: true })).toBeVisible();
       await expect.poll(() => currentHash(page)).toMatch(/^#\/agents\/preset-[^/]+\/edit$/);
       await expect(nameInput).toHaveValue('发布检查');
@@ -259,7 +260,7 @@ test.describe('CoTask 预置提示词智能体', () => {
       await expect(page.locator('.preset-card').filter({ hasText: '发布检查' })).toHaveCount(1);
 
       // 归档 → 已归档标签 → 恢复使用
-      await renamedCard.getByRole('button').click();
+      await renamedCard.getByRole('button', { name: /^配置 / }).click();
       await expect(page.getByRole('heading', { level: 1, name: '编辑智能体', exact: true })).toBeVisible();
       await page.getByTestId('preset-archive-toggle').click();
       await expect.poll(() => currentHash(page)).toBe('#/agents?tab=archived');
@@ -279,7 +280,7 @@ test.describe('CoTask 预置提示词智能体', () => {
       await page.getByTestId('preset-tab-archived').click();
       const archivedAfterReload = page.locator('.preset-card').filter({ hasText: '发布检查清单' });
       await expect(archivedAfterReload).toBeVisible();
-      await archivedAfterReload.getByRole('button').click();
+      await archivedAfterReload.getByRole('button', { name: /^配置 / }).click();
       await expect(page.getByRole('heading', { level: 1, name: '编辑智能体', exact: true })).toBeVisible();
       await expect(page.getByTestId('preset-archive-toggle')).toHaveText('恢复使用');
       await page.getByTestId('preset-archive-toggle').click();
@@ -288,7 +289,7 @@ test.describe('CoTask 预置提示词智能体', () => {
       await expect(page.locator('.preset-card').filter({ hasText: '发布检查清单' })).toBeVisible();
 
       // 返回按钮回到列表；不存在的编辑链接给出恢复入口
-      await page.locator('.preset-card').filter({ hasText: '发布检查清单' }).getByRole('button').click();
+      await page.locator('.preset-card').filter({ hasText: '发布检查清单' }).getByRole('button', { name: /^配置 / }).click();
       await expect(page.getByRole('heading', { level: 1, name: '编辑智能体', exact: true })).toBeVisible();
       await page.getByTestId('preset-config-back').click();
       await expect.poll(() => currentHash(page)).toBe('#/agents');
@@ -318,7 +319,7 @@ test.describe('CoTask 预置提示词智能体', () => {
       const card = page.locator('.preset-card').filter({ hasText: '默认配置' });
       await expect(card).toBeVisible();
       await expect(card).toContainText('跟随默认 · DeepSeek-Flash');
-      await card.getByRole('button').click();
+      await card.getByRole('button', { name: /^配置 / }).click();
       await expect(page.getByRole('heading', { level: 1, name: '编辑智能体', exact: true })).toBeVisible();
       await expect(page.locator('#preset-model')).toHaveValue('');
       await expect(page.getByTestId('permission-option-ask')).toHaveAttribute('aria-checked', 'true');

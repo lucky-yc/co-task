@@ -3,8 +3,10 @@ import type {
   AgentDto,
   AgentModelsOutput,
   AgentUpdateInput,
+  AppInfo,
   AppearancePatch,
   AppearanceState,
+  CheckUpdateOutput,
   CreateTaskInput,
   DraftCreateTaskInput,
   DraftCreateTaskOutput,
@@ -60,6 +62,7 @@ import type {
   TaskEventDto,
   TaskListFilter,
   TaskTransitionInput,
+  TaskEditInput,
   UsageQueryInput,
   UsageSettingsDto,
   UsageSummaryOutput,
@@ -114,6 +117,8 @@ declare global {
 
   interface CotaskSystemBridge {
     getStatus(): Promise<SystemStatus>;
+    getAppInfo(): Promise<AppInfo>;
+    checkUpdate(): Promise<CheckUpdateOutput>;
     onNavigate(listener: (path: string) => void): () => void;
   }
 
@@ -122,6 +127,7 @@ declare global {
     get(input: { taskId: string }): Promise<{ task: TaskDto; events: TaskEventDto[] }>;
     create(input: CreateTaskInput): Promise<{ task: TaskDto }>;
     transition(input: TaskTransitionInput): Promise<{ task: TaskDto }>;
+    update(input: TaskEditInput): Promise<{ task: TaskDto }>;
   }
 
   interface CotaskProjectsBridge {
@@ -161,6 +167,7 @@ declare global {
     get(input: { sessionId: string }): Promise<{ session: SessionDto; events: SessionEventEnvelope[] }>;
     start(input: SessionStartInput): Promise<{ session: SessionDto }>;
     update(input: SessionUpdateInput): Promise<{ session: SessionDto }>;
+    remove(input: { sessionId: string }): Promise<{ deleted: true }>;
     send(input: { sessionId: string; text: string }): Promise<{ session: SessionDto }>;
     cancel(input: { sessionId: string }): Promise<{ session: SessionDto }>;
     recover(input: { sessionId: string }): Promise<{ session: SessionDto }>;

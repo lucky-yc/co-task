@@ -302,13 +302,13 @@ test.describe('M8 禅道 v1 只读数据源', () => {
 
     await card.getByRole('button', { name: '立即同步', exact: true }).click();
     await expect(
-      page.locator('.toast').filter({ hasText: '「禅道」同步完成：获取 7 条，新增 7 条，去重 0 条' }).last()
+      page.locator('.toast').filter({ hasText: '「禅道」同步完成：获取 5 条，新增 5 条，去重 0 条' }).last()
     ).toBeVisible({ timeout: 15_000 });
     audit = await readAudit(baseUrl);
     expect(audit.requests).toEqual([
       { method: 'GET', path: EXECUTION_TASKS_PATH },
       { method: 'GET', path: EXECUTION_TASKS_PATH }
     ]);
-    expect((await listInboxItems(page)).length).toBe(7);
+    expect((await listInboxItems(page)).length).toBe(5);
   });
 });

@@ -5,6 +5,7 @@ import {
   type Page
 } from '@playwright/test';
 import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
+import { selectComposerPermission, startTaskAndWaitForAnalysis } from './support/session';
 
 const VIEWPORT = { width: 1440, height: 900 } as const;
 const APPEARANCE_STORAGE_KEY = 'cotask.appearance.v1';
@@ -55,6 +56,22 @@ async function redactSessionPaths(dir: string): Promise<void> {
       node = walker.nextNode();
     }
   }, dir);
+}
+
+async function redactTimelineTimestamps(): Promise<void> {
+  await page.evaluate(() => {
+    const surface = globalThis as unknown as RedactSurface;
+    const walker = surface.document.createTreeWalker(surface.document.body, 4);
+    let node = walker.nextNode();
+    while (node) {
+      const text = node.textContent ?? '';
+      const redacted = text.replace(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/g, '2026-01-01 00:00');
+      if (redacted !== text) {
+        node.textContent = redacted;
+      }
+      node = walker.nextNode();
+    }
+  });
 }
 
 async function redactDrivePaths(): Promise<void> {
@@ -290,12 +307,8 @@ test.describe('@visual 实时会话页面视觉基线', () => {
     await card.click();
     const taskDialog = page.getByTestId('task-detail-dialog');
     await expect(taskDialog).toBeVisible();
-    await taskDialog.getByRole('button', { name: '开始执行', exact: true }).click();
-    const openSession = taskDialog.getByRole('button', { name: '打开会话', exact: true });
-    await expect(openSession).toBeVisible({ timeout: 20_000 });
-    await openSession.click();
-    await expect(taskDialog).toBeHidden();
-    await expect(page.getByRole('heading', { level: 2, name: '视觉基线会话', exact: true })).toBeVisible();
+    await startTaskAndWaitForAnalysis(page, taskDialog, '视觉基线会话');
+    await selectComposerPermission(page, '询问', 'ask');
 
     await page.getByLabel('发送消息').fill('请处理工作区文件');
     await page.getByRole('button', { name: '发送', exact: true }).click();
@@ -308,6 +321,7 @@ test.describe('@visual 实时会话页面视觉基线', () => {
 
     await dismissToasts();
     await redactSessionPaths(dataDir);
+    await redactTimelineTimestamps();
     await freezeViewport();
     await scrollTimelineToBottom();
     await expect(page).toHaveScreenshot('sessions-light.png', SCREENSHOT_OPTIONS);

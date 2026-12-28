@@ -118,7 +118,7 @@ test.describe('CoTask M1 外观持久化与安全基线', () => {
       expect(surface.hasIpcRenderer).toBe(false);
       expect(surface.appearanceKeys).toEqual(['get', 'onChanged', 'set']);
       expect(surface.appearanceFrozen).toBe(true);
-      expect(surface.systemKeys).toEqual(['getStatus', 'onNavigate']);
+      expect(surface.systemKeys).toEqual(['checkUpdate', 'getAppInfo', 'getStatus', 'onNavigate']);
       expect(surface.systemFrozen).toBe(true);
       expect(surface.widgetFrozen).toBe(true);
       expect(surface.usageFrozen).toBe(true);

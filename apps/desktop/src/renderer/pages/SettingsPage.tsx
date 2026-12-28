@@ -23,9 +23,8 @@ import {
   Moon,
   Palette,
   Plug,
+  RefreshCw,
   Search,
-  Server,
-  ShieldCheck,
   Sparkles,
   SquareKanban,
   StickyNote,
@@ -47,18 +46,16 @@ import {
   type ResolvedTheme,
   type ThemeMode
 } from '@cotask/ui';
-import type { LlmStatus, SystemStatus } from '@cotask/core';
-import { PROTOTYPE_VERSION_LABEL } from '../fixtures/data';
-import type { Agent } from '../fixtures/types';
-import { AppStatusBar, resolveDbStatus, type StatusTone } from '../components/AppStatusBar';
+import type { SystemStatus } from '@cotask/core';
+import { AppStatusBar, resolveDbStatus } from '../components/AppStatusBar';
 import { ExternalAgentsSettings } from '../components/ExternalAgentsSettings';
-import { AcpAgentsPanel } from '../components/AcpAgentsPanel';
 import { ModelServiceConfigPanel } from '../components/ModelServiceConfigPanel';
-import { requestWidgetPreview } from '../lib/widgetPreview';
+import { WidgetPreviewPanel } from '../components/WidgetPreviewDialog';
 import { usePrototypeStore } from '../store';
+import '../settings-extra.css';
 
 type SettingsGroup = '界面' | '智能体' | '工作区';
-type SettingsSectionId = 'appearance' | 'widget' | 'agents' | 'external' | 'models' | 'workspace';
+type SettingsSectionId = 'appearance' | 'widget' | 'external' | 'models' | 'workspace' | 'about';
 
 interface SettingsSectionDef {
   id: SettingsSectionId;
@@ -89,14 +86,6 @@ const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionDef> = [
     icon: StickyNote
   },
   {
-    id: 'agents',
-    group: '智能体',
-    title: '智能体',
-    description: 'ACP 连接 · 权限模式 · 主动建任务',
-    keywords: '智能体 Agent ACP 连接 权限 模式 主动建任务 审计 能力 认证 内置 自定义',
-    icon: Bot
-  },
-  {
     id: 'external',
     group: '智能体',
     title: '外部智能体',
@@ -119,6 +108,14 @@ const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionDef> = [
     description: '本地存储 · 备份 · 数据概况',
     keywords: '工作区 数据 数据库 SQLite 备份 存储 本地 任务 会话 数据源 统计 版本 关于 同步',
     icon: Database
+  },
+  {
+    id: 'about',
+    group: '工作区',
+    title: '关于CoTask',
+    description: '版本 · 检查更新',
+    keywords: '关于 版本 版本号 更新 检查更新 升级 CoTask about',
+    icon: Info
   }
 ];
 
@@ -488,215 +485,17 @@ function AppearanceSection({
   );
 }
 
-function AgentsSection({ agents }: { agents: Agent[] }) {
-  const connected = agents.filter((agent) => agent.health === 'connected').length;
-  const proactive = agents.filter((agent) => agent.canCreateTasks).length;
-
-  return (
-    <div className="settings-view" data-testid="settings-panel-agents">
-      <header className="settings-view__head">
-        <div className="settings-view__titles">
-          <h2 className="settings-view__title">智能体</h2>
-          <p className="settings-view__desc">
-            管理已接入的 ACP 智能体：测试连接、设置权限模式与主动建任务，并查看审计记录。预置提示词的智能体请在主导航「智能体」中配置。
-          </p>
-        </div>
-      </header>
-
-      <div className="settings-stat-grid settings-stat-grid--three">
-        <div className="settings-stat" data-testid="settings-agent-total">
-          <span className="settings-stat__label">
-            <Bot size={14} aria-hidden="true" />
-            已接入智能体
-          </span>
-          <strong className="settings-stat__value">{agents.length}</strong>
-          <span className="settings-stat__hint">内置模板与自定义 ACP 命令</span>
-        </div>
-        <div className="settings-stat" data-testid="settings-agent-connected">
-          <span className="settings-stat__label">
-            <Server size={14} aria-hidden="true" />
-            已连接
-          </span>
-          <strong className="settings-stat__value">{connected}</strong>
-          <span className="settings-stat__hint">以最近一次 ACP 连接状态为准</span>
-        </div>
-        <div className="settings-stat" data-testid="settings-agent-proactive">
-          <span className="settings-stat__label">
-            <Sparkles size={14} aria-hidden="true" />
-            允许主动建任务
-          </span>
-          <strong className="settings-stat__value">{proactive}</strong>
-          <span className="settings-stat__hint">其余智能体默认关闭，仅生成待确认草稿</span>
-        </div>
-      </div>
-
-      <section className="settings-card settings-card--acp" aria-labelledby="settings-agents-heading">
-        <div className="settings-card__head">
-          <div>
-            <h3 id="settings-agents-heading">ACP 连接与权限</h3>
-            <p>权限模式与主动建任务按设备本地生效；未声明的能力不会显示为可用，所有 MCP 工具调用写入审计。</p>
-          </div>
-        </div>
-        <div className="settings-acp-panel">
-          <AcpAgentsPanel />
-        </div>
-      </section>
-
-      <div className="settings-note">
-        <ShieldCheck size={15} aria-hidden="true" />
-        <div>
-          <div className="settings-note__title">权限与审计</div>
-          <p>
-            「全部放行」会跳过写入与终端确认，仅用于受信任项目；ACP 权限只约束经客户端代理的操作，Agent
-            子进程不是 OS 沙箱。所有 MCP 工具调用都会写入审计记录。
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-type ModelLoadState = 'loading' | 'ready' | 'error' | 'unavailable';
-
-function formatTimeout(timeoutMs: number): string {
-  const seconds = timeoutMs / 1000;
-  return Number.isInteger(seconds) ? `${seconds} 秒` : `${seconds.toFixed(1)} 秒`;
-}
-
 function ModelsSection() {
-  const [status, setStatus] = useState<LlmStatus | null>(null);
-  const [loadState, setLoadState] = useState<ModelLoadState>('loading');
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let active = true;
-    const bridge = typeof window !== 'undefined' ? window.api?.llm : undefined;
-    if (!bridge) {
-      setStatus(null);
-      setLoadState('unavailable');
-      return undefined;
-    }
-    setLoadState('loading');
-    void bridge
-      .getStatus()
-      .then((next) => {
-        if (active) {
-          setStatus(next);
-          setLoadState('ready');
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setStatus(null);
-          setLoadState('error');
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [attempt]);
-
-  const readyStatus = loadState === 'ready' ? status : null;
-  let badgeTone: StatusTone = 'neutral';
-  let badgeLabel = '读取中';
-  let description = '正在读取主进程的模型配置状态…';
-  if (readyStatus) {
-    if (readyStatus.configured) {
-      badgeTone = 'green';
-      badgeLabel = '已配置';
-      description = '主进程已读取到模型配置，任务助手会通过该服务端点生成任务草稿。';
-    } else {
-      badgeTone = 'neutral';
-      badgeLabel = '未配置';
-      description = '主进程未读取到模型配置，任务助手会降级为本地规则草稿，不发起网络请求。';
-    }
-  } else if (loadState === 'error') {
-    badgeTone = 'red';
-    badgeLabel = '读取失败';
-    description = '读取模型配置状态失败，请重试。';
-  } else if (loadState === 'unavailable') {
-    badgeTone = 'neutral';
-    badgeLabel = '不可用';
-    description = '当前运行环境没有桌面桥接，无法读取模型配置；请在 CoTask 桌面端中查看。';
-  }
-
   return (
     <div className="settings-view" data-testid="settings-panel-models">
       <header className="settings-view__head">
         <div className="settings-view__titles">
           <h2 className="settings-view__title">模型服务</h2>
           <p className="settings-view__desc">
-            任务助手（一句话生成任务草稿）使用的 OpenAI 兼容模型服务。此处只读展示主进程检测结果，配置与密钥由主进程管理。
+            任务助手（一句话生成任务草稿）使用的 OpenAI 兼容模型服务。在此调整服务端点与默认模型，API Key 由主进程经 safeStorage 加密保存。
           </p>
         </div>
       </header>
-
-      <div className="settings-model-grid">
-        <section className="settings-card" aria-labelledby="settings-model-heading">
-          <div className="settings-card__head">
-            <div>
-              <h3 id="settings-model-heading">任务助手模型</h3>
-              <p>用于一句话建任务与上下文摘要；失败或超时会降级为本地规则草稿。</p>
-            </div>
-            <Badge tone={badgeTone} dot data-testid="settings-model-status">
-              {badgeLabel}
-            </Badge>
-          </div>
-          <dl className="settings-kv">
-            <div>
-              <dt>服务商</dt>
-              <dd>{readyStatus?.provider ?? '—'}</dd>
-            </div>
-            <div>
-              <dt>模型</dt>
-              <dd className={readyStatus?.model ? 'ui-mono' : undefined}>{readyStatus?.model ?? '—'}</dd>
-            </div>
-            <div>
-              <dt>端点主机</dt>
-              <dd className={readyStatus?.endpointHost ? 'ui-mono' : undefined}>
-                {readyStatus?.endpointHost ?? '—'}
-              </dd>
-            </div>
-            <div>
-              <dt>请求超时</dt>
-              <dd>{readyStatus ? formatTimeout(readyStatus.timeoutMs) : '—'}</dd>
-            </div>
-          </dl>
-          <div className="settings-card__foot">
-            <span className="settings-model-status__desc" data-testid="settings-model-description">
-              {description}
-            </span>
-            {loadState === 'error' ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setAttempt((count) => count + 1)}
-                data-testid="settings-model-retry"
-              >
-                重试
-              </Button>
-            ) : null}
-          </div>
-          <div className="settings-card__actions">
-            <span className="hint">API Key 不会在此页展示；密钥由主进程经 safeStorage 加密保存。</span>
-          </div>
-        </section>
-
-        <section className="settings-card" aria-labelledby="settings-model-boundary-heading">
-          <div className="settings-card__head">
-            <div>
-              <h3 id="settings-model-boundary-heading">调用边界与降级</h3>
-              <p>模型服务只影响任务助手草稿，不改变任务、会话与审计的本地优先策略。</p>
-            </div>
-          </div>
-          <ul className="spec-list">
-            <li>任务助手只请求你配置的服务端点，不经过 CoTask 中转。</li>
-            <li>发送内容限于原文、时间与时区、项目与智能体列表摘要。</li>
-            <li>请求失败或超时后降级为本地规则草稿，不阻塞创建任务。</li>
-            <li>模型单价由你手动维护；统计只记录已观测或已上报的用量。</li>
-          </ul>
-        </section>
-      </div>
 
       <section
         className="settings-card settings-model-config"
@@ -933,49 +732,20 @@ function WorkspaceSection({
               </button>
             </div>
           </section>
-
-          <section className="settings-card" aria-labelledby="settings-about-heading">
-            <div className="settings-card__head">
-              <div>
-                <h3 id="settings-about-heading">关于 CoTask</h3>
-              </div>
-            </div>
-            <div className="settings-about">
-              <div className="settings-about__brand">
-                <span className="settings-about__mark" aria-hidden="true">
-                  <span className="settings-about__mark-dot" />
-                </span>
-                <div className="settings-about__brand-text">
-                  <strong>CoTask</strong>
-                  <span>本地工作台 · 个人工作区</span>
-                </div>
-              </div>
-              <dl className="settings-kv settings-kv--compact">
-                <div>
-                  <dt>版本</dt>
-                  <dd>{PROTOTYPE_VERSION_LABEL}</dd>
-                </div>
-                <div>
-                  <dt>定位</dt>
-                  <dd>本地优先 · 厂商中立 · 以任务为轴</dd>
-                </div>
-              </dl>
-            </div>
-          </section>
         </div>
       </div>
     </div>
   );
 }
 
-function WidgetSection({ pendingTodos, onOpenPreview }: { pendingTodos: number; onOpenPreview: () => void }) {
+function WidgetSection({ pendingTodos }: { pendingTodos: number }) {
   return (
     <div className="settings-view" data-testid="settings-panel-widget">
       <header className="settings-view__head">
         <div className="settings-view__titles">
           <h2 className="settings-view__title">待办窗</h2>
           <p className="settings-view__desc">
-            桌面透明待办窗与主窗口共享同一份待办数据。折叠胶囊、隐私模式、点击穿透与不透明度可在预览中直接联调。
+            桌面透明待办窗与主窗口共享同一份待办数据。折叠胶囊、隐私模式、点击穿透与不透明度可直接在下方预览中联调。
           </p>
         </div>
         <Badge tone="neutral" dot data-testid="settings-widget-pending-badge">
@@ -983,27 +753,191 @@ function WidgetSection({ pendingTodos, onOpenPreview }: { pendingTodos: number; 
         </Badge>
       </header>
 
-      <section className="settings-card" aria-labelledby="settings-widget-preview-heading">
+      <section
+        className="settings-card settings-widget-preview-card"
+        aria-labelledby="settings-widget-preview-heading"
+      >
         <div className="settings-card__head">
           <div>
             <h3 id="settings-widget-preview-heading">待办窗预览</h3>
-            <p>打开预览弹窗，体验展开视图与折叠胶囊的切换、隐私遮蔽、点击穿透与背景不透明度。</p>
+            <p>直接体验展开视图与折叠胶囊的切换、隐私遮蔽、点击穿透、不透明度与置顶等渲染层状态。</p>
           </div>
         </div>
-        <ul className="spec-list">
-          <li>独立渲染入口 widget.html，透明背景样式只在该入口加载，不会泄漏到主窗口。</li>
-          <li>展开 340×460；折叠胶囊 180×48，胶囊可拖动移动。</li>
-          <li>未完成 + 今天/已逾期优先，最多 8 条，超出显示「还有 N 项」；勾选可完成并撤销。</li>
-          <li>点击穿透开启后显示恢复提示，全局快捷键 Ctrl/Cmd+Alt+P（备选 Alt+Shift+P）恢复鼠标交互。</li>
-          <li>窗口置顶、多屏位置记忆、托盘隐藏由主进程负责；预览只演示渲染层状态。</li>
-        </ul>
-        <div className="settings-card__actions">
-          <Button variant="secondary" size="sm" onClick={onOpenPreview} data-testid="settings-open-widget">
-            打开待办窗预览
-            <ArrowUpRight size={14} aria-hidden="true" />
-          </Button>
-          <span className="hint">待办数据与总览、任务页实时同源；点击左侧「待办窗」可快速打开预览。</span>
+        <div className="widget-preview-body settings-widget-preview">
+          <WidgetPreviewPanel />
         </div>
+      </section>
+    </div>
+  );
+}
+
+type UpdateCheckState =
+  | { kind: 'idle' }
+  | { kind: 'checking' }
+  | {
+      kind: 'result';
+      status: 'available' | 'not-available' | 'error' | 'disabled';
+      version: string | null;
+      message: string | null;
+    };
+
+function describeUpdateState(
+  state: UpdateCheckState,
+  available: boolean
+): { text: string; tone: 'neutral' | 'success' | 'error' } | null {
+  if (!available) {
+    return { text: '本地演示模式，不检查更新。', tone: 'neutral' };
+  }
+  if (state.kind === 'idle') {
+    return null;
+  }
+  if (state.kind === 'checking') {
+    return { text: '正在检查更新…', tone: 'neutral' };
+  }
+  if (state.status === 'available') {
+    return {
+      text: `发现新版本${state.version ? ` ${state.version}` : ''}`,
+      tone: 'success'
+    };
+  }
+  if (state.status === 'not-available') {
+    return {
+      text: `当前已是最新版本${state.version ? `（${state.version}）` : ''}`,
+      tone: 'neutral'
+    };
+  }
+  if (state.status === 'disabled') {
+    return {
+      text: `未启用更新检查${state.message ? `：${state.message}` : ''}`,
+      tone: 'neutral'
+    };
+  }
+  return {
+    text: `检查更新失败${state.message ? `：${state.message}` : ''}`,
+    tone: 'error'
+  };
+}
+
+function AboutSection() {
+  const system = typeof window !== 'undefined' ? window.api?.system : undefined;
+  const [version, setVersion] = useState<string | null>(null);
+  const [versionState, setVersionState] = useState<'loading' | 'ready' | 'error' | 'unavailable'>(
+    system ? 'loading' : 'unavailable'
+  );
+  const [updateState, setUpdateState] = useState<UpdateCheckState>({ kind: 'idle' });
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!system) {
+      setVersionState('unavailable');
+      return undefined;
+    }
+    let active = true;
+    setVersionState('loading');
+    void system
+      .getAppInfo()
+      .then((info) => {
+        if (!active) return;
+        setVersion(info.version);
+        setVersionState('ready');
+      })
+      .catch(() => {
+        if (!active) return;
+        setVersionState('error');
+      });
+    return () => {
+      active = false;
+    };
+  }, [system]);
+
+  const handleCheckUpdate = async () => {
+    if (!system || updateState.kind === 'checking') return;
+    setUpdateState({ kind: 'checking' });
+    try {
+      const result = await system.checkUpdate();
+      if (!mountedRef.current) return;
+      setUpdateState({
+        kind: 'result',
+        status: result.status,
+        version: result.version,
+        message: result.message
+      });
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setUpdateState({
+        kind: 'result',
+        status: 'error',
+        version: null,
+        message: error instanceof Error ? error.message : '检查更新失败，请稍后重试'
+      });
+    }
+  };
+
+  const versionLabel =
+    versionState === 'ready' && version
+      ? version
+      : versionState === 'loading'
+        ? '读取中…'
+        : versionState === 'error'
+          ? '读取失败'
+          : '0.0.1';
+  const checking = updateState.kind === 'checking';
+  const updateStatus = describeUpdateState(updateState, Boolean(system));
+
+  return (
+    <div className="settings-view" data-testid="settings-panel-about">
+      <header className="settings-view__head">
+        <div className="settings-view__titles">
+          <h2 className="settings-view__title">关于CoTask</h2>
+        </div>
+      </header>
+
+      <section className="settings-card" aria-label="关于 CoTask">
+        <dl className="settings-kv settings-about-kv">
+          <div>
+            <dt>版本</dt>
+            <dd className="ui-mono" data-testid="settings-about-version">
+              {versionLabel}
+            </dd>
+          </div>
+          <div>
+            <dt>检查更新</dt>
+            <dd className="settings-about-update">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!system || checking}
+                aria-busy={checking}
+                onClick={() => void handleCheckUpdate()}
+                data-testid="settings-about-check-update"
+              >
+                <RefreshCw
+                  size={14}
+                  aria-hidden="true"
+                  className={cn(checking && 'spin')}
+                />
+                {checking ? '检查中…' : '检查更新'}
+              </Button>
+              {updateStatus ? (
+                <span
+                  className={`settings-about-update__status settings-about-update__status--${updateStatus.tone}`}
+                  role="status"
+                  aria-live="polite"
+                  data-testid="settings-about-update-status"
+                >
+                  {updateStatus.text}
+                </span>
+              ) : null}
+            </dd>
+          </div>
+        </dl>
       </section>
     </div>
   );
@@ -1086,13 +1020,6 @@ export function SettingsPage({
     searchRef.current?.focus();
   };
 
-  const activateSection = (id: SettingsSectionId) => {
-    setActiveId(id);
-    if (id === 'widget') {
-      requestWidgetPreview();
-    }
-  };
-
   const handleSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter' && normalizedQuery && visibleSections.length > 0) {
       event.preventDefault();
@@ -1139,9 +1066,7 @@ export function SettingsPage({
         />
       );
     } else if (visibleActiveId === 'widget') {
-      panel = <WidgetSection pendingTodos={todosCount} onOpenPreview={requestWidgetPreview} />;
-    } else if (visibleActiveId === 'agents') {
-      panel = <AgentsSection agents={agents} />;
+      panel = <WidgetSection pendingTodos={todosCount} />;
     } else if (visibleActiveId === 'external') {
       panel = <ExternalAgentsSettings />;
     } else if (visibleActiveId === 'models') {
@@ -1161,6 +1086,8 @@ export function SettingsPage({
           onOpenAgents={() => navigate('/agents')}
         />
       );
+    } else if (visibleActiveId === 'about') {
+      panel = <AboutSection />;
     }
   }
 
@@ -1229,7 +1156,7 @@ export function SettingsPage({
                           aria-label={section.title}
                           aria-current={active ? 'page' : undefined}
                           data-testid={`settings-nav-${section.id}`}
-                          onClick={() => activateSection(section.id)}
+                          onClick={() => setActiveId(section.id)}
                         >
                           <span className="settings-nav__icon" aria-hidden="true">
                             <Icon size={18} />
@@ -1243,14 +1170,6 @@ export function SettingsPage({
               ))
             )}
           </nav>
-
-          <div className="settings-sidebar__foot">
-            <Avatar glyph="我" tone="jade" size="sm" />
-            <span className="settings-identity">
-              <span className="settings-identity__name">个人工作区</span>
-              <span className="settings-identity__sub">{PROTOTYPE_VERSION_LABEL}</span>
-            </span>
-          </div>
         </aside>
 
         <main id="main-content" ref={mainRef} tabIndex={-1} className="settings-main">

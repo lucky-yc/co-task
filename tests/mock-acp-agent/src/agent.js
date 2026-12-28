@@ -9,6 +9,8 @@ import {
   SLOW_THOUGHT_LEAD_MS,
   SLOW_CANCELLED_TEXT,
   buildPromptStreamUpdates,
+  buildTaskAnalysisStreamUpdates,
+  TASK_ANALYSIS_PREFIX,
   buildReplayUpdates
 } from './fixtures.js';
 import { runMockAgentToolCall } from './mcp-client.js';
@@ -994,7 +996,16 @@ export class MockAcpAgent {
     const outside = /^\/outside$/i.test(trimmed);
     const stubborn = /^\/stubborn$/i.test(trimmed);
     const elicit = /^\/elicit$/i.test(trimmed);
-    const slow = !ping && !crash && !mcpTrigger && !outside && !stubborn && !elicit && /slow/i.test(text);
+    const taskAnalysis = trimmed.startsWith(TASK_ANALYSIS_PREFIX);
+    const slow =
+      !ping &&
+      !crash &&
+      !mcpTrigger &&
+      !outside &&
+      !stubborn &&
+      !elicit &&
+      !taskAnalysis &&
+      /slow/i.test(text);
 
     const turn = {
       id: (this.turnCounter += 1),
@@ -1028,6 +1039,8 @@ export class MockAcpAgent {
         stopReason = await this.runElicitationTurn(turn, session);
       } else if (stubborn) {
         stopReason = await this.runStubbornTurn(turn, session);
+      } else if (taskAnalysis) {
+        stopReason = await this.runTaskAnalysisTurn(turn, session, text);
       } else if (slow) {
         stopReason = await this.runSlowTurn(turn, session, text);
       } else {
@@ -1210,6 +1223,35 @@ export class MockAcpAgent {
     return 'end_turn';
   }
 
+  async runTaskAnalysisTurn(turn, session, text) {
+    const updates = buildTaskAnalysisStreamUpdates(turn.id, text);
+    for (const update of updates) {
+      if (turn.cancelled) {
+        return 'cancelled';
+      }
+      this.sendSessionUpdate(session.sessionId, update);
+    }
+    if (turn.cancelled) {
+      return 'cancelled';
+    }
+    this.emitMockTokenUsage(turn, session);
+    return 'end_turn';
+  }
+
+  emitMockTokenUsage(turn, session) {
+    if (
+      this.emitDraftTokenUsage &&
+      !turn.cancelled &&
+      this.clientCapabilities?.session?.tokenUsage
+    ) {
+      this.sendSessionUpdate(session.sessionId, {
+        sessionUpdate: 'token_usage',
+        usage: { totalTokens: 150, inputTokens: 100, outputTokens: 50 },
+        model: 'mock-model'
+      });
+    }
+  }
+
   async runNormalTurn(turn, session, text) {
     const updates = buildPromptStreamUpdates(turn.id, text);
     for (const update of updates) {
@@ -1222,17 +1264,7 @@ export class MockAcpAgent {
       return 'cancelled';
     }
 
-    if (
-      this.emitDraftTokenUsage &&
-      !turn.cancelled &&
-      this.clientCapabilities?.session?.tokenUsage
-    ) {
-      this.sendSessionUpdate(session.sessionId, {
-        sessionUpdate: 'token_usage',
-        usage: { totalTokens: 150, inputTokens: 100, outputTokens: 50 },
-        model: 'mock-model'
-      });
-    }
+    this.emitMockTokenUsage(turn, session);
 
     if (this.profile !== 'full') {
       this.log(`profile ${this.profile}: skipping client capability exercises`);

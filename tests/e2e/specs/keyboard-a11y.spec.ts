@@ -121,13 +121,6 @@ async function currentHash(page: Page): Promise<string> {
   return page.evaluate(() => (globalThis as unknown as RendererSurface).location.hash);
 }
 
-async function markInitialFocus(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const active = (globalThis as unknown as FocusSurface).document.activeElement;
-    active?.setAttribute?.('data-a11y-initial-focus', 'true');
-  });
-}
-
 async function traverseMainWithKeyboard(page: Page, context: string): Promise<number> {
   let stops = 0;
   for (let step = 0; step < 100; step += 1) {
@@ -378,27 +371,21 @@ test.describe('键盘可达性与焦点管理', () => {
     const previewTrigger = page.getByTestId('settings-nav-widget');
     await previewTrigger.focus();
     await page.keyboard.press('Enter');
-    const previewDialog = page.getByTestId('widget-preview-dialog');
-    await expect(previewDialog).toBeVisible();
-    await expectFocusedWithVisibleOutline(page, { insideDialog: true });
-    await markInitialFocus(page);
-    let previewStops = 0;
-    let previewWrapped = false;
-    for (let step = 0; step < 20; step += 1) {
-      await page.keyboard.press('Tab');
-      const focused = await expectFocusedWithVisibleOutline(page, { insideDialog: true });
-      if (focused.initialFocus) {
-        previewWrapped = true;
-        break;
-      }
-      previewStops += 1;
-    }
-    expect(previewStops, '待办窗预览弹窗内应有可聚焦控件').toBeGreaterThan(0);
-    expect(previewWrapped, 'Tab 焦点应在弹窗内回绕而不逃逸').toBe(true);
-    await page.keyboard.press('Escape');
-    await expect(previewDialog).toBeHidden();
+    const previewPanel = page.getByTestId('settings-panel-widget');
+    await expect(previewPanel).toBeVisible();
+    await expect(page.getByTestId('widget-preview-dialog')).toHaveCount(0);
     await expect(previewTrigger).toBeFocused();
     await expectFocusedWithVisibleOutline(page);
+    const previewFrame = previewPanel.getByTestId('widget-preview-frame');
+    const foldToggle = previewPanel
+      .locator('.widget-preview-toggles')
+      .getByRole('button', { name: '折叠为胶囊', exact: true });
+    await foldToggle.focus();
+    await expectFocusedWithVisibleOutline(page);
+    await page.keyboard.press('Enter');
+    await expect(previewFrame).toHaveAttribute('data-folded', 'true');
+    await page.keyboard.press('Enter');
+    await expect(previewFrame).toHaveAttribute('data-folded', 'false');
     expect(pageErrors).toEqual([]);
   });
 

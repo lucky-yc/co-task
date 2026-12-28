@@ -27,13 +27,44 @@ async function resizeContent(app: ElectronApplication, width: number, height: nu
   }, { width, height });
 }
 
-async function launchHarness(dataDir: string): Promise<Harness> {
-  const { app, page } = await launchElectron(dataDir);
+async function launchHarness(
+  dataDir: string,
+  extraEnv: Record<string, string> = {}
+): Promise<Harness> {
+  const { app, page } = await launchElectron(dataDir, extraEnv);
   const errors: string[] = [];
   attachErrorListeners(page, errors);
   await resizeContent(app, 1440, 900);
   await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
   return { app, page, errors };
+}
+
+function isolatedExternalAgentEnv(root: string): Record<string, string> {
+  const home = path.join(root, 'home');
+  const appData = path.join(root, 'appdata');
+  const localAppData = path.join(root, 'localappdata');
+  const config = path.join(root, 'qoder-config');
+  for (const dir of [home, appData, localAppData, config]) mkdirSync(dir, { recursive: true });
+  const systemRoot = process.env['SystemRoot'] ?? process.env['WINDIR'] ?? 'C:\\Windows';
+  return {
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: appData,
+    LOCALAPPDATA: localAppData,
+    QODERCN_CONFIG_DIR: config,
+    PATH: [path.join(systemRoot, 'System32'), systemRoot].join(path.delimiter),
+    QODERCN_CLI_BIN: '',
+    CODEBUDDY_CLI_BIN: '',
+    DOUBAO_CLI_BIN: '',
+    CODEBUDDY_AUTH_FILE_PATH: '',
+    CODEBUDDY_INTERNET_ENVIRONMENT: '',
+    CODEBUDDY_INTERNET_ENVIROMENT: '',
+    CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: '',
+    CODEBUDDY_ACP_SERVER_BIN: '',
+    CODEBUDDY_IS_SANDBOX: '',
+    DOUBAO_CLI_ACP_LOGIN: '',
+    COTASK_LOG_LEVEL: 'silent'
+  };
 }
 
 async function closeHarness(harness: Harness, dataDir: string): Promise<void> {
@@ -214,18 +245,29 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await expect(newView.getByLabel('发送消息')).toBeVisible();
       const submit = newView.getByRole('button', { name: '发送', exact: true });
       await expect(submit).toBeDisabled();
-      const permSelect = newView.locator('.composer__perm');
+      const permSelect = newView.locator('.composer__select[data-kind="perm"]');
       await expect(permSelect).toBeVisible();
-      await expect(permSelect.locator('option')).toHaveText(['只读', '询问', '自动接受编辑', '全部放行']);
-      await permSelect.selectOption('ask');
-      const modelSelect = newView.locator('.composer__model');
-      await expect(modelSelect).toBeVisible();
-      await expect(modelSelect.locator('option')).toHaveCount(4);
-      await modelSelect.selectOption('qmodel_latest');
-      await expect(modelSelect).toHaveValue('qmodel_latest');
+      await permSelect.click();
+      const permList = newView.getByRole('listbox', { name: '权限模式' });
+      await expect(permList.locator('.composer__panel-option-label')).toHaveText([
+        '只读',
+        '询问',
+        '自动接受编辑',
+        '全部放行'
+      ]);
+      await permList.getByRole('option').filter({ hasText: '询问' }).click();
+      await expect(permSelect).toHaveAttribute('data-mode', 'ask');
+      await expect(permSelect).toContainText('询问');
+      const modelSelect = newView.locator('.composer__select[data-kind="model"]');
+      await expect(modelSelect).toBeEnabled();
+      await modelSelect.click();
+      const modelList = newView.getByRole('listbox', { name: '选择模型' });
+      await expect(modelList.getByRole('option')).toHaveCount(4);
+      await modelList.getByRole('option').filter({ hasText: 'Qwen4-Max' }).click();
+      await expect(modelSelect).toContainText('Qwen4-Max');
       await expect(newView.locator('.composer__local')).toContainText('本地');
       await expect(newView.locator('.composer__hint')).toContainText('Enter 发送');
-      await expect(newView.getByRole('button', { name: '添加附件', exact: true })).toBeDisabled();
+      await expect(newView.getByRole('button', { name: '添加附件', exact: true })).toBeEnabled();
       await expect(newView.getByRole('button', { name: '语音输入', exact: true })).toHaveCount(0);
 
       await page.getByLabel('发送消息').fill(LONG_PROMPT);
@@ -249,8 +291,13 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await expect(pendingPermission).toBeVisible({ timeout: 20_000 });
       await expect(page.getByTestId('session-status')).toContainText('等你回复');
       await expect(page.locator('.origin-tag')).toHaveCount(0);
-      await expect(page.locator('.session-foot .composer__model')).toHaveValue('qmodel_latest');
-      await expect(page.locator('.session-foot .composer__perm')).toHaveValue('ask');
+      await expect(page.locator('.session-foot .composer__select[data-kind="model"]')).toContainText(
+        'Qwen4-Max'
+      );
+      await expect(page.locator('.session-foot .composer__select[data-kind="perm"]')).toHaveAttribute(
+        'data-mode',
+        'ask'
+      );
 
       // 侧栏最近任务出现该会话并选中，工作区目录不包含它
       const recentTree = page.locator('#sidebar-recent-tree');
@@ -291,7 +338,7 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
         '输入消息 · / 查命令，@ 添加上下文'
       );
       await expect(composer.getByRole('button', { name: '发送', exact: true })).toBeVisible();
-      await expect(composer.locator('.composer__perm')).toBeVisible();
+      await expect(composer.locator('.composer__select[data-kind="perm"]')).toBeVisible();
       await expect(composer.locator('.composer__local')).toContainText('本地');
 
       // 自定义工作区：新建目录并从中发起会话
@@ -356,7 +403,7 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
   test('外部智能体展示对应厂商图标，内置智能体保留既有头像', async () => {
     test.setTimeout(60_000);
     const dataDir = createIsolatedDataDir('cotask-e2e-home-agent-logo');
-    const harness = await launchHarness(dataDir);
+    const harness = await launchHarness(dataDir, isolatedExternalAgentEnv(path.join(dataDir, 'env')));
     try {
       const { page, errors } = harness;
       await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '智能体', exact: true }).click();

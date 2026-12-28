@@ -1,4 +1,5 @@
-import { SlidersHorizontal } from 'lucide-react';
+import { useId } from 'react';
+import { MessageSquarePlus, SlidersHorizontal } from 'lucide-react';
 import { Avatar, Badge, Button, cn } from '@cotask/ui';
 import type { Agent, Tone } from '../fixtures/types';
 import { glyphFromName } from '../lib/presetAgents';
@@ -47,6 +48,8 @@ export function PresetAgentCard({
   modelLabel,
   externalAgent,
   onConfigure,
+  onStartSession,
+  starting = false,
   preview = false,
   testId
 }: {
@@ -54,11 +57,25 @@ export function PresetAgentCard({
   modelLabel: string;
   externalAgent?: Agent;
   onConfigure?: () => void;
+  onStartSession?: () => void;
+  starting?: boolean;
   preview?: boolean;
   testId?: string;
 }) {
+  const archivedHintId = useId();
   const name = preset.name.trim() || '未命名智能体';
   const description = preset.description.trim() || '还没有填写调用说明。';
+  const archived = preset.archived === true;
+  const startDisabled = archived || starting || !onStartSession;
+  const startTitle = archived
+    ? '已归档的智能体不能新建会话，请先恢复使用'
+    : !onStartSession
+      ? '暂不可新建会话'
+      : `用「${name}」新建会话`;
+  const startLabel = archived
+    ? `新建会话（已归档不可用）：${name}`
+    : `使用 ${name} 新建会话`;
+
   return (
     <article
       className={cn('preset-card', preview && 'preset-card--preview')}
@@ -83,14 +100,37 @@ export function PresetAgentCard({
       </div>
       {preview ? null : (
         <footer className="preset-card__foot">
-          {preset.archived ? (
-            <Badge tone="neutral" className="preset-card__status">
-              已归档
-            </Badge>
-          ) : null}
+          <div className="preset-card__foot-main">
+            <Button
+              variant="soft"
+              size="sm"
+              className="preset-card__start"
+              onClick={onStartSession}
+              disabled={startDisabled}
+              aria-label={startLabel}
+              aria-describedby={archived ? archivedHintId : undefined}
+              aria-busy={starting || undefined}
+              title={startTitle}
+              data-testid={preset.id ? `start-session-preset-${preset.id}` : undefined}
+            >
+              <MessageSquarePlus size={13} aria-hidden="true" />
+              {starting ? '正在新建…' : '新建会话'}
+            </Button>
+            {archived ? (
+              <>
+                <Badge tone="neutral" className="preset-card__status">
+                  已归档
+                </Badge>
+                <span id={archivedHintId} className="ui-sr-only">
+                  已归档的智能体不能新建会话，请先恢复使用。
+                </span>
+              </>
+            ) : null}
+          </div>
           <Button
             variant="secondary"
             size="sm"
+            className="preset-card__configure"
             onClick={onConfigure}
             aria-label={`配置 ${name}`}
             data-testid={preset.id ? `configure-preset-${preset.id}` : undefined}

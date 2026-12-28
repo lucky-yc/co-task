@@ -24,7 +24,6 @@ import type {
 export const TODAY_LABEL = '12 月 25 日';
 export const TODAY_WEEKDAY = '周四';
 export const TODAY_GREETING = '下午好';
-export const PROTOTYPE_VERSION_LABEL = 'M0 原型 · 本地演示数据';
 
 export const PROJECTS: Project[] = [
   { id: 'proj_weekly', name: '周报自动化', tone: 'jade' },

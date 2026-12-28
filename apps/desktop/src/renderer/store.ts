@@ -117,6 +117,8 @@ export interface AddTaskInput {
   priority: Priority;
   projectId: string;
   agentId?: string;
+  workspaceCwd?: string;
+  model?: string;
   dueLabel?: string;
   dueSoon?: boolean;
   sourceType: TaskSourceType;
@@ -125,6 +127,32 @@ export interface AddTaskInput {
 }
 
 export type UiPermissionDecision = 'allowed_once' | 'allowed_session' | 'rejected';
+
+export interface TaskPatchInput {
+  title?: string;
+  description?: string;
+  priority?: Priority;
+  projectId?: string;
+  agentId?: string | null;
+  workspaceCwd?: string | null;
+  model?: string | null;
+}
+
+export function buildTaskAnalysisPrompt(task: Pick<Task, 'title' | 'description'>): string {
+  const description = task.description.trim();
+  return [
+    '请先对本任务进行只读分析，不要修改文件或执行写入类操作。',
+    '',
+    `任务标题：${task.title}`,
+    `任务描述：${description.length > 0 ? description : '（无补充描述）'}`,
+    '',
+    '请输出：',
+    '1. 任务目标与范围',
+    '2. 关键约束与风险',
+    '3. 建议的执行步骤',
+    '4. 需要我确认的问题（如有）'
+  ].join('\n');
+}
 
 export interface PrototypeState {
   liveMode: boolean;
@@ -148,7 +176,8 @@ export interface PrototypeState {
 
   /* tasks */
   addTask: (input: AddTaskInput) => Promise<string>;
-  startTask: (taskId: string) => Promise<void>;
+  updateTask: (taskId: string, patch: TaskPatchInput) => Promise<void>;
+  startTask: (taskId: string) => Promise<string>;
   cancelTask: (taskId: string) => Promise<void>;
   acceptTask: (taskId: string) => Promise<void>;
   rejectAcceptance: (taskId: string) => Promise<void>;
@@ -164,6 +193,9 @@ export interface PrototypeState {
     sessionId: string,
     patch: { permissionMode?: PermissionMode; model?: string }
   ) => Promise<void>;
+  renameSession: (sessionId: string, title: string) => Promise<void>;
+  archiveSession: (sessionId: string) => Promise<void>;
+  deleteSession: (sessionId: string) => Promise<void>;
   loadAgentModels: (agentId: string) => Promise<void>;
   cancelTurn: (sessionId: string) => Promise<void>;
   importDiscoveredSessions: (agentId: string, discoveredIds: string[]) => string[];
@@ -290,23 +322,24 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     }
   };
 
+  const hasLiveBridge = typeof window !== 'undefined' && Boolean(window.api);
   return {
-    liveMode: false,
-    hydrating: false,
+    liveMode: hasLiveBridge,
+    hydrating: hasLiveBridge,
     hydrateError: null,
-    tasks: cloneInitial(TASKS),
-    sessions: cloneInitial(SESSIONS),
-    timelines: cloneInitial(TIMELINES),
-    projects: cloneInitial(PROJECTS),
-    inboxItems: cloneInitial(INBOX_ITEMS),
-    sources: cloneInitial(INBOX_SOURCES),
-    agents: cloneInitial(AGENTS),
+    tasks: hasLiveBridge ? [] : cloneInitial(TASKS),
+    sessions: hasLiveBridge ? [] : cloneInitial(SESSIONS),
+    timelines: hasLiveBridge ? {} : cloneInitial(TIMELINES),
+    projects: hasLiveBridge ? [] : cloneInitial(PROJECTS),
+    inboxItems: hasLiveBridge ? [] : cloneInitial(INBOX_ITEMS),
+    sources: hasLiveBridge ? [] : cloneInitial(INBOX_SOURCES),
+    agents: hasLiveBridge ? [] : cloneInitial(AGENTS),
     agentModels: {},
-    drafts: cloneInitial(PROACTIVE_DRAFTS),
-    audits: cloneInitial(AUDIT_RECORDS),
-    todos: cloneInitial(TODOS),
-    usageRecords: buildUsageRecords(),
-    modelPrices: cloneInitial(INITIAL_MODEL_PRICES),
+    drafts: hasLiveBridge ? [] : cloneInitial(PROACTIVE_DRAFTS),
+    audits: hasLiveBridge ? [] : cloneInitial(AUDIT_RECORDS),
+    todos: hasLiveBridge ? [] : cloneInitial(TODOS),
+    usageRecords: hasLiveBridge ? [] : buildUsageRecords(),
+    modelPrices: hasLiveBridge ? [] : cloneInitial(INITIAL_MODEL_PRICES),
     importedDiscoveredIds: [],
     toasts: [],
 
@@ -326,6 +359,8 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
             priority: input.priority,
             ...(input.projectId ? { projectId: input.projectId } : {}),
             ...(input.agentId ? { assigneeAgentId: input.agentId } : {}),
+            ...(input.workspaceCwd ? { workspaceCwd: input.workspaceCwd } : {}),
+            ...(input.model ? { model: input.model } : {}),
             ...(dueAt ? { dueAt } : {}),
             ...(input.acceptanceCriteria && input.acceptanceCriteria.length > 0
               ? { acceptanceCriteria: input.acceptanceCriteria }
@@ -351,6 +386,8 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         priority: input.priority,
         projectId: input.projectId,
         agentId: input.agentId,
+        ...(input.workspaceCwd ? { workspaceCwd: input.workspaceCwd } : {}),
+        ...(input.model ? { model: input.model } : {}),
         dueLabel: input.dueLabel,
         dueSoon: input.dueSoon ?? false,
         sourceType: input.sourceType,
@@ -364,27 +401,112 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       return id;
     },
 
-    startTask: async (taskId) => {
+    updateTask: async (taskId, patch) => {
       const api = getApi();
       if (api) {
         try {
-          await api.sessions.start({ taskId });
-          await refreshScopes(api, ['tasks', 'sessions', 'agents']);
-          get().pushToast('任务已开始执行', 'success');
+          await api.tasks.update({
+            taskId,
+            ...(patch.title !== undefined ? { title: patch.title } : {}),
+            ...(patch.description !== undefined ? { description: patch.description } : {}),
+            ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+            ...(patch.projectId !== undefined ? { projectId: patch.projectId } : {}),
+            ...(patch.agentId !== undefined ? { assigneeAgentId: patch.agentId } : {}),
+            ...(patch.workspaceCwd !== undefined ? { workspaceCwd: patch.workspaceCwd } : {}),
+            ...(patch.model !== undefined ? { model: patch.model } : {})
+          });
+          await refreshScopes(api, ['tasks']);
+          get().pushToast('任务信息已更新', 'success');
         } catch (error) {
           get().pushToast(errorMessage(error), 'error');
-          await refreshScopes(api, ['tasks', 'sessions']);
+          await refreshScopes(api, ['tasks']);
         }
         return;
       }
       patchTask(taskId, (task) => ({
         ...task,
+        ...(patch.title !== undefined ? { title: patch.title } : {}),
+        ...(patch.description !== undefined ? { description: patch.description } : {}),
+        ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+        ...(patch.projectId !== undefined ? { projectId: patch.projectId } : {}),
+        ...(patch.agentId !== undefined ? { agentId: patch.agentId ?? undefined } : {}),
+        ...(patch.workspaceCwd !== undefined ? { workspaceCwd: patch.workspaceCwd ?? undefined } : {}),
+        ...(patch.model !== undefined ? { model: patch.model ?? undefined } : {}),
+        updatedLabel: '刚刚'
+      }));
+      pushToast('任务信息已更新', 'success');
+    },
+
+    startTask: async (taskId) => {
+      const task = get().tasks.find((item) => item.id === taskId);
+      if (!task) {
+        pushToast('未找到该任务', 'warning');
+        return '';
+      }
+      if (!task.agentId) {
+        pushToast('请先在任务详情中指派智能体', 'warning');
+        return '';
+      }
+      const prompt = buildTaskAnalysisPrompt(task);
+      const api = getApi();
+      if (api) {
+        try {
+          const started = await api.sessions.start({
+            taskId,
+            agentId: task.agentId,
+            prompt,
+            permissionMode: 'read_only',
+            ...(task.workspaceCwd ? { cwd: task.workspaceCwd } : {}),
+            ...(task.model ? { model: task.model } : {})
+          });
+          await refreshScopes(api, ['tasks', 'sessions', 'agents']);
+          get().pushToast('任务已开始执行，已发送任务研判请求', 'success');
+          return started.session.id;
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['tasks', 'sessions']);
+          return '';
+        }
+      }
+      const sessionId = nextId('s');
+      const agent = get().agents.find((item) => item.id === task.agentId);
+      const session: Session = {
+        id: sessionId,
+        title: task.title.slice(0, 15) || '任务会话',
+        agentId: task.agentId,
+        taskId,
+        origin: 'local',
+        status: 'running',
+        permissionMode: 'read_only',
+        cwd: task.workspaceCwd ?? '',
+        ...(task.model ? { model: task.model } : {}),
+        summary: '已发送任务研判请求，等待智能体输出分析结果。',
+        updatedLabel: '刚刚',
+        usage: { contextUsed: 0, snapshotAtLabel: '刚刚' }
+      };
+      const timeline: TimelineItem[] = [
+        { kind: 'user_message', id: nextId('ev_user'), text: prompt },
+        {
+          kind: 'agent_message',
+          id: nextId('ev_agent'),
+          text: `已收到任务「${task.title}」，正在按只读方式分析任务目标、风险与执行步骤…`,
+          streaming: true
+        }
+      ];
+      patchTask(taskId, (current) => ({
+        ...current,
         status: 'in_progress',
         blockReason: null,
         waitingFor: undefined,
+        sessionId,
         updatedLabel: '刚刚'
       }));
-      pushToast('任务已开始执行', 'success');
+      set((state) => ({
+        sessions: [session, ...state.sessions],
+        timelines: { ...state.timelines, [sessionId]: timeline }
+      }));
+      pushToast(agent ? `已为「${agent.name}」开始执行任务` : '任务已开始执行，已发送任务研判请求', 'success');
+      return sessionId;
     },
 
     cancelTask: async (taskId) => {
@@ -764,6 +886,70 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       }));
     },
 
+    renameSession: async (sessionId, title) => {
+      const trimmed = title.trim();
+      if (!trimmed) {
+        pushToast('会话名称不能为空', 'warning');
+        return;
+      }
+      const api = getApi();
+      if (api) {
+        try {
+          await api.sessions.update({ sessionId, title: trimmed });
+          await refreshScopes(api, ['sessions']);
+          get().pushToast('会话名称已更新', 'success');
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['sessions']);
+        }
+        return;
+      }
+      patchSession(sessionId, (session) => ({ ...session, title: trimmed, updatedLabel: '刚刚' }));
+      pushToast('会话名称已更新', 'success');
+    },
+
+    archiveSession: async (sessionId) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.sessions.update({ sessionId, archived: true });
+          await refreshScopes(api, ['sessions']);
+          get().pushToast('会话已归档', 'success');
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['sessions']);
+        }
+        return;
+      }
+      patchSession(sessionId, (session) => ({ ...session, archived: true, updatedLabel: '刚刚' }));
+      pushToast('会话已归档', 'success');
+    },
+
+    deleteSession: async (sessionId) => {
+      const api = getApi();
+      if (api) {
+        try {
+          await api.sessions.remove({ sessionId });
+          await refreshScopes(api, ['sessions', 'tasks']);
+          get().pushToast('会话已删除', 'success');
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['sessions']);
+        }
+        return;
+      }
+      set((state) => {
+        const nextTimelines = { ...state.timelines };
+        delete nextTimelines[sessionId];
+        return {
+          sessions: state.sessions.filter((session) => session.id !== sessionId),
+          timelines: nextTimelines,
+          tasks: state.tasks.map((task) => (task.sessionId === sessionId ? { ...task, sessionId: undefined } : task))
+        };
+      });
+      pushToast('会话已删除', 'success');
+    },
+
     loadAgentModels: async (agentId) => {
       if (!agentId) return;
       const existing = get().agentModels[agentId];
@@ -914,7 +1100,9 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
             title: draft.title,
             priority: draft.priority,
             ...(projectId ? { projectId } : {}),
-            ...(assigneeAgentId ? { assigneeAgentId } : {})
+            ...(assigneeAgentId ? { assigneeAgentId } : {}),
+            ...(draft.workspaceCwd ? { workspaceCwd: draft.workspaceCwd } : {}),
+            ...(draft.model ? { model: draft.model } : {})
           });
           await refreshScopes(api, ['tasks', 'inbox']);
           pushToast(
@@ -935,6 +1123,8 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         priority: draft.priority,
         projectId: draft.projectId,
         agentId: draft.agentId || undefined,
+        ...(draft.workspaceCwd ? { workspaceCwd: draft.workspaceCwd } : {}),
+        ...(draft.model ? { model: draft.model } : {}),
         sourceType: 'inbox',
         sourceLabel: `${sourceName} #${item.externalId}`
       });
@@ -1827,7 +2017,7 @@ async function hydrateAll(api: CotaskApi): Promise<void> {
   );
   usePrototypeStore.setState({
     liveMode: true,
-    hydrateError: partialFailure ? '部分本地数据加载失败，当前部分内容可能为空或来自演示数据，请重试。' : null,
+    hydrateError: partialFailure ? '部分本地数据加载失败，当前部分内容可能为空，请重试。' : null,
     tasks,
     todos: todoItemsFromTasks(taskDtos, new Date(now)),
     sessions,
@@ -1857,7 +2047,7 @@ export async function hydrateFromIpc(): Promise<void> {
   hydratePromise = hydrateAll(api)
     .catch(() => {
       usePrototypeStore.setState({
-        hydrateError: '本地数据加载失败，当前显示的是演示数据，请重试以读取本地数据。'
+        hydrateError: '本地数据加载失败，请重试以读取本地数据。'
       });
       usePrototypeStore.getState().pushToast('本地数据加载失败，请稍后重试', 'error');
     })

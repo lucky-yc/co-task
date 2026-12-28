@@ -203,7 +203,7 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     const card = page.getByTestId('external-agent-card-qoder-cn');
     await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('未安装', { timeout: 15_000 });
     await expect(page.getByTestId('external-installed-count')).toHaveText('0');
-    await expect(card).toContainText('环境未就绪：未检测到 CLI');
+    await expect(card).toContainText('CLI 路径：未检测到 CLI');
     const panel = page.getByTestId('external-agents-panel');
     await expect(panel).toContainText(
       '仅检测与提示更新，不会自动安装或升级 CLI；检测与退出登录均不读取凭据内容，退出登录按提供方清除本机凭据或调用 CLI 退出后重新检测。'
@@ -224,7 +224,7 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     await expect(workbuddyCard.getByTestId('external-status-workbuddy')).toHaveText('未安装', {
       timeout: 15_000
     });
-    await expect(workbuddyCard).toContainText('环境未就绪：未检测到 CLI');
+    await expect(workbuddyCard).toContainText('CLI 路径：未检测到 CLI');
     await expect(workbuddyCard).toContainText('未检测到 WorkBuddy CLI');
     await expect(workbuddyCard).toContainText('npm install -g @tencent-ai/codebuddy-code');
     await expect(workbuddyCard).not.toContainText('codebuddy.ai');
@@ -237,7 +237,7 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     await expect(doubaoCard.getByTestId('external-status-doubao')).toHaveText('未安装', {
       timeout: 15_000
     });
-    await expect(doubaoCard).toContainText('环境未就绪：未检测到 CLI');
+    await expect(doubaoCard).toContainText('CLI 路径：未检测到 CLI');
     await expect(doubaoCard).toContainText('未检测到 Doubao CLI');
     await expect(doubaoCard).toContainText(
       'npm install -g @bytedance/doubao-cli --foreground-scripts'
@@ -264,7 +264,9 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('启动器不受支持', {
       timeout: 15_000
     });
-    await expect(card).toContainText('环境未就绪：启动器不受支持');
+    await expect(card.getByTestId('external-agent-error-qoder-cn')).toContainText(
+      '脚本不属于 @qodercn-ai/qoderclicn 包，已拒绝使用'
+    );
     await expect(card).toContainText('脚本不属于 @qodercn-ai/qoderclicn 包，已拒绝使用');
     await expect(card.getByRole('button', { name: '检查更新', exact: true })).toBeDisabled();
     await expect(card.getByRole('button', { name: '验证 ACP', exact: true })).toBeDisabled();
@@ -291,7 +293,8 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
       timeout: 15_000
     });
     await expect(page.getByTestId('external-installed-count')).toHaveText('1');
-    await expect(card).toContainText('环境未就绪：请在终端运行 qodercn login');
+    await expect(card).toContainText('登录状态：未登录');
+    await expect(card.getByTestId('external-agent-login-qoder-cn')).toContainText('登录');
     await expect(card).toContainText('1.2.6');
     await expect(card).not.toContainText('fixture-account');
     await expect(card).not.toContainText('fixture@example.test');
@@ -516,12 +519,14 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     await expect(card.getByTestId('external-agent-details-qoder-cn')).toHaveCount(0);
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    await card.getByText('环境已就绪', { exact: true }).waitFor();
-    await expect(card).toContainText('环境已就绪');
+    await expect(card.locator('.settings-external-env')).toHaveCount(0);
+    await expect(card.locator('#external-agent-body-qoder-cn')).toBeVisible();
 
     await openAgentDetails(card);
     await expect(card).toContainText('npm 全局');
     await expect(card).toContainText(`CLI 路径：${fixture.shimPath}`);
+    await expect(card.getByText(/^启动命令：/)).toBeVisible();
+    await expect(card.getByText(/--acp/)).toBeVisible();
     await expect(card).toContainText('登录状态：已登录（不展示账号信息）');
     await expect(card).not.toContainText('fixture-account');
     await expect(card).not.toContainText('fixture@example.test');
@@ -612,7 +617,6 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     });
     await expect(page.getByTestId('external-installed-count')).toHaveText('1');
     await expect(card).toContainText('2.192.0');
-    await expect(card).toContainText('环境未就绪：请点击「登录」完成登录');
     const auth = card.getByTestId('external-agent-auth-workbuddy');
     await expect(auth).toBeVisible();
     await expect(auth).toContainText('登录状态：未登录');
@@ -795,7 +799,7 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     ).toBe(true);
   });
 
-  test('Doubao 终端登录与退出：状态探测不回显原始输出，请求响应均携带 ACP 登录环境', async () => {
+  test('Doubao 终端登录与退出：状态探测不回显原始输出，仅 ACP 握手携带登录环境', async () => {
     test.setTimeout(120_000);
     fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-doubao-'));
     const fixture = createDoubaoFixture(fixtureRoot, { loggedIn: false });
@@ -817,7 +821,6 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     });
     await expect(page.getByTestId('external-installed-count')).toHaveText('1');
     await expect(card).toContainText('2.42.1');
-    await expect(card).toContainText('环境未就绪：请在终端运行 doubao login');
     const auth = card.getByTestId('external-agent-auth-doubao');
     await expect(auth).toBeVisible();
     await expect(auth).toContainText('登录状态：未登录');
@@ -896,7 +899,8 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
       expect.arrayContaining([['--version'], ['auth', 'status'], ['logout']])
     );
     for (const invocation of invocations) {
-      expect(invocation.env['DOUBAO_CLI_ACP_LOGIN']).toBe('1');
+      const isAcp = invocation.args.includes('--acp');
+      expect(invocation.env['DOUBAO_CLI_ACP_LOGIN']).toBe(isAcp ? '1' : '0');
       expect(invocation.env['ELECTRON_RUN_AS_NODE']).toBe('1');
       for (const forbidden of [
         'login',
@@ -938,7 +942,15 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     let dialog = page.getByTestId('external-runtime-settings-dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('heading', { name: 'Qoder CN 运行设置', exact: true })).toBeVisible();
-    await expect(dialog).toContainText('选择默认模型与思考强度，并设置启动超时；仅在 CoTask 内生效。');
+    await expect(dialog).toContainText(
+      '选择默认模型与思考强度，设置启动超时、权限模式与主动创建任务；仅在 CoTask 内生效。'
+    );
+    const permissionSelect = dialog.getByTestId('external-permission-mode');
+    await expect(permissionSelect).toBeEnabled({ timeout: 15_000 });
+    const permissionLabels = await permissionSelect.locator('option').allTextContents();
+    expect(permissionLabels).toEqual(['只读', '询问', '自动接受编辑', '全部放行']);
+    const proactiveSwitch = dialog.getByRole('switch', { name: '允许主动创建任务：Qoder CN' });
+    await expect(proactiveSwitch).toHaveAttribute('aria-checked', 'false');
     await expect(
       dialog.getByText(
         '仅在 CoTask 内对新对话、委派和任务生效，不修改该工具的本地配置；需智能体通过 ACP 声明对应选项。'
@@ -1048,6 +1060,9 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     await dialog.getByTestId('external-runtime-save').click();
     await expect(dialog.getByRole('alert')).toHaveText('请输入 1–600 的整数秒，或留空使用默认值');
     await timeoutInput.fill('45');
+    await permissionSelect.selectOption('auto_edit');
+    await proactiveSwitch.click();
+    await expect(proactiveSwitch).toHaveAttribute('aria-checked', 'true');
     await dialog.getByTestId('external-runtime-save').click();
     await expect(dialog).toBeHidden();
     await expect(settingsButton).toBeFocused();
@@ -1057,6 +1072,10 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     await expect(dialog).toBeVisible();
     await expect(dialog.getByTestId('external-model-trigger')).toContainText('DeepSeek-Flash · 最高');
     await expect(dialog.getByLabel('启动超时')).toHaveValue('45');
+    await expect(dialog.getByTestId('external-permission-mode')).toHaveValue('auto_edit');
+    await expect(
+      dialog.getByRole('switch', { name: '允许主动创建任务：Qoder CN' })
+    ).toHaveAttribute('aria-checked', 'true');
     await dialog.getByRole('button', { name: '取消', exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect(settingsButton).toBeFocused();
@@ -1078,6 +1097,10 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
       'DeepSeek-Flash · 最高'
     );
     await expect(reloadedDialog.getByLabel('启动超时')).toHaveValue('45');
+    await expect(reloadedDialog.getByTestId('external-permission-mode')).toHaveValue('auto_edit');
+    await expect(
+      reloadedDialog.getByRole('switch', { name: '允许主动创建任务：Qoder CN' })
+    ).toHaveAttribute('aria-checked', 'true');
     await reloadedDialog.getByRole('button', { name: '关闭弹窗', exact: true }).click();
     await expect(reloadedDialog).toBeHidden();
   });

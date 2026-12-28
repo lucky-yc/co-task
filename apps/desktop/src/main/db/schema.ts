@@ -79,6 +79,8 @@ export const tasks = sqliteTable(
     priority: text('priority'),
     dueAt: text('due_at'),
     assigneeAgentId: text('assignee_agent_id').references(() => agents.id, { onDelete: 'set null' }),
+    workspaceCwd: text('workspace_cwd'),
+    model: text('model'),
     sessionId: text('session_id'),
     sourceType: text('source_type'),
     sourceRefJson: jsonText<Record<string, unknown> | null>('source_ref_json'),
@@ -130,6 +132,7 @@ export const sessions = sqliteTable(
     lastImportedAt: text('last_imported_at'),
     lastReplayAt: text('last_replay_at'),
     summary: text('summary'),
+    archivedAt: text('archived_at'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull()
   },

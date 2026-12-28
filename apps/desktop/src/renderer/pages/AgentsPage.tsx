@@ -15,6 +15,7 @@ import {
   filterPresetAgents,
   resolvePresetModelLabel,
   usePresetAgents,
+  type PresetAgent,
   type PresetTab
 } from '../lib/presetAgents';
 import { usePrototypeStore } from '../store';
@@ -31,7 +32,11 @@ export function AgentsPage() {
   const agents = usePrototypeStore((state) => state.agents);
   const agentModels = usePrototypeStore((state) => state.agentModels);
   const loadAgentModels = usePrototypeStore((state) => state.loadAgentModels);
+  const startSession = usePrototypeStore((state) => state.startSession);
+  const pushToast = usePrototypeStore((state) => state.pushToast);
   const [query, setQuery] = useState('');
+  const [startingPresetId, setStartingPresetId] = useState<string | null>(null);
+  const startingRef = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const tabRefs = useRef<Record<PresetTab, HTMLButtonElement | null>>({
     active: null,
@@ -89,6 +94,44 @@ export function AgentsPage() {
   const clearSearch = (): void => {
     setQuery('');
     searchRef.current?.focus();
+  };
+
+  const resolvePresetAgentId = (preset: PresetAgent): string => {
+    const preferred = preset.externalAgentId.trim();
+    if (
+      preferred &&
+      (agents.length === 0 ||
+        agents.some((agent) => agent.id === preferred && agent.enabled !== false))
+    ) {
+      return preferred;
+    }
+    const builtin = agents.find((agent) => agent.kind === 'builtin' && agent.enabled !== false);
+    const firstAvailable = agents.find((agent) => agent.enabled !== false) ?? agents[0];
+    return builtin?.id ?? firstAvailable?.id ?? '';
+  };
+
+  const handleStartPresetSession = async (preset: PresetAgent): Promise<void> => {
+    if (preset.archived || startingRef.current) {
+      return;
+    }
+    const agentId = resolvePresetAgentId(preset);
+    if (!agentId) {
+      pushToast('暂无可用的智能体，无法新建会话', 'warning');
+      return;
+    }
+    startingRef.current = true;
+    setStartingPresetId(preset.id);
+    try {
+      const sessionId = await startSession(agentId);
+      if (sessionId) {
+        navigate(`/sessions?session=${encodeURIComponent(sessionId)}`);
+      }
+    } catch {
+      pushToast('新建会话失败，请稍后重试', 'error');
+    } finally {
+      startingRef.current = false;
+      setStartingPresetId(null);
+    }
   };
 
   const normalizedQuery = query.trim();
@@ -229,6 +272,8 @@ export function AgentsPage() {
                 modelLabel={resolvePresetModelLabel(preset, agentModels[preset.externalAgentId])}
                 externalAgent={agentById.get(preset.externalAgentId)}
                 onConfigure={() => navigate(`/agents/${preset.id}/edit`)}
+                onStartSession={() => void handleStartPresetSession(preset)}
+                starting={startingPresetId === preset.id}
                 testId={`preset-agent-card-${preset.id}`}
               />
             ))}

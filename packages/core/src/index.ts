@@ -27,12 +27,16 @@ export {
 } from './appearance.js';
 
 export {
+  appInfoSchema,
+  checkUpdateOutputSchema,
   DB_STATUSES,
   IPC_BROADCAST_SCHEMAS,
   IPC_CHANNELS,
   IPC_CONTRACTS,
   isIpcInvokeChannel,
   systemStatusSchema,
+  type AppInfo,
+  type CheckUpdateOutput,
   type DbStatus,
   type IpcChannel,
   type IpcInput,
@@ -113,6 +117,7 @@ export {
   taskSourceTypeSchema,
   taskStatusSchema,
   taskTransitionInputSchema,
+  taskEditInputSchema,
   WORKSPACE_CHANGE_SCOPES,
   workspaceChangedEventSchema,
   type CreateTaskInput,
@@ -131,6 +136,7 @@ export {
   type TaskTransitionOptions,
   type TaskTransitionResult,
   type TaskTransitionState,
+  type TaskEditInput,
   type WorkspaceChangeScope,
   type WorkspaceChangedEvent
 } from './tasks.js';

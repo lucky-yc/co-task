@@ -5,6 +5,7 @@ import {
   type Page
 } from '@playwright/test';
 import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
+import { startTaskAndWaitForAnalysis } from './support/session';
 
 const NAV_ITEMS: ReadonlyArray<{ label: string; heading: string }> = [
   { label: '总览', heading: '总览' },
@@ -124,19 +125,14 @@ test.describe('CoTask M0 原型端到端走查', () => {
     const taskDialog = page.getByTestId('task-detail-dialog');
     await expect(taskDialog).toBeVisible();
     await expect(taskDialog.getByRole('heading', { name: '原型走查任务', exact: true })).toBeVisible();
-    await taskDialog.getByRole('button', { name: '开始执行', exact: true }).click();
-    const openSessionButton = taskDialog.getByRole('button', { name: '打开会话', exact: true });
-    await expect(openSessionButton).toBeVisible({ timeout: 20_000 });
-    await openSessionButton.click();
-    await expect(taskDialog).toBeHidden();
-    await expect(page.getByRole('heading', { level: 2, name: '原型走查任务', exact: true })).toBeVisible();
+    await startTaskAndWaitForAnalysis(page, taskDialog, '原型走查任务');
 
     // 会话 → 发送 ping（mock ACP Agent）→ pong
     await page.getByLabel('发送消息').fill('ping');
     await page.getByRole('button', { name: '发送', exact: true }).click();
     await expect(page.locator('.tl-bubble--agent').filter({ hasText: 'pong' })).toBeVisible({ timeout: 20_000 });
     await expect(
-      page.locator('[data-testid^="turn-footer-"][data-stop-reason="end_turn"]')
+      page.locator('[data-testid^="turn-footer-"][data-stop-reason="end_turn"]').last()
     ).toBeVisible();
 
     // 会话 → 使用统计（M5 起为实时统计：刚完成的回合立即计入）
@@ -178,18 +174,17 @@ test.describe('CoTask M0 原型端到端走查', () => {
     // 待办窗入口已融入设置左侧导航：展开 ↔ 折叠胶囊
     await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '设置', exact: true }).click();
     await page.getByTestId('settings-nav-widget').click();
-    const widgetDialog = page.getByTestId('widget-preview-dialog');
-    await expect(widgetDialog).toBeVisible();
-    await expect(widgetDialog.getByRole('heading', { name: '待办窗预览', exact: true })).toBeVisible();
-    const frame = page.getByTestId('widget-preview-frame');
+    const widgetPanel = page.getByTestId('settings-panel-widget');
+    await expect(widgetPanel).toBeVisible();
+    await expect(page.getByTestId('widget-preview-dialog')).toHaveCount(0);
+    await expect(widgetPanel.getByRole('heading', { name: '待办窗预览', exact: true })).toBeVisible();
+    const frame = widgetPanel.getByTestId('widget-preview-frame');
     await expect(frame).toHaveAttribute('data-folded', 'false');
     await frame.getByRole('button', { name: '折叠为胶囊', exact: true }).click();
     await expect(frame).toHaveAttribute('data-folded', 'true');
     await expect(frame).toContainText('项待办');
     await frame.getByRole('button', { name: '展开待办窗', exact: true }).click();
     await expect(frame).toHaveAttribute('data-folded', 'false');
-    await widgetDialog.getByRole('button', { name: '关闭', exact: true }).click();
-    await expect(widgetDialog).toBeHidden();
 
     // 返回主工作区，保持与后续用例的页面起点一致
     await page.getByTestId('settings-back').click();
@@ -211,10 +206,11 @@ test.describe('CoTask M0 原型端到端走查', () => {
     // 待办窗：隐私遮蔽 + 点击穿透恢复提示
     await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '设置', exact: true }).click();
     await page.getByTestId('settings-nav-widget').click();
-    const widgetDialog = page.getByTestId('widget-preview-dialog');
-    await expect(widgetDialog).toBeVisible();
-    const frame = page.getByTestId('widget-preview-frame');
-    const toggles = widgetDialog.locator('.widget-preview-toggles');
+    const widgetPanel = page.getByTestId('settings-panel-widget');
+    await expect(widgetPanel).toBeVisible();
+    await expect(page.getByTestId('widget-preview-dialog')).toHaveCount(0);
+    const frame = widgetPanel.getByTestId('widget-preview-frame');
+    const toggles = widgetPanel.locator('.widget-preview-toggles');
 
     await frame.getByLabel('添加待办').fill('验证隐私模式待办');
     await frame.getByLabel('添加待办').press('Enter');
@@ -233,8 +229,5 @@ test.describe('CoTask M0 原型端到端走查', () => {
     await expect(frame).toContainText('项待办');
     await toggles.getByRole('button', { name: '折叠为胶囊', exact: true }).click();
     await expect(frame).toHaveAttribute('data-folded', 'false');
-
-    await widgetDialog.getByRole('button', { name: '关闭', exact: true }).click();
-    await expect(widgetDialog).toBeHidden();
   });
 });

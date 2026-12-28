@@ -106,6 +106,70 @@ export function buildPromptStreamUpdates(turnId, text) {
   ];
 }
 
+export const TASK_ANALYSIS_PREFIX = '请先对本任务进行只读分析';
+
+/**
+ * Read-only analysis response used when CoTask starts a task and sends the
+ * built-in task analysis prompt. It deliberately skips client capability
+ * exercises (no permission request or file writes) so the read-only session
+ * can finish with end_turn.
+ */
+export function buildTaskAnalysisStreamUpdates(turnId, text) {
+  const title = /^任务标题：(.*)$/m.exec(text)?.[1]?.trim() || '未命名任务';
+  const description = /^任务描述：(.*)$/m.exec(text)?.[1]?.trim() || '（无补充描述）';
+  const messageId = `mock-turn-${turnId}-analysis`;
+  const thoughtId = `mock-turn-${turnId}-thought`;
+  return [
+    {
+      sessionUpdate: 'agent_thought_chunk',
+      messageId: thoughtId,
+      content: { type: 'text', text: '正在梳理任务目标、约束与执行步骤。' }
+    },
+    {
+      sessionUpdate: 'agent_message_chunk',
+      messageId,
+      content: { type: 'text', text: '### 任务只读研判\n' }
+    },
+    {
+      sessionUpdate: 'agent_message_chunk',
+      messageId,
+      content: {
+        type: 'text',
+        text: `- 任务目标与范围：${title}。${description === '（无补充描述）' ? '当前没有补充描述，建议先确认范围。' : description}\n`
+      }
+    },
+    {
+      sessionUpdate: 'agent_message_chunk',
+      messageId,
+      content: { type: 'text', text: '- 关键约束与风险：本次为只读分析，不修改文件，也不执行写入类操作。\n' }
+    },
+    {
+      sessionUpdate: 'agent_message_chunk',
+      messageId,
+      content: { type: 'text', text: '- 建议的执行步骤：1) 确认目标与边界；2) 定位相关代码或资料；3) 拆解改动并验证；4) 回归检查。\n' }
+    },
+    {
+      sessionUpdate: 'agent_message_chunk',
+      messageId,
+      content: { type: 'text', text: '- 需要我确认的问题：如需写入文件或访问工作区外路径，请先授权并说明范围。' }
+    },
+    {
+      sessionUpdate: 'plan',
+      entries: [
+        { content: '梳理任务目标与范围', priority: 'high', status: 'completed' },
+        { content: '识别约束与风险', priority: 'medium', status: 'completed' },
+        { content: '提出执行步骤与待确认问题', priority: 'low', status: 'completed' }
+      ]
+    },
+    {
+      sessionUpdate: 'usage_update',
+      used: 420,
+      size: 128000,
+      cost: { amount: 0.0042, currency: 'USD' }
+    }
+  ];
+}
+
 /**
  * Deterministic history replayed by `session/load` (in this exact order).
  *

@@ -28,6 +28,8 @@ export interface Task {
   priority: Priority;
   projectId: string;
   agentId?: string;
+  workspaceCwd?: string;
+  model?: string;
   sessionId?: string;
   dueLabel?: string;
   dueSoon?: boolean;
@@ -128,6 +130,7 @@ export interface Session {
   status: SessionStatus;
   permissionMode: PermissionMode;
   cwd: string;
+  archived?: boolean;
   acpSessionId?: string;
   model?: string;
   summary: string;
@@ -281,6 +284,8 @@ export interface InboxConvertDraft {
   priority: Priority;
   projectId: string;
   agentId: string;
+  workspaceCwd?: string;
+  model?: string;
 }
 
 /* ------------------------------- Usage -------------------------------- */

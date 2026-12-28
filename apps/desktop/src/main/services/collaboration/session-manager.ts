@@ -108,6 +108,7 @@ export interface SessionStatusPatch {
   sourceUpdatedAt?: string | null;
   lastImportedAt?: string | null;
   lastReplayAt?: string | null;
+  archived?: boolean;
 }
 
 export interface SessionTaskPatch extends ProactiveTaskPatch {
@@ -143,6 +144,7 @@ export interface SessionManagerStore {
   updateSession(sessionId: string, patch: SessionStatusPatch): SessionDto;
   listOpenSessions(workspaceId: string): SessionDto[];
   appendEvents(sessionId: string, inputs: readonly SessionEventInput[]): SessionEventEnvelope[];
+  deleteSession?(sessionId: string): boolean;
 }
 
 export interface SessionReplayCapture {
@@ -649,7 +651,10 @@ export class SessionManager {
       mkdirSync(workspaceRoot, { recursive: true });
     }
     const promptText = prompt?.trim() ?? '';
-    const sessionTitle = promptText.length > 0 ? deriveSessionTitle(promptText) : task.title;
+    const sessionTitle =
+      isPlaceholderSessionTitle(task.title) && promptText.length > 0
+        ? deriveSessionTitle(promptText)
+        : task.title;
     const session = this.store.createSession({
       workspaceId: this.workspaceId,
       projectId: task.projectId,
@@ -1509,7 +1514,7 @@ export class SessionManager {
 
   async updateSessionSettings(
     sessionId: string,
-    patch: { permissionMode?: AgentPermissionMode; model?: string }
+    patch: { permissionMode?: AgentPermissionMode; model?: string; title?: string; archived?: boolean }
   ): Promise<SessionDto> {
     const existing = this.requireSession(sessionId);
     const live = this.live.get(sessionId);
@@ -1535,10 +1540,27 @@ export class SessionManager {
     }
     this.store.updateSession(sessionId, {
       ...(patch.permissionMode !== undefined ? { permissionMode: patch.permissionMode } : {}),
-      ...(patch.model !== undefined ? { modelModeJson: { model: patch.model } } : {})
+      ...(patch.model !== undefined ? { modelModeJson: { model: patch.model } } : {}),
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.archived !== undefined ? { archived: patch.archived } : {})
     });
     this.broadcast(['sessions']);
     return this.requireSession(sessionId);
+  }
+
+  deleteSession(sessionId: string): boolean {
+    this.requireSession(sessionId);
+    if (!this.store.deleteSession) {
+      throw new AppError('INTERNAL', '当前存储不支持删除会话');
+    }
+    const live = this.live.get(sessionId);
+    if (live?.busy) {
+      this.broker.cancelSession(sessionId);
+    }
+    this.releaseLiveSession(sessionId);
+    const deleted = this.store.deleteSession(sessionId);
+    if (deleted) this.broadcast(['sessions', 'tasks']);
+    return deleted;
   }
 
   appendExternalEvent(sessionId: string, input: SessionEventInput): void {
@@ -1918,6 +1940,10 @@ export class SessionManager {
     return this.store.getSession(live.sessionId);
   }
 
+  private isTaskAnalysisPrompt(text: string): boolean {
+    return text.trimStart().startsWith('请先对本任务进行只读分析');
+  }
+
   private async runTurn(live: LiveSession, host: AcpHostSession, text: string): Promise<void> {
     const acpSessionId = live.acpSessionId;
     if (!acpSessionId) return;
@@ -1939,9 +1965,11 @@ export class SessionManager {
         this.emitNotice('waiting_user', live, message);
       } else {
         this.setSession(live, { status: 'idle' });
-        const accepted = this.transitionTask(live.taskId, 'submit_acceptance');
-        if (accepted?.status === 'waiting_acceptance') {
-          this.emitNotice('acceptance', live);
+        if (!this.isTaskAnalysisPrompt(text)) {
+          const accepted = this.transitionTask(live.taskId, 'submit_acceptance');
+          if (accepted?.status === 'waiting_acceptance') {
+            this.emitNotice('acceptance', live);
+          }
         }
       }
       this.broadcast(['tasks', 'sessions']);

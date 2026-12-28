@@ -498,6 +498,8 @@ export async function createCollaborationRuntime(
               ? { projectId }
               : {}),
           ...(input.assigneeAgentId !== undefined ? { assigneeAgentId: input.assigneeAgentId } : {}),
+          ...(input.workspaceCwd !== undefined ? { workspaceCwd: input.workspaceCwd } : {}),
+          ...(input.model !== undefined ? { model: input.model } : {}),
           ...(input.dueAt !== undefined ? { dueAt: input.dueAt } : {}),
           ...(input.acceptanceCriteria !== undefined
             ? { acceptanceCriteria: input.acceptanceCriteria }
@@ -535,6 +537,37 @@ export async function createCollaborationRuntime(
           type: 'transitioned',
           data: result.eventData
         }
+      );
+      broadcast(['tasks']);
+      return { task: updated };
+    },
+    [IPC_CHANNELS.tasksUpdate]: (input) => {
+      const task = requireTask(input.taskId);
+      if (input.assigneeAgentId !== undefined && input.assigneeAgentId !== null) {
+        const agent = getAgentDto(appDb, input.assigneeAgentId);
+        if (!agent || agent.workspaceId !== workspaceId) {
+          throw new AppError('VALIDATION_FAILED', '智能体不存在或不属于当前工作区');
+        }
+      }
+      if (input.projectId !== undefined && input.projectId !== null) {
+        const project = listProjects().find((item) => item.id === input.projectId);
+        if (!project) throw new AppError('VALIDATION_FAILED', '项目不存在或不属于当前工作区');
+      }
+      const updated = updateTaskRecord(
+        appDb,
+        task.id,
+        workspaceId,
+        {
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.priority !== undefined ? { priority: input.priority } : {}),
+          ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
+          ...(input.assigneeAgentId !== undefined ? { assigneeAgentId: input.assigneeAgentId } : {}),
+          ...(input.workspaceCwd !== undefined ? { workspaceCwd: input.workspaceCwd } : {}),
+          ...(input.model !== undefined ? { model: input.model } : {}),
+          ...(input.dueAt !== undefined ? { dueAt: input.dueAt } : {})
+        },
+        { actor: { type: 'user' }, type: 'updated', data: { fields: Object.keys(input).filter((key) => key !== 'taskId') } }
       );
       broadcast(['tasks']);
       return { task: updated };
@@ -627,8 +660,13 @@ export async function createCollaborationRuntime(
     [IPC_CHANNELS.sessionsUpdate]: async (input) => ({
       session: await sessionManager.updateSessionSettings(input.sessionId, {
         ...(input.permissionMode !== undefined ? { permissionMode: input.permissionMode } : {}),
-        ...(input.model !== undefined ? { model: input.model } : {})
+        ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.archived !== undefined ? { archived: input.archived } : {})
       })
+    }),
+    [IPC_CHANNELS.sessionsDelete]: (input) => ({
+      deleted: sessionManager.deleteSession(input.sessionId) as true
     }),
     [IPC_CHANNELS.sessionsSend]: async (input) => ({
       session: await sessionManager.sendMessage(input.sessionId, input.text)

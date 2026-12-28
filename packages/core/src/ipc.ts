@@ -44,6 +44,7 @@ import {
   taskDtoSchema,
   taskEventDtoSchema,
   taskTransitionInputSchema,
+  taskEditInputSchema,
   workspaceChangedEventSchema
 } from './tasks.js';
 import { sessionEventEnvelopeSchema } from './session-events.js';
@@ -118,10 +119,13 @@ export const IPC_CHANNELS = {
   onboardingGet: 'onboarding:get',
   onboardingComplete: 'onboarding:complete',
   systemGetStatus: 'system:get-status',
+  systemGetAppInfo: 'system:get-app-info',
+  systemCheckUpdate: 'system:check-update',
   tasksList: 'tasks:list',
   tasksGet: 'tasks:get',
   tasksCreate: 'tasks:create',
   tasksTransition: 'tasks:transition',
+  tasksUpdate: 'tasks:update',
   projectsList: 'projects:list',
   agentsList: 'agents:list',
   agentsCreate: 'agents:create',
@@ -149,6 +153,7 @@ export const IPC_CHANNELS = {
   sessionsGet: 'sessions:get',
   sessionsStart: 'sessions:start',
   sessionsUpdate: 'sessions:update',
+  sessionsDelete: 'sessions:delete',
   sessionsSend: 'sessions:send',
   sessionsCancel: 'sessions:cancel',
   sessionsRecover: 'sessions:recover',
@@ -211,6 +216,22 @@ export const systemStatusSchema = z
 
 export type SystemStatus = z.infer<typeof systemStatusSchema>;
 
+export const appInfoSchema = z
+  .object({
+    version: z.string().min(1)
+  })
+  .strict();
+export type AppInfo = z.infer<typeof appInfoSchema>;
+
+export const checkUpdateOutputSchema = z
+  .object({
+    status: z.enum(['available', 'not-available', 'error', 'disabled']),
+    version: z.string().nullable(),
+    message: z.string().nullable()
+  })
+  .strict();
+export type CheckUpdateOutput = z.infer<typeof checkUpdateOutputSchema>;
+
 export const IPC_CONTRACTS = {
   [IPC_CHANNELS.appearanceGet]: { input: z.undefined(), output: appearanceStateSchema },
   [IPC_CHANNELS.appearanceSet]: { input: appearancePatchSchema, output: appearanceStateSchema },
@@ -220,6 +241,8 @@ export const IPC_CONTRACTS = {
     output: onboardingStateSchema
   },
   [IPC_CHANNELS.systemGetStatus]: { input: z.undefined(), output: systemStatusSchema },
+  [IPC_CHANNELS.systemGetAppInfo]: { input: z.undefined(), output: appInfoSchema },
+  [IPC_CHANNELS.systemCheckUpdate]: { input: z.undefined(), output: checkUpdateOutputSchema },
   [IPC_CHANNELS.tasksList]: {
     input: listTasksInputSchema,
     output: z.object({ tasks: z.array(taskDtoSchema) }).strict()
@@ -234,6 +257,10 @@ export const IPC_CONTRACTS = {
   },
   [IPC_CHANNELS.tasksTransition]: {
     input: taskTransitionInputSchema,
+    output: z.object({ task: taskDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.tasksUpdate]: {
+    input: taskEditInputSchema,
     output: z.object({ task: taskDtoSchema }).strict()
   },
   [IPC_CHANNELS.projectsList]: {
@@ -341,6 +368,10 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.sessionsUpdate]: {
     input: sessionUpdateInputSchema,
     output: z.object({ session: sessionDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.sessionsDelete]: {
+    input: sessionIdInputSchema,
+    output: z.object({ deleted: z.literal(true) }).strict()
   },
   [IPC_CHANNELS.sessionsSend]: {
     input: sessionSendInputSchema,

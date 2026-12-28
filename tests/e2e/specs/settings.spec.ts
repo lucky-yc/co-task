@@ -83,16 +83,16 @@ test.describe('CoTask 设置页独立工作区', () => {
       const settingsNav = page.getByRole('navigation', { name: '设置导航' });
       await expect(settingsNav.locator('.settings-group__label')).toHaveText(['界面', '智能体', '工作区']);
       await expect(page.getByTestId('settings-nav-appearance')).toHaveAttribute('aria-current', 'page');
-      for (const id of ['widget', 'agents', 'external', 'models', 'workspace']) {
+      for (const id of ['widget', 'external', 'models', 'workspace', 'about']) {
         await expect(page.getByTestId(`settings-nav-${id}`)).toBeVisible();
       }
+      await expect(page.getByTestId('settings-nav-agents')).toHaveCount(0);
       await expect(page.getByPlaceholder('搜索设置...')).toBeVisible();
 
       const statusbar = page.getByTestId('settings-statusbar');
       await expect(statusbar).toBeVisible();
       await expect(statusbar).toContainText('数据库正常');
       await expect(statusbar).toContainText('本地工作区 · 无云端同步');
-      await expect(statusbar).toContainText('M0 原型 · 本地演示数据');
       const resolvedTheme = await page.locator('html').getAttribute('data-theme');
       expect(resolvedTheme === 'light' || resolvedTheme === 'dark').toBe(true);
       const themeLabel = resolvedTheme === 'dark' ? '深色' : '浅色';
@@ -124,22 +124,15 @@ test.describe('CoTask 设置页独立工作区', () => {
       const normalizeText = (value: string) => value.replace(/\s+/g, ' ').trim();
       const settingsStatusText = normalizeText(await statusbar.innerText());
 
-      // 待办窗入口融入设置左侧导航，点击即打开预览弹窗
+      // 待办窗入口融入设置左侧导航，预览直接展示在右侧主体区域
       await page.getByTestId('settings-nav-widget').click();
-      const widgetDialog = page.getByTestId('widget-preview-dialog');
-      await expect(widgetDialog).toBeVisible();
-      await expect(widgetDialog.getByRole('heading', { name: '待办窗预览', exact: true })).toBeVisible();
-      await widgetDialog.getByRole('button', { name: '关闭', exact: true }).click();
-      await expect(widgetDialog).toBeHidden();
       await expect(page.getByTestId('settings-nav-widget')).toHaveAttribute('aria-current', 'page');
-      await expect(page.getByTestId('settings-panel-widget')).toBeVisible();
+      const widgetPanel = page.getByTestId('settings-panel-widget');
+      await expect(widgetPanel).toBeVisible();
+      await expect(widgetPanel.getByRole('heading', { name: '待办窗预览', exact: true })).toBeVisible();
+      await expect(page.getByTestId('widget-preview-frame')).toBeVisible();
+      await expect(page.getByTestId('widget-preview-dialog')).toHaveCount(0);
       await expect(page.getByTestId('settings-widget-pending-badge')).toHaveText(/^未完成待办 \d+$/);
-      await expect(page.getByTestId('settings-open-widget')).toBeVisible();
-      await page.getByTestId('settings-open-widget').click();
-      await expect(widgetDialog).toBeVisible();
-      await expect(widgetDialog.getByRole('heading', { name: '待办窗预览', exact: true })).toBeVisible();
-      await widgetDialog.getByRole('button', { name: '关闭', exact: true }).click();
-      await expect(widgetDialog).toBeHidden();
 
       await page.getByTestId('settings-back').click();
       await expect.poll(() => currentHash(page)).toBe('#/overview');
@@ -151,7 +144,6 @@ test.describe('CoTask 设置页独立工作区', () => {
       await expect(homeStatusbar).toBeVisible();
       await expect(page.getByTestId('app-db-indicator')).toContainText('数据库正常');
       await expect(homeStatusbar).toContainText('本地工作区 · 无云端同步');
-      await expect(homeStatusbar).toContainText('M0 原型 · 本地演示数据');
       const homeAppearance = page.getByTestId('app-appearance-indicator');
       await expect(homeAppearance).toContainText(`${themeLabel} · 松绿`);
       await expect(homeAppearance.locator('.app-statusbar__swatch')).toHaveAttribute(
@@ -276,7 +268,8 @@ test.describe('CoTask 设置页独立工作区', () => {
       await expect(search).toBeFocused();
       await expect(page.getByTestId('settings-nav-widget')).toHaveAttribute('aria-current', 'page');
       await expect(page.getByTestId('settings-panel-widget')).toBeVisible();
-      await expect(page.getByTestId('widget-preview-dialog')).toBeHidden();
+      await expect(page.getByTestId('widget-preview-frame')).toBeVisible();
+      await expect(page.getByTestId('widget-preview-dialog')).toHaveCount(0);
 
       await search.fill('模型');
       await expect(nav.getByRole('button')).toHaveCount(1);
@@ -345,34 +338,16 @@ test.describe('CoTask 设置页独立工作区', () => {
       await openSettingsFromNav(page);
       await waitForDbReady(page);
 
-      await page.getByTestId('settings-nav-agents').click();
-      const agentsPanel = page.getByTestId('settings-panel-agents');
-      await expect(agentsPanel).toBeVisible();
-      await expect(agentsPanel.getByRole('heading', { level: 2, name: '智能体', exact: true })).toBeVisible();
-      const agentCard = agentsPanel.getByTestId('agent-card-agent_mock');
-      await expect(agentCard).toBeVisible();
-      await expect(agentCard).toContainText('本地 Mock ACP 智能体');
-      await expect(agentCard).toContainText('内置模板');
-      await expect(agentCard).toContainText('权限模式');
-      await expect(agentCard).toContainText('允许主动建任务');
-      await expect(agentCard).toContainText('默认关闭');
-      await expect(page.getByTestId('settings-agent-total').locator('.settings-stat__value')).toHaveText('1');
-      await expect(page.getByTestId('settings-agent-connected').locator('.settings-stat__value')).toHaveText('0');
-      await expect(page.getByTestId('settings-agent-proactive').locator('.settings-stat__value')).toHaveText('0');
+      await expect(page.getByTestId('settings-nav-agents')).toHaveCount(0);
+      await expect(page.getByTestId('settings-panel-agents')).toHaveCount(0);
       await expect.poll(() => currentHash(page)).toBe('#/settings');
-      await expect(page.getByTestId('settings-open-agents')).toHaveCount(0);
-      await expect(page.getByTestId('settings-open-models')).toHaveCount(0);
 
       await page.getByTestId('settings-nav-models').click();
       const modelsPanel = page.getByTestId('settings-panel-models');
       await expect(modelsPanel).toBeVisible();
-      await expect(page.getByTestId('settings-model-status')).toHaveText('未配置');
-      await expect(modelsPanel).toContainText('任务助手模型');
-      await expect(modelsPanel).toContainText('服务商');
-      await expect(modelsPanel).toContainText('请求超时');
-      await expect(modelsPanel).toContainText('4 秒');
-      await expect(page.getByTestId('settings-model-description')).toContainText('本地规则草稿');
-      await expect(modelsPanel).toContainText('API Key 不会在此页展示');
+      await expect(modelsPanel).toContainText('模型服务配置');
+      await expect(modelsPanel.getByText('任务助手模型', { exact: true })).toHaveCount(0);
+      await expect(modelsPanel.getByText('调用边界与降级', { exact: true })).toHaveCount(0);
       const modelConfig = page.getByTestId('settings-model-config');
       await expect(modelConfig).toBeVisible();
       await expect(modelConfig.getByRole('heading', { level: 3, name: '模型服务配置', exact: true })).toBeVisible();
@@ -396,7 +371,6 @@ test.describe('CoTask 设置页独立工作区', () => {
       await expect(workspacePanel).toContainText('SQLite · WAL');
       await expect(workspacePanel).toContainText('每日启动备份 · 备份目录最多保留 7 份');
       await expect(workspacePanel).toContainText('未启用（仅本机）');
-      await expect(workspacePanel).toContainText('M0 原型 · 本地演示数据');
 
       await page.getByTestId('settings-open-stats').click();
       await expect.poll(() => currentHash(page)).toBe('#/overview?view=stats');
@@ -414,6 +388,20 @@ test.describe('CoTask 设置页独立工作区', () => {
       await page.getByTestId('settings-open-agents-from-workspace').click();
       await expect.poll(() => currentHash(page)).toBe('#/agents');
       await expect(page.getByRole('heading', { level: 1, name: '智能体', exact: true })).toBeVisible();
+
+      await openSettingsFromNav(page);
+      await page.getByTestId('settings-nav-about').click();
+      const aboutPanel = page.getByTestId('settings-panel-about');
+      await expect(aboutPanel).toBeVisible();
+      await expect(aboutPanel.getByRole('heading', { level: 2, name: '关于CoTask', exact: true })).toBeVisible();
+      await expect(page.getByTestId('settings-about-version')).toHaveText('0.0.1');
+      const checkUpdate = page.getByTestId('settings-about-check-update');
+      await expect(checkUpdate).toBeEnabled();
+      await checkUpdate.click();
+      await expect(page.getByTestId('settings-about-update-status')).toContainText(
+        '未启用更新检查：开发环境未启用自动更新检查'
+      );
+      await expect(aboutPanel.locator('.settings-card')).not.toContainText('个人工作区');
     } finally {
       await app.close().catch(() => {});
       cleanupDataDir(dataDir);
@@ -499,7 +487,6 @@ test.describe('CoTask 设置页独立工作区', () => {
       expect(statusBox!.height).toBeLessThanOrEqual(40);
       expect(statusBox!.y + statusBox!.height).toBeGreaterThanOrEqual(679);
       await expect(statusbar).toContainText('数据库正常');
-      await expect(statusbar).toContainText('M0 原型 · 本地演示数据');
 
       // 高度受限（类似打开开发者工具挤压内容区）时侧栏搜索框不被压缩，侧栏改为滚动。
       // 窗口有最小高度限制，用 CDP 覆盖视口高度模拟渲染区被挤压。

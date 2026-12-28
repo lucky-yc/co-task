@@ -39,6 +39,8 @@ export function mapTaskRow(row: TaskRecord): TaskDto {
     priority: (row.priority as TaskPriority | null) ?? 'medium',
     dueAt: row.dueAt,
     assigneeAgentId: row.assigneeAgentId,
+    workspaceCwd: row.workspaceCwd ?? null,
+    model: row.model ?? null,
     sessionId: row.sessionId,
     sourceType: (row.sourceType as TaskSourceType | null) ?? 'manual',
     sourceRef: row.sourceRefJson ?? null,
@@ -62,6 +64,8 @@ export interface CreateTaskRecordInput {
   priority?: TaskPriority;
   dueAt?: string | null;
   assigneeAgentId?: string | null;
+  workspaceCwd?: string | null;
+  model?: string | null;
   sessionId?: string | null;
   sourceType?: TaskSourceType;
   sourceRef?: Record<string, unknown> | null;
@@ -137,6 +141,8 @@ export function createTaskRecord(
       priority: input.priority ?? 'medium',
       dueAt: input.dueAt ?? null,
       assigneeAgentId: input.assigneeAgentId ?? null,
+      workspaceCwd: input.workspaceCwd ?? null,
+      model: input.model ?? null,
       sessionId: input.sessionId ?? null,
       sourceType: input.sourceType ?? 'manual',
       sourceRefJson: input.sourceRef ?? null,
@@ -228,6 +234,8 @@ export type TaskFieldPatch = Partial<{
   priority: TaskPriority;
   dueAt: string | null;
   assigneeAgentId: string | null;
+  workspaceCwd: string | null;
+  model: string | null;
   sessionId: string | null;
   acceptanceCriteria: string[];
   acceptanceMethod: TaskAcceptanceMethod | null;
@@ -270,6 +278,8 @@ export function updateTaskRecord(
       ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
       ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt } : {}),
       ...(patch.assigneeAgentId !== undefined ? { assigneeAgentId: patch.assigneeAgentId } : {}),
+      ...(patch.workspaceCwd !== undefined ? { workspaceCwd: patch.workspaceCwd } : {}),
+      ...(patch.model !== undefined ? { model: patch.model } : {}),
       ...(patch.sessionId !== undefined ? { sessionId: patch.sessionId } : {}),
       ...(patch.acceptanceCriteria !== undefined
         ? {
@@ -291,6 +301,8 @@ export function updateTaskRecord(
         priority: next.priority,
         dueAt: next.dueAt,
         assigneeAgentId: next.assigneeAgentId,
+        workspaceCwd: next.workspaceCwd,
+        model: next.model,
         sessionId: next.sessionId,
         acceptanceCriteria: next.acceptanceCriteria,
         acceptanceMethod: next.acceptanceMethod,

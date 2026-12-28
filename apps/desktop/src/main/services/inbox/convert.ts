@@ -104,6 +104,8 @@ export function convertInboxItemToTask(
         priority: input.priority ?? resolvePriority(row.item.priority),
         dueAt: resolveDueAt(input.dueAt, row.item.dueAt),
         assigneeAgentId: resolvedAgentId,
+        ...(input.workspaceCwd !== undefined ? { workspaceCwd: input.workspaceCwd } : {}),
+        ...(input.model !== undefined ? { model: input.model } : {}),
         sourceType: 'inbox',
         sourceRef: {
           kind: 'inbox',

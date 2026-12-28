@@ -6,11 +6,30 @@ export interface WorkspaceGroup {
   sessions: Session[];
 }
 
+const EXTERNAL_WORKSPACE_LABELS: Record<string, string> = {
+  'external:qoder-cn': 'Qoder CN',
+  'external:workbuddy': 'WorkBuddy',
+  'external:doubao': '豆包'
+};
+
+function safeDecodeSegment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export function workspaceNameFromCwd(cwd: string): string {
   const trimmed = cwd.trim().replace(/[\\/]+$/, '');
   if (!trimmed) return '';
   const parts = trimmed.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] ?? trimmed;
+  const base = safeDecodeSegment(parts[parts.length - 1] ?? trimmed);
+  if (EXTERNAL_WORKSPACE_LABELS[base]) return EXTERNAL_WORKSPACE_LABELS[base] ?? base;
+  if (base.startsWith('external:') && base.length > 'external:'.length) {
+    return base.slice('external:'.length);
+  }
+  return base;
 }
 
 export function sessionWorkspaceName(session: Session): string {

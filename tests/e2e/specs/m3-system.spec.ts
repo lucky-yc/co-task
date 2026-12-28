@@ -6,6 +6,7 @@ import {
   desktopRequire,
   launchElectron
 } from './support/launch';
+import { selectComposerPermission, startTaskAndWaitForAnalysis } from './support/session';
 
 const PENDING_PERMISSION = '[data-testid^="permission-card-"][data-status="pending"]';
 const QUICK_CAPTURE_CANDIDATES = [
@@ -62,13 +63,7 @@ async function createTaskAndStartSession(page: Page, title: string): Promise<voi
   await card.click();
   const detail = page.getByTestId('task-detail-dialog');
   await expect(detail).toBeVisible();
-  await detail.getByRole('button', { name: '开始执行', exact: true }).click();
-  const openButton = detail.getByRole('button', { name: '打开会话', exact: true });
-  await expect(openButton).toBeVisible({ timeout: 20_000 });
-  await openButton.click();
-  await expect(detail).toBeHidden();
-  await expect(page.getByRole('heading', { level: 2, name: title, exact: true })).toBeVisible();
-  await expect(page.getByLabel('发送消息')).toBeVisible();
+  await startTaskAndWaitForAnalysis(page, detail, title);
 }
 
 test.describe('M3 托盘、快捷键与通知', () => {
@@ -129,6 +124,7 @@ test.describe('M3 托盘、快捷键与通知', () => {
 
     const title = 'E2E 系统通知任务';
     await createTaskAndStartSession(main, title);
+    await selectComposerPermission(main, '询问', 'ask');
     await main.getByLabel('发送消息').fill('请处理工作区文件');
     await main.getByRole('button', { name: '发送', exact: true }).click();
 
@@ -150,7 +146,7 @@ test.describe('M3 托盘、快捷键与通知', () => {
       await expect(main.getByTestId(testId as string)).toHaveCount(0);
     }
     await expect(main.locator(PENDING_PERMISSION)).toHaveCount(0);
-    await expect(main.locator('[data-testid^="turn-footer-"][data-stop-reason="end_turn"]')).toBeVisible({
+    await expect(main.locator('[data-testid^="turn-footer-"]')).toHaveCount(2, {
       timeout: 20_000
     });
     await expect(main.getByTestId('session-status')).toContainText('空闲');

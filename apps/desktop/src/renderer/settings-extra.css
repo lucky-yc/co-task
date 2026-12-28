@@ -1,0 +1,102 @@
+/* Settings page refinements (kept separate from app.css). */
+
+/* ------------------------------------------------------------------ */
+/* Widget settings: inline preview inside a settings card              */
+/* ------------------------------------------------------------------ */
+.settings-widget-preview-card {
+  min-width: 0;
+}
+
+.widget-preview-body.settings-widget-preview {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 18px;
+  min-width: 0;
+  padding: 4px 18px 18px;
+  overflow: visible;
+}
+
+.widget-preview-body.settings-widget-preview .widget-preview-stage {
+  max-width: 100%;
+}
+
+@media (max-width: 1100px) {
+  .widget-preview-body.settings-widget-preview {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .widget-preview-body.settings-widget-preview .widget-preview-stage {
+    align-self: center;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* About settings: version + update check                              */
+/* ------------------------------------------------------------------ */
+.settings-about-kv {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.settings-about-update {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 420px;
+}
+
+.settings-about-update__status {
+  max-width: 100%;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.settings-about-update__status--success {
+  color: var(--status-green-ink);
+}
+
+.settings-about-update__status--error {
+  color: var(--status-red-ink);
+}
+
+/* ------------------------------------------------------------------ */
+/* External agent runtime settings: permission + proactive tasks       */
+/* ------------------------------------------------------------------ */
+.settings-external-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.settings-external-switch-row__text {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-external-permission-note {
+  margin: 0;
+  padding: 10px 12px;
+}
+
+/* Last error moved out of the detection-result fields as a stand-alone bar. */
+.settings-external-error {
+  margin: 0;
+  align-items: flex-start;
+}
+
+.settings-external-error > svg {
+  flex: none;
+  margin-top: 1px;
+}

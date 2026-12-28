@@ -1,7 +1,7 @@
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { AppError, uuidv7 } from '@cotask/core';
 import { requireDb, type AppDatabase } from '../database';
-import { sessions } from '../schema';
+import { sessions, tasks } from '../schema';
 
 export type SessionRecord = typeof sessions.$inferSelect;
 
@@ -23,6 +23,7 @@ export interface CreateSessionInput {
   status?: string;
   permissionMode?: string | null;
   modelModeJson?: Record<string, unknown> | null;
+  archivedAt?: string | null;
 }
 
 export function createSession(
@@ -52,6 +53,7 @@ export function createSession(
     lastImportedAt: input.lastImportedAt ?? null,
     lastReplayAt: input.lastReplayAt ?? null,
     summary: input.summary ?? null,
+    archivedAt: input.archivedAt ?? null,
     createdAt: isoTimestamp,
     updatedAt: isoTimestamp
   };
@@ -84,6 +86,7 @@ export interface SessionPatch {
   sourceUpdatedAt?: string | null;
   lastImportedAt?: string | null;
   lastReplayAt?: string | null;
+  archivedAt?: string | null;
 }
 
 export function updateSessionRecord(
@@ -115,6 +118,7 @@ export function updateSessionRecord(
     ...(patch.sourceUpdatedAt !== undefined ? { sourceUpdatedAt: patch.sourceUpdatedAt } : {}),
     ...(patch.lastImportedAt !== undefined ? { lastImportedAt: patch.lastImportedAt } : {}),
     ...(patch.lastReplayAt !== undefined ? { lastReplayAt: patch.lastReplayAt } : {}),
+    ...(patch.archivedAt !== undefined ? { archivedAt: patch.archivedAt } : {}),
     updatedAt: now.toISOString()
   };
   db.update(sessions)
@@ -134,11 +138,24 @@ export function updateSessionRecord(
       sourceUpdatedAt: next.sourceUpdatedAt,
       lastImportedAt: next.lastImportedAt,
       lastReplayAt: next.lastReplayAt,
+      archivedAt: next.archivedAt,
       updatedAt: next.updatedAt
     })
     .where(eq(sessions.id, id))
     .run();
   return next;
+}
+
+export function deleteSessionRecord(appDb: AppDatabase, id: string): boolean {
+  appDb.assertWritable();
+  const db = requireDb(appDb);
+  return db.transaction((txDb) => {
+    const existing = txDb.select({ id: sessions.id }).from(sessions).where(eq(sessions.id, id)).get();
+    if (!existing) return false;
+    txDb.update(tasks).set({ sessionId: null }).where(eq(tasks.sessionId, id)).run();
+    txDb.delete(sessions).where(eq(sessions.id, id)).run();
+    return true;
+  });
 }
 
 export function listSessionsByWorkspace(appDb: AppDatabase, workspaceId: string): SessionRecord[] {

@@ -185,7 +185,7 @@ test.describe('@visual M8 外部智能体与禅道配置视觉基线', () => {
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-      await expect(card).toContainText('环境已就绪');
+      await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('已就绪');
     }
     await redactDrivePaths();
   }

@@ -1,10 +1,12 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type {
   AgentCreateInput,
+  AppInfo,
   AgentDto,
   AgentModelsOutput,
   AgentPermissionMode,
   AgentUpdateInput,
+  CheckUpdateOutput,
   CreateTaskInput,
   DraftCreateTaskInput,
   DraftCreateTaskOutput,
@@ -60,6 +62,7 @@ import type {
   TaskEventDto,
   TaskListFilter,
   TaskTransitionInput,
+  TaskEditInput,
   UsageQueryInput,
   UsageSettingsDto,
   UsageSummaryOutput,
@@ -122,10 +125,13 @@ const CHANNELS = {
   onboardingGet: 'onboarding:get',
   onboardingComplete: 'onboarding:complete',
   systemGetStatus: 'system:get-status',
+  systemGetAppInfo: 'system:get-app-info',
+  systemCheckUpdate: 'system:check-update',
   tasksList: 'tasks:list',
   tasksGet: 'tasks:get',
   tasksCreate: 'tasks:create',
   tasksTransition: 'tasks:transition',
+  tasksUpdate: 'tasks:update',
   projectsList: 'projects:list',
   agentsList: 'agents:list',
   agentsCreate: 'agents:create',
@@ -153,6 +159,7 @@ const CHANNELS = {
   sessionsGet: 'sessions:get',
   sessionsStart: 'sessions:start',
   sessionsUpdate: 'sessions:update',
+  sessionsDelete: 'sessions:delete',
   sessionsSend: 'sessions:send',
   sessionsCancel: 'sessions:cancel',
   sessionsRecover: 'sessions:recover',
@@ -240,6 +247,9 @@ const onboarding = Object.freeze({
 
 const system = Object.freeze({
   getStatus: (): Promise<SystemStatus> => invoke<SystemStatus>(CHANNELS.systemGetStatus, undefined),
+  getAppInfo: (): Promise<AppInfo> => invoke<AppInfo>(CHANNELS.systemGetAppInfo, undefined),
+  checkUpdate: (): Promise<CheckUpdateOutput> =>
+    invoke<CheckUpdateOutput>(CHANNELS.systemCheckUpdate, undefined),
   onNavigate: (listener: (path: string) => void): (() => void) =>
     subscribe<string>(CHANNELS.appNavigate, (path) => {
       if (typeof path === 'string' && path.startsWith('/')) {
@@ -256,7 +266,9 @@ const tasks = Object.freeze({
   create: (input: CreateTaskInput): Promise<{ task: TaskDto }> =>
     invoke<{ task: TaskDto }>(CHANNELS.tasksCreate, input),
   transition: (input: TaskTransitionInput): Promise<{ task: TaskDto }> =>
-    invoke<{ task: TaskDto }>(CHANNELS.tasksTransition, input)
+    invoke<{ task: TaskDto }>(CHANNELS.tasksTransition, input),
+  update: (input: TaskEditInput): Promise<{ task: TaskDto }> =>
+    invoke<{ task: TaskDto }>(CHANNELS.tasksUpdate, input)
 });
 
 const projects = Object.freeze({
@@ -324,6 +336,8 @@ const sessions = Object.freeze({
     invoke<{ session: SessionDto }>(CHANNELS.sessionsStart, input),
   update: (input: SessionUpdateInput): Promise<{ session: SessionDto }> =>
     invoke<{ session: SessionDto }>(CHANNELS.sessionsUpdate, input),
+  remove: (input: { sessionId: string }): Promise<{ deleted: true }> =>
+    invoke<{ deleted: true }>(CHANNELS.sessionsDelete, input),
   send: (input: SessionSendInput): Promise<{ session: SessionDto }> =>
     invoke<{ session: SessionDto }>(CHANNELS.sessionsSend, input),
   cancel: (input: { sessionId: string }): Promise<{ session: SessionDto }> =>

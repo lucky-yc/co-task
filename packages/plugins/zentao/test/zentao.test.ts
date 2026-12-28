@@ -395,12 +395,9 @@ describe('zentao v1 plugin contract', () => {
     expect(result.hasMore).toBe(false);
     expect(result.items.map((item) => item.externalId)).toEqual([
       'zentao:task:101',
-      'zentao:task:102',
       'zentao:task:103',
-      'zentao:task:104',
       'zentao:task:105',
-      'zentao:task:201',
-      'zentao:task:202'
+      'zentao:task:201'
     ]);
 
     const multiConfig = makeConfig('zt-valid-token', { executionId: '7, 8' });
@@ -429,7 +426,7 @@ describe('zentao v1 plugin contract', () => {
     });
     expect(secondScope.hasMore).toBe(false);
     expect(secondScope.nextCursor).toBeUndefined();
-    expect(secondScope.items.map((item) => item.externalId)).toEqual(['zentao:task:201', 'zentao:task:202']);
+    expect(secondScope.items.map((item) => item.externalId)).toEqual(['zentao:task:201']);
     expect(captured[0]).toMatchObject({ method: 'GET', path: EXECUTION_8_PREFIX });
 
     await expect(plugin.pull(makeContext(multiConfig), { mode: 'full', cursor: 'i:2:1' })).rejects.toMatchObject({
@@ -475,9 +472,7 @@ describe('zentao v1 plugin contract', () => {
     expect(result.duplicates).toBe(0);
     expect(result.items.map((item) => item.externalId)).toEqual([
       'zentao:task:101',
-      'zentao:task:102',
       'zentao:task:103',
-      'zentao:task:104',
       'zentao:task:105'
     ]);
 
@@ -495,24 +490,17 @@ describe('zentao v1 plugin contract', () => {
       expect(first.raw).toMatchObject({ id: 101, itemType: 'task' });
     }
 
-    const docTask = result.items[1];
-    expect(docTask?.status).toBe('closed');
-    expect(docTask?.assignee).toBe('lisi');
-    expect(docTask?.updatedAt).toBe('2026-12-21T08:00:00.000Z');
-    expect(docTask?.url).toBeUndefined();
-
-    const regression = result.items[2];
+    const regression = result.items[1];
     expect(regression?.status).toBe('open');
     expect(regression?.assignee).toBeUndefined();
     expect(regression?.updatedAt).toBe('2026-12-19T15:15:30.000Z');
 
-    expect(result.items[3]?.assignee).toBe('王五（优先）');
-    expect(result.items[4]?.status).toBe('open');
-    expect(result.items[4]?.assignee).toBe('赵六');
-    expect(result.items[4]?.description).toBe('<p>部署到预发环境并验证</p>');
+    expect(result.items[2]?.status).toBe('open');
+    expect(result.items[2]?.assignee).toBe('赵六');
+    expect(result.items[2]?.description).toBe('<p>部署到预发环境并验证</p>');
 
     const fingerprints = result.items.map((item) => item.fingerprint);
-    expect(new Set(fingerprints).size).toBe(5);
+    expect(new Set(fingerprints).size).toBe(3);
     expect(fingerprints.every((fp) => /^[0-9a-f]{64}$/.test(fp))).toBe(true);
   });
 
@@ -539,19 +527,18 @@ describe('zentao v1 plugin contract', () => {
       hostOptions
     });
     expect(result.pages).toBe(3);
-    expect(result.items).toHaveLength(5);
+    expect(result.items).toHaveLength(3);
   });
 
   it('filters by since client-side in incremental mode (strictly greater)', async () => {
     const incremental = await runPluginSync(plugin, {
       config: makeConfig('zt-valid-token'),
       mode: 'incremental',
-      since: '2026-12-20T02:30:00.000Z',
+      since: '2026-12-19T15:15:30.000Z',
       hostOptions
     });
     expect(incremental.items.map((item) => item.externalId)).toEqual([
-      'zentao:task:102',
-      'zentao:task:104'
+      'zentao:task:101'
     ]);
     expect(incremental.hasMore).toBe(false);
   });

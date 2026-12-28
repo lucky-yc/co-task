@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { SystemStatus } from '@cotask/core';
 import { ACCENT_META, THEME_MODE_META, cn, useTheme } from '@cotask/ui';
-import { PROTOTYPE_VERSION_LABEL } from '../fixtures/data';
 
 export type StatusTone = 'green' | 'amber' | 'red' | 'neutral';
 
@@ -147,10 +146,6 @@ export function AppStatusBar({
             aria-hidden="true"
           />
           {themeLabel} · {accentName}
-        </span>
-        <span className="app-statusbar__sep" aria-hidden="true" />
-        <span className="app-statusbar__item app-statusbar__item--muted app-statusbar__version">
-          {PROTOTYPE_VERSION_LABEL}
         </span>
       </div>
     </footer>

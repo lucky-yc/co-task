@@ -1,7 +1,6 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
-
-const MOCK_AGENT_NAME = '本地 Mock ACP 智能体';
+import { selectComposerPermission, startTaskAndWaitForAnalysis } from './support/session';
 
 interface Harness {
   app: ElectronApplication;
@@ -43,17 +42,6 @@ async function openNav(page: Page, label: string, heading: string): Promise<void
   await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
 }
 
-async function setMockAgentFullAccess(page: Page): Promise<void> {
-  await openNav(page, '设置', '设置');
-  await page.getByTestId('settings-nav-agents').click();
-  const select = page.getByLabel(`权限模式：${MOCK_AGENT_NAME}`);
-  await expect(select).toBeVisible();
-  await select.selectOption('full_access');
-  await expect(select).toHaveValue('full_access');
-  await page.getByTestId('settings-back').click();
-  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
-}
-
 async function createTaskAndStartSession(page: Page, title: string): Promise<void> {
   await openNav(page, '任务', '任务');
   await page.getByRole('button', { name: '新建任务', exact: true }).click();
@@ -69,13 +57,7 @@ async function createTaskAndStartSession(page: Page, title: string): Promise<voi
   await card.click();
   const detail = page.getByTestId('task-detail-dialog');
   await expect(detail).toBeVisible();
-  await detail.getByRole('button', { name: '开始执行', exact: true }).click();
-  const openButton = detail.getByRole('button', { name: '打开会话', exact: true });
-  await expect(openButton).toBeVisible({ timeout: 20_000 });
-  await openButton.click();
-  await expect(detail).toBeHidden();
-  await expect(page.getByRole('heading', { level: 2, name: title, exact: true })).toBeVisible();
-  await expect(page.getByLabel('发送消息')).toBeVisible();
+  await startTaskAndWaitForAnalysis(page, detail, title);
 }
 
 async function sendMessage(page: Page, text: string): Promise<void> {
@@ -375,14 +357,14 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
     });
     try {
       const { page, errors } = harness;
-      await setMockAgentFullAccess(page);
       const title = 'E2E 用量未上报任务';
       await createTaskAndStartSession(page, title);
+      await selectComposerPermission(page, '全部放行', 'full_access');
       await sendMessage(page, '请执行用量统计回合');
-      await waitForTurnEnd(page, 1);
+      await waitForTurnEnd(page, 2);
 
       await openStats(page);
-      await expect(kpiValue(page, '总回合数')).toHaveText('1');
+      await expect(kpiValue(page, '总回合数')).toHaveText('2');
       await expect(kpiValue(page, '已上报 Token')).toHaveText('未上报');
       await expect(kpiValue(page, '已上报费用')).toContainText(/USD\s*0\.0042/);
       await expect(coverageValue(page, '上下文快照覆盖率')).toHaveText('100%');
@@ -399,8 +381,8 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
         return (await api.usage.getSummary({ range: 'week' })).summary;
       });
       expect(summary).toMatchObject({
-        turns: 1,
-        ok: 1,
+        turns: 2,
+        ok: 2,
         contextCoverage: 1,
         tokenCoverage: 0,
         tokens: null,
@@ -447,7 +429,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
       expect(projectId).toBeTruthy();
       await projectSelect.selectOption(projectId as string);
       await reloadStats(page);
-      await expect(kpiValue(page, '总回合数')).toHaveText('1');
+      await expect(kpiValue(page, '总回合数')).toHaveText('2');
 
       await agentFilter.click();
       const assistantCheckbox = page.getByTestId('agent-filter-assistant');
@@ -472,7 +454,6 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
     });
     try {
       const { page, errors } = harness;
-      await setMockAgentFullAccess(page);
 
       await openStats(page);
       await page.getByTestId('open-usage-settings').click();
@@ -494,14 +475,15 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
 
       const title = 'E2E 用量采集任务';
       await createTaskAndStartSession(page, title);
+      await selectComposerPermission(page, '全部放行', 'full_access');
       await sendMessage(page, '请采集本轮 Token 与费用');
-      await waitForTurnEnd(page, 1);
+      await waitForTurnEnd(page, 2);
 
       await openStats(page);
-      await expect(kpiValue(page, '总回合数')).toHaveText('1');
-      await expect(kpiValue(page, '已上报 Token')).toHaveText('150');
-      await expect(kpiCard(page, '已上报 Token')).toContainText('输入 100');
-      await expect(kpiCard(page, '已上报 Token')).toContainText('输出 50');
+      await expect(kpiValue(page, '总回合数')).toHaveText('2');
+      await expect(kpiValue(page, '已上报 Token')).toHaveText('300');
+      await expect(kpiCard(page, '已上报 Token')).toContainText('输入 200');
+      await expect(kpiCard(page, '已上报 Token')).toContainText('输出 100');
       await expect(kpiValue(page, '已上报费用')).toContainText(/USD\s*0\.0042/);
       await expect(kpiValue(page, '估算费用')).toHaveText('未配置单价');
       await expect(coverageValue(page, '上下文快照覆盖率')).toHaveText('100%');
@@ -511,7 +493,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
       await expect(modelSelect.locator('option', { hasText: 'mock-model' })).toHaveCount(1);
       await modelSelect.selectOption('mock-model');
       await reloadStats(page);
-      await expect(kpiValue(page, '总回合数')).toHaveText('1');
+      await expect(kpiValue(page, '总回合数')).toHaveText('2');
       await modelSelect.selectOption('');
 
       await page.getByRole('button', { name: '模型单价表', exact: true }).click();
@@ -527,7 +509,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
       await drawer.getByRole('button', { name: '关闭弹窗', exact: true }).click();
       await expect(drawer).toBeHidden({ timeout: 10_000 });
       await clearToasts(page);
-      await expect(kpiValue(page, '估算费用')).toContainText(/USD\s*0\.0004/);
+      await expect(kpiValue(page, '估算费用')).toContainText(/USD\s*0\.0008/);
       await expect(kpiCard(page, '估算费用')).toContainText('估算');
 
       await page.getByRole('button', { name: '模型单价表', exact: true }).click();
@@ -539,7 +521,7 @@ test.describe('M5 厂商会话同步、上下文包与用量统计', () => {
       await drawer.getByRole('button', { name: '关闭弹窗', exact: true }).click();
       await expect(drawer).toBeHidden({ timeout: 10_000 });
       await clearToasts(page);
-      await expect(kpiValue(page, '估算费用')).toContainText(/USD\s*0\.0005/);
+      await expect(kpiValue(page, '估算费用')).toContainText(/USD\s*0\.001/);
 
       await page.getByRole('button', { name: '模型单价表', exact: true }).click();
       await expect(drawer).toBeVisible();

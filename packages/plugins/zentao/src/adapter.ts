@@ -483,6 +483,8 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
       );
     }
     const item = normalizeTask(parsedTask.data, index);
+    // Inbox only syncs unfinished tasks; closed tasks stay in ZenTao and are skipped.
+    if (item.status === 'closed') continue;
     if (sinceMs !== undefined && Date.parse(item.updatedAt) <= sinceMs) continue;
     items.push(item);
   }

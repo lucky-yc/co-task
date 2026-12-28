@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type {
-  ExternalAgentDefaultModel,
-  ExternalAgentDto,
-  ExternalAgentEffort,
-  ExternalAgentLoginState,
-  ExternalAgentModelOption,
-  ExternalAgentRuntimeSettings
+import {
+  AGENT_PERMISSION_MODE_LABELS,
+  AGENT_PERMISSION_MODES,
+  DEFAULT_AGENT_PERMISSION_MODE,
+  type AgentPermissionMode,
+  type ExternalAgentDefaultModel,
+  type ExternalAgentDto,
+  type ExternalAgentEffort,
+  type ExternalAgentLoginState,
+  type ExternalAgentModelOption,
+  type ExternalAgentRuntimeSettings
 } from '@cotask/core';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
@@ -24,6 +28,7 @@ import {
   Search,
   Settings,
   ShieldAlert,
+  TriangleAlert,
   X
 } from 'lucide-react';
 import { Badge, Button, EmptyState, Segmented, Switch, cn } from '@cotask/ui';
@@ -35,34 +40,35 @@ const STATUS_META: Record<
   {
     label: string;
     dot: 'green' | 'amber' | 'red' | 'neutral' | 'blue';
-    environment: string;
   }
 > = {
   not_installed: {
     label: '未安装',
-    dot: 'neutral',
-    environment: '环境未就绪：未检测到 CLI'
+    dot: 'neutral'
   },
   installed: {
     label: '登录状态未知',
-    dot: 'amber',
-    environment: '环境待确认：登录状态未知'
+    dot: 'amber'
   },
   needs_login: {
     label: '需要登录',
-    dot: 'amber',
-    environment: '环境未就绪：请在终端运行 qodercn login'
+    dot: 'amber'
   },
   ready: {
     label: '已就绪',
-    dot: 'green',
-    environment: '环境已就绪'
+    dot: 'green'
   },
   unsupported: {
     label: '启动器不受支持',
-    dot: 'red',
-    environment: '环境未就绪：启动器不受支持'
+    dot: 'red'
   }
+};
+
+const PERMISSION_MODE_DESCRIPTIONS: Record<AgentPermissionMode, string> = {
+  read_only: '文件读允许；写入、终端命令与工作区外路径一律拒绝。',
+  ask: '读取允许；工作区内写入与终端命令每次确认，可「本会话始终允许」。',
+  auto_edit: '工作区内写入自动放行；终端命令与工作区外路径仍需确认。',
+  full_access: '写入与终端命令自动放行；工作区外路径仍需确认。仅用于受信任项目。'
 };
 
 const CHANNEL_LABEL: Record<ExternalAgentDto['installChannel'], string> = {
@@ -152,13 +158,6 @@ const CATALOG_ENTRIES: ReadonlyArray<CatalogEntry> = [
     command: null
   },
 ];
-
-function statusEnvironment(agent: ExternalAgentDto): string {
-  if (agent.status !== 'needs_login') return STATUS_META[agent.status].environment;
-  const command = agent.loginCommand?.trim();
-  if (command) return `环境未就绪：请在终端运行 ${command}`;
-  return '环境未就绪：请点击「登录」完成登录';
-}
 
 function logoutDialogCopy(agent: ExternalAgentDto | null): {
   description: string;
@@ -260,6 +259,14 @@ function SettingsDialog({
   const [modelsStatus, setModelsStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [modelsReloadToken, setModelsReloadToken] = useState(0);
+  const [permissionMode, setPermissionMode] = useState<AgentPermissionMode>(
+    DEFAULT_AGENT_PERMISSION_MODE
+  );
+  const [canCreateTasks, setCanCreateTasks] = useState(false);
+  const [permissionLoad, setPermissionLoad] = useState<
+    'loading' | 'ready' | 'missing' | 'error'
+  >('loading');
+  const agentRecordIdRef = useRef<string | null>(null);
   const modelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -272,6 +279,41 @@ function SettingsDialog({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    const agentsApi = window.api?.agents;
+    const targetId = `external:${agent.providerId}`;
+    if (!agentsApi) {
+      agentRecordIdRef.current = null;
+      setPermissionLoad('missing');
+      return undefined;
+    }
+    let active = true;
+    setPermissionLoad('loading');
+    void agentsApi
+      .list()
+      .then((result) => {
+        if (!active) return;
+        const record = result.agents.find((item) => item.id === targetId);
+        if (!record) {
+          agentRecordIdRef.current = null;
+          setPermissionLoad('missing');
+          return;
+        }
+        agentRecordIdRef.current = record.id;
+        setPermissionMode(record.permission.mode);
+        setCanCreateTasks(record.permission.canCreateTasks);
+        setPermissionLoad('ready');
+      })
+      .catch(() => {
+        if (!active) return;
+        agentRecordIdRef.current = null;
+        setPermissionLoad('error');
+      });
+    return () => {
+      active = false;
+    };
+  }, [agent.providerId]);
 
   useEffect(() => {
     const api = window.api?.externalAgents;
@@ -410,6 +452,27 @@ function SettingsDialog({
         startupTimeoutSeconds
       });
       if (!mountedRef.current) return;
+      const recordId = agentRecordIdRef.current;
+      const agentsApi = window.api?.agents;
+      if (recordId && agentsApi) {
+        try {
+          await agentsApi.update({
+            agentId: recordId,
+            permissionMode,
+            canCreateTasks
+          });
+        } catch (error) {
+          if (!mountedRef.current) return;
+          setSaveError(
+            error instanceof Error
+              ? `模型与启动超时已保存，但权限设置保存失败：${error.message}`
+              : '模型与启动超时已保存，但权限设置保存失败'
+          );
+          setSaving(false);
+          return;
+        }
+      }
+      if (!mountedRef.current) return;
       setSaving(false);
       onSaved(result.settings);
     } catch (error) {
@@ -418,6 +481,16 @@ function SettingsDialog({
       setSaving(false);
     }
   };
+
+  const permissionDisabled = permissionLoad !== 'ready';
+  const permissionPendingHint =
+    permissionLoad === 'loading'
+      ? '正在读取该智能体的权限设置…'
+      : permissionLoad === 'missing'
+        ? '未找到该外部智能体的运行记录（可能未启用或未检测到 CLI）；权限设置暂不可修改，保存时仅更新模型与启动超时。'
+        : permissionLoad === 'error'
+          ? '读取权限设置失败；权限设置暂不可修改，保存时仅更新模型与启动超时。'
+          : null;
 
   const activeDescendant =
     dropdownOpen && activeIndex >= 0 && filteredChoices[activeIndex]
@@ -444,7 +517,7 @@ function SettingsDialog({
             <div className="ui-modal__heading">
               <Dialog.Title className="ui-modal__title">{agent.name} 运行设置</Dialog.Title>
               <Dialog.Description className="ui-modal__desc">
-                选择默认模型与思考强度，并设置启动超时；仅在 CoTask 内生效。
+                选择默认模型与思考强度，设置启动超时、权限模式与主动创建任务；仅在 CoTask 内生效。
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -711,6 +784,80 @@ function SettingsDialog({
                 留空用默认值，本机启动慢时调大。
               </span>
             </div>
+
+            <div className="ui-field">
+              <label className="ui-field__label" htmlFor="external-permission-mode">
+                权限模式
+              </label>
+              <select
+                id="external-permission-mode"
+                className="ui-select"
+                value={permissionMode}
+                disabled={permissionDisabled || saving}
+                aria-describedby={permissionLoad === 'ready' ? 'external-permission-hint' : undefined}
+                data-testid="external-permission-mode"
+                onChange={(event) =>
+                  setPermissionMode(event.target.value as AgentPermissionMode)
+                }
+              >
+                {AGENT_PERMISSION_MODES.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {AGENT_PERMISSION_MODE_LABELS[mode]}
+                  </option>
+                ))}
+              </select>
+              {permissionLoad === 'ready' ? (
+                <span className="ui-field__hint" id="external-permission-hint">
+                  {PERMISSION_MODE_DESCRIPTIONS[permissionMode]}{' '}
+                  ACP 权限只约束经客户端代理的操作；Agent 子进程不是 OS 沙箱。
+                </span>
+              ) : null}
+              {permissionMode === 'full_access' && permissionLoad === 'ready' ? (
+                <span className="warn-inline">
+                  <TriangleAlert size={13} aria-hidden="true" />
+                  全部放行会跳过写入与终端确认，仅用于受信任项目。
+                </span>
+              ) : null}
+            </div>
+
+            <div className="ui-field">
+              <div className="settings-external-switch-row">
+                <div className="settings-external-switch-row__text">
+                  <span className="ui-field__label">允许主动创建任务</span>
+                  <Badge tone={canCreateTasks ? 'amber' : 'neutral'}>
+                    {canCreateTasks ? '已开启 · 仅本设备' : '默认关闭'}
+                  </Badge>
+                </div>
+                <Switch
+                  checked={canCreateTasks}
+                  disabled={permissionDisabled || saving}
+                  label={`允许主动创建任务：${agent.name}`}
+                  tone={canCreateTasks ? 'warning' : 'default'}
+                  onChange={setCanCreateTasks}
+                />
+              </div>
+              <span className="ui-field__hint">
+                开启后仅自动放行 task_create / todo_add；每次调用写入审计记录，单
+                Agent 每日上限 50 条。未开启时请求会转为待确认草稿。
+              </span>
+              {canCreateTasks && permissionLoad === 'ready' ? (
+                <div className="warn-inline warn-inline--block">
+                  <ShieldAlert size={13} aria-hidden="true" />
+                  已开启：主动创建的任务带「智能体主动创建」来源标记，可撤销，并受每日上限约束。
+                </div>
+              ) : null}
+            </div>
+
+            {permissionPendingHint ? (
+              <div
+                className="settings-note settings-external-permission-note"
+                role="status"
+                data-testid="external-permission-note"
+              >
+                <Info size={15} aria-hidden="true" />
+                <div>{permissionPendingHint}</div>
+              </div>
+            ) : null}
 
             {saveError ? (
               <div className="banner banner--error" role="alert">
@@ -1202,14 +1349,6 @@ export function ExternalAgentsSettings() {
 
                     {expanded ? (
                       <div className="settings-external-row__body" id={bodyId}>
-                        <div className="settings-external-env">
-                          <span
-                            className={`dot dot--${meta.dot}`}
-                            aria-hidden="true"
-                          />
-                          <span>{statusEnvironment(agent)}</span>
-                        </div>
-
                         {!notInstalled ? (
                           <div
                             className="settings-external-auth"
@@ -1391,6 +1530,17 @@ export function ExternalAgentsSettings() {
                           </div>
                         ) : null}
 
+                        {agent.lastError ? (
+                          <div
+                            className="warn-inline warn-inline--block settings-external-error"
+                            role="status"
+                            data-testid={`external-agent-error-${agent.providerId}`}
+                          >
+                            <CircleAlert size={14} aria-hidden="true" />
+                            <span>{agent.lastError}</span>
+                          </div>
+                        ) : null}
+
                         <details
                           className="settings-external-details"
                           open={detailsOpen}
@@ -1483,22 +1633,19 @@ export function ExternalAgentsSettings() {
                               <div className="ui-mono hint">
                                 {agent.executablePath
                                   ? `CLI 路径：${agent.executablePath}`
-                                  : '未检测到 CLI'}
+                                  : 'CLI 路径：未检测到 CLI'}
                               </div>
-                              {agent.launchCommand ? (
-                                <div className="ui-mono hint">
-                                  启动：{agent.launchCommand} {agent.launchArgs.join(' ')}{' '}
-                                  --acp（成员会话启动时固定追加 --acp）
-                                </div>
-                              ) : null}
-                              {agent.lastError ? (
-                                <div
-                                  className="warn-inline warn-inline--block"
-                                  role="status"
-                                >
-                                  {agent.lastError}
-                                </div>
-                              ) : null}
+                              <div className="ui-mono hint">
+                                {agent.launchCommand
+                                  ? `启动命令：${[
+                                      agent.launchCommand,
+                                      ...agent.launchArgs,
+                                      '--acp'
+                                    ]
+                                      .filter((part) => part.trim().length > 0)
+                                      .join(' ')}（成员会话启动时固定追加 --acp）`
+                                  : '启动命令：—'}
+                              </div>
                             </div>
 
                             <div className="field">

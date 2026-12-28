@@ -89,6 +89,7 @@ export const sessionDtoSchema = z
     status: sessionStatusSchema,
     permissionMode: agentPermissionModeSchema.nullable(),
     model: z.string().nullable().optional(),
+    archived: z.boolean().optional(),
     summary: z.string().nullable(),
     createdAt: z.string().min(1),
     updatedAt: z.string().min(1),
@@ -125,12 +126,21 @@ export const sessionUpdateInputSchema = z
   .object({
     sessionId: nonEmptyString,
     permissionMode: agentPermissionModeSchema.optional(),
-    model: z.string().trim().min(1).max(256).optional()
+    model: z.string().trim().min(1).max(256).optional(),
+    title: z.string().trim().min(1).max(120).optional(),
+    archived: z.boolean().optional()
   })
   .strict()
-  .refine((value) => value.permissionMode !== undefined || value.model !== undefined, {
-    message: '至少需要修改一项会话设置'
-  });
+  .refine(
+    (value) =>
+      value.permissionMode !== undefined ||
+      value.model !== undefined ||
+      value.title !== undefined ||
+      value.archived !== undefined,
+    {
+      message: '至少需要修改一项会话设置'
+    }
+  );
 export type SessionUpdateInput = z.infer<typeof sessionUpdateInputSchema>;
 
 export const sessionSendInputSchema = z

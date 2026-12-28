@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
+import { selectComposerPermission, startTaskAndWaitForAnalysis } from './support/session';
 
 const MOCK_AGENT_NAME = '本地 Mock ACP 智能体';
 const PENDING_PERMISSION = '[data-testid^="permission-card-"][data-status="pending"]';
@@ -85,13 +86,7 @@ async function openTaskDetail(page: Page, title: string): Promise<ReturnType<Pag
 
 async function startSessionFromTask(page: Page, title: string): Promise<void> {
   const dialog = await openTaskDetail(page, title);
-  await dialog.getByRole('button', { name: '开始执行', exact: true }).click();
-  const openButton = dialog.getByRole('button', { name: '打开会话', exact: true });
-  await expect(openButton).toBeVisible({ timeout: 20_000 });
-  await openButton.click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByRole('heading', { level: 2, name: title, exact: true })).toBeVisible();
-  await expect(page.getByLabel('发送消息')).toBeVisible();
+  await startTaskAndWaitForAnalysis(page, dialog, title);
 }
 
 async function createTaskAndStartSession(page: Page, title: string): Promise<void> {
@@ -122,18 +117,6 @@ async function openSessionFromList(page: Page, title: string): Promise<void> {
   await expect(page.getByLabel('发送消息')).toBeVisible();
 }
 
-async function openAcpSettings(page: Page): Promise<void> {
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '设置', exact: true }).click();
-  await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
-  await page.getByTestId('settings-nav-agents').click();
-  await expect(page.getByTestId('agent-card-agent_mock')).toBeVisible();
-}
-
-async function closeAcpSettings(page: Page): Promise<void> {
-  await page.getByTestId('settings-back').click();
-  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
-}
-
 test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
   test('任务 → 启动会话 → 流式回复 → 验收通过 → 已完成', async () => {
     test.setTimeout(90_000);
@@ -146,7 +129,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
 
       await sendMessage(page, 'ping');
       await expect(agentBubble(page, 'pong')).toBeVisible({ timeout: 20_000 });
-      await expect(turnFooter(page, 'end_turn')).toBeVisible();
+      await expect(turnFooter(page, 'end_turn').last()).toBeVisible();
       await expect(page.getByTestId('session-status')).toContainText('空闲');
 
       await page.locator('.task-chip').filter({ hasText: title }).click();
@@ -174,6 +157,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
 
       // 允许路径：mock 正常回合依次触发 mock_write（edit）、fs_write（write）、terminal（execute）三次确认
       await createTaskAndStartSession(page, 'E2E 权限授权任务');
+      await selectComposerPermission(page, '询问', 'ask');
       await sendMessage(page, '请处理工作区文件');
       const pending = page.locator(PENDING_PERMISSION);
       const labels = ['允许一次', '本会话始终允许', '允许一次'] as const;
@@ -186,13 +170,14 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
         await expect(page.getByTestId(testId as string)).toHaveCount(0);
       }
       await expect(page.locator(PENDING_PERMISSION)).toHaveCount(0);
-      await expect(turnFooter(page, 'end_turn')).toBeVisible({ timeout: 20_000 });
+      await expect(turnFooter(page, 'end_turn').last()).toBeVisible({ timeout: 20_000 });
       await expect(page.locator('[data-testid^="permission-card-"]')).toHaveCount(0);
       await expect(page.getByTestId('session-status')).toContainText('空闲');
 
       // 拒绝路径：拒绝首个权限请求后智能体拒绝执行，任务停在「等你回复」
       await openNav(page, '任务', '任务');
       await createTaskAndStartSession(page, 'E2E 权限拒绝任务');
+      await selectComposerPermission(page, '询问', 'ask');
       await sendMessage(page, '请修改工作区文件');
       const firstPending = page.locator(PENDING_PERMISSION).first();
       await expect(firstPending).toBeVisible({ timeout: 20_000 });
@@ -200,7 +185,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       expect(rejectedId).toBeTruthy();
       await firstPending.getByRole('button', { name: '拒绝', exact: true }).click();
       await expect(page.getByTestId(rejectedId as string)).toHaveCount(0);
-      await expect(turnFooter(page, 'refusal')).toBeVisible({ timeout: 20_000 });
+      await expect(turnFooter(page, 'refusal').last()).toBeVisible({ timeout: 20_000 });
       await expect(page.getByTestId('session-status')).toContainText('等你回复');
       await expect(page.getByTestId('pending-question')).toContainText('智能体拒绝了请求');
 
@@ -272,15 +257,28 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       const sessionTitle = 'E2E 主动自动会话';
       await createTaskAndStartSession(page, sessionTitle);
 
-      await openAcpSettings(page);
-      const agentCard = page.getByTestId('agent-card-agent_mock');
-      await expect(agentCard).toBeVisible();
-      const toggle = agentCard.getByRole('switch', { name: `允许主动建任务：${MOCK_AGENT_NAME}` });
-      await expect(toggle).toHaveAttribute('aria-checked', 'false');
-      await toggle.click();
-      await expect(toggle).toHaveAttribute('aria-checked', 'true');
-      await expect(agentCard).toContainText('已开启 · 仅本设备');
-      await closeAcpSettings(page);
+      const before = await page.evaluate(async () => {
+        const api = (
+          globalThis as unknown as {
+            api: {
+              agents: {
+                list(): Promise<{ agents: Array<{ id: string; canCreateTasks: boolean }> }>;
+                update(input: { agentId: string; canCreateTasks: boolean }): Promise<unknown>;
+              };
+            };
+          }
+        ).api;
+        type Dto = { id: string; permission: { canCreateTasks: boolean } };
+        const listed = (await api.agents.list()) as unknown as { agents: Dto[] };
+        const initial = listed.agents.find((agent) => agent.id === 'agent_mock')?.permission.canCreateTasks ?? null;
+        await api.agents.update({ agentId: 'agent_mock', canCreateTasks: true });
+        const updated = (await api.agents.list()) as unknown as { agents: Dto[] };
+        return {
+          initial,
+          updated: updated.agents.find((agent) => agent.id === 'agent_mock')?.permission.canCreateTasks ?? null
+        };
+      });
+      expect(before).toEqual({ initial: false, updated: true });
 
       await openSessionFromList(page, sessionTitle);
       await sendMessage(page, 'mcp:task_create {"title":"Agent 自动任务 B","priority":"high"}');
@@ -294,14 +292,33 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await expect(autoTask).toBeVisible();
       await expect(autoTask).toContainText('智能体主动创建');
 
-      await openAcpSettings(page);
-      await page.getByRole('button', { name: '查看审计记录', exact: true }).click();
-      const auditDialog = page.getByTestId('audit-dialog');
-      await expect(auditDialog).toBeVisible();
-      await expect(auditDialog.locator('.audit-row').filter({ hasText: 'Agent 自动任务 B' })).toBeVisible();
-      await auditDialog.getByRole('button', { name: '关闭弹窗', exact: true }).click();
-      await expect(auditDialog).toBeHidden();
-      await closeAcpSettings(page);
+      const audit = await page.evaluate(async () => {
+        const api = (
+          globalThis as unknown as {
+            api: {
+              proactive: {
+                list(): Promise<{
+                  records: Array<{
+                    tool: string;
+                    status: string;
+                    paramsSummary: string;
+                    params: Record<string, unknown>;
+                  }>;
+                }>;
+              };
+            };
+          }
+        ).api;
+        return (await api.proactive.list()).records;
+      });
+      expect(
+        audit.some(
+          (record) =>
+            record.tool === 'task_create' &&
+            record.status === 'auto_created' &&
+            JSON.stringify(record.params).includes('Agent 自动任务 B')
+        )
+      ).toBe(true);
 
       await openSessionFromList(page, sessionTitle);
       await cardB.getByRole('button', { name: '撤销创建', exact: true }).click();
@@ -361,7 +378,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
 
       await sendMessage(page, 'ping');
       await expect(agentBubble(page, 'pong')).toBeVisible({ timeout: 20_000 });
-      await expect(turnFooter(page, 'end_turn')).toBeVisible();
+      await expect(turnFooter(page, 'end_turn').last()).toBeVisible();
       await page.locator('.task-chip').filter({ hasText: title }).click();
       const dialog = page.getByTestId('task-detail-dialog');
       await expect(dialog).toBeVisible();
@@ -382,6 +399,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
     try {
       const { page, errors } = harness;
       await createTaskAndStartSession(page, 'E2E 区外访问任务');
+      await selectComposerPermission(page, '询问', 'ask');
       await sendMessage(page, '/outside');
       const pending = page.locator(PENDING_PERMISSION);
 
@@ -405,7 +423,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await expect(page.getByTestId(writeCardId as string)).toHaveCount(0);
       await expect(agentBubble(page, 'OUTSIDE_WRITE_FAILED')).toBeVisible({ timeout: 20_000 });
 
-      await expect(turnFooter(page, 'end_turn')).toBeVisible({ timeout: 20_000 });
+      await expect(turnFooter(page, 'end_turn').last()).toBeVisible({ timeout: 20_000 });
       await expect(page.locator(PENDING_PERMISSION)).toHaveCount(0);
       expect(existsSync(path.join(dataDir, 'agents', 'cotask-outside-write.txt'))).toBe(false);
       expect(errors).toEqual([]);

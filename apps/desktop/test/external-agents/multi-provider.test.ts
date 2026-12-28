@@ -662,9 +662,9 @@ describe('workbuddy and doubao detector probes', () => {
     ]);
     for (const call of ready.calls) {
       expect(call.options?.env).toMatchObject({
-        ELECTRON_RUN_AS_NODE: '1',
-        DOUBAO_CLI_ACP_LOGIN: '1'
+        ELECTRON_RUN_AS_NODE: '1'
       });
+      expect(call.options?.env?.DOUBAO_CLI_ACP_LOGIN).toBeUndefined();
     }
 
     for (const exitCode of [1, 2, 127, null]) {
@@ -705,15 +705,13 @@ describe('workbuddy and doubao detector probes', () => {
     ]);
     for (const call of calls) {
       expect(call.command).toBe('C:\\tools\\doubao.exe');
-      expect(call.options?.env).toEqual({ DOUBAO_CLI_ACP_LOGIN: '1' });
+      expect(call.options?.env).toEqual({});
       expect(call.args).not.toContain('update');
       expect(call.args).not.toContain('--service-stop');
     }
     const timedOutRunner = makeRunner([], () => ({ stdout: '', stderr: '', exitCode: 0, timedOut: true }));
     expect(await probeDoubaoLoginStatus({ launcher, env, cwd, runCommand: timedOutRunner })).toBeNull();
     expect(await logoutDoubaoAccount({ launcher, env, cwd, runCommand: timedOutRunner })).toBe(false);
-    expect(
-      externalAgentProbeEnv('doubao', launcher)
-    ).toEqual({ DOUBAO_CLI_ACP_LOGIN: '1' });
+    expect(externalAgentProbeEnv('doubao', launcher)).toEqual({});
   });
 });

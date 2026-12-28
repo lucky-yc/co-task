@@ -67,6 +67,8 @@ export const taskDtoSchema = z
     priority: taskPrioritySchema,
     dueAt: z.string().nullable(),
     assigneeAgentId: nonEmptyString.nullable(),
+    workspaceCwd: z.string().nullable().optional(),
+    model: z.string().nullable().optional(),
     sessionId: nonEmptyString.nullable(),
     sourceType: taskSourceTypeSchema,
     sourceRef: jsonRecordSchema.nullable(),
@@ -99,6 +101,8 @@ export const createTaskInputSchema = z
     priority: taskPrioritySchema.optional(),
     projectId: nonEmptyString.optional(),
     assigneeAgentId: nonEmptyString.optional(),
+    workspaceCwd: z.string().trim().min(1).max(4096).optional(),
+    model: z.string().trim().min(1).max(256).optional(),
     dueAt: isoDateTimeStringSchema.optional(),
     acceptanceCriteria: z.array(z.string().trim().min(1).max(300)).max(30).optional(),
     sourceType: taskSourceTypeSchema.optional(),
@@ -107,6 +111,33 @@ export const createTaskInputSchema = z
   })
   .strict();
 export type CreateTaskInput = z.infer<typeof createTaskInputSchema>;
+
+export const taskEditInputSchema = z
+  .object({
+    taskId: nonEmptyString,
+    title: z.string().trim().min(1).max(200).optional(),
+    description: z.string().max(8000).nullable().optional(),
+    priority: taskPrioritySchema.optional(),
+    projectId: nonEmptyString.nullable().optional(),
+    assigneeAgentId: nonEmptyString.nullable().optional(),
+    workspaceCwd: z.string().trim().min(1).max(4096).nullable().optional(),
+    model: z.string().trim().min(1).max(256).nullable().optional(),
+    dueAt: isoDateTimeStringSchema.nullable().optional()
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.title !== undefined ||
+      value.description !== undefined ||
+      value.priority !== undefined ||
+      value.projectId !== undefined ||
+      value.assigneeAgentId !== undefined ||
+      value.workspaceCwd !== undefined ||
+      value.model !== undefined ||
+      value.dueAt !== undefined,
+    { message: '至少需要修改一项任务信息' }
+  );
+export type TaskEditInput = z.infer<typeof taskEditInputSchema>;
 
 export const taskTransitionInputSchema = z
   .object({

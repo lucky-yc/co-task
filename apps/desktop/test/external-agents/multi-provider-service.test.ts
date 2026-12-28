@@ -848,7 +848,7 @@ describe('ExternalAgentService multi-provider flows', () => {
     expect(calls.some((call) => call.args[0] === 'logout')).toBe(true);
     expect(calls.some((call) => call.args[0] === 'auth' && call.args[1] === 'status')).toBe(true);
     for (const call of calls) {
-      expect(call.env['DOUBAO_CLI_ACP_LOGIN']).toBe('1');
+      expect(call.env['DOUBAO_CLI_ACP_LOGIN']).toBeNull();
       expect(call.env['MY_TEST_TOKEN']).toBeNull();
       assertSafeInvocationArgs(call.args);
       expect(call.args[0]).not.toBe('login');

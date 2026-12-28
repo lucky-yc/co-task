@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ModalContent } from '../components/ModalContent';
@@ -23,6 +23,13 @@ import { PROJECTS } from '../fixtures/data';
 import { PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
 import { usePrototypeStore } from '../store';
 import { PageHeader, PriorityMark, SOURCE_META, SourceTag } from '../components/common';
+import {
+  CUSTOM_WORKSPACE_VALUE,
+  collectWorkspaceCwds,
+  isAbsoluteWorkspacePath,
+  modelHintFor,
+  modelOptionsFor
+} from '../components/TaskDialogs';
 
 type InboxStatusFilter = 'all' | InboxItemStatus;
 
@@ -398,7 +405,9 @@ function defaultProjectFor(item: InboxItem): string {
 
 function ConvertDialog({ item, sourceName, onClose }: { item: InboxItem; sourceName: string; onClose: () => void }) {
   const store = usePrototypeStore();
+  const loadAgentModels = store.loadAgentModels;
   const projectOptions = store.projects.length > 0 ? store.projects : PROJECTS;
+  const workspaceCwds = useMemo(() => collectWorkspaceCwds(store.sessions), [store.sessions]);
   const [title, setTitle] = useState(item.title);
   const [priority, setPriority] = useState<Priority>(item.priority);
   const [projectId, setProjectId] = useState(() => {
@@ -406,8 +415,34 @@ function ConvertDialog({ item, sourceName, onClose }: { item: InboxItem; sourceN
     return projectOptions.some((project) => project.id === preferred) ? preferred : (projectOptions[0]?.id ?? '');
   });
   const [agentId, setAgentId] = useState('');
+  const [model, setModel] = useState('');
+  const [workspaceChoice, setWorkspaceChoice] = useState('');
+  const [customCwd, setCustomCwd] = useState('');
+  const [workspaceError, setWorkspaceError] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const modelsState = agentId ? store.agentModels[agentId] : undefined;
+
+  useEffect(() => {
+    if (!agentId) {
+      return;
+    }
+    void loadAgentModels(agentId);
+  }, [agentId, loadAgentModels]);
+
+  const handleAgentChange = (next: string) => {
+    setAgentId(next);
+    setModel('');
+  };
+
+  const handleWorkspaceChange = (next: string) => {
+    setWorkspaceChoice(next);
+    setWorkspaceError('');
+    if (next !== CUSTOM_WORKSPACE_VALUE) {
+      setCustomCwd('');
+    }
+  };
 
   const handleSubmit = async () => {
     if (submitting) {
@@ -418,8 +453,26 @@ function ConvertDialog({ item, sourceName, onClose }: { item: InboxItem; sourceN
       setError('标题不能为空');
       return;
     }
+    let workspaceCwd: string | undefined;
+    if (workspaceChoice === CUSTOM_WORKSPACE_VALUE) {
+      const trimmedCwd = customCwd.trim();
+      if (trimmedCwd !== '' && !isAbsoluteWorkspacePath(trimmedCwd)) {
+        setWorkspaceError('请输入绝对路径，例如 D:\\workspaces\\demo 或 /home/user/project');
+        return;
+      }
+      workspaceCwd = trimmedCwd || undefined;
+    } else if (workspaceChoice !== '') {
+      workspaceCwd = workspaceChoice;
+    }
     setSubmitting(true);
-    const taskId = await store.convertInboxItem(item.id, { title: trimmed, priority, projectId, agentId });
+    const taskId = await store.convertInboxItem(item.id, {
+      title: trimmed,
+      priority,
+      projectId,
+      agentId,
+      ...(workspaceCwd ? { workspaceCwd } : {}),
+      ...(model ? { model } : {})
+    });
     setSubmitting(false);
     if (!taskId) {
       return;
@@ -510,7 +563,7 @@ function ConvertDialog({ item, sourceName, onClose }: { item: InboxItem; sourceN
           <select
             className="ui-select"
             value={agentId}
-            onChange={(event) => setAgentId(event.target.value)}
+            onChange={(event) => handleAgentChange(event.target.value)}
             aria-label="转任务智能体"
           >
             <option value="">暂不指派</option>
@@ -521,6 +574,87 @@ function ConvertDialog({ item, sourceName, onClose }: { item: InboxItem; sourceN
             ))}
           </select>
         </label>
+        <div className="form-row">
+          <div className="field">
+            <label className="field__label" htmlFor="convert-task-model">
+              模型
+            </label>
+            <select
+              id="convert-task-model"
+              className="ui-select"
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+              aria-label="模型"
+              disabled={!agentId}
+            >
+              <option value="">使用默认配置模型</option>
+              {modelOptionsFor(modelsState, model).map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            {agentId ? (
+              <div className="task-extra-hint-row">
+                <span className="hint">{modelHintFor(modelsState, true)}</span>
+                {modelsState?.status === 'error' ? (
+                  <button
+                    type="button"
+                    className="link-btn task-extra-retry"
+                    onClick={() => void loadAgentModels(agentId)}
+                  >
+                    重试加载模型
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <span className="hint">{modelHintFor(modelsState, false)}</span>
+            )}
+          </div>
+          <div className="field">
+            <label className="field__label" htmlFor="convert-task-workspace">
+              工作区
+            </label>
+            <select
+              id="convert-task-workspace"
+              className="ui-select"
+              value={workspaceChoice}
+              onChange={(event) => handleWorkspaceChange(event.target.value)}
+              aria-label="工作区"
+              title={workspaceChoice !== CUSTOM_WORKSPACE_VALUE && workspaceChoice !== '' ? workspaceChoice : undefined}
+            >
+              <option value="">不指定工作区（使用智能体默认工作区）</option>
+              {workspaceCwds.map((cwd) => (
+                <option key={cwd} value={cwd}>
+                  {cwd}
+                </option>
+              ))}
+              <option value={CUSTOM_WORKSPACE_VALUE}>自定义路径…</option>
+            </select>
+          </div>
+        </div>
+        {workspaceChoice === CUSTOM_WORKSPACE_VALUE ? (
+          <label className="field">
+            <span className="field__label">工作区路径</span>
+            <input
+              className="ui-input"
+              value={customCwd}
+              onChange={(event) => {
+                setCustomCwd(event.target.value);
+                setWorkspaceError('');
+              }}
+              placeholder={'绝对路径，例如 D:\\workspaces\\demo'}
+              aria-label="工作区路径"
+              aria-invalid={Boolean(workspaceError)}
+              aria-describedby={workspaceError ? 'convert-task-workspace-error' : undefined}
+            />
+            {workspaceError ? (
+              <span className="field__error" id="convert-task-workspace-error" role="alert">
+                {workspaceError}
+              </span>
+            ) : null}
+          </label>
+        ) : null}
       </div>
       <div className="ui-modal__footer">
         <span className="hint">来源：{sourceName} #{item.externalId} · {item.urlLabel}</span>

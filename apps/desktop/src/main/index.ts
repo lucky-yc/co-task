@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   app,
@@ -12,7 +12,15 @@ import {
   session,
   shell
 } from 'electron';
-import { IPC_CHANNELS, type AppearancePatch, type OnboardingState, type SystemStatus } from '@cotask/core';
+import { autoUpdater } from 'electron-updater';
+import {
+  IPC_CHANNELS,
+  type AppInfo,
+  type AppearancePatch,
+  type CheckUpdateOutput,
+  type OnboardingState,
+  type SystemStatus
+} from '@cotask/core';
 import { resolveAppIconPath } from './app-icon';
 import { createSettingsRepo, openAppDatabase, type AppDatabase } from './db';
 import {
@@ -43,6 +51,21 @@ import type { WidgetOpenTarget } from './windows/widget-window';
 
 const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
 const isDev = !app.isPackaged && Boolean(rendererUrl);
+
+function resolveAppVersion(): string {
+  try {
+    const raw = readFileSync(join(__dirname, '../../package.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { version?: unknown };
+    if (typeof parsed.version === 'string' && parsed.version.trim() !== '') {
+      return parsed.version.trim();
+    }
+  } catch {
+    // Fall back to Electron's app metadata when the manifest is unavailable.
+  }
+  return app.getVersion();
+}
+
+const appVersion = resolveAppVersion();
 const rendererDir = join(__dirname, '../renderer');
 const preloadPath = join(__dirname, '../preload/index.js');
 const migrationsFolder = join(__dirname, '../../drizzle');
@@ -321,6 +344,31 @@ async function startDesktopServices(): Promise<void> {
       readonly: database.status !== 'ready',
       message: database.error
     }),
+    [IPC_CHANNELS.systemGetAppInfo]: (): AppInfo => ({ version: appVersion }),
+    [IPC_CHANNELS.systemCheckUpdate]: async (): Promise<CheckUpdateOutput> => {
+      if (!app.isPackaged) {
+        return {
+          status: 'disabled',
+          version: null,
+          message: '开发环境未启用自动更新检查'
+        };
+      }
+      try {
+        autoUpdater.autoDownload = false;
+        autoUpdater.autoInstallOnAppQuit = false;
+        const result = await autoUpdater.checkForUpdates();
+        const latestVersion = result?.updateInfo?.version ?? null;
+        if (latestVersion && latestVersion !== appVersion) {
+          return { status: 'available', version: latestVersion, message: '发现新版本' };
+        }
+        return { status: 'not-available', version: latestVersion, message: '当前已是最新版本' };
+      } catch (error) {
+        console.warn(
+          `[cotask] update check failed: ${error instanceof Error ? error.name : 'unknown error'}`
+        );
+        return { status: 'error', version: null, message: '检查更新失败，请稍后重试' };
+      }
+    },
     ...(runtime ? runtime.handlers : {})
   };
   registerIpcHandlers({

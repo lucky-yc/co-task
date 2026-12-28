@@ -568,8 +568,11 @@ export function externalAgentProbeEnv(
   providerId: ExternalAgentProviderId,
   launcher: ExternalAgentLauncher
 ): Record<string, string> {
+  const base = launcherSpawnEnv(launcher);
+  // DOUBAO_CLI_ACP_LOGIN switches the CLI into ACP login mode, where --version/auth/logout all exit 3.
+  if (providerId === 'doubao') return base;
   return {
-    ...launcherSpawnEnv(launcher),
+    ...base,
     ...externalAgentProviderEnv(providerId)
   };
 }
@@ -822,7 +825,7 @@ export async function detectExternalAgent(
           const help = await runner(real, ['--help'], {
             timeoutMs: DETECT_TIMEOUT_MS,
             maxBytes: VERSION_OUTPUT_CAP,
-            env: { ...externalAgentProviderEnv(provider.id) },
+            env: {},
             baseEnv: env,
             cwd: probeCwd
           });
