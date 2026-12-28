@@ -74,6 +74,10 @@ import {
   VENDOR_SOURCE_LABEL,
   LOCAL_SOURCE_LABEL
 } from '../../db/session-import-projection';
+import {
+  externalAgentProviderEnv,
+  findExternalAgentProviderByAgentId
+} from '../external-agents/registry';
 import { AcpEventMapper } from './acp-event-mapper';
 import { commitReplayImport, type ReplayCommitEvent } from './import-commit';
 import { persistableCapabilities, type SessionReplayCapture } from './session-manager';
@@ -1277,6 +1281,8 @@ export class SessionSyncService {
   private async spawnHost(agent: AgentDto, workspaceRoot: string): Promise<AcpHostSession> {
     const env: Record<string, string> = {};
     if (agent.command === process.execPath) env['ELECTRON_RUN_AS_NODE'] = '1';
+    const provider = findExternalAgentProviderByAgentId(agent.id);
+    if (provider) Object.assign(env, externalAgentProviderEnv(provider.id));
     const denyFs = (): never => {
       throw new AcpHostError('fs_denied', '导入回放期间禁止访问文件系统');
     };

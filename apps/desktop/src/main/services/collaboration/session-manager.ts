@@ -60,7 +60,11 @@ import {
 } from '@cotask/session-import';
 import type { SessionUsageRecorder } from '../usage/usage-service';
 import { AcpEventMapper } from './acp-event-mapper';
-import { withQoderCnAuthHint } from '../external-agents/qodercn-acp';
+import { withExternalAgentAuthHint } from '../external-agents/qodercn-acp';
+import {
+  externalAgentProviderEnv,
+  findExternalAgentProviderByAgentId
+} from '../external-agents/registry';
 import {
   EXTERNAL_AGENT_SETTINGS_HINT,
   isExternalAgentId,
@@ -1428,6 +1432,8 @@ export class SessionManager {
     try {
       const env: Record<string, string> = {};
       if (agent.command === process.execPath) env['ELECTRON_RUN_AS_NODE'] = '1';
+      const provider = findExternalAgentProviderByAgentId(agent.id);
+      if (provider) Object.assign(env, externalAgentProviderEnv(provider.id));
       const host = await spawnAcpAgent({
         command: agent.command,
         args: agent.args,
@@ -1475,6 +1481,8 @@ export class SessionManager {
     mkdirSync(workspaceRoot, { recursive: true });
     const env: Record<string, string> = {};
     if (agent.command === process.execPath) env['ELECTRON_RUN_AS_NODE'] = '1';
+    const provider = findExternalAgentProviderByAgentId(agent.id);
+    if (provider) Object.assign(env, externalAgentProviderEnv(provider.id));
     let host: AcpHostSession | null = null;
     try {
       host = await spawnAcpAgent({
@@ -1705,7 +1713,8 @@ export class SessionManager {
   }
 
   private withAgentAuthHint(agentId: string, detail: string): string {
-    return agentId === 'external:qoder-cn' ? withQoderCnAuthHint(detail) : detail;
+    const provider = findExternalAgentProviderByAgentId(agentId);
+    return provider ? withExternalAgentAuthHint(provider.id, detail) : detail;
   }
 
   private assertAgentRunnable(agent: AgentDto): void {
@@ -1767,6 +1776,10 @@ export class SessionManager {
     const env: Record<string, string> = {};
     if (agent.command === process.execPath) {
       env['ELECTRON_RUN_AS_NODE'] = '1';
+    }
+    const provider = findExternalAgentProviderByAgentId(agent.id);
+    if (provider) {
+      Object.assign(env, externalAgentProviderEnv(provider.id));
     }
     return spawnAcpAgent({
       command: agent.command,

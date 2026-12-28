@@ -1,10 +1,13 @@
 import { spawn } from 'node:child_process';
 import {
   accessSync,
+  closeSync,
   constants as fsConstants,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   realpathSync,
   statSync
 } from 'node:fs';
@@ -18,9 +21,11 @@ import type {
 } from '@cotask/core';
 import { isSensitiveEnvName, killProcessTree } from '@cotask/acp-host';
 import {
+  externalAgentProviderEnv,
   getExternalAgentProvider,
   type ExternalAgentProviderDefinition
 } from './registry';
+import { probeWorkBuddyLoginStatus } from './workbuddy-acp';
 
 export interface ExternalAgentLauncher {
   kind: ExternalAgentLauncherKind;
@@ -69,7 +74,42 @@ const SHIM_READ_CAP = 64 * 1024;
 const PACKAGE_JSON_CAP = 64 * 1024;
 
 const SEMVER_PATTERN = /\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/;
-const SAFE_SHIM_TARGET = /node_modules[\\/]@qodercn-ai[\\/]qoderclicn[\\/]([^"'\s]+\.(?:cjs|mjs|js))/;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function npmShimTargetPattern(provider: ExternalAgentProviderDefinition): RegExp {
+  const packagePath = provider.npmPackageName
+    .split('/')
+    .map((segment) => escapeRegExp(segment))
+    .join('[\\\\/]');
+  return new RegExp(`node_modules[\\\\/]${packagePath}[\\\\/]([^"'\\s]+)`, 'i');
+}
+
+function isNodeScriptFile(filePath: string): boolean {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith('.js') || lower.endsWith('.cjs') || lower.endsWith('.mjs')) return true;
+  let fd: number | null = null;
+  try {
+    fd = openSync(filePath, 'r');
+    const buffer = Buffer.alloc(128);
+    const bytes = readSync(fd, buffer, 0, buffer.length, 0);
+    if (bytes <= 0) return false;
+    const firstLine = buffer.subarray(0, bytes).toString('utf8').split(/\r?\n/, 1)[0] ?? '';
+    return /^#!.*\bnode\b/i.test(firstLine);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Ignore close failures.
+      }
+    }
+  }
+}
 
 function defaultTimeout(): number {
   return DETECT_TIMEOUT_MS;
@@ -316,14 +356,17 @@ function inspectManualOrEnvFile(
     if (!shim.launcher) return shim;
     return { launcher: { ...shim.launcher, installChannel: 'manual', entryPath: shim.launcher.entryPath }, reason: null };
   }
-  if (lower.endsWith('.js') || lower.endsWith('.cjs') || lower.endsWith('.mjs')) {
+  if (isNodeScriptFile(absolute)) {
     const packageRoot = readPackageRootForEntry(realPath);
     if (!packageRoot) {
-      return { launcher: null, reason: '无法确认该脚本属于 Qoder CN CLI 包' };
+      return { launcher: null, reason: `无法确认该脚本属于 ${provider.name} CLI 包` };
     }
     const verified = verifyPackageRoot(provider, packageRoot, realPath);
     if (!verified) {
-      return { launcher: null, reason: '脚本不属于 @qodercn-ai/qoderclicn 包，已拒绝使用' };
+      return {
+        launcher: null,
+        reason: `脚本不属于 ${provider.npmPackageName} 包，已拒绝使用`
+      };
     }
     return {
       launcher: nodeLauncher(resolveNodeCommand(env, platform), verified, 'manual'),
@@ -373,9 +416,9 @@ function inspectNpmShim(
         }
       }
     }
-    return { launcher: null, reason: '不是受支持的 Qoder CN npm 启动脚本' };
+    return { launcher: null, reason: `不是受支持的 ${provider.name} npm 启动脚本` };
   }
-  const match = SAFE_SHIM_TARGET.exec(content.replace(/\\\\/g, '\\'));
+  const match = npmShimTargetPattern(provider).exec(content.replace(/\\\\/g, '\\'));
   if (!match?.[1]) {
     return { launcher: null, reason: 'npm 启动脚本未指向预期入口' };
   }
@@ -383,7 +426,11 @@ function inspectNpmShim(
   if (relative.split('/').some((segment) => segment === '..' || segment === '')) {
     return { launcher: null, reason: 'npm 启动脚本包含不安全的相对路径' };
   }
-  const packageRoot = path.join(path.dirname(shimPath), 'node_modules', '@qodercn-ai', 'qoderclicn');
+  const packageRoot = path.join(
+    path.dirname(shimPath),
+    'node_modules',
+    ...provider.npmPackageName.split('/')
+  );
   const entryCandidate = path.join(packageRoot, ...relative.split('/'));
   if (!isExecutableFile(entryCandidate)) {
     return { launcher: null, reason: 'npm 入口文件不存在' };
@@ -476,10 +523,18 @@ function homeConfigBinDirs(
 ): string[] {
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
   const dirs: string[] = [];
-  const resolvedBin = path.join(resolveQoderCnConfigDir(env, platform), 'bin');
-  dirs.push(resolvedBin);
-  const defaultBin = path.join(home, provider.defaultConfigDirName, 'bin');
-  if (path.resolve(defaultBin) !== path.resolve(resolvedBin)) dirs.push(defaultBin);
+  if (provider.id === 'qoder-cn') {
+    const resolvedBin = path.join(resolveQoderCnConfigDir(env, platform), 'bin');
+    dirs.push(resolvedBin);
+    const defaultBin = path.join(home, provider.defaultConfigDirName, 'bin');
+    if (path.resolve(defaultBin) !== path.resolve(resolvedBin)) dirs.push(defaultBin);
+    if (platform === 'win32') {
+      const appData = env.APPDATA;
+      if (appData) dirs.push(path.join(appData, provider.defaultConfigDirName, 'bin'));
+    }
+    return dirs;
+  }
+  dirs.push(path.join(home, provider.defaultConfigDirName, 'bin'));
   if (platform === 'win32') {
     const appData = env.APPDATA;
     if (appData) dirs.push(path.join(appData, provider.defaultConfigDirName, 'bin'));
@@ -507,6 +562,16 @@ export function launcherSpawnEnv(launcher: ExternalAgentLauncher): Record<string
     return { ELECTRON_RUN_AS_NODE: '1' };
   }
   return {};
+}
+
+export function externalAgentProbeEnv(
+  providerId: ExternalAgentProviderId,
+  launcher: ExternalAgentLauncher
+): Record<string, string> {
+  return {
+    ...launcherSpawnEnv(launcher),
+    ...externalAgentProviderEnv(providerId)
+  };
 }
 
 export interface QoderCnStatusProbeOptions {
@@ -544,6 +609,127 @@ export async function probeQoderCnLoginStatus(
   );
   if (result.exitCode !== 0 || result.timedOut) return null;
   return parseStatusJson(result.stdout).loggedIn;
+}
+
+export interface DoubaoStatusProbeOptions {
+  launcher: ExternalAgentLauncher;
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  cwd?: string;
+  runCommand?: CommandRunner;
+  timeoutMs?: number;
+}
+
+export async function probeDoubaoLoginStatus(
+  options: DoubaoStatusProbeOptions
+): Promise<boolean | null> {
+  if (options.launcher.kind === 'unsupported') return null;
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const runner = options.runCommand ?? runCommandProbe;
+  const probeCwd = ensureProbeCwd(
+    options.cwd?.trim()
+      ? path.resolve(options.cwd.trim())
+      : resolveExternalAgentProbeCwd(env, platform)
+  );
+  if (!probeCwd) return null;
+  const result = await runner(
+    options.launcher.command,
+    [...options.launcher.args, 'auth', 'status'],
+    {
+      timeoutMs: options.timeoutMs ?? DETECT_TIMEOUT_MS,
+      maxBytes: STATUS_OUTPUT_CAP,
+      env: externalAgentProbeEnv('doubao', options.launcher),
+      baseEnv: env,
+      cwd: probeCwd
+    }
+  );
+  if (result.timedOut) return null;
+  if (result.exitCode === 0) return true;
+  if (result.exitCode === 4) return false;
+  return null;
+}
+
+export async function logoutDoubaoAccount(
+  options: DoubaoStatusProbeOptions
+): Promise<boolean> {
+  if (options.launcher.kind === 'unsupported') return false;
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const runner = options.runCommand ?? runCommandProbe;
+  const probeCwd = ensureProbeCwd(
+    options.cwd?.trim()
+      ? path.resolve(options.cwd.trim())
+      : resolveExternalAgentProbeCwd(env, platform)
+  );
+  if (!probeCwd) return false;
+  const result = await runner(
+    options.launcher.command,
+    [...options.launcher.args, 'logout'],
+    {
+      timeoutMs: options.timeoutMs ?? 5000,
+      maxBytes: STATUS_OUTPUT_CAP,
+      env: externalAgentProbeEnv('doubao', options.launcher),
+      baseEnv: env,
+      cwd: probeCwd
+    }
+  );
+  return !result.timedOut && result.exitCode === 0;
+}
+
+export interface ExternalAgentStatusProbeOptions {
+  providerId: ExternalAgentProviderId;
+  launcher: ExternalAgentLauncher;
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  cwd?: string;
+  /** Command probes only; WorkBuddy launches its bundled ACP auth server over stdio instead. */
+  runCommand?: CommandRunner;
+  timeoutMs?: number;
+}
+
+export async function probeExternalAgentLoginStatus(
+  options: ExternalAgentStatusProbeOptions
+): Promise<boolean | null> {
+  if (options.launcher.kind === 'unsupported') return null;
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  if (options.providerId === 'qoder-cn') {
+    return probeQoderCnLoginStatus({
+      launcher: options.launcher,
+      env,
+      platform,
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+      ...(options.runCommand ? { runCommand: options.runCommand } : {}),
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {})
+    });
+  }
+  if (options.providerId === 'doubao') {
+    return probeDoubaoLoginStatus({
+      launcher: options.launcher,
+      env,
+      platform,
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+      ...(options.runCommand ? { runCommand: options.runCommand } : {}),
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {})
+    });
+  }
+  if (options.providerId === 'workbuddy') {
+    const probeCwd = ensureProbeCwd(
+      options.cwd?.trim()
+        ? path.resolve(options.cwd.trim())
+        : resolveExternalAgentProbeCwd(env, platform)
+    );
+    if (!probeCwd) return null;
+    return probeWorkBuddyLoginStatus({
+      launcher: options.launcher,
+      env,
+      platform,
+      cwd: probeCwd,
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {})
+    });
+  }
+  return null;
 }
 
 export interface DetectExternalAgentOptions {
@@ -636,12 +822,12 @@ export async function detectExternalAgent(
           const help = await runner(real, ['--help'], {
             timeoutMs: DETECT_TIMEOUT_MS,
             maxBytes: VERSION_OUTPUT_CAP,
-            env: {},
+            env: { ...externalAgentProviderEnv(provider.id) },
             baseEnv: env,
             cwd: probeCwd
           });
           const helpOutput = `${help.stdout}\n${help.stderr}`;
-          if (help.exitCode !== 0 || help.timedOut || !/qoder/i.test(helpOutput)) {
+          if (help.exitCode !== 0 || help.timedOut || !provider.versionHelpPattern.test(helpOutput)) {
             nativeRejectedReason = `候选可执行文件未通过 --help 校验：${path.basename(candidate)}`;
             unsupported = true;
             continue;
@@ -693,7 +879,7 @@ export async function detectExternalAgent(
     };
   }
 
-  const probeEnv = launcherSpawnEnv(launcher);
+  const probeEnv = externalAgentProbeEnv(provider.id, launcher);
   const versionResult = await runner(launcher.command, [...launcher.args, '--version'], {
     timeoutMs: DETECT_TIMEOUT_MS,
     maxBytes: VERSION_OUTPUT_CAP,
@@ -708,7 +894,8 @@ export async function detectExternalAgent(
 
   let loggedIn: boolean | null = null;
   if (!options.disableStatusProbe && versionResult.exitCode === 0) {
-    loggedIn = await probeQoderCnLoginStatus({
+    loggedIn = await probeExternalAgentLoginStatus({
+      providerId: provider.id,
       launcher,
       env,
       platform,

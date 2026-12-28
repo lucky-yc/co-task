@@ -1,8 +1,18 @@
-import type { ExternalAgentUpdateStatus } from '@cotask/core';
+import type { ExternalAgentProviderId, ExternalAgentUpdateStatus } from '@cotask/core';
 import type { ExternalAgentLauncher } from './qodercn-detector';
 
 export const QODERCN_LATEST_VERSION_URL =
   'https://registry.npmjs.org/@qodercn-ai/qoderclicn/latest';
+export const WORKBUDDY_LATEST_VERSION_URL =
+  'https://registry.npmjs.org/@tencent-ai/codebuddy-code/latest';
+export const DOUBAO_LATEST_VERSION_URL =
+  'https://registry.npmjs.org/@bytedance/doubao-cli/latest';
+
+export function latestVersionUrlForProvider(providerId: ExternalAgentProviderId): string {
+  if (providerId === 'workbuddy') return WORKBUDDY_LATEST_VERSION_URL;
+  if (providerId === 'doubao') return DOUBAO_LATEST_VERSION_URL;
+  return QODERCN_LATEST_VERSION_URL;
+}
 const UPDATE_TIMEOUT_MS = 5000;
 const UPDATE_MAX_BYTES = 2048;
 
@@ -18,6 +28,7 @@ export interface UpdateCheckOptions {
   installChannel: string;
   fetchImpl?: typeof fetch;
   latestVersionUrl?: string;
+  updateCommand?: string;
 }
 
 const VERSION_PATTERN = /"version"\s*:\s*"([^"]+)"/;
@@ -144,7 +155,7 @@ export async function checkQoderCnUpdate(options: UpdateCheckOptions): Promise<U
       ? {
           updateStatus: 'update_available',
           latestVersion,
-          updateMessage: `发现新版本 ${latestVersion}，可运行 qodercn update 手动升级`
+          updateMessage: `发现新版本 ${latestVersion}，可运行 ${options.updateCommand ?? 'qodercn update'} 手动升级`
         }
       : {
           updateStatus: 'up_to_date',
