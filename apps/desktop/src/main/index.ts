@@ -5,12 +5,14 @@ import {
   BrowserWindow,
   dialog,
   globalShortcut,
+  Menu,
   nativeTheme,
   Notification as ElectronNotification,
   safeStorage,
   session
 } from 'electron';
 import { IPC_CHANNELS, type AppearancePatch, type OnboardingState, type SystemStatus } from '@cotask/core';
+import { resolveAppIconPath } from './app-icon';
 import { createSettingsRepo, openAppDatabase, type AppDatabase } from './db';
 import { broadcastAppearance, broadcastSessionEvent, broadcastWorkspaceChanged, registerIpcHandlers } from './ipc/register';
 import type { IpcHandlers } from './ipc/router';
@@ -37,6 +39,11 @@ const isDev = !app.isPackaged && Boolean(rendererUrl);
 const rendererDir = join(__dirname, '../renderer');
 const preloadPath = join(__dirname, '../preload/index.js');
 const migrationsFolder = join(__dirname, '../../drizzle');
+const appIconPath = resolveAppIconPath({
+  isPackaged: app.isPackaged,
+  resourcesPath: process.resourcesPath,
+  mainDir: __dirname
+});
 
 let appDb: AppDatabase | null = null;
 let onboardingService: OnboardingService | null = null;
@@ -184,7 +191,8 @@ function startDesktopIntegrations(): void {
   try {
     trayService = createTrayService({
       getState: trayState,
-      onAction: handleTrayAction
+      onAction: handleTrayAction,
+      iconPath: appIconPath
     });
   } catch (error) {
     console.error(`[cotask] tray failed to start: ${error instanceof Error ? error.name : 'unknown error'}`);
@@ -314,7 +322,7 @@ function openMainWindow(): BrowserWindow {
   if (mainWindow && !mainWindow.isDestroyed()) {
     return mainWindow;
   }
-  const win = createMainWindow({ isDev, rendererUrl, preloadPath });
+  const win = createMainWindow({ isDev, rendererUrl, preloadPath, iconPath: appIconPath });
   mainWindow = win;
   win.on('close', (event) => {
     if (process.platform === 'darwin' || appQuitting || !quitGuard) return;
@@ -398,6 +406,9 @@ if (!gotSingleInstanceLock) {
   });
 
   void app.whenReady().then(async () => {
+    if (process.platform !== 'darwin') {
+      Menu.setApplicationMenu(null);
+    }
     if (smokeHooks.dbOutPath) {
       const dbOutPath = smokeHooks.dbOutPath;
       void import('./db/db-smoke').then(({ runDbSmoke }) => runDbSmoke(dbOutPath, migrationsFolder));

@@ -5,6 +5,7 @@ export interface MainWindowOptions {
   isDev: boolean;
   rendererUrl?: string;
   preloadPath: string;
+  iconPath?: string | null;
 }
 
 export function createMainWindow(options: MainWindowOptions): BrowserWindow {
@@ -16,6 +17,7 @@ export function createMainWindow(options: MainWindowOptions): BrowserWindow {
     show: false,
     backgroundColor: '#101114',
     title: 'CoTask',
+    ...(options.iconPath ? { icon: options.iconPath } : {}),
     webPreferences: {
       preload: options.preloadPath,
       ...SECURE_WEB_PREFERENCES
