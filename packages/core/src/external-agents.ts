@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const EXTERNAL_AGENT_PROVIDER_IDS = ['qoder-cn'] as const;
+export const EXTERNAL_AGENT_PROVIDER_IDS = ['qoder-cn', 'workbuddy', 'doubao'] as const;
 export type ExternalAgentProviderId = (typeof EXTERNAL_AGENT_PROVIDER_IDS)[number];
 
 export const externalAgentProviderIdSchema = z.enum(EXTERNAL_AGENT_PROVIDER_IDS);
@@ -19,6 +19,12 @@ export type ExternalAgentLauncherKind = (typeof EXTERNAL_AGENT_LAUNCHER_KINDS)[n
 
 export const EXTERNAL_AGENT_INSTALL_CHANNELS = ['native', 'npm', 'manual', 'unknown'] as const;
 export type ExternalAgentInstallChannel = (typeof EXTERNAL_AGENT_INSTALL_CHANNELS)[number];
+
+export const EXTERNAL_AGENT_LOGIN_MODES = ['browser', 'terminal'] as const;
+export type ExternalAgentLoginMode = (typeof EXTERNAL_AGENT_LOGIN_MODES)[number];
+
+export const EXTERNAL_AGENT_LOGOUT_MODES = ['delete_credentials', 'cli'] as const;
+export type ExternalAgentLogoutMode = (typeof EXTERNAL_AGENT_LOGOUT_MODES)[number];
 
 export const EXTERNAL_AGENT_UPDATE_STATUSES = [
   'unknown',
@@ -65,6 +71,10 @@ export const externalAgentDtoSchema = z
     acpReady: z.boolean().nullable(),
     lastError: z.string().nullable(),
     acpSupported: z.boolean(),
+    loginMode: z.enum(EXTERNAL_AGENT_LOGIN_MODES),
+    loginCommand: z.string().min(1).nullable(),
+    logoutMode: z.enum(EXTERNAL_AGENT_LOGOUT_MODES),
+    logoutCommand: z.string().min(1).nullable(),
     installInstructions: externalAgentInstallInstructionsSchema,
     updatedAt: z.string().min(1)
   })

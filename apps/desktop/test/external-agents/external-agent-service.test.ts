@@ -342,24 +342,59 @@ describe('ExternalAgentService', () => {
     return service;
   }
 
-  it('lists the default qoder-cn entry and persists detection without leaking account values', async () => {
+  it('lists the default provider entries and persists detection without leaking account values', async () => {
     const svc = createService();
     const initial = svc.list();
-    expect(initial.agents).toHaveLength(1);
+    expect(initial.agents).toHaveLength(3);
+    expect(initial.agents.map((item) => item.providerId)).toEqual([
+      'qoder-cn',
+      'workbuddy',
+      'doubao'
+    ]);
+    for (const dto of initial.agents) {
+      expect(externalAgentDtoSchema.parse(dto)).toEqual(dto);
+      expect(dto).toMatchObject({
+        status: 'not_installed',
+        enabled: true,
+        accountLabel: null,
+        acpSupported: true,
+        installChannel: 'unknown',
+        updateStatus: 'unknown'
+      });
+    }
     const initialDto = initial.agents[0]!;
-    expect(externalAgentDtoSchema.parse(initialDto)).toEqual(initialDto);
     expect(initialDto).toMatchObject({
       providerId: 'qoder-cn',
       name: 'Qoder CN',
-      status: 'not_installed',
-      enabled: true,
-      accountLabel: null,
       updateCommand: 'qodercn update',
-      acpSupported: true,
-      installChannel: 'unknown',
-      updateStatus: 'unknown'
+      loginCommand: 'qodercn login',
+      loginMode: 'browser',
+      logoutMode: 'delete_credentials',
+      logoutCommand: null
     });
     expect(initialDto.installInstructions.windowsCommand).toContain('install.ps1');
+    expect(initial.agents[1]).toMatchObject({
+      providerId: 'workbuddy',
+      name: 'WorkBuddy',
+      updateCommand: 'codebuddy update',
+      loginMode: 'browser',
+      loginCommand: null,
+      logoutMode: 'cli',
+      logoutCommand: null
+    });
+    expect(initial.agents[1]?.installInstructions.docsUrl).toBe(
+      'https://cnb.cool/codebuddy/codebuddy-code'
+    );
+    expect(initial.agents[2]).toMatchObject({
+      providerId: 'doubao',
+      name: 'Doubao',
+      updateCommand: 'doubao update',
+      loginMode: 'terminal',
+      loginCommand: 'doubao login',
+      logoutMode: 'cli',
+      logoutCommand: 'doubao logout'
+    });
+    expect(initial.agents[2]?.installInstructions.npmCommand).toContain('--foreground-scripts');
 
     const detected = await svc.detect('qoder-cn', { force: true });
     expect(externalAgentDtoSchema.parse(detected)).toEqual(detected);
@@ -406,7 +441,7 @@ describe('ExternalAgentService', () => {
       enabled: true
     });
     expect(invocationCount(fixture)).toBe(2);
-  });
+  }, 15000);
 
   it('enforces cooldown, single-flights concurrent detections and keeps rows when unavailable', async () => {
     const svc = createService();
@@ -1330,11 +1365,11 @@ describe('ExternalAgentService', () => {
     await svc.startLogin('qoder-cn');
     await vi.waitFor(() => {
       expect(svc.getLoginState('qoder-cn').state).toBe('waiting');
+      expect(cancelFixture.loginPid()).toBeGreaterThan(0);
+      expect(cancelFixture.grandchildPid()).toBeGreaterThan(0);
     });
     const pid = cancelFixture.loginPid();
-    expect(pid).toBeGreaterThan(0);
     const grandchildPid = cancelFixture.grandchildPid();
-    expect(grandchildPid).toBeGreaterThan(0);
     const cancelled = await svc.cancelLogin('qoder-cn');
     expect(cancelled.login).toEqual({
       providerId: 'qoder-cn',

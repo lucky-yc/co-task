@@ -72,13 +72,17 @@ export function preflightExternalAgent(
     };
   }
   if (record.status === 'needs_login') {
-    const loginCommand = findExternalAgentProviderByAgentId(agent.id)?.loginCommand;
+    const provider = findExternalAgentProviderByAgentId(agent.id);
+    const loginCommand = provider?.loginCommand ?? null;
+    const message = loginCommand
+      ? `外部智能体「${name}」尚未登录，请先在终端运行 ${loginCommand}，再${hint}重新验证。`
+      : provider?.loginMode === 'browser'
+        ? `外部智能体「${name}」尚未登录，请${hint}点击登录，完成后重新验证。`
+        : `外部智能体「${name}」尚未登录，请先完成登录，再${hint}重新验证。`;
     return {
       ok: false,
       code: 'VALIDATION_FAILED',
-      message: loginCommand
-        ? `外部智能体「${name}」尚未登录，请先在终端运行 ${loginCommand}，再${hint}重新验证。`
-        : `外部智能体「${name}」尚未登录，请先在终端完成登录，再${hint}重新验证。`
+      message
     };
   }
   if (!path.isAbsolute(launcher.command) || !existsSync(launcher.command)) {

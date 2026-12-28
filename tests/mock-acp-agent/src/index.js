@@ -12,6 +12,7 @@ const USAGE = [
   '  --emit-draft-token-usage    Also emit the experimental Draft sessionUpdate "token_usage"',
   '                              during runs (or set MOCK_ACP_EMIT_DRAFT=1)',
   '  --fail-resume               Make session/resume fail with an internal error (tests load fallback)',
+  '  --auth                      Enable mock ACP auth methods (or set MOCK_ACP_AUTH=1)',
   '  --help                      Show this help on stderr',
   '',
   'Environment:',
@@ -27,6 +28,11 @@ const USAGE = [
   '  MOCK_ACP_CONFIG_NULL_CATEGORY  "1" returns config options with category null (matched by id)',
   '  MOCK_ACP_CONFIG_MODEL_CHOICES  Comma-separated subset of model values exposed in config options',
   '  MOCK_ACP_LOAD_DELAY_MS      Delay session/load by N milliseconds (tests timeout propagation)',
+  '  MOCK_ACP_AUTH               "1" enables authenticate/auth/status/logout and authMethods',
+  '  MOCK_ACP_AUTH_INITIAL       Initial state: authenticated | unauthenticated | unknown (default authenticated)',
+  '  MOCK_ACP_AUTH_STATE_FILE    Read/write auth state file instead of relying only on initial env',
+  '  MOCK_ACP_AUTH_MODE          authenticate behavior: immediate | noop | error | hang',
+  '  MOCK_ACP_AUTH_URL           authUrl emitted in _codebuddy.ai/authUrl notification',
   '',
   'stdout carries newline-delimited JSON-RPC 2.0 only; logs go to stderr.',
   ''
@@ -53,6 +59,8 @@ function parseArgs(argv) {
       args.emitDraftTokenUsage = true;
     } else if (arg === '--fail-resume') {
       args.failResume = true;
+    } else if (arg === '--auth') {
+      args.auth = true;
     } else if (arg === '--help' || arg === '-h') {
       args.help = true;
     } else {
@@ -110,6 +118,12 @@ function main() {
       envFlag(process.env.MOCK_ACP_DRAFT_TOKEN_USAGE));
   const defaultCwd = process.env.MOCK_ACP_DEFAULT_CWD || process.cwd();
   const extraReplayMessages = parseExtraReplayMessages();
+  const authEnabled = args.auth || envFlag(process.env.MOCK_ACP_AUTH);
+  const authInitialState = process.env.MOCK_ACP_AUTH_INITIAL || 'authenticated';
+  const authStateFile = process.env.MOCK_ACP_AUTH_STATE_FILE || null;
+  const authMode = process.env.MOCK_ACP_AUTH_MODE || 'immediate';
+  const authUrl =
+    process.env.MOCK_ACP_AUTH_URL || 'https://www.codebuddy.cn/mock-login?code=cotask';
 
   let shuttingDown = false;
   const agent = new MockAcpAgent({
@@ -117,6 +131,11 @@ function main() {
     emitDraftTokenUsage,
     extraReplayMessages,
     failResume: args.failResume,
+    authEnabled,
+    authInitialState,
+    authStateFile,
+    authMode,
+    authUrl,
     input: process.stdin,
     output: process.stdout,
     defaultCwd,
@@ -150,7 +169,7 @@ function main() {
   process.on('SIGTERM', () => shutdown(0));
   process.on('SIGBREAK', () => shutdown(0));
 
-  log(`starting (profile=${profile}, draftTokenUsage=${emitDraftTokenUsage}, extraReplayMessages=${extraReplayMessages}, cwd=${defaultCwd})`);
+  log(`starting (profile=${profile}, draftTokenUsage=${emitDraftTokenUsage}, extraReplayMessages=${extraReplayMessages}, auth=${authEnabled}, cwd=${defaultCwd})`);
   agent.start();
 }
 

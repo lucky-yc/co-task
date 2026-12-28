@@ -295,6 +295,19 @@ export interface AcpRequestOptions {
   timeoutMs?: number;
 }
 
+export interface AcpAgentNotification {
+  method: string;
+  params: unknown;
+}
+
+export type AcpAgentNotificationListener = (notification: AcpAgentNotification) => void;
+
+export type AcpAuthState = 'authenticated' | 'unauthenticated' | 'not_required' | 'unknown';
+
+export interface AcpAuthStatus {
+  state: AcpAuthState;
+}
+
 export interface AcpNewSessionParams extends AcpRequestOptions {
   cwd?: string;
   mcpServers?: unknown[];

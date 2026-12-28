@@ -151,14 +151,35 @@ const CATALOG_ENTRIES: ReadonlyArray<CatalogEntry> = [
     description: '通过 Antigravity ACP 服务运行 Antigravity；检测与安装接入将在后续版本提供。',
     command: null
   },
-  {
-    id: 'workbuddy',
-    name: 'WorkBuddy',
-    glyph: 'W',
-    description: 'WorkBuddy 智能体；检测与启动接入将在后续版本提供。',
-    command: null
-  }
 ];
+
+function statusEnvironment(agent: ExternalAgentDto): string {
+  if (agent.status !== 'needs_login') return STATUS_META[agent.status].environment;
+  const command = agent.loginCommand?.trim();
+  if (command) return `环境未就绪：请在终端运行 ${command}`;
+  return '环境未就绪：请点击「登录」完成登录';
+}
+
+function logoutDialogCopy(agent: ExternalAgentDto | null): {
+  description: string;
+  hint: string;
+} {
+  if (!agent || agent.logoutMode === 'delete_credentials') {
+    return {
+      description:
+        '将删除本机登录凭据文件并重新检测登录状态；CoTask 只删除文件，不读取凭据内容。',
+      hint: '如果 CLI 通过环境变量提供凭据，退出后可能仍显示已登录；已在运行的会话可能需要重启后生效。'
+    };
+  }
+  const description =
+    agent.providerId === 'workbuddy'
+      ? '将通过 WorkBuddy CLI 退出登录（必要时清除本机精确命名的登录凭据文件）并重新检测登录状态；CoTask 不读取凭据内容或账号信息。'
+      : `将通过 ${agent.logoutCommand ?? `${agent.providerId} logout`} 退出登录并重新检测登录状态；CoTask 不读取凭据内容或账号信息。`;
+  return {
+    description,
+    hint: '如果 CLI 通过环境变量提供凭据，退出后可能仍显示已登录；已在运行的会话可能需要重启后生效。'
+  };
+}
 
 function formatExternalTime(value: string | null): string {
   if (!value) return '尚未检查';
@@ -1007,7 +1028,7 @@ export function ExternalAgentsSettings() {
             <h3 id="settings-external-installed-heading">这台电脑上的外部智能体</h3>
             <p className="settings-external-hint">
               <Info size={13} aria-hidden="true" />
-              仅检测与提示更新，不会自动安装或升级 CLI；检测不读取 ~/.qoder-cn/.auth 目录内容，退出登录仅删除本机凭据文件。
+              仅检测与提示更新，不会自动安装或升级 CLI；检测与退出登录均不读取凭据内容，退出登录按提供方清除本机凭据或调用 CLI 退出后重新检测。
             </p>
           </div>
           <Button
@@ -1186,7 +1207,7 @@ export function ExternalAgentsSettings() {
                             className={`dot dot--${meta.dot}`}
                             aria-hidden="true"
                           />
-                          <span>{meta.environment}</span>
+                          <span>{statusEnvironment(agent)}</span>
                         </div>
 
                         {!notInstalled ? (
@@ -1248,6 +1269,17 @@ export function ExternalAgentsSettings() {
                                   <LogOut size={14} aria-hidden="true" />
                                   退出登录
                                 </Button>
+                              ) : agent.loginMode === 'terminal' ? (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled
+                                  title={`请在终端运行 ${agent.loginCommand ?? ''}`.trim()}
+                                  data-testid={`external-agent-login-${agent.providerId}`}
+                                >
+                                  <LogIn size={14} aria-hidden="true" />
+                                  终端登录
+                                </Button>
                               ) : (
                                 <Button
                                   variant="primary"
@@ -1262,6 +1294,21 @@ export function ExternalAgentsSettings() {
                               )}
                             </div>
                           </div>
+                        ) : null}
+
+                        {!notInstalled &&
+                        agent.loggedIn !== true &&
+                        agent.loginMode === 'terminal' ? (
+                          <p
+                            className="hint"
+                            data-testid={`external-agent-terminal-login-${agent.providerId}`}
+                          >
+                            请在终端运行{' '}
+                            <code className="ui-mono">
+                              {agent.loginCommand ?? `${agent.providerId} login`}
+                            </code>{' '}
+                            完成登录，完成后点击「检测登录状态」。
+                          </p>
                         ) : null}
 
                         {loginState && loginState.state !== 'idle' ? (
@@ -1409,13 +1456,17 @@ export function ExternalAgentsSettings() {
                                 {agent.loggedIn === true
                                   ? '登录状态：已登录（不展示账号信息）'
                                   : agent.loggedIn === false
-                                    ? '登录状态：未登录，请在终端运行 qodercn login'
+                                    ? agent.loginCommand
+                                      ? `登录状态：未登录，请在终端运行 ${agent.loginCommand}`
+                                      : '登录状态：未登录，请点击上方「登录」'
                                     : '登录状态：未知'}
                               </span>
                               {agent.loggedIn === false ? (
                                 <span className="settings-external-kv__item">
                                   <LogIn size={13} aria-hidden="true" />
-                                  在终端执行 qodercn login
+                                  {agent.loginCommand
+                                    ? `在终端执行 ${agent.loginCommand}`
+                                    : '点击「登录」启动浏览器登录'}
                                 </span>
                               ) : null}
                               <span className="settings-external-kv__item">
@@ -1503,7 +1554,7 @@ export function ExternalAgentsSettings() {
                                 </Button>
                               </div>
                               <span className="hint">
-                                {'不通过 shell 执行；npm 启动脚本会校验真实路径与 package.json 包名，检测不读取 .auth 目录内容，退出登录仅删除凭据文件。'}
+                                {'不通过 shell 执行；npm 启动脚本会校验真实路径与 package.json 包名；检测与退出登录均不读取或展示凭据与账号内容。'}
                               </span>
                             </div>
 
@@ -1636,7 +1687,7 @@ export function ExternalAgentsSettings() {
           </span>
         </summary>
         <p className="settings-external-catalog__note">
-          目录为静态展示，检测与安装接入将在后续版本提供；当前仅 {agents.map((a) => a.name).join('、') || 'Qoder CN'}{' '}
+          目录为静态展示，检测与安装接入将在后续版本提供；当前 {agents.map((a) => a.name).join('、') || 'Qoder CN'}{' '}
           支持检测与运行。
         </p>
         <span className="settings-external-sr-only" role="status" aria-live="polite">
@@ -1708,8 +1759,7 @@ export function ExternalAgentsSettings() {
                   退出 {logoutTarget?.name ?? '外部智能体'} 登录
                 </Dialog.Title>
                 <Dialog.Description className="ui-modal__desc">
-                  将删除本机登录凭据文件并重新检测登录状态；CoTask
-                  只删除文件，不读取凭据内容。
+                  {logoutDialogCopy(logoutTarget).description}
                 </Dialog.Description>
               </div>
               <Dialog.Close asChild>
@@ -1724,9 +1774,7 @@ export function ExternalAgentsSettings() {
               </Dialog.Close>
             </div>
             <div className="ui-modal__body">
-              <p className="hint">
-                如果 CLI 通过环境变量提供凭据，退出后可能仍显示已登录；已在运行的会话可能需要重启后生效。
-              </p>
+              <p className="hint">{logoutDialogCopy(logoutTarget).hint}</p>
             </div>
             <div className="ui-modal__footer">
               <Dialog.Close asChild>

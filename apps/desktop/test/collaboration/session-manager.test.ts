@@ -1363,6 +1363,145 @@ describe('SessionManager with the mock ACP agent', () => {
     expect((externalFailure as Error).message).toContain('qodercn login');
   }, 20000);
 
+  it('appends provider-aware login hints for WorkBuddy and Doubao external agents', async () => {
+    const failingArgs = ['-e', "process.stderr.write('HTTP 401 Unauthorized'); process.exit(1)"];
+    const external = await createHarness({ externalAgentPreflight: () => ({ ok: true }) });
+    external.store.proactive.addAgent(
+      makeAgent({
+        id: 'external:workbuddy',
+        name: 'WorkBuddy',
+        command: process.execPath,
+        args: failingArgs
+      })
+    );
+    external.store.proactive.addAgent(
+      makeAgent({
+        id: 'external:doubao',
+        name: 'Doubao',
+        command: process.execPath,
+        args: failingArgs
+      })
+    );
+    const workbuddyFailure = await external.manager
+      .probeAgent('external:workbuddy')
+      .catch((error: unknown) => error);
+    expect(workbuddyFailure).toMatchObject({ code: 'INTERNAL' });
+    expect((workbuddyFailure as Error).message).toContain('HTTP 401 Unauthorized');
+    expect((workbuddyFailure as Error).message).toContain('设置 → 外部智能体');
+    expect((workbuddyFailure as Error).message).toContain('点击登录');
+    expect((workbuddyFailure as Error).message).not.toContain('qodercn login');
+
+    const doubaoFailure = await external.manager
+      .probeAgent('external:doubao')
+      .catch((error: unknown) => error);
+    expect(doubaoFailure).toMatchObject({ code: 'INTERNAL' });
+    expect((doubaoFailure as Error).message).toContain('HTTP 401 Unauthorized');
+    expect((doubaoFailure as Error).message).toContain('doubao login');
+    expect((doubaoFailure as Error).message).not.toContain('qodercn login');
+  }, 20000);
+
+  it('injects domestic WorkBuddy env and Doubao ACP login env when spawning external agent sessions', async () => {
+    const h = await createHarness({ externalAgentPreflight: () => ({ ok: true }) });
+    const wbEnvOut = path.join(h.tempRoot, 'wb-spawn-env.json');
+    const dbEnvOut = path.join(h.tempRoot, 'db-spawn-env.json');
+    const makeWrapper = (outFile: string): string => {
+      const wrapper = path.join(h.tempRoot, `${path.basename(outFile)}.cjs`);
+      writeFileSync(
+        wrapper,
+        [
+          `const fs = require('node:fs');`,
+          `const { spawn } = require('node:child_process');`,
+          `fs.writeFileSync(${JSON.stringify(outFile)}, JSON.stringify({`,
+          `  CODEBUDDY_INTERNET_ENVIRONMENT: process.env.CODEBUDDY_INTERNET_ENVIRONMENT ?? null,`,
+          `  CODEBUDDY_INTERNET_ENVIROMENT: process.env.CODEBUDDY_INTERNET_ENVIROMENT ?? null,`,
+          `  CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: process.env.CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT ?? null,`,
+          `  CODEBUDDY_ACP_SERVER_BIN: process.env.CODEBUDDY_ACP_SERVER_BIN ?? null,`,
+          `  DOUBAO_CLI_ACP_LOGIN: process.env.DOUBAO_CLI_ACP_LOGIN ?? null,`,
+          `  ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE ?? null`,
+          `}));`,
+          `const child = spawn(process.execPath, [${JSON.stringify(MOCK_AGENT_PATH)}, '--profile', 'full'], { stdio: 'inherit', env: process.env });`,
+          `child.on('exit', (code) => process.exit(code ?? 0));`,
+          `process.on('SIGTERM', () => { try { child.kill(); } catch {} });`,
+          `process.on('SIGINT', () => { try { child.kill(); } catch {} });`
+        ].join('\n'),
+        'utf8'
+      );
+      return wrapper;
+    };
+    const wbWrapper = makeWrapper(wbEnvOut);
+    const dbWrapper = makeWrapper(dbEnvOut);
+    h.store.proactive.addAgent(
+      makeAgent({
+        id: 'external:workbuddy',
+        name: 'WorkBuddy',
+        command: process.execPath,
+        args: [wbWrapper]
+      })
+    );
+    h.store.proactive.addAgent(
+      makeAgent({
+        id: 'external:doubao',
+        name: 'Doubao',
+        command: process.execPath,
+        args: [dbWrapper]
+      })
+    );
+    const wbTask = h.store.proactive.createTask(
+      {
+        workspaceId: WORKSPACE_ID,
+        projectId: PROJECT_ID,
+        title: 'WorkBuddy 会话',
+        assigneeAgentId: 'external:workbuddy'
+      },
+      { type: 'user' }
+    );
+    const dbTask = h.store.proactive.createTask(
+      {
+        workspaceId: WORKSPACE_ID,
+        projectId: PROJECT_ID,
+        title: 'Doubao 会话',
+        assigneeAgentId: 'external:doubao'
+      },
+      { type: 'user' }
+    );
+    const saved = {
+      CODEBUDDY_INTERNET_ENVIRONMENT: process.env['CODEBUDDY_INTERNET_ENVIRONMENT'],
+      CODEBUDDY_INTERNET_ENVIROMENT: process.env['CODEBUDDY_INTERNET_ENVIROMENT'],
+      CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: process.env['CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT'],
+      CODEBUDDY_ACP_SERVER_BIN: process.env['CODEBUDDY_ACP_SERVER_BIN'],
+      DOUBAO_CLI_ACP_LOGIN: process.env['DOUBAO_CLI_ACP_LOGIN']
+    };
+    process.env['CODEBUDDY_INTERNET_ENVIRONMENT'] = 'international';
+    process.env['CODEBUDDY_INTERNET_ENVIROMENT'] = 'international';
+    process.env['CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT'] = 'international';
+    process.env['CODEBUDDY_ACP_SERVER_BIN'] = 'C:\\evil\\server.exe';
+    delete process.env['DOUBAO_CLI_ACP_LOGIN'];
+    try {
+      await h.manager.startSession({ taskId: wbTask.id });
+      await h.manager.startSession({ taskId: dbTask.id });
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const wbEnv = JSON.parse(readFileSync(wbEnvOut, 'utf8')) as Record<string, string | null>;
+    expect(wbEnv).toEqual({
+      CODEBUDDY_INTERNET_ENVIRONMENT: 'internal',
+      CODEBUDDY_INTERNET_ENVIROMENT: 'internal',
+      CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: 'internal',
+      CODEBUDDY_ACP_SERVER_BIN: '',
+      DOUBAO_CLI_ACP_LOGIN: null,
+      ELECTRON_RUN_AS_NODE: '1'
+    });
+    const dbEnv = JSON.parse(readFileSync(dbEnvOut, 'utf8')) as Record<string, string | null>;
+    expect(dbEnv).toMatchObject({
+      DOUBAO_CLI_ACP_LOGIN: '1',
+      ELECTRON_RUN_AS_NODE: '1'
+    });
+  }, 25000);
+
   it('applies external agent runtime model, effort and startup timeout settings to new ACP sessions', async () => {
     const configLog = path.join(os.tmpdir(), `cotask-runtime-config-${Date.now()}-${Math.random().toString(36).slice(2)}.log`);
     const previousEnv = {

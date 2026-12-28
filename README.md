@@ -42,7 +42,7 @@
 
 ![智能体](docs/screenshots/agents.png)
 
-**外部智能体**：检测本机 Qoder CN CLI 的安装与登录状态，展示版本、环境就绪情况，并提供启停、重新检测与退出登录等操作；其余外部智能体以目录形式展示接入状态。
+**外部智能体**：检测本机 Qoder CN、WorkBuddy（CodeBuddy CLI 国内版）与 Doubao（豆包 CLI）的安装与登录状态，展示版本、环境就绪情况，并提供启停、重新检测、按提供方登录/退出登录与运行设置；其余外部智能体以静态可安装目录展示接入状态。
 
 ![外部智能体](docs/screenshots/external-agents.png)
 
@@ -94,4 +94,4 @@ node tests/e2e/scripts/capture-readme-screenshots.mjs
 | `pnpm package:win` | Windows 打包冒烟 |
 | `node tests/e2e/scripts/capture-readme-screenshots.mjs` | 重新生成 README 应用截图（需先构建桌面产物） |
 
-> 当前处于 M7 内测与 RC 门槛阶段（带缺口里程碑，不可发布）：真实外部依赖（2 个真实 ACP Agent、真实禅道 / GitHub 账号、Windows 签名证书、Apple Developer ID + 公证、macOS 13+、真实 staging）未补齐，§8.4 #3/#11 与部分 §7.2/崩溃率缺口未关闭，不得打 `v1.0.0-rc.1`。详见验收矩阵与发布检查表。
+> 当前处于 M7 内测与 RC 门槛阶段（带缺口里程碑，不可发布）：真实外部依赖（2 个真实 ACP Agent、真实禅道 / GitHub 账号、Windows 签名证书、Apple Developer ID + 公证、macOS 13+、真实 staging）未补齐，§8.4 #3/#11 与部分 §7.2/崩溃率缺口未关闭，不得打 `v1.0.0-rc.1`。M8 增量已接入 Qoder CN、WorkBuddy 国内版、Doubao CLI 与禅道 v1 只读数据源（WorkBuddy/Doubao 为 mock/自动化范围，真实国内账号未验证）。详见验收矩阵与发布检查表。

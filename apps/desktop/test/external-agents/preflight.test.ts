@@ -82,6 +82,37 @@ describe('external agent preflight', () => {
     expect(needsLogin.message).toContain('qodercn login');
     expect(needsLogin.message).toContain(EXTERNAL_AGENT_SETTINGS_HINT);
 
+    const workbuddyAgent = makeAgent({
+      id: 'external:workbuddy',
+      name: 'WorkBuddy',
+      command: process.execPath,
+      args: []
+    });
+    const workbuddyNeedsLogin = preflightExternalAgent(
+      workbuddyAgent,
+      makeRecord({ providerId: 'workbuddy', status: 'needs_login', loggedIn: false })
+    );
+    expect(workbuddyNeedsLogin).toMatchObject({ ok: false, code: 'VALIDATION_FAILED' });
+    expect(workbuddyNeedsLogin.message).toContain('尚未登录');
+    expect(workbuddyNeedsLogin.message).toContain('点击登录');
+    expect(workbuddyNeedsLogin.message).toContain(EXTERNAL_AGENT_SETTINGS_HINT);
+    expect(workbuddyNeedsLogin.message).not.toContain('qodercn login');
+
+    const doubaoAgent = makeAgent({
+      id: 'external:doubao',
+      name: 'Doubao',
+      command: process.execPath,
+      args: []
+    });
+    const doubaoNeedsLogin = preflightExternalAgent(
+      doubaoAgent,
+      makeRecord({ providerId: 'doubao', status: 'needs_login', loggedIn: false })
+    );
+    expect(doubaoNeedsLogin).toMatchObject({ ok: false, code: 'VALIDATION_FAILED' });
+    expect(doubaoNeedsLogin.message).toContain('终端运行 doubao login');
+    expect(doubaoNeedsLogin.message).toContain(EXTERNAL_AGENT_SETTINGS_HINT);
+    expect(doubaoNeedsLogin.message).not.toContain('qodercn login');
+
     const unknownAgent = makeAgent({
       id: 'external:unknown-agent',
       name: 'Other Agent',

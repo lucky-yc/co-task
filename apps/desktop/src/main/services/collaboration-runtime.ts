@@ -61,24 +61,38 @@ import { preflightExternalAgent } from './external-agents/preflight';
 
 export const MOCK_AGENT_ID = 'agent_mock';
 
-function resolveE2eUpdateUrlOverride(env: NodeJS.ProcessEnv): string | undefined {
-  if (env['COTASK_E2E'] !== '1') return undefined;
-  const raw = env['COTASK_QODERCN_UPDATE_URL']?.trim();
-  if (!raw) return undefined;
-  try {
-    const parsed = new URL(raw);
-    if (
-      parsed.protocol !== 'http:' ||
-      parsed.username !== '' ||
-      parsed.password !== '' ||
-      !['127.0.0.1', 'localhost', '[::1]', '::1'].includes(parsed.hostname)
-    ) {
-      return undefined;
+const E2E_UPDATE_URL_ENV: Readonly<Record<ExternalAgentProviderId, string>> = {
+  'qoder-cn': 'COTASK_QODERCN_UPDATE_URL',
+  workbuddy: 'COTASK_WORKBUDDY_UPDATE_URL',
+  doubao: 'COTASK_DOUBAO_UPDATE_URL'
+};
+
+function resolveE2eUpdateUrlOverrides(
+  env: NodeJS.ProcessEnv
+): Partial<Record<ExternalAgentProviderId, string>> {
+  if (env['COTASK_E2E'] !== '1') return {};
+  const urls: Partial<Record<ExternalAgentProviderId, string>> = {};
+  for (const [providerId, envName] of Object.entries(E2E_UPDATE_URL_ENV) as Array<
+    [ExternalAgentProviderId, string]
+  >) {
+    const raw = env[envName]?.trim();
+    if (!raw) continue;
+    try {
+      const parsed = new URL(raw);
+      if (
+        parsed.protocol !== 'http:' ||
+        parsed.username !== '' ||
+        parsed.password !== '' ||
+        !['127.0.0.1', 'localhost', '[::1]', '::1'].includes(parsed.hostname)
+      ) {
+        continue;
+      }
+      urls[providerId] = parsed.toString();
+    } catch {
+      // Ignore invalid local override URLs.
     }
-    return parsed.toString();
-  } catch {
-    return undefined;
   }
+  return urls;
 }
 
 export interface CollaborationRuntimeOptions {
@@ -356,7 +370,7 @@ export async function createCollaborationRuntime(
     ensureDefaultSources(appDb, workspaceId, new Date());
     inboxService.startScheduler();
   }
-  const externalAgentUpdateUrl = resolveE2eUpdateUrlOverride(process.env);
+  const externalAgentUpdateUrls = resolveE2eUpdateUrlOverrides(process.env);
   const externalAgentService = new ExternalAgentService({
     appDb,
     workspaceId,
@@ -366,7 +380,9 @@ export async function createCollaborationRuntime(
     ...(options.broadcastExternalAgentLoginEvent
       ? { emitLoginEvent: options.broadcastExternalAgentLoginEvent }
       : {}),
-    ...(externalAgentUpdateUrl ? { latestVersionUrl: externalAgentUpdateUrl } : {}),
+    ...(Object.keys(externalAgentUpdateUrls).length > 0
+      ? { latestVersionUrls: externalAgentUpdateUrls }
+      : {}),
     ...(process.env['COTASK_LOG_LEVEL'] === 'silent' ? {} : { log })
   });
   externalAgentRuntimeLookup = (providerId) =>

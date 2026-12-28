@@ -16,7 +16,12 @@ import {
   type ExternalAgentUpdateStatus,
   type WorkspaceChangeScope
 } from '@cotask/core';
-import { killProcessTree, spawnAcpAgent, type AcpHostSession } from '@cotask/acp-host';
+import {
+  killProcessTree,
+  spawnAcpAgent,
+  type AcpClientCapabilities,
+  type AcpHostSession
+} from '@cotask/acp-host';
 import type { AppDatabase } from '../../db/database';
 import {
   getExternalAgentRecord,
@@ -28,20 +33,22 @@ import { createSettingsRepo } from '../../db/repos/settings';
 import {
   buildSanitizedCommandEnv,
   detectExternalAgent,
-  probeQoderCnLoginStatus,
+  logoutDoubaoAccount,
+  probeExternalAgentLoginStatus,
   qoderCnCredentialFilePaths,
   type CommandRunner,
   type ExternalAgentDetection,
   type ExternalAgentLauncher
 } from './qodercn-detector';
-import { checkQoderCnUpdate } from './update-checker';
+import { checkQoderCnUpdate, latestVersionUrlForProvider } from './update-checker';
 import {
+  buildProviderAcpSpawnSpec,
   buildQoderCnLoginSpec,
-  buildQoderCnSpawnSpec,
   extractQoderCnLoginUrl,
-  normalizeAllowedQoderCnLoginUrl,
-  withQoderCnAuthHint
+  normalizeAllowedExternalAgentLoginUrl,
+  withExternalAgentAuthHint
 } from './qodercn-acp';
+import { logoutWorkBuddyAccount } from './workbuddy-acp';
 import { extractModelOptions } from './model-options';
 import {
   externalAgentsAgentId,
@@ -60,6 +67,7 @@ export interface ExternalAgentServiceOptions {
   now?: () => Date;
   fetchImpl?: typeof fetch;
   latestVersionUrl?: string;
+  latestVersionUrls?: Partial<Record<ExternalAgentProviderId, string>>;
   startupDelayMs?: number;
   cacheDir?: string;
   detect?: typeof detectExternalAgent;
@@ -75,6 +83,45 @@ const LOGIN_OUTPUT_CAP = 32 * 1024;
 const LOGIN_FAILED_MESSAGE = '登录失败，请稍后重试或在终端运行 qodercn login。';
 const LOGIN_TIMEOUT_MESSAGE = '登录超时，请重试或在终端运行 qodercn login。';
 const LOGIN_WAITING_MESSAGE = '请在浏览器中打开登录链接完成登录，完成后会自动检测登录状态。';
+
+interface ProviderLoginMessages {
+  failed: string;
+  timeout: string;
+  incomplete: string;
+  waiting: string;
+}
+
+function loginMessagesFor(provider: ExternalAgentProviderDefinition): ProviderLoginMessages {
+  if (provider.id === 'qoder-cn') {
+    return {
+      failed: LOGIN_FAILED_MESSAGE,
+      timeout: LOGIN_TIMEOUT_MESSAGE,
+      incomplete: '登录未完成，请重试或在终端运行 qodercn login。',
+      waiting: LOGIN_WAITING_MESSAGE
+    };
+  }
+  if (provider.id === 'workbuddy') {
+    return {
+      failed: '登录失败，请稍后重试。',
+      timeout: '登录超时，请重试。',
+      incomplete: '登录未完成，请重试。',
+      waiting: LOGIN_WAITING_MESSAGE
+    };
+  }
+  const command = provider.loginCommand ?? provider.id;
+  return {
+    failed: `登录失败，请运行 ${command} 重试。`,
+    timeout: `登录超时，请运行 ${command} 重试。`,
+    incomplete: `登录未完成，请运行 ${command} 重试。`,
+    waiting: LOGIN_WAITING_MESSAGE
+  };
+}
+
+function fallbackLaunchCommand(provider: ExternalAgentProviderDefinition): string {
+  if (provider.id === 'workbuddy') return 'codebuddy';
+  if (provider.id === 'doubao') return 'doubao';
+  return 'qodercn';
+}
 const RUNTIME_SETTINGS_KEY = 'external-agent-runtime-settings';
 const runtimeEntrySchema = externalAgentRuntimeSettingsSchema.omit({ providerId: true });
 type RuntimeEntry = ReturnType<typeof runtimeEntrySchema.parse>;
@@ -188,9 +235,12 @@ function launcherSummary(launcher: ExternalAgentLauncher | null): {
   };
 }
 
-function sanitizeFailureMessage(message: string): string {
+function sanitizeFailureMessage(
+  provider: ExternalAgentProviderDefinition,
+  message: string
+): string {
   const firstLine = message.split(/\r?\n/).find((line) => line.trim() !== '') ?? message;
-  return withQoderCnAuthHint(firstLine.trim().slice(0, 400));
+  return withExternalAgentAuthHint(provider.id, firstLine.trim().slice(0, 400));
 }
 
 function statusForLogin(loggedIn: boolean | null): ExternalAgentStatus {
@@ -212,7 +262,8 @@ function delay(ms: number): Promise<void> {
 interface LoginRun {
   providerId: ExternalAgentProviderId;
   launcher: ExternalAgentLauncher;
-  child: ChildProcess;
+  child: ChildProcess | null;
+  host: AcpHostSession | null;
   epoch: number;
   targetIdentity: string;
   output: string;
@@ -235,6 +286,7 @@ export class ExternalAgentService {
   private readonly now: () => Date;
   private readonly fetchImpl?: typeof fetch;
   private readonly latestVersionUrl?: string;
+  private readonly latestVersionUrls?: Partial<Record<ExternalAgentProviderId, string>>;
   private readonly startupDelayMs: number;
   private readonly cacheDir?: string;
   private readonly detectImpl: typeof detectExternalAgent;
@@ -267,6 +319,7 @@ export class ExternalAgentService {
     this.now = options.now ?? (() => new Date());
     this.fetchImpl = options.fetchImpl;
     this.latestVersionUrl = options.latestVersionUrl;
+    this.latestVersionUrls = options.latestVersionUrls;
     this.startupDelayMs = options.startupDelayMs ?? 3000;
     this.cacheDir = options.cacheDir;
     this.detectImpl = options.detect ?? detectExternalAgent;
@@ -348,7 +401,7 @@ export class ExternalAgentService {
     let host: AcpHostSession | null = null;
     try {
       mkdirSync(cwd, { recursive: true });
-      const spec = buildQoderCnSpawnSpec(launcher);
+      const spec = buildProviderAcpSpawnSpec(provider.id, launcher);
       host = await spawnAcpAgent({
         command: spec.command,
         args: spec.args,
@@ -379,7 +432,7 @@ export class ExternalAgentService {
           : error instanceof Error
             ? error.message
             : String(error);
-      throw new AppError('INTERNAL', `读取模型列表失败：${sanitizeFailureMessage(detail)}`, {
+      throw new AppError('INTERNAL', `读取模型列表失败：${sanitizeFailureMessage(provider, detail)}`, {
         cause: error
       });
     } finally {
@@ -414,6 +467,13 @@ export class ExternalAgentService {
       throw new AppError('VALIDATION_FAILED', '未知的外部智能体');
     }
     return provider;
+  }
+
+  private resolveLatestVersionUrl(providerId: ExternalAgentProviderId): string {
+    const scoped = this.latestVersionUrls?.[providerId];
+    if (scoped) return scoped;
+    if (providerId === 'qoder-cn' && this.latestVersionUrl) return this.latestVersionUrl;
+    return latestVersionUrlForProvider(providerId);
   }
 
   private recordOrNull(providerId: ExternalAgentProviderId): ExternalAgentRecord | null {
@@ -454,6 +514,10 @@ export class ExternalAgentService {
       acpReady: record.acpReady,
       lastError: record.lastError,
       acpSupported: true,
+      loginMode: provider.loginMode,
+      loginCommand: provider.loginCommand,
+      logoutMode: provider.logoutMode,
+      logoutCommand: provider.logoutCommand,
       installInstructions: provider.installInstructions,
       updatedAt: record.updatedAt
     };
@@ -465,14 +529,14 @@ export class ExternalAgentService {
     const installed =
       record.status === 'installed' || record.status === 'needs_login' || record.status === 'ready';
     const agentId = externalAgentsAgentId(provider.id);
-    const spawnSpec = launcher ? buildQoderCnSpawnSpec(launcher) : null;
+    const spawnSpec = launcher ? buildProviderAcpSpawnSpec(provider.id, launcher) : null;
     const command = spawnSpec?.command ?? '';
     const args = spawnSpec?.args ?? [];
     syncExternalAgentAgentRecord(this.appDb, {
       id: agentId,
       workspaceId: this.workspaceId,
       name: provider.name,
-      command: command.length > 0 ? command : 'qodercn',
+      command: command.length > 0 ? command : fallbackLaunchCommand(provider),
       args,
       enabled: record.enabled && installed && launcher !== null
     }, this.now());
@@ -650,7 +714,8 @@ export class ExternalAgentService {
             launcherKind: launcher?.kind ?? null,
             installChannel: base.installChannel,
             ...(this.fetchImpl ? { fetchImpl: this.fetchImpl } : {}),
-            ...(this.latestVersionUrl ? { latestVersionUrl: this.latestVersionUrl } : {})
+            latestVersionUrl: this.resolveLatestVersionUrl(provider.id),
+            updateCommand: provider.updateCommand
           });
         }
         return {
@@ -770,7 +835,7 @@ export class ExternalAgentService {
         ...base,
         acpReady: false,
         lastVerifiedAt: checkedAt,
-        lastError: base.lastError ?? '未检测到可用的 Qoder CN CLI',
+        lastError: base.lastError ?? `未检测到可用的 ${provider.name} CLI`,
         updatedAt: checkedAt
       };
       if (this.appDb.status === 'ready') saveExternalAgentRecord(this.appDb, row);
@@ -789,6 +854,7 @@ export class ExternalAgentService {
     } catch (error) {
       acpReady = false;
       lastError = sanitizeFailureMessage(
+        provider,
         error instanceof AppError ? error.message : error instanceof Error ? error.message : String(error)
       );
     }
@@ -873,9 +939,13 @@ export class ExternalAgentService {
     return next;
   }
 
-  private async probeLoginStatus(launcher: ExternalAgentLauncher): Promise<boolean | null> {
+  private async probeLoginStatus(
+    providerId: ExternalAgentProviderId,
+    launcher: ExternalAgentLauncher
+  ): Promise<boolean | null> {
     try {
-      return await probeQoderCnLoginStatus({
+      return await probeExternalAgentLoginStatus({
+        providerId,
         launcher,
         ...(this.env ? { env: this.env } : {}),
         ...(this.platform ? { platform: this.platform } : {}),
@@ -891,17 +961,29 @@ export class ExternalAgentService {
   private killRunChild(run: LoginRun): Promise<void> {
     if (run.killPromise) return run.killPromise;
     run.killPromise = (async () => {
-      const pid = run.child.pid;
-      if (pid !== undefined) {
+      if (run.host) {
         try {
-          await killProcessTree(pid, run.child);
+          await run.host.dispose();
         } catch {
+          // Host teardown is best effort.
+        }
+        run.resolveExited();
+      } else if (run.child) {
+        const child = run.child;
+        const pid = child.pid;
+        if (pid !== undefined) {
           try {
-            run.child.kill('SIGKILL');
+            await killProcessTree(pid, child);
           } catch {
-            // Already gone.
+            try {
+              child.kill('SIGKILL');
+            } catch {
+              // Already gone.
+            }
           }
         }
+      } else {
+        run.resolveExited();
       }
       await Promise.race([run.exited, delay(1500)]);
     })();
@@ -950,6 +1032,8 @@ export class ExternalAgentService {
       run.timer = null;
     }
     const providerId = run.providerId;
+    const provider = this.provider(providerId);
+    const messages = loginMessagesFor(provider);
     if (this.loginRuns.get(providerId) === run) {
       this.loginRuns.delete(providerId);
     }
@@ -957,13 +1041,12 @@ export class ExternalAgentService {
       this.setLoginState(providerId, {
         state: 'failed',
         loginUrl: null,
-        message: LOGIN_FAILED_MESSAGE
+        message: messages.failed
       });
       return;
     }
-    const probed = await this.probeLoginStatus(run.launcher);
-    if (!this.isLoginEpoch(providerId, run.epoch)) return;
-    const provider = this.provider(providerId);
+    const probed = await this.probeLoginStatus(providerId, run.launcher);
+    if (this.disposed || !this.isLoginEpoch(providerId, run.epoch)) return;
     const latest = this.recordOrNull(providerId);
     if (latest && targetIdentity(latest) === run.targetIdentity) {
       const nowIso = this.now().toISOString();
@@ -995,7 +1078,7 @@ export class ExternalAgentService {
       this.setLoginState(providerId, {
         state: 'failed',
         loginUrl: null,
-        message: '登录未完成，请重试或在终端运行 qodercn login。'
+        message: messages.incomplete
       });
     } else {
       this.setLoginState(providerId, {
@@ -1010,7 +1093,7 @@ export class ExternalAgentService {
     const provider = this.provider(providerId);
     const { record, launcher } = this.requireInstalledLauncher(provider, providerId, '检测登录状态');
     const identity = targetIdentity(record);
-    const probed = await this.probeLoginStatus(launcher);
+    const probed = await this.probeLoginStatus(providerId, launcher);
     const latest = this.recordOrNull(providerId);
     if (latest && targetIdentity(latest) !== identity) {
       return this.toDto(provider, latest);
@@ -1043,7 +1126,158 @@ export class ExternalAgentService {
     const state = this.currentLoginState(providerId);
     if (state.state !== 'starting' && state.state !== 'waiting') return null;
     if (!state.loginUrl) return null;
-    return normalizeAllowedQoderCnLoginUrl(state.loginUrl);
+    return normalizeAllowedExternalAgentLoginUrl(providerId, state.loginUrl);
+  }
+
+  private ensureLoginCwd(): string {
+    const cwd = this.cacheDir
+      ? path.join(this.cacheDir, 'login')
+      : path.join(tmpdir(), 'cotask-external-agent-login');
+    try {
+      mkdirSync(cwd, { recursive: true });
+      if (!statSync(cwd).isDirectory()) throw new Error('登录工作目录不是目录');
+      return cwd;
+    } catch (error) {
+      throw new AppError('INTERNAL', '登录工作目录不可用，无法启动登录', { cause: error });
+    }
+  }
+
+  private armLoginTimer(run: LoginRun, message: string): void {
+    const timer = setTimeout(() => {
+      if (run.finalized) return;
+      this.abortLoginRun(run, 'failed', message);
+    }, Math.max(1, this.loginTimeoutMs));
+    timer.unref?.();
+    run.timer = timer;
+  }
+
+  private async startWorkBuddyLogin(
+    provider: ExternalAgentProviderDefinition,
+    record: ExternalAgentRecord,
+    launcher: ExternalAgentLauncher
+  ): Promise<{ login: ExternalAgentLoginState }> {
+    const messages = loginMessagesFor(provider);
+    let spec: ReturnType<typeof buildProviderAcpSpawnSpec>;
+    try {
+      spec = buildProviderAcpSpawnSpec(provider.id, launcher);
+    } catch (error) {
+      throw new AppError('CONFLICT', `${provider.name} 启动器不受支持，无法登录`, { cause: error });
+    }
+    const cwd = this.ensureLoginCwd();
+    const epoch = this.bumpLoginEpoch(provider.id);
+    const identity = targetIdentity(record);
+    this.setLoginState(provider.id, {
+      state: 'starting',
+      loginUrl: null,
+      message: '正在启动登录流程…'
+    });
+    let resolveExited!: () => void;
+    const exited = new Promise<void>((resolve) => {
+      resolveExited = resolve;
+    });
+    const run: LoginRun = {
+      providerId: provider.id,
+      launcher,
+      child: null,
+      host: null,
+      epoch,
+      targetIdentity: identity,
+      output: '',
+      loginUrl: null,
+      timer: null,
+      finalized: false,
+      cancelRequested: false,
+      exited,
+      resolveExited,
+      killPromise: null
+    };
+    this.loginRuns.set(provider.id, run);
+    this.armLoginTimer(run, messages.timeout);
+    let host: AcpHostSession;
+    try {
+      host = await spawnAcpAgent({
+        command: spec.command,
+        args: spec.args,
+        cwd,
+        workspaceRoot: cwd,
+        env: buildSanitizedCommandEnv(this.env, spec.env),
+        clientCapabilities: {
+          elicitation: { form: {}, url: {} }
+        } as unknown as AcpClientCapabilities,
+        handlers: {
+          createElicitation: async () => ({ action: 'decline' as const }),
+          requestPermission: async () => ({ outcome: { outcome: 'cancelled' as const } })
+        }
+      });
+    } catch {
+      if (!run.finalized) {
+        run.finalized = true;
+        if (run.timer) {
+          clearTimeout(run.timer);
+          run.timer = null;
+        }
+        if (this.loginRuns.get(provider.id) === run) this.loginRuns.delete(provider.id);
+        resolveExited();
+        this.setLoginState(provider.id, {
+          state: 'failed',
+          loginUrl: null,
+          message: messages.failed
+        });
+      }
+      return { login: this.currentLoginState(provider.id) };
+    }
+    if (run.finalized) {
+      await host.dispose().catch(() => undefined);
+      return { login: this.currentLoginState(provider.id) };
+    }
+    run.host = host;
+    let finishing = false;
+    host.onAgentNotification(({ method, params }) => {
+      if (run.finalized || run.loginUrl) return;
+      if (method !== '_codebuddy.ai/authUrl') return;
+      if (!params || typeof params !== 'object' || Array.isArray(params)) return;
+      const rawUrl = (params as Record<string, unknown>)['authUrl'];
+      if (typeof rawUrl !== 'string') return;
+      const normalized = normalizeAllowedExternalAgentLoginUrl(provider.id, rawUrl);
+      if (!normalized) return;
+      run.loginUrl = normalized;
+      this.setLoginState(provider.id, {
+        state: 'waiting',
+        loginUrl: normalized,
+        message: messages.waiting
+      });
+    });
+    host.onExit(() => {
+      resolveExited();
+      if (!finishing && !run.finalized) {
+        void this.finalizeLoginRun(run, 'error', null);
+      }
+    });
+    void (async () => {
+      let outcome: 'exited' | 'error';
+      try {
+        const snapshot = await host.initialize();
+        if (run.finalized) return;
+        const internalMethod = snapshot.authMethods.find((method) => method.id === 'internal');
+        if (!internalMethod) throw new Error('internal auth method unavailable');
+        await host.authenticate('internal');
+        if (run.finalized) return;
+        outcome = 'exited';
+      } catch {
+        outcome = 'error';
+      }
+      finishing = true;
+      await host.dispose().catch(() => undefined);
+      resolveExited();
+      if (!run.finalized) {
+        if (outcome === 'exited') {
+          void this.finalizeLoginRun(run, 'exited', 0);
+        } else {
+          void this.finalizeLoginRun(run, 'error', null);
+        }
+      }
+    })();
+    return { login: this.currentLoginState(provider.id) };
   }
 
   async startLogin(providerId: ExternalAgentProviderId): Promise<{ login: ExternalAgentLoginState }> {
@@ -1066,21 +1300,23 @@ export class ExternalAgentService {
         })
       };
     }
+    if (provider.loginMode === 'terminal') {
+      throw new AppError(
+        'CONFLICT',
+        `${provider.name} CLI 请在终端运行 ${provider.loginCommand ?? `${provider.id} login`} 完成登录`
+      );
+    }
+    if (provider.id === 'workbuddy') {
+      return this.startWorkBuddyLogin(provider, record, launcher);
+    }
+    const messages = loginMessagesFor(provider);
     let spec: ReturnType<typeof buildQoderCnLoginSpec>;
     try {
       spec = buildQoderCnLoginSpec(launcher);
     } catch (error) {
       throw new AppError('CONFLICT', `${provider.name} 启动器不受支持，无法登录`, { cause: error });
     }
-    const cwd = this.cacheDir
-      ? path.join(this.cacheDir, 'login')
-      : path.join(tmpdir(), 'cotask-external-agent-login');
-    try {
-      mkdirSync(cwd, { recursive: true });
-      if (!statSync(cwd).isDirectory()) throw new Error('登录工作目录不是目录');
-    } catch (error) {
-      throw new AppError('INTERNAL', '登录工作目录不可用，无法启动登录', { cause: error });
-    }
+    const cwd = this.ensureLoginCwd();
     const epoch = this.bumpLoginEpoch(providerId);
     const identity = targetIdentity(record);
     this.setLoginState(providerId, {
@@ -1103,7 +1339,7 @@ export class ExternalAgentService {
         login: this.setLoginState(providerId, {
           state: 'failed',
           loginUrl: null,
-          message: LOGIN_FAILED_MESSAGE
+          message: messages.failed
         })
       };
     }
@@ -1115,6 +1351,7 @@ export class ExternalAgentService {
       providerId,
       launcher,
       child,
+      host: null,
       epoch,
       targetIdentity: identity,
       output: '',
@@ -1139,7 +1376,7 @@ export class ExternalAgentService {
         this.setLoginState(providerId, {
           state: 'waiting',
           loginUrl: url,
-          message: LOGIN_WAITING_MESSAGE
+          message: messages.waiting
         });
       }
     };
@@ -1153,12 +1390,7 @@ export class ExternalAgentService {
       resolveExited();
       if (!run.finalized) void this.finalizeLoginRun(run, 'exited', code);
     });
-    const timer = setTimeout(() => {
-      if (run.finalized) return;
-      this.abortLoginRun(run, 'failed', LOGIN_TIMEOUT_MESSAGE);
-    }, Math.max(1, this.loginTimeoutMs));
-    timer.unref?.();
-    run.timer = timer;
+    this.armLoginTimer(run, messages.timeout);
     return { login: this.currentLoginState(providerId) };
   }
 
@@ -1172,6 +1404,7 @@ export class ExternalAgentService {
     }
     const current = this.currentLoginState(providerId);
     if (current.state === 'starting' || current.state === 'waiting') {
+      this.bumpLoginEpoch(providerId);
       return {
         login: this.setLoginState(providerId, {
           state: 'cancelled',
@@ -1190,6 +1423,15 @@ export class ExternalAgentService {
     const active = this.loginRuns.get(providerId);
     if (active && !active.finalized) {
       this.abortLoginRun(active, 'cancelled', '已取消登录。');
+    } else {
+      const current = this.currentLoginState(providerId);
+      if (current.state === 'starting' || current.state === 'waiting') {
+        this.setLoginState(providerId, {
+          state: 'cancelled',
+          loginUrl: null,
+          message: '已取消登录。'
+        });
+      }
     }
     const pendingTermination = this.loginTerminations.get(providerId);
     if (pendingTermination) {
@@ -1198,28 +1440,76 @@ export class ExternalAgentService {
     const recordBefore = this.recordOrNull(providerId);
     const baseBefore = recordBefore ?? defaultRecord(providerId, this.now().toISOString());
     const identity = targetIdentity(baseBefore);
-    const credentialFiles = qoderCnCredentialFilePaths(
-      this.env ?? process.env,
-      this.platform ?? process.platform
-    );
-    try {
-      for (const file of credentialFiles) {
-        rmSync(file, { force: true });
+    const env = this.env ?? process.env;
+    const platform = this.platform ?? process.platform;
+    let logoutMode: 'files' | 'cli' | 'workbuddy-files' | 'workbuddy-acp' | 'doubao-cli';
+    if (provider.id === 'qoder-cn') {
+      const credentialFiles = qoderCnCredentialFilePaths(env, platform);
+      try {
+        for (const file of credentialFiles) {
+          rmSync(file, { force: true });
+        }
+      } catch (error) {
+        throw new AppError('INTERNAL', '退出登录失败：无法删除本机登录凭据', { cause: error });
       }
-    } catch (error) {
-      throw new AppError('INTERNAL', '退出登录失败：无法删除本机登录凭据', { cause: error });
+      logoutMode = 'files';
+    } else if (provider.id === 'workbuddy') {
+      const cwd = this.cacheDir
+        ? path.join(this.cacheDir, 'login')
+        : path.join(tmpdir(), 'cotask-external-agent-login');
+      try {
+        const result = await logoutWorkBuddyAccount({
+          launcher,
+          env,
+          platform,
+          cwd,
+          timeoutMs: 8000
+        });
+        logoutMode = result === 'acp' ? 'workbuddy-acp' : 'workbuddy-files';
+      } catch (error) {
+        throw new AppError('INTERNAL', '退出登录失败：无法清除本机登录凭据', { cause: error });
+      }
+    } else {
+      const cwd = this.cacheDir
+        ? path.join(this.cacheDir, 'login')
+        : path.join(tmpdir(), 'cotask-external-agent-login');
+      let ok: boolean;
+      try {
+        ok = await logoutDoubaoAccount({
+          launcher,
+          env,
+          platform,
+          cwd,
+          ...(this.runCommand ? { runCommand: this.runCommand } : {}),
+          timeoutMs: 5000
+        });
+      } catch {
+        ok = false;
+      }
+      if (!ok) {
+        throw new AppError(
+          'INTERNAL',
+          '退出登录失败，请稍后重试或在终端运行 doubao logout'
+        );
+      }
+      logoutMode = 'doubao-cli';
     }
-    const probed = await this.probeLoginStatus(launcher);
+    const probed = await this.probeLoginStatus(providerId, launcher);
     const latest = this.recordOrNull(providerId);
     if (latest && targetIdentity(latest) !== identity) {
       return this.toDto(provider, latest);
     }
     const nowIso = this.now().toISOString();
+    const usedCli = logoutMode === 'workbuddy-acp' || logoutMode === 'doubao-cli';
     const lastError =
       probed === true
-        ? '已清除本机登录凭据，但检测到仍处于登录状态（可能由环境变量提供凭据）'
+        ? usedCli
+          ? '已退出登录，但检测到仍处于登录状态（可能由环境变量提供凭据）'
+          : '已清除本机登录凭据，但检测到仍处于登录状态（可能由环境变量提供凭据）'
         : probed === null
-          ? '已清除本机登录凭据，但无法确认当前登录状态'
+          ? usedCli
+            ? '已退出登录，但无法确认当前登录状态'
+            : '已清除本机登录凭据，但无法确认当前登录状态'
           : null;
     const row: ExternalAgentRecord = {
       ...(latest ?? baseBefore),
@@ -1260,6 +1550,9 @@ export class ExternalAgentService {
       clearTimeout(this.startupTimer);
       this.startupTimer = null;
     }
+    for (const provider of listExternalAgentProviders()) {
+      this.bumpLoginEpoch(provider.id);
+    }
     for (const run of [...this.loginRuns.values()]) {
       if (run.finalized) continue;
       run.finalized = true;
@@ -1268,7 +1561,6 @@ export class ExternalAgentService {
         clearTimeout(run.timer);
         run.timer = null;
       }
-      this.bumpLoginEpoch(run.providerId);
       this.loginRuns.delete(run.providerId);
       void this.killRunChild(run).catch(() => undefined);
     }

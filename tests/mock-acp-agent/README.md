@@ -26,6 +26,11 @@ node tests/mock-acp-agent/src/index.js --profile load-only --emit-draft-token-us
 | `MOCK_ACP_CONFIG_NULL_CATEGORY=1` | 仅配合 `MOCK_ACP_SESSION_CONFIG_OPTIONS=1`；返回的配置项 `category` 为 `null`，用于测试按 `id` 匹配 |
 | `MOCK_ACP_CONFIG_MODEL_CHOICES` | 仅配合 `MOCK_ACP_SESSION_CONFIG_OPTIONS=1`；逗号分隔的模型值子集，限制 `model` 配置项暴露的选项（用于测试不匹配/缺省） |
 | `MOCK_ACP_LOAD_DELAY_MS` | `session/load` 响应前延迟的毫秒数（非负整数，默认 `0`；用于测试启动超时传递到 load 回退） |
+| `--auth` / `MOCK_ACP_AUTH=1` | 启用 ACP auth 面：`initialize` 返回 `authMethods: [{ id: 'internal', name: 'Login with WeChat', description: 'Mock domestic WeChat login' }]`，并挂接 `authenticate`、`auth/status`、`logout`；未启用时这三个方法返回 `-32601` |
+| `MOCK_ACP_AUTH_INITIAL` | 初始登录状态：`authenticated`（默认）/ `unauthenticated` / `not_required` / `unknown` |
+| `MOCK_ACP_AUTH_STATE_FILE` | 指定状态文件；存在且内容为合法状态时优先于 `MOCK_ACP_AUTH_INITIAL`，`authenticate`/`logout` 成功后写回文件 |
+| `MOCK_ACP_AUTH_MODE` | `authenticate` 行为：`immediate`（默认，立即成功并置为 `authenticated`）/ `noop`（返回 `{}` 且不改状态）/ `error`（发完通知后返回 `-32603` 错误）/ `hang`（发完通知后挂起等待关闭） |
+| `MOCK_ACP_AUTH_URL` | `_codebuddy.ai/authUrl` 通知中的 `authUrl`（默认 `https://www.codebuddy.cn/mock-login?code=cotask`） |
 
 - **stdout**：只输出换行分隔的 JSON-RPC 2.0 帧（单行、无内嵌换行、无其它内容）。
 - **stderr**：所有日志（`[mock-acp-agent] ...`）。
@@ -182,6 +187,25 @@ Draft 能力，mock 不检查客户端能力，仅当启动时传入 `--emit-dra
 - 同一开关开启时，`session/load` 与 `session/resume` 也返回该会话的 `configOptions`（夹具会话初始为 `model=auto`、`thought_level=high`）；`MOCK_ACP_CONFIG_NULL_CATEGORY=1` 时两个配置项的 `category` 为 `null`，`MOCK_ACP_CONFIG_MODEL_CHOICES` 可裁剪模型选项。
 - 测试位于 `test/session-config.test.mjs`；`test/helpers.mjs` 启动子进程前会清除继承的 `MOCK_ACP_SESSION_CONFIG_OPTIONS`、`MOCK_ACP_CONFIG_LOG`、`MOCK_ACP_CONFIG_REJECT_IDS`、`MOCK_ACP_CONFIG_NULL_CATEGORY`、`MOCK_ACP_CONFIG_MODEL_CHOICES` 与 `MOCK_ACP_LOAD_DELAY_MS`，避免宿主机环境污染。
 
+
+## ACP auth（opt-in）
+
+仅当传入 `--auth` 或 `MOCK_ACP_AUTH=1` 时启用，供 `acp-host` 与外部智能体登录/登出流程联调：
+
+- `initialize` 额外返回 `authMethods`（`internal`）。
+- `auth/status {}` 返回 `{ state, accounts: [...], _meta: { 'codebuddy.ai/userinfo': ... } }`；
+  `accounts` 与 `_meta` 是**故意附带的敏感元数据**，CoTask 消费端必须丢弃且不得展示。
+- `authenticate { methodId }` 仅接受 `internal`（空/非字符串/其它值返回 `-32602`），
+  立即发送 `_codebuddy.ai/authUrl` 通知：
+  `{ authUrl, provider: 'external', account: 'mock-account', email: 'mock@example.test' }`；
+  其中 `provider` 故意固定为 `external`（即使 `methodId=internal`），`account`/`email` 为敏感字段，
+  消费端只能读取并校验 `authUrl`。`immediate`/`error` 响应中的 `_meta['codebuddy.ai/userinfo']`
+  同样为敏感元数据，消费端必须丢弃。
+- `logout {}` 将状态置为 `unauthenticated` 并返回 `{}`。
+- 测试位于 `test/auth.test.mjs`；`test/helpers.mjs` 启动子进程前会清除继承的
+  `MOCK_ACP_AUTH`、`MOCK_ACP_AUTH_INITIAL`、`MOCK_ACP_AUTH_STATE_FILE`、`MOCK_ACP_AUTH_MODE`
+  与 `MOCK_ACP_AUTH_URL`，避免宿主机环境污染。
+
 ## 错误矩阵
 
 | 场景 | code | message | data |
@@ -195,6 +219,9 @@ Draft 能力，mock 不检查客户端能力，仅当启动时传入 `--emit-dra
 | 不支持的 `protocolVersion`（≠ 1） | `-32022` | `Unsupported protocol version` | `{ requested, supported: [1] }` |
 | unknown / inactive / closed 会话上的 `prompt`，或 unknown 会话上的 `load`/`resume`/`close` | `-32002` | `Resource not found` | `{ sessionId }` |
 | 同一会话并发 `session/prompt` | `-32603` | `Internal error: session already has an active prompt turn` | `{ sessionId }` |
+| 未启用 `--auth`/`MOCK_ACP_AUTH=1` 时调用 `auth/status`/`authenticate`/`logout` | `-32601` | `"Method not found": <method>` | `{ method }` |
+| `authenticate` 参数非对象/缺少非空 `methodId`/未知 `methodId` | `-32602` | `Invalid params: ...` | 视情况 |
+| `MOCK_ACP_AUTH_MODE=error` 的 `authenticate` | `-32603` | `mock authenticate failed for mock@example.test` | – |
 
 通知（无 `id`）出错不会产生响应；未知通知被忽略并记录 stderr；`session/cancel` 对空闲会话是安全的 no-op。
 
