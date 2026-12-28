@@ -43,6 +43,178 @@ describe('AcpEventMapper', () => {
     expect(mapper.completeTurn('end_turn', null).map((e) => e.type)).toEqual(['turn.completed']);
   });
 
+  it('generates unique fallback IDs for chunks without messageId across turns and mapper instances', () => {
+    const mapper = new AcpEventMapper();
+    const firstMessage = mapper.mapUpdate({
+      sessionId: 'acp1',
+      kind: 'agent_message_chunk',
+      raw: {},
+      text: '第一轮回复',
+      messageId: null,
+      content: null
+    })[0]!;
+    const firstThought = mapper.mapUpdate({
+      sessionId: 'acp1',
+      kind: 'agent_thought_chunk',
+      raw: {},
+      text: '第一轮思考',
+      messageId: null,
+      content: null
+    })[0]!;
+    const firstUserChunk = mapper.mapUpdate({
+      sessionId: 'acp1',
+      kind: 'user_message_chunk',
+      raw: {},
+      text: '第一轮用户',
+      messageId: null,
+      content: null
+    })[0]!;
+    const firstMessageId = (firstMessage.payload as { messageId: string }).messageId;
+    const firstThoughtId = (firstThought.payload as { messageId: string }).messageId;
+    const firstUserId = (firstUserChunk.payload as { messageId: string }).messageId;
+    expect(firstMessageId).toMatch(/^agent-message-/);
+    expect(firstThoughtId).toMatch(/^agent-thought-/);
+    expect(firstUserId).toMatch(/^user-message-/);
+
+    const firstCompleted = mapper.completeTurn('end_turn', 100);
+    expect(
+      firstCompleted.find(
+        (event) =>
+          event.type === 'message.completed' &&
+          (event.payload as { messageId: string }).messageId === firstMessageId
+      )
+    ).toBeTruthy();
+    expect(
+      firstCompleted.find(
+        (event) =>
+          event.type === 'thought.completed' &&
+          (event.payload as { messageId: string }).messageId === firstThoughtId
+      )
+    ).toBeTruthy();
+
+    const secondMessage = mapper.mapUpdate({
+      sessionId: 'acp1',
+      kind: 'agent_message_chunk',
+      raw: {},
+      text: '第二轮回复',
+      messageId: null,
+      content: null
+    })[0]!;
+    const secondThought = mapper.mapUpdate({
+      sessionId: 'acp1',
+      kind: 'agent_thought_chunk',
+      raw: {},
+      text: '第二轮思考',
+      messageId: null,
+      content: null
+    })[0]!;
+    const secondUserChunk = mapper.mapUpdate({
+      sessionId: 'acp1',
+      kind: 'user_message_chunk',
+      raw: {},
+      text: '第二轮用户',
+      messageId: null,
+      content: null
+    })[0]!;
+    const secondMessageId = (secondMessage.payload as { messageId: string }).messageId;
+    const secondThoughtId = (secondThought.payload as { messageId: string }).messageId;
+    const secondUserId = (secondUserChunk.payload as { messageId: string }).messageId;
+    expect(secondMessageId).not.toBe(firstMessageId);
+    expect(secondThoughtId).not.toBe(firstThoughtId);
+    expect(secondUserId).not.toBe(firstUserId);
+    expect(secondMessageId).not.toBe('agent-message');
+    expect(secondThoughtId).not.toBe('agent-thought');
+
+    const otherMapper = new AcpEventMapper();
+    const otherMessage = otherMapper.mapUpdate({
+      sessionId: 'acp2',
+      kind: 'agent_message_chunk',
+      raw: {},
+      text: '另一会话',
+      messageId: null,
+      content: null
+    })[0]!;
+    expect((otherMessage.payload as { messageId: string }).messageId).not.toBe(secondMessageId);
+    expect((mapper.userMessage('甲').payload as { messageId: string }).messageId).not.toBe(
+      (mapper.userMessage('乙').payload as { messageId: string }).messageId
+    );
+  });
+
+  it('splits fallback thought and message segments on channel changes and tool calls', () => {
+    const mapper = new AcpEventMapper('acp_replay');
+    const firstThought = mapper.mapUpdate({
+      sessionId: 'acp1',
+      kind: 'agent_thought_chunk',
+      raw: {},
+      text: '调用前思考',
+      messageId: null,
+      content: null
+    })[0]!;
+    const firstThoughtId = (firstThought.payload as { messageId: string }).messageId;
+    mapper.mapUpdate({
+      sessionId: 'acp1',
+      kind: 'tool_call',
+      raw: {},
+      toolCallId: 'tc1',
+      title: '读文件',
+      name: 'read',
+      toolKind: 'read',
+      status: 'pending',
+      content: null,
+      locations: null,
+      rawInput: null,
+      rawOutput: null
+    });
+    const secondThought = mapper.mapUpdate({
+      sessionId: 'acp1',
+      kind: 'agent_thought_chunk',
+      raw: {},
+      text: '调用后思考',
+      messageId: null,
+      content: null
+    })[0]!;
+    const secondThoughtId = (secondThought.payload as { messageId: string }).messageId;
+    const answer = mapper.mapUpdate({
+      sessionId: 'acp1',
+      kind: 'agent_message_chunk',
+      raw: {},
+      text: '工具结果回复',
+      messageId: null,
+      content: null
+    })[0]!;
+    const answerId = (answer.payload as { messageId: string }).messageId;
+    const moreThought = mapper.mapUpdate({
+      sessionId: 'acp1',
+      kind: 'agent_thought_chunk',
+      raw: {},
+      text: '再思考',
+      messageId: null,
+      content: null
+    })[0]!;
+    const moreThoughtId = (moreThought.payload as { messageId: string }).messageId;
+
+    expect(secondThoughtId).not.toBe(firstThoughtId);
+    expect(moreThoughtId).not.toBe(secondThoughtId);
+    expect(answerId).toMatch(/^agent-message-/);
+
+    const completed = mapper.completeTurn('end_turn', 100);
+    expect(
+      completed.filter(
+        (event) => event.type === 'thought.completed' && (event.payload as { messageId: string }).messageId === firstThoughtId
+      )
+    ).toHaveLength(1);
+    expect(
+      completed.filter(
+        (event) => event.type === 'thought.completed' && (event.payload as { messageId: string }).messageId === secondThoughtId
+      )
+    ).toHaveLength(1);
+    expect(
+      completed.filter(
+        (event) => event.type === 'thought.completed' && (event.payload as { messageId: string }).messageId === moreThoughtId
+      )
+    ).toHaveLength(1);
+  });
+
   it('maps session_info_update and preserves unknown updates with their raw payload', () => {
     const mapper = new AcpEventMapper('acp_replay');
     expect(

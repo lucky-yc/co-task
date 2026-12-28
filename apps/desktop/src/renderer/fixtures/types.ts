@@ -180,7 +180,7 @@ export type ProactiveTaskStatus =
 export type TimelineItem =
   | { kind: 'user_message'; id: string; text: string }
   | { kind: 'agent_message'; id: string; text: string; streaming?: boolean; untrusted?: boolean }
-  | { kind: 'thought'; id: string; title: string; text: string }
+  | { kind: 'thought'; id: string; title: string; text: string; streaming?: boolean }
   | {
       kind: 'tool_call';
       id: string;

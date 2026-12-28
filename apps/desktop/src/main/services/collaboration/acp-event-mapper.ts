@@ -1,6 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import type { AcpNormalizedUpdate } from '@cotask/acp-host';
 import type { SessionEventInput } from '@cotask/core';
 import { redactSensitive } from './redact';
+
+function uniqueFallbackId(prefix: string): string {
+  return `${prefix}-${randomUUID()}`;
+}
 
 function defined(record: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = {};
@@ -17,18 +22,32 @@ function defined(record: Record<string, unknown>): Record<string, unknown> {
 export class AcpEventMapper {
   private readonly messageIds = new Set<string>();
   private readonly thoughtIds = new Set<string>();
-  private fallbackMessageId = 'agent-message';
-  private fallbackThoughtId = 'agent-thought';
+  private fallbackMessageId = uniqueFallbackId('agent-message');
+  private fallbackThoughtId = uniqueFallbackId('agent-thought');
+  private fallbackUserId = uniqueFallbackId('user-message');
+  private lastFallbackChannel: 'message' | 'thought' | null = null;
+  private turnHadAssistantContent = false;
   private readonly origin;
 
   constructor(origin: 'acp_live' | 'acp_replay' = 'acp_live') {
     this.origin = origin;
   }
 
+  private rotateFallbackIds(): void {
+    this.fallbackMessageId = uniqueFallbackId('agent-message');
+    this.fallbackThoughtId = uniqueFallbackId('agent-thought');
+    this.fallbackUserId = uniqueFallbackId('user-message');
+  }
+
   mapUpdate(update: AcpNormalizedUpdate): SessionEventInput[] {
     switch (update.kind) {
       case 'agent_message_chunk': {
         if (!update.text) return [];
+        if (this.lastFallbackChannel === 'thought') {
+          this.fallbackThoughtId = uniqueFallbackId('agent-thought');
+        }
+        this.lastFallbackChannel = 'message';
+        this.turnHadAssistantContent = true;
         const messageId = update.messageId ?? this.fallbackMessageId;
         this.messageIds.add(messageId);
         return [
@@ -41,7 +60,12 @@ export class AcpEventMapper {
       }
       case 'user_message_chunk': {
         if (!update.text) return [];
-        const messageId = update.messageId ?? 'user-message';
+        if (this.turnHadAssistantContent) {
+          this.rotateFallbackIds();
+          this.turnHadAssistantContent = false;
+          this.lastFallbackChannel = null;
+        }
+        const messageId = update.messageId ?? this.fallbackUserId;
         this.messageIds.add(messageId);
         return [
           {
@@ -53,6 +77,11 @@ export class AcpEventMapper {
       }
       case 'agent_thought_chunk': {
         if (!update.text) return [];
+        if (this.lastFallbackChannel === 'message') {
+          this.fallbackMessageId = uniqueFallbackId('agent-message');
+        }
+        this.lastFallbackChannel = 'thought';
+        this.turnHadAssistantContent = true;
         const messageId = update.messageId ?? this.fallbackThoughtId;
         this.thoughtIds.add(messageId);
         return [
@@ -66,6 +95,9 @@ export class AcpEventMapper {
       case 'tool_call':
       case 'tool_call_update': {
         if (!update.toolCallId) return [];
+        this.rotateFallbackIds();
+        this.lastFallbackChannel = null;
+        this.turnHadAssistantContent = true;
         return [
           {
             origin: this.origin,
@@ -181,6 +213,9 @@ export class AcpEventMapper {
     });
     this.messageIds.clear();
     this.thoughtIds.clear();
+    this.rotateFallbackIds();
+    this.lastFallbackChannel = null;
+    this.turnHadAssistantContent = false;
     return events;
   }
 
@@ -188,7 +223,7 @@ export class AcpEventMapper {
     return {
       origin: this.origin,
       type: 'message.completed',
-      payload: { role: 'user', messageId: `user-${Date.now()}`, text }
+      payload: { role: 'user', messageId: `user-${randomUUID()}`, text }
     };
   }
 }

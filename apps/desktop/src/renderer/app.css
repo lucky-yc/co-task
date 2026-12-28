@@ -8147,6 +8147,19 @@ ol {
   overflow-y: auto;
 }
 
+.chain-step--streaming .chain-step__summary {
+  cursor: default;
+}
+
+.chain-step--streaming .chain-step__summary:hover {
+  background: transparent;
+}
+
+.chain-step--streaming .chain-step__text {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
 .chain-step__plan {
   padding: 8px 10px;
   border: 1px solid var(--border);

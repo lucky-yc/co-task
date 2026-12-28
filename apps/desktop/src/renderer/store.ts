@@ -540,9 +540,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         return;
       }
       patchTimeline(sessionId, (items) =>
-        items.map((item) =>
-          item.kind === 'permission_request' && item.id === eventId ? { ...item, status: decision } : item
-        )
+        items.filter((item) => !(item.kind === 'permission_request' && item.id === eventId))
       );
 
       const hasPendingQuestion = Boolean(session.pendingQuestion);

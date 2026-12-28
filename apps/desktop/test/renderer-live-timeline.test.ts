@@ -1,0 +1,194 @@
+import { describe, expect, it } from 'vitest';
+import { SESSION_EVENT_SCHEMA_VERSION, type SessionEventEnvelope } from '@cotask/core';
+import { mapSessionEvents } from '../src/renderer/live';
+
+function event(
+  seq: number,
+  type: string,
+  payload: unknown,
+  origin: SessionEventEnvelope['origin'] = 'acp_live'
+): SessionEventEnvelope {
+  return {
+    sessionId: 's_live',
+    seq,
+    eventId: `evt-${String(seq).padStart(3, '0')}`,
+    origin,
+    type,
+    payload,
+    schemaVersion: SESSION_EVENT_SCHEMA_VERSION,
+    createdAt: new Date(Date.UTC(2026, 11, 28, 1, 0, seq)).toISOString()
+  };
+}
+
+function turnEvents(options: {
+  turnId: string;
+  userMessageId: string;
+  userText: string;
+  thoughtId: string;
+  thoughtText: string;
+  agentMessageId: string;
+  agentText: string;
+}): SessionEventEnvelope[] {
+  return [
+    event(0, 'message.completed', {
+      role: 'user',
+      messageId: options.userMessageId,
+      text: options.userText
+    }),
+    event(0, 'thought.delta', { messageId: options.thoughtId, delta: options.thoughtText }),
+    event(0, 'message.delta', {
+      role: 'agent',
+      messageId: options.agentMessageId,
+      delta: options.agentText
+    }),
+    event(0, 'message.completed', {
+      role: 'agent',
+      messageId: options.agentMessageId,
+      stopReason: 'end_turn'
+    }),
+    event(0, 'thought.completed', { messageId: options.thoughtId }),
+    event(0, 'turn.completed', {
+      turnId: options.turnId,
+      stopReason: 'end_turn',
+      durationMs: 1200
+    })
+  ];
+}
+
+describe('renderer: mapSessionEvents', () => {
+  it('keeps messages and thoughts separate when external agents reuse fallback IDs across turns', () => {
+    const events = [
+      ...turnEvents({
+        turnId: 'turn-1',
+        userMessageId: 'user-1',
+        userText: '你好',
+        thoughtId: 'agent-thought',
+        thoughtText: '第一轮推理',
+        agentMessageId: 'agent-message',
+        agentText: '第一轮回复'
+      }),
+      ...turnEvents({
+        turnId: 'turn-2',
+        userMessageId: 'user-2',
+        userText: '用 HTML 画一只鹈鹕',
+        thoughtId: 'agent-thought',
+        thoughtText: '第二轮推理',
+        agentMessageId: 'agent-message',
+        agentText: '第二轮回复'
+      })
+    ].map((item, index) => ({
+      ...item,
+      seq: index + 1,
+      eventId: `evt-${String(index + 1).padStart(3, '0')}`
+    }));
+
+    const timeline = mapSessionEvents('s_live', events);
+    expect(timeline.map((item) => item.kind)).toEqual([
+      'user_message',
+      'thought',
+      'agent_message',
+      'turn_footer',
+      'user_message',
+      'thought',
+      'agent_message',
+      'turn_footer'
+    ]);
+    const thoughts = timeline.filter((item) => item.kind === 'thought');
+    expect(thoughts.map((item) => item.text)).toEqual(['第一轮推理', '第二轮推理']);
+    expect(new Set(thoughts.map((item) => item.id)).size).toBe(2);
+    expect(thoughts.every((item) => item.streaming === false)).toBe(true);
+    const agentMessages = timeline.filter((item) => item.kind === 'agent_message');
+    expect(agentMessages.map((item) => item.text)).toEqual(['第一轮回复', '第二轮回复']);
+    expect(new Set(agentMessages.map((item) => item.id)).size).toBe(2);
+    const userMessages = timeline.filter((item) => item.kind === 'user_message');
+    expect(userMessages.map((item) => item.text)).toEqual(['你好', '用 HTML 画一只鹈鹕']);
+  });
+
+  it('marks streaming thoughts and closes them when output moves on', () => {
+    const thoughtEvents = [
+      event(1, 'message.completed', { role: 'user', messageId: 'user-1', text: '问题' }),
+      event(2, 'thought.delta', { messageId: 'thought-1', delta: '先分析' }),
+      event(3, 'thought.delta', { messageId: 'thought-1', delta: '再执行' }),
+      event(4, 'usage.updated', { used: 10, size: 100 })
+    ];
+    const streaming = mapSessionEvents('s_live', thoughtEvents);
+    const streamingThought = streaming.find((item) => item.kind === 'thought');
+    expect(streamingThought).toMatchObject({
+      kind: 'thought',
+      text: '先分析再执行',
+      streaming: true
+    });
+
+    const afterMessage = mapSessionEvents('s_live', [
+      ...thoughtEvents,
+      event(5, 'message.delta', { role: 'agent', messageId: 'agent-1', delta: '开始输出' })
+    ]);
+    const closedThought = afterMessage.find((item) => item.kind === 'thought');
+    expect(closedThought).toMatchObject({ text: '先分析再执行', streaming: false });
+    expect(afterMessage.find((item) => item.kind === 'agent_message')).toMatchObject({
+      text: '开始输出',
+      streaming: true
+    });
+
+    const completed = mapSessionEvents('s_live', [
+      event(1, 'thought.delta', { messageId: 'thought-1', delta: '推理' }),
+      event(2, 'thought.completed', { messageId: 'thought-1' })
+    ]);
+    expect(completed.find((item) => item.kind === 'thought')).toMatchObject({
+      text: '推理',
+      streaming: false
+    });
+  });
+
+  it('keeps replay thoughts static and separates imported turns without turn.completed', () => {
+    const replay: SessionEventEnvelope[] = [
+      event(1, 'message.delta', { role: 'user', messageId: 'user-1', delta: '第一问' }, 'acp_replay'),
+      event(2, 'thought.delta', { messageId: 'agent-thought', delta: '第一轮推理' }, 'acp_replay'),
+      event(3, 'message.delta', { role: 'agent', messageId: 'agent-message', delta: '第一轮回复' }, 'acp_replay'),
+      event(4, 'message.delta', { role: 'user', messageId: 'user-2', delta: '第二问' }, 'acp_replay'),
+      event(5, 'thought.delta', { messageId: 'agent-thought', delta: '第二轮推理' }, 'acp_replay'),
+      event(6, 'message.delta', { role: 'agent', messageId: 'agent-message', delta: '第二轮回复' }, 'acp_replay')
+    ];
+    const timeline = mapSessionEvents('s_live', replay);
+    expect(timeline.map((item) => item.kind)).toEqual([
+      'user_message',
+      'thought',
+      'agent_message',
+      'user_message',
+      'thought',
+      'agent_message'
+    ]);
+    const thoughts = timeline.filter((item) => item.kind === 'thought');
+    expect(thoughts.map((item) => item.text)).toEqual(['第一轮推理', '第二轮推理']);
+    expect(thoughts.every((item) => item.streaming === false)).toBe(true);
+    expect(new Set(thoughts.map((item) => item.id)).size).toBe(2);
+    const agentMessages = timeline.filter((item) => item.kind === 'agent_message');
+    expect(agentMessages.map((item) => item.text)).toEqual(['第一轮回复', '第二轮回复']);
+    expect(new Set(agentMessages.map((item) => item.id)).size).toBe(2);
+  });
+
+  it('removes resolved permission requests from the conversation timeline', () => {
+    const requested = event(1, 'permission.requested', {
+      requestId: 'perm_1',
+      title: 'Edit pelican-bicycle.html',
+      tool: 'write',
+      risk: 'write',
+      description: '写入文件',
+      target: 'pelican-bicycle.html',
+      scopeNote: '仅对当前请求生效'
+    });
+    const pending = mapSessionEvents('s_live', [requested]);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({
+      kind: 'permission_request',
+      id: 'perm_1',
+      status: 'pending'
+    });
+
+    const resolved = mapSessionEvents('s_live', [
+      requested,
+      event(2, 'permission.resolved', { requestId: 'perm_1', decision: 'auto_allowed' })
+    ]);
+    expect(resolved.some((item) => item.kind === 'permission_request')).toBe(false);
+  });
+});
