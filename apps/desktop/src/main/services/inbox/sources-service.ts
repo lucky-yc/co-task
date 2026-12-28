@@ -410,8 +410,15 @@ export class InboxSourceService implements InboxServiceLike {
     });
   }
 
-  private zentaoPluginConfig(rawConfig: Record<string, unknown>, token: string): Record<string, unknown> {
+  private zentaoPluginConfig(
+    rawConfig: Record<string, unknown>,
+    token: string,
+    account?: string
+  ): Record<string, unknown> {
     const config: Record<string, unknown> = { baseUrl: rawConfig.baseUrl, token };
+    if (account !== undefined && account !== '') {
+      config.account = account;
+    }
     if (typeof rawConfig.executionId === 'string' && rawConfig.executionId.trim() !== '') {
       config.executionId = rawConfig.executionId.trim();
     }
@@ -526,7 +533,7 @@ export class InboxSourceService implements InboxServiceLike {
       tokenRefreshed = true;
     }
     return {
-      config: this.zentaoPluginConfig(rawConfig, token),
+      config: this.zentaoPluginConfig(rawConfig, token, account),
       zentao: { canAutoRefresh, tokenRefreshed }
     };
   }

@@ -24,7 +24,7 @@ const ZENTAO_TZ_OFFSET = '+08:00';
 export const manifest: DataSourceManifest = {
   id: PLUGIN_ID,
   name: '禅道',
-  version: '0.3.0',
+  version: '0.3.1',
   apiVersion: 1,
   entry: 'dist/index.js',
   description: '禅道 REST API v1 只读任务数据源（默认拉取我负责的任务，可按执行 ID 列表读取，仅 GET）',
@@ -55,7 +55,7 @@ export const manifest: DataSourceManifest = {
       account: {
         type: 'string',
         title: '禅道账号',
-        description: '账号密码登录时填写',
+        description: '账号密码登录时填写，用于默认拉取当前账号负责的任务',
         placeholder: 'zhangsan'
       },
       password: {
@@ -92,6 +92,7 @@ const executionIdSchema = z.string().trim().optional();
 const zentaoConfigSchema = z.object({
   baseUrl: z.string().min(1),
   token: z.string().min(1),
+  account: z.string().trim().min(1).optional(),
   executionId: executionIdSchema,
   pageSize: z.coerce.number().int().min(1).max(100).optional()
 });
@@ -146,6 +147,16 @@ const zentaoResponseSchema = z.object({
   total: pagerNumberSchema.optional(),
   limit: pagerNumberSchema.optional()
 });
+
+const zentaoUserSchema = z
+  .object({
+    profile: z
+      .object({
+        account: z.string()
+      })
+      .passthrough()
+  })
+  .passthrough();
 
 type TaskScope = { kind: 'my' } | { kind: 'execution'; executionId: string };
 
@@ -233,9 +244,18 @@ function encodePageCursor(scopeIndex: number, page: number, scopeCount: number):
   return scopeCount > 1 ? `i:${scopeIndex}:${page}` : String(page);
 }
 
-function scopeTasksUrl(apiBase: string, scope: TaskScope, page: number, limit: number): string {
+function scopeTasksUrl(
+  apiBase: string,
+  scope: TaskScope,
+  account: string | undefined,
+  page: number,
+  limit: number
+): string {
   if (scope.kind === 'my') {
-    return `${apiBase}/tasks?type=assignedTo&page=${page}&limit=${limit}`;
+    if (account === undefined || account === '') {
+      throw new PluginError('unknown', 'ZenTao 我的任务查询缺少账号');
+    }
+    return `${apiBase}/tasks?search=1&assignedTo=${encodeURIComponent(account)}&page=${page}&limit=${limit}`;
   }
   return `${apiBase}/executions/${encodeURIComponent(scope.executionId)}/tasks?page=${page}&limit=${limit}`;
 }
@@ -372,23 +392,17 @@ function parseRetryAfterMs(response: Response): number | undefined {
   return Math.floor(seconds * 1000);
 }
 
-export async function pull(ctx: PluginContext, options: PullOptions): Promise<PullResult> {
-  const config = parseConfig(ctx.config);
-  const limit = Math.max(1, Math.min(100, Math.trunc(options.pageSize ?? config.pageSize ?? DEFAULT_PAGE_SIZE)));
-  const cursor = parsePageCursor(options.cursor, config.scopes.length);
-  const scope = config.scopes[cursor.scopeIndex];
-  if (!scope) {
-    throw new PluginError('unknown', 'Invalid zentao task scope');
-  }
-  const sinceMs = options.mode === 'incremental' ? parseSinceMs(options.since) : undefined;
-  const endpointLabel = scope.kind === 'my' ? '我的任务' : '执行任务';
-
-  const url = scopeTasksUrl(config.apiBase, scope, cursor.page, limit);
+async function getZentaoJson(
+  ctx: PluginContext,
+  url: string,
+  token: string,
+  label: string
+): Promise<{ response: Response; payload: unknown }> {
   const response = await ctx.fetch(url, {
     method: 'GET',
     headers: {
       Accept: 'application/json',
-      Token: config.token
+      Token: token
     },
     signal: ctx.signal
   });
@@ -412,8 +426,42 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
   if (!response.ok) {
     throw new PluginError('unknown', `ZenTao 请求失败（HTTP ${response.status}）`, { status: response.status });
   }
+  const payload = await readJsonBody(response, `ZenTao ${label}`);
+  return { response, payload };
+}
 
-  const payload = await readJsonBody(response, `ZenTao ${endpointLabel}`);
+async function resolveCurrentAccount(config: ParsedZentaoConfig, ctx: PluginContext): Promise<string> {
+  if (config.account !== undefined && config.account !== '') return config.account;
+  const { response, payload } = await getZentaoJson(ctx, `${config.apiBase}/user`, config.token, '当前用户');
+  const parsed = zentaoUserSchema.safeParse(payload);
+  if (!parsed.success) {
+    throw new PluginError(
+      'schema_mismatch',
+      `ZenTao 当前用户 response shape mismatch: ${formatZodError(parsed.error)}`,
+      { status: response.status }
+    );
+  }
+  const account = parsed.data.profile.account.trim();
+  if (account === '') {
+    throw new PluginError('schema_mismatch', 'ZenTao 当前用户响应缺少账号', { status: response.status });
+  }
+  return account;
+}
+
+export async function pull(ctx: PluginContext, options: PullOptions): Promise<PullResult> {
+  const config = parseConfig(ctx.config);
+  const limit = Math.max(1, Math.min(100, Math.trunc(options.pageSize ?? config.pageSize ?? DEFAULT_PAGE_SIZE)));
+  const cursor = parsePageCursor(options.cursor, config.scopes.length);
+  const scope = config.scopes[cursor.scopeIndex];
+  if (!scope) {
+    throw new PluginError('unknown', 'Invalid zentao task scope');
+  }
+  const sinceMs = options.mode === 'incremental' ? parseSinceMs(options.since) : undefined;
+  const endpointLabel = scope.kind === 'my' ? '我的任务' : '执行任务';
+
+  const account = scope.kind === 'my' ? await resolveCurrentAccount(config, ctx) : undefined;
+  const url = scopeTasksUrl(config.apiBase, scope, account, cursor.page, limit);
+  const { response, payload } = await getZentaoJson(ctx, url, config.token, endpointLabel);
   const envelope = zentaoResponseSchema.safeParse(payload);
   if (!envelope.success) {
     throw new PluginError(

@@ -15,6 +15,7 @@ const EXECUTION_ID = '7';
 const TASKS_PREFIX = `/zentao/api.php/v1/executions/${EXECUTION_ID}/tasks`;
 const EXECUTION_8_PREFIX = '/zentao/api.php/v1/executions/8/tasks';
 const MY_TASKS_PATH = '/zentao/api.php/v1/tasks';
+const USER_PATH = '/zentao/api.php/v1/user';
 const TOKENS_PATH = '/zentao/api.php/v1/tokens';
 
 const TASKS = [
@@ -120,17 +121,50 @@ beforeAll(async () => {
       write(methodNotAllowedJson('POST'));
       return;
     }
+    if (url.pathname === USER_PATH) {
+      if (req.method !== 'GET') {
+        write(methodNotAllowedJson('GET'));
+        return;
+      }
+      if (token === 'bad-token') {
+        write(sendJson(401, { error: 'unauthorized' }));
+        return;
+      }
+      if (token === 'forbidden-token') {
+        write(sendJson(403, { error: 'forbidden' }));
+        return;
+      }
+      if (token === 'rate-limit-token') {
+        write(sendJson(429, { error: 'too many requests' }, { 'retry-after': '1' }));
+        return;
+      }
+      if (token === 'user-shape-token') {
+        write(sendJson(200, { profile: {} }));
+        return;
+      }
+      if (token === 'zt-valid-token') {
+        write(sendJson(200, { profile: { account: 'zhangsan', realname: '张三' } }));
+        return;
+      }
+      write(sendJson(401, { error: 'invalid token' }));
+      return;
+    }
     let scopeTasks: Array<Record<string, unknown>> | undefined;
     if (url.pathname === TASKS_PREFIX) {
       scopeTasks = TASKS;
     } else if (url.pathname === EXECUTION_8_PREFIX) {
       scopeTasks = EXECUTION_8_TASKS;
     } else if (url.pathname === MY_TASKS_PATH) {
-      if (url.searchParams.get('type') !== 'assignedTo') {
-        write(sendJson(400, { error: 'unexpected_type' }));
+      if (url.searchParams.get('search') !== '1') {
+        write(sendJson(400, { error: 'unexpected_query' }));
         return;
       }
-      scopeTasks = MY_TASKS;
+      const assignedTo = url.searchParams.get('assignedTo');
+      if (assignedTo === null || assignedTo === '') {
+        write(sendJson(400, { error: 'missing_assigned_to' }));
+        return;
+      }
+      scopeTasks = MY_TASKS.filter((task) => task.assignedTo?.account === assignedTo);
     }
     if (scopeTasks === undefined) {
       write({ status: 404, body: 'not found', headers: { 'content-type': 'text/plain' } });
@@ -227,10 +261,10 @@ function makeContext(config: Record<string, unknown>): PluginContext {
 const hostOptions = { allowLoopbackForTests: true } as const;
 
 describe('zentao v1 plugin contract', () => {
-  it('exposes a valid read-only v0.3.0 manifest with optional executionId, password/token secrets and $config.baseUrl egress', () => {
+  it('exposes a valid read-only v0.3.1 manifest with optional executionId, password/token secrets and $config.baseUrl egress', () => {
     expect(PLUGIN_ID).toBe('zentao');
     expect(manifest.id).toBe('zentao');
-    expect(manifest.version).toBe('0.3.0');
+    expect(manifest.version).toBe('0.3.1');
     expect(DataSourceManifestSchema.safeParse(manifest).success).toBe(true);
     expect(manifest.readOnly).toBe(true);
     expect(manifest.permissions.network).toEqual(['$config.baseUrl']);
@@ -270,20 +304,53 @@ describe('zentao v1 plugin contract', () => {
     }
   });
 
-  it('defaults to my assigned tasks when executionId is omitted', async () => {
+  it('queries my assigned tasks via search=1&assignedTo when executionId is omitted', async () => {
+    captured.length = 0;
+    const { executionId: _omit, ...withoutExecution } = makeConfig('zt-valid-token');
+    const config = { ...withoutExecution, account: 'zhangsan' };
+    const result = await runPluginSync(plugin, { config, mode: 'full', hostOptions });
+    expect(result.items.map((item) => item.externalId)).toEqual(['zentao:task:301']);
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toMatchObject({ method: 'GET', path: MY_TASKS_PATH, token: 'zt-valid-token' });
+    const syncQuery = new URLSearchParams(captured[0]?.query ?? '');
+    expect(syncQuery.get('search')).toBe('1');
+    expect(syncQuery.get('assignedTo')).toBe('zhangsan');
+    expect(syncQuery.get('page')).toBe('1');
+    expect(syncQuery.get('limit')).toBe('20');
+
+    captured.length = 0;
+    await expect(plugin.testConnection(makeContext(config))).resolves.toEqual({ ok: true });
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toMatchObject({ method: 'GET', path: MY_TASKS_PATH, token: 'zt-valid-token' });
+    const probeQuery = new URLSearchParams(captured[0]?.query ?? '');
+    expect(probeQuery.get('search')).toBe('1');
+    expect(probeQuery.get('assignedTo')).toBe('zhangsan');
+    expect(probeQuery.get('limit')).toBe('1');
+  });
+
+  it('resolves the current account via GET /user when account is absent and only issues GET requests', async () => {
     captured.length = 0;
     const { executionId: _omit, ...withoutExecution } = makeConfig('zt-valid-token');
     const result = await runPluginSync(plugin, { config: withoutExecution, mode: 'full', hostOptions });
     expect(result.items.map((item) => item.externalId)).toEqual(['zentao:task:301']);
-    expect(captured).toHaveLength(1);
-    expect(captured[0]).toMatchObject({ method: 'GET', path: MY_TASKS_PATH, token: 'zt-valid-token' });
-    expect(captured[0]?.query).toContain('type=assignedTo');
+    expect(captured.map((entry) => `${entry.method} ${entry.path}`)).toEqual([
+      `GET ${USER_PATH}`,
+      `GET ${MY_TASKS_PATH}`
+    ]);
+    expect(captured.every((entry) => entry.token === 'zt-valid-token')).toBe(true);
+    const query = new URLSearchParams(captured[1]?.query ?? '');
+    expect(query.get('search')).toBe('1');
+    expect(query.get('assignedTo')).toBe('zhangsan');
 
     captured.length = 0;
-    await expect(plugin.testConnection(makeContext(withoutExecution))).resolves.toEqual({ ok: true });
-    expect(captured[0]).toMatchObject({ method: 'GET', path: MY_TASKS_PATH });
-    expect(captured[0]?.query).toContain('type=assignedTo');
-    expect(captured[0]?.query).toContain('limit=1');
+    await expect(
+      runPluginSync(plugin, {
+        config: { ...withoutExecution, token: 'user-shape-token' },
+        mode: 'full',
+        hostOptions
+      })
+    ).rejects.toMatchObject({ name: 'PluginError', code: 'schema_mismatch' });
+    expect(captured.map((entry) => entry.path)).toEqual([USER_PATH]);
   });
 
   it('accepts comma-separated execution IDs and rejects non-numeric values', async () => {

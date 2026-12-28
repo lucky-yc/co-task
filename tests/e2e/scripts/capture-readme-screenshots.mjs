@@ -280,6 +280,7 @@ async function seedDemoWorkspace(page, { mockUrl, workspaceDir }) {
           baseUrl: `${baseUrl}/zentao/api.php/v1`,
           authMode: 'password',
           account: 'mock-user',
+          executionId: '1',
           pageSize: 20
         },
         secrets: { password: 'mock-pass' },

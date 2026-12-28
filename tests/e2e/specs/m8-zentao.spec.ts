@@ -173,14 +173,14 @@ test.describe('M8 禅道 v1 只读数据源', () => {
 
     await card.getByRole('button', { name: '立即同步', exact: true }).click();
     await expect(
-      page.locator('.toast').filter({ hasText: '「禅道」同步完成：获取 7 条，新增 7 条，去重 0 条' }).last()
+      page.locator('.toast').filter({ hasText: '「禅道」同步完成：获取 3 条，新增 3 条，去重 0 条' }).last()
     ).toBeVisible({ timeout: 15_000 });
     await expect(card).toContainText('API Token（自动获取）：已保存到系统安全存储（safeStorage）');
     await expect(page.locator('.toast').filter({ hasText: '「禅道」同步完成' }).last()).toBeHidden({ timeout: 8_000 });
     const synced = await listInboxItems(page);
-    expect(synced).toHaveLength(7);
+    expect(synced).toHaveLength(3);
     expect(synced.map((item) => item['externalId']).sort()).toEqual(
-      [101, 102, 103, 104, 105, 106, 107].map((id) => `zentao:task:${id}`).sort()
+      [101, 102, 107].map((id) => `zentao:task:${id}`).sort()
     );
     const first = synced.find((item) => item['externalId'] === 'zentao:task:101');
     expect(first).toMatchObject({
@@ -195,7 +195,7 @@ test.describe('M8 禅道 v1 只读数据源', () => {
     await expect(
       page.locator('.toast').filter({ hasText: '「禅道」同步完成：获取 0 条，新增 0 条，去重 0 条' }).last()
     ).toBeVisible({ timeout: 15_000 });
-    expect(await listInboxItems(page)).toHaveLength(7);
+    expect(await listInboxItems(page)).toHaveLength(3);
 
     audit = await readAudit(baseUrl);
     expect(audit.requests.map((entry) => `${entry.method} ${entry.path}`)).toEqual([
@@ -214,7 +214,7 @@ test.describe('M8 禅道 v1 只读数据源', () => {
 
     await drawer.getByRole('button', { name: '关闭弹窗', exact: true }).click();
     await expect(drawer).toBeHidden();
-    await expect(page.locator('.inbox-item')).toHaveCount(7);
+    await expect(page.locator('.inbox-item')).toHaveCount(3);
     const item = page.locator('.inbox-item').filter({ hasText: '整理本周评审待办' });
     await expect(item).toBeVisible();
     await expect(item.locator('.inbox-item__untrusted')).toHaveCount(1);
