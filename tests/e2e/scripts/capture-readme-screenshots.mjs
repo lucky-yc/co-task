@@ -60,6 +60,16 @@ function controlledQoderEnv(root, fixturePrefix, extra = {}) {
     QODERCN_CONFIG_DIR: config,
     PATH: pathParts.join(path.delimiter),
     QODERCN_CLI_BIN: '',
+    CODEBUDDY_CLI_BIN: '',
+    CODEBUDDY_AUTH_FILE_PATH: '',
+    CODEBUDDY_INTERNET_ENVIRONMENT: '',
+    CODEBUDDY_INTERNET_ENVIROMENT: '',
+    CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: '',
+    CODEBUDDY_ACP_SERVER_BIN: '',
+    CODEBUDDY_IS_SANDBOX: '',
+    DOUBAO_CLI_BIN: '',
+    DOUBAO_CLI_ACP_LOGIN: '',
+    DOUBAO_CLI_UPDATE_DISABLED: '',
     COTASK_DISABLE_EXTERNAL_AGENTS_STARTUP: '1',
     COTASK_LOG_LEVEL: 'silent',
     ...extra
@@ -126,6 +136,84 @@ function createQoderFixture(root) {
     'utf8'
   );
   return { prefix };
+}
+
+function createWorkBuddyScreenshotFixture(root) {
+  const version = '2.192.0';
+  const packageRoot = path.join(
+    root,
+    'workbuddy-prefix',
+    'node_modules',
+    '@tencent-ai',
+    'codebuddy-code'
+  );
+  const binDir = path.join(packageRoot, 'bin');
+  mkdirSync(binDir, { recursive: true });
+  writeFileSync(
+    path.join(packageRoot, 'package.json'),
+    JSON.stringify({ name: '@tencent-ai/codebuddy-code', version }),
+    'utf8'
+  );
+  const entryPath = path.join(binDir, 'codebuddy');
+  writeFileSync(
+    entryPath,
+    [
+      `#!/usr/bin/env node`,
+      `const args = process.argv.slice(2);`,
+      `if (args.includes('--version')) { process.stdout.write('codebuddy ${version}\\n'); process.exit(0); }`,
+      `process.stderr.write('unexpected workbuddy args: ' + args.join(' '));`,
+      `process.exit(2);`
+    ].join('\n'),
+    'utf8'
+  );
+  const authDir = path.join(
+    root,
+    'home',
+    'AppData',
+    'Local',
+    'CodeBuddyExtension',
+    'Data',
+    'Public',
+    'auth'
+  );
+  mkdirSync(authDir, { recursive: true });
+  writeFileSync(
+    path.join(authDir, 'Tencent-Cloud.coding-copilot.info'),
+    'fixture-workbuddy-login',
+    'utf8'
+  );
+  return { entryPath };
+}
+
+function createDoubaoScreenshotFixture(root) {
+  const version = '2.42.1';
+  const packageRoot = path.join(
+    root,
+    'doubao-prefix',
+    'node_modules',
+    '@bytedance',
+    'doubao-cli'
+  );
+  const scriptsDir = path.join(packageRoot, 'scripts');
+  mkdirSync(scriptsDir, { recursive: true });
+  writeFileSync(
+    path.join(packageRoot, 'package.json'),
+    JSON.stringify({ name: '@bytedance/doubao-cli', version }),
+    'utf8'
+  );
+  const entryPath = path.join(scriptsDir, 'run.cjs');
+  writeFileSync(
+    entryPath,
+    [
+      `const args = process.argv.slice(2);`,
+      `if (args.includes('--version')) { process.stdout.write('doubao ${version}\\n'); process.exit(0); }`,
+      `if (args.includes('auth') && args.includes('status')) { process.exit(4); }`,
+      `process.stderr.write('unexpected doubao args: ' + args.join(' '));`,
+      `process.exit(2);`
+    ].join('\n'),
+    'utf8'
+  );
+  return { entryPath };
 }
 
 async function resizeContent(app, width, height) {
@@ -684,7 +772,11 @@ mkdirSync(workspaceDir, { recursive: true });
 try {
   mock = await startMockServices({ port: 0, log: false });
   const fixture = createQoderFixture(fixtureRoot);
+  const workbuddyFixture = createWorkBuddyScreenshotFixture(fixtureRoot);
+  const doubaoFixture = createDoubaoScreenshotFixture(fixtureRoot);
   const extraEnv = controlledQoderEnv(fixtureRoot, fixture.prefix, {
+    CODEBUDDY_CLI_BIN: workbuddyFixture.entryPath,
+    DOUBAO_CLI_BIN: doubaoFixture.entryPath,
     COTASK_LLM_BASE_URL: `${mock.url}/llm/v1`,
     COTASK_LLM_API_KEY: 'llm-valid-key',
     COTASK_LLM_MODEL: 'gpt-4.1'
@@ -799,6 +891,18 @@ try {
   const qoderCard = page.getByTestId('external-agent-card-qoder-cn');
   await expect(qoderCard).toBeVisible();
   await expect(page.getByTestId('external-status-qoder-cn')).toHaveText('已就绪', { timeout: 15_000 });
+  await expect(page.getByTestId('external-installed-count')).toHaveText('3', { timeout: 15_000 });
+  const workbuddyCard = page.getByTestId('external-agent-card-workbuddy');
+  await expect(workbuddyCard).toBeVisible();
+  await expect(workbuddyCard).toContainText('WorkBuddy');
+  await expect(workbuddyCard).toContainText('2.192.0');
+  await expect(page.getByTestId('external-status-workbuddy')).toHaveText('已就绪', { timeout: 15_000 });
+  const doubaoCard = page.getByTestId('external-agent-card-doubao');
+  await expect(doubaoCard).toBeVisible();
+  await expect(doubaoCard).toContainText('Doubao');
+  await expect(doubaoCard).toContainText('2.42.1');
+  await expect(page.getByTestId('external-status-doubao')).toHaveText('需要登录', { timeout: 15_000 });
+  await expect(page.getByTestId('external-agent-terminal-login-doubao')).toContainText('doubao login');
   await expect(page.getByTestId('external-agents-redetect')).toBeEnabled({ timeout: 15_000 });
   const toggle = qoderCard.getByTestId('external-agent-toggle-qoder-cn');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
