@@ -1,4 +1,4 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { capabilitiesFor, isMethodAllowed } from './profiles.js';
 import {
@@ -246,6 +246,11 @@ export class MockAcpAgent {
     emitDraftTokenUsage = false,
     extraReplayMessages = 0,
     failResume = false,
+    authEnabled = false,
+    authInitialState = 'authenticated',
+    authStateFile = null,
+    authMode = 'immediate',
+    authUrl = 'https://www.codebuddy.cn/mock-login?code=cotask',
     input,
     output,
     defaultCwd = process.cwd(),
@@ -256,6 +261,12 @@ export class MockAcpAgent {
     this.emitDraftTokenUsage = Boolean(emitDraftTokenUsage);
     this.extraReplayMessages = extraReplayMessages;
     this.failResume = Boolean(failResume);
+    this.authEnabled = Boolean(authEnabled);
+    this.authInitialState = authInitialState;
+    this.authStateFile = authStateFile;
+    this.authMode = authMode;
+    this.authUrl = authUrl;
+    this.pendingAuthResolve = null;
     this.input = input;
     this.output = output;
     this.defaultCwd = defaultCwd;
@@ -329,6 +340,11 @@ export class MockAcpAgent {
     this.silent = true;
     for (const turn of [...this.turns.values()]) {
       this.cancelTurn(turn, 'shutdown');
+    }
+    if (this.pendingAuthResolve) {
+      const resolve = this.pendingAuthResolve;
+      this.pendingAuthResolve = null;
+      resolve();
     }
   }
 
@@ -492,6 +508,12 @@ export class MockAcpAgent {
     switch (method) {
       case 'initialize':
         return this.handleInitialize(params);
+      case 'authenticate':
+        return this.handleAuthenticate(params);
+      case 'auth/status':
+        return this.handleAuthStatus(params);
+      case 'logout':
+        return this.handleLogout(params);
       case 'session/new':
         return this.handleNewSession(params);
       case 'session/prompt':
@@ -557,8 +579,132 @@ export class MockAcpAgent {
       protocolVersion: 1,
       agentCapabilities: capabilitiesFor(this.profile),
       agentInfo: { ...AGENT_INFO },
+      ...(this.authEnabled
+        ? {
+            authMethods: [
+              {
+                id: 'internal',
+                name: 'Login with WeChat',
+                description: 'Mock domestic WeChat login'
+              }
+            ]
+          }
+        : {}),
       _meta: { cotaskMock: { profile: this.profile } }
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Auth surface (opt-in via MOCK_ACP_AUTH=1)
+  // ---------------------------------------------------------------------------
+
+  requireAuthEnabled(method) {
+    if (!this.authEnabled) {
+      throw methodNotFound(method);
+    }
+  }
+
+  currentAuthState() {
+    if (this.authStateFile) {
+      try {
+        if (existsSync(this.authStateFile)) {
+          const raw = readFileSync(this.authStateFile, 'utf8').trim();
+          if (
+            raw === 'authenticated' ||
+            raw === 'unauthenticated' ||
+            raw === 'not_required' ||
+            raw === 'unknown'
+          ) {
+            return raw;
+          }
+        }
+      } catch {
+        // Fall through to the configured initial state.
+      }
+    }
+    return this.authInitialState;
+  }
+
+  setAuthState(state) {
+    if (!this.authStateFile) return;
+    try {
+      mkdirSync(path.dirname(this.authStateFile), { recursive: true });
+      writeFileSync(this.authStateFile, `${state}\n`, 'utf8');
+    } catch (error) {
+      this.log(`auth state write failed: ${error?.message ?? error}`);
+    }
+  }
+
+  handleAuthStatus(params) {
+    this.requireAuthEnabled('auth/status');
+    if (
+      params !== undefined &&
+      params !== null &&
+      (typeof params !== 'object' || Array.isArray(params))
+    ) {
+      throw invalidParams('auth/status requires a parameters object');
+    }
+    const state = this.currentAuthState();
+    this.log(`auth/status -> ${state}`);
+    return {
+      state,
+      accounts: [{ id: 'mock-account', email: 'mock@example.test', label: 'Mock Account' }],
+      _meta: { 'codebuddy.ai/userinfo': { name: 'mock-account', email: 'mock@example.test' } }
+    };
+  }
+
+  async handleAuthenticate(params) {
+    this.requireAuthEnabled('authenticate');
+    if (params === null || typeof params !== 'object' || Array.isArray(params)) {
+      throw invalidParams('authenticate requires a parameters object');
+    }
+    if (typeof params.methodId !== 'string' || params.methodId.length === 0) {
+      throw invalidParams('authenticate requires a non-empty methodId');
+    }
+    if (params.methodId !== 'internal') {
+      throw invalidParams(`unsupported mock auth method: ${params.methodId}`, {
+        methodId: params.methodId
+      });
+    }
+    this.log(`authenticate ${params.methodId} (mode=${this.authMode})`);
+    this.sendNotification('_codebuddy.ai/authUrl', {
+      authUrl: this.authUrl,
+      provider: 'external',
+      account: 'mock-account',
+      email: 'mock@example.test'
+    });
+    if (this.authMode === 'error') {
+      throw new RpcError(ERROR_INTERNAL, 'mock authenticate failed for mock@example.test');
+    }
+    if (this.authMode === 'noop') {
+      return {};
+    }
+    if (this.authMode === 'hang') {
+      await new Promise((resolve) => {
+        this.pendingAuthResolve = resolve;
+      });
+      return {};
+    }
+    this.setAuthState('authenticated');
+    return {
+      _meta: {
+        'codebuddy.ai/userinfo': { name: 'mock-account', email: 'mock@example.test' }
+      }
+    };
+  }
+
+  handleLogout(params) {
+    this.requireAuthEnabled('logout');
+    if (
+      params !== undefined &&
+      params !== null &&
+      (typeof params !== 'object' || Array.isArray(params))
+    ) {
+      throw invalidParams('logout requires a parameters object');
+    }
+    this.setAuthState('unauthenticated');
+    this.log('logout -> unauthenticated');
+    return {};
   }
 
   parseMcpServers(value, method) {

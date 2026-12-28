@@ -19,6 +19,9 @@ import { AcpTerminalManager } from './terminal-manager.js';
 import type {
   AcpAgentCapabilitySnapshot,
   AcpAgentExitEvent,
+  AcpAgentNotificationListener,
+  AcpAuthState,
+  AcpAuthStatus,
   AcpClientCapabilities,
   AcpClientHandlers,
   AcpElicitationDecision,
@@ -111,6 +114,18 @@ function mergeClientCapabilities(
         : {})
   };
   return merged as unknown as acp.ClientCapabilities;
+}
+
+function normalizeAuthState(value: unknown): AcpAuthState {
+  if (
+    value === 'authenticated' ||
+    value === 'unauthenticated' ||
+    value === 'not_required' ||
+    value === 'unknown'
+  ) {
+    return value;
+  }
+  return 'unknown';
 }
 
 function normalizeSessionModels(raw: Record<string, unknown>): AcpSessionModelsState | null {
@@ -282,6 +297,7 @@ export class AcpHostSession {
   private readonly pending = new Set<PendingEntry>();
   private readonly updateListeners = new Set<AcpUpdateListener>();
   private readonly exitListeners = new Set<AcpExitListener>();
+  private readonly agentNotificationListeners = new Set<AcpAgentNotificationListener>();
   private readonly knownCwds = new Map<string, string>();
   private readonly lastUsageBySession = new Map<string, AcpUsageSnapshot>();
   private connection: acp.ClientConnection | null = null;
@@ -384,6 +400,16 @@ export class AcpHostSession {
     const overrides = this.options.handlers;
     const pathGuard = this.pathGuard;
     const terminals = this.terminalManager;
+
+    clientApp.onNotification('*', ({ method, params }) => {
+      for (const listener of [...this.agentNotificationListeners]) {
+        try {
+          listener({ method, params });
+        } catch {
+          // Listener failures must not break notification dispatch.
+        }
+      }
+    });
 
     clientApp.onRequest(acp.methods.client.elicitation.create, ({ params, method, signal }) =>
       runHandler(async () => {
@@ -744,6 +770,43 @@ export class AcpHostSession {
     return () => {
       this.exitListeners.delete(listener);
     };
+  }
+
+  onAgentNotification(listener: AcpAgentNotificationListener): () => void {
+    this.agentNotificationListeners.add(listener);
+    return () => {
+      this.agentNotificationListeners.delete(listener);
+    };
+  }
+
+  authenticate(methodId: string, options: AcpRequestOptions = {}): Promise<void> {
+    if (typeof methodId !== 'string' || methodId.trim().length === 0) {
+      return Promise.reject(
+        new AcpHostError('invalid_state', 'authenticate requires a non-empty methodId')
+      );
+    }
+    const request = { methodId } as acp.AuthenticateRequest;
+    return this.requestAgent(
+      'authenticate',
+      (agent) => agent.request(acp.methods.agent.authenticate, request),
+      { timeoutMs: options.timeoutMs }
+    ).then(() => undefined);
+  }
+
+  authStatus(options: AcpRequestOptions = {}): Promise<AcpAuthStatus> {
+    return this.requestAgent(
+      'auth/status',
+      (agent) => agent.request(acp.methods.agent.auth.status, {} as acp.AuthStatusRequest),
+      { timeoutMs: options.timeoutMs }
+    ).then((response) => ({ state: normalizeAuthState(response?.state) }));
+  }
+
+  logout(options: AcpRequestOptions = {}): Promise<void> {
+    return this.requestAgent(
+      'logout',
+      (agent) => agent.request(acp.methods.agent.logout, {} as acp.LogoutRequest),
+      { timeoutMs: options.timeoutMs }
+    ).then(() => undefined);
   }
 
   private rememberCwd(sessionId: string, cwd: string): void {
