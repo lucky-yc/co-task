@@ -1,11 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { cleanupDataDir, createIsolatedDataDir, launchElectron } from './support/launch';
-import { createQoderFixture, readInvocations, type QoderFixture } from './support/qoder-fixture';
+import {
+  createQoderFixture,
+  readInvocations,
+  releaseQoderLogin,
+  setQoderLoginMode,
+  type QoderFixture
+} from './support/qoder-fixture';
 
 function controlledPath(fixturePrefix: string | null): string {
   const root = process.env['SystemRoot'] ?? process.env['WINDIR'] ?? 'C:\\Windows';
@@ -180,7 +186,9 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     await expect(page.getByTestId('external-installed-count')).toHaveText('0');
     await expect(card).toContainText('环境未就绪：未检测到 CLI');
     const panel = page.getByTestId('external-agents-panel');
-    await expect(panel).toContainText('仅检测与提示更新，不会自动安装或升级 CLI，也不会读取 ~/.qoder-cn/.auth 目录');
+    await expect(panel).toContainText(
+      '仅检测与提示更新，不会自动安装或升级 CLI；检测不读取 ~/.qoder-cn/.auth 目录内容，退出登录仅删除本机凭据文件'
+    );
     await expect(card.getByRole('button', { name: '检查更新', exact: true })).toBeDisabled();
     await expect(card.getByRole('button', { name: '验证 ACP', exact: true })).toBeDisabled();
     const details = page.getByTestId('external-agent-details-qoder-cn');
@@ -249,6 +257,187 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     expect(invocations.map((entry) => entry.args)).toEqual(
       expect.arrayContaining([['--version'], ['status', '-o', 'json']])
     );
+  });
+
+  test('已安装未登录：检测登录状态并支持退出登录且仅删除凭据文件', async () => {
+    fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-qoder-auth-'));
+    const fixture = createQoderFixture(fixtureRoot, { loggedIn: false });
+    dataDir = createIsolatedDataDir('cotask-e2e-m8-qoder-auth-data');
+    const launched = await launchElectron(
+      dataDir,
+      baseEnv(fixtureRoot, null, { QODERCN_CLI_BIN: fixture.entryPath })
+    );
+    app = launched.app;
+    const page = launched.page;
+    await openExternalSettings(page);
+
+    const card = page.getByTestId('external-agent-card-qoder-cn');
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('需要登录', {
+      timeout: 15_000
+    });
+    const auth = card.getByTestId('external-agent-auth-qoder-cn');
+    await expect(auth).toBeVisible();
+    await expect(auth).toContainText('登录状态：未登录');
+    const checkLogin = card.getByTestId('external-agent-check-login-qoder-cn');
+    await expect(checkLogin).toHaveText('检测登录状态');
+    await expect(checkLogin).toBeEnabled();
+    await expect(card.getByTestId('external-agent-login-qoder-cn')).toBeEnabled();
+    await expect(card.getByTestId('external-agent-logout-qoder-cn')).toHaveCount(0);
+    await expect(card).not.toContainText('fixture-account');
+    await expect(card).not.toContainText('fixture@example.test');
+
+    // 登录状态探测只调用 status，不重新执行版本探测
+    const beforeCheck = readInvocations(fixture).length;
+    await checkLogin.click();
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('需要登录', {
+      timeout: 15_000
+    });
+    await expect
+      .poll(() => readInvocations(fixture).length, { timeout: 15_000 })
+      .toBeGreaterThan(beforeCheck);
+    const afterCheck = readInvocations(fixture).slice(beforeCheck).map((entry) => entry.args);
+    expect(afterCheck).toEqual([['status', '-o', 'json']]);
+
+    // 模拟用户在终端或其他方式完成登录后，点击「检测登录状态」刷新为已就绪
+    writeFileSync(fixture.userFile, 'fixture-secret-user', 'utf8');
+    writeFileSync(path.join(fixture.authDir, 'user.daily'), 'secret-daily', 'utf8');
+    writeFileSync(path.join(fixture.authDir, 'user.test'), 'secret-test', 'utf8');
+    writeFileSync(path.join(fixture.configDir, 'qoder_oauth_creds.json'), 'secret-oauth', 'utf8');
+    writeFileSync(path.join(fixture.authDir, 'machine_id'), 'machine-123', 'utf8');
+    writeFileSync(path.join(fixture.authDir, '.credential-transaction-abc'), 'tx', 'utf8');
+    writeFileSync(path.join(fixture.configDir, 'settings.json'), '{"theme":"dark"}', 'utf8');
+    await checkLogin.click();
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('已就绪', {
+      timeout: 15_000
+    });
+    await expect(card).not.toContainText('fixture-account');
+    await expect(card).not.toContainText('fixture@example.test');
+
+    const toggle = card.getByTestId('external-agent-toggle-qoder-cn');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(card.getByTestId('external-agent-auth-qoder-cn')).toContainText(
+      '登录状态：已登录（不展示账号信息）'
+    );
+    await expect(card.getByTestId('external-agent-logout-qoder-cn')).toBeVisible();
+    await expect(card.getByTestId('external-agent-login-qoder-cn')).toHaveCount(0);
+
+    await card.getByTestId('external-agent-logout-qoder-cn').click();
+    const dialog = page.getByTestId('external-logout-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: '退出 Qoder CN 登录', exact: true })).toBeVisible();
+    await expect(dialog).toContainText('将删除本机登录凭据文件并重新检测登录状态');
+    await expect(dialog).toContainText('只删除文件，不读取凭据内容');
+    await expect(dialog).toContainText('如果 CLI 通过环境变量提供凭据，退出后可能仍显示已登录');
+    await dialog.getByTestId('external-logout-cancel').click();
+    await expect(dialog).toBeHidden();
+    expect(existsSync(fixture.userFile)).toBe(true);
+
+    await card.getByTestId('external-agent-logout-qoder-cn').click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId('external-logout-confirm').click();
+    await expect(dialog).toBeHidden({ timeout: 15_000 });
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('需要登录', {
+      timeout: 15_000
+    });
+    await expect(card.getByTestId('external-agent-auth-qoder-cn')).toContainText('登录状态：未登录');
+    await expect(card.getByTestId('external-agent-login-qoder-cn')).toBeVisible();
+    await expect(card.getByTestId('external-agent-logout-qoder-cn')).toHaveCount(0);
+    await expect(card).not.toContainText('fixture-account');
+    await expect(card).not.toContainText('fixture@example.test');
+
+    expect(existsSync(fixture.userFile)).toBe(false);
+    expect(existsSync(path.join(fixture.authDir, 'user.daily'))).toBe(false);
+    expect(existsSync(path.join(fixture.authDir, 'user.test'))).toBe(false);
+    expect(existsSync(path.join(fixture.configDir, 'qoder_oauth_creds.json'))).toBe(false);
+    expect(readFileSync(path.join(fixture.authDir, 'machine_id'), 'utf8')).toBe('machine-123');
+    expect(readFileSync(path.join(fixture.authDir, '.credential-transaction-abc'), 'utf8')).toBe('tx');
+    expect(readFileSync(path.join(fixture.configDir, 'settings.json'), 'utf8')).toBe(
+      '{"theme":"dark"}'
+    );
+  });
+
+  test('未登录：登录面板显示链接、可取消并在完成后更新为已就绪', async () => {
+    fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-qoder-loginflow-'));
+    const fixture = createQoderFixture(fixtureRoot, { loggedIn: false });
+    setQoderLoginMode(fixture, 'hang');
+    dataDir = createIsolatedDataDir('cotask-e2e-m8-qoder-loginflow-data');
+    const launched = await launchElectron(
+      dataDir,
+      baseEnv(fixtureRoot, null, { QODERCN_CLI_BIN: fixture.entryPath })
+    );
+    app = launched.app;
+    const page = launched.page;
+    await openExternalSettings(page);
+
+    const card = page.getByTestId('external-agent-card-qoder-cn');
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('需要登录', {
+      timeout: 15_000
+    });
+    await card.getByTestId('external-agent-login-qoder-cn').click();
+    const panel = card.getByTestId('external-agent-login-panel-qoder-cn');
+    await expect(panel).toBeVisible({ timeout: 15_000 });
+    const url = card.getByTestId('external-agent-login-url-qoder-cn');
+    await expect(url).toHaveText('https://qoder.com.cn/device/selectAccounts?code=cotask-e2e-login', {
+      timeout: 15_000
+    });
+    await expect(panel).toContainText('请在浏览器中打开登录链接完成登录，完成后会自动检测登录状态。');
+    await expect(panel).toContainText('请在浏览器中完成登录');
+    await expect(panel).toContainText('不会读取或展示账号信息');
+    await expect(panel.getByRole('button', { name: '复制链接', exact: true })).toBeVisible();
+    await expect(card.getByTestId('external-agent-open-login-qoder-cn')).toBeVisible();
+    await expect(card.getByTestId('external-agent-cancel-login-qoder-cn')).toBeVisible();
+    await expect(card).not.toContainText('fixture-account');
+    await expect(card).not.toContainText('fixture@example.test');
+    expect(existsSync(fixture.loginPidPath)).toBe(true);
+    const hangPid = Number.parseInt(readFileSync(fixture.loginPidPath, 'utf8'), 10);
+    expect(hangPid).toBeGreaterThan(0);
+
+    await card.getByTestId('external-agent-cancel-login-qoder-cn').click();
+    await expect(panel).toContainText('已取消登录。', { timeout: 15_000 });
+    await expect(card.getByTestId('external-agent-cancel-login-qoder-cn')).toHaveCount(0);
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('需要登录');
+    const alive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    await expect.poll(() => alive(hangPid), { timeout: 5000 }).toBe(false);
+
+    setQoderLoginMode(fixture, 'wait');
+    await card.getByTestId('external-agent-login-qoder-cn').click();
+    await expect(url).toHaveText('https://qoder.com.cn/device/selectAccounts?code=cotask-e2e-login', {
+      timeout: 15_000
+    });
+    releaseQoderLogin(fixture);
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('已就绪', {
+      timeout: 15_000
+    });
+    expect(existsSync(fixture.userFile)).toBe(true);
+
+    const toggle = card.getByTestId('external-agent-toggle-qoder-cn');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(card.getByTestId('external-agent-login-panel-qoder-cn')).toContainText(
+      '登录成功，已更新登录状态。'
+    );
+    await expect(card.getByTestId('external-agent-auth-qoder-cn')).toContainText(
+      '登录状态：已登录（不展示账号信息）'
+    );
+    await expect(card.getByTestId('external-agent-logout-qoder-cn')).toBeVisible();
+    await expect(card).not.toContainText('fixture-account');
+    await expect(card).not.toContainText('fixture@example.test');
+
+    const loginInvocations = readInvocations(fixture).filter((entry) => entry.args.includes('login'));
+    expect(loginInvocations.length).toBeGreaterThanOrEqual(2);
+    const allArgs = readInvocations(fixture).flatMap((entry) => entry.args);
+    for (const forbidden of ['--yolo', '--dangerously-skip-permissions', 'update', 'install']) {
+      expect(allArgs).not.toContain(forbidden);
+    }
+    expect(JSON.stringify(readInvocations(fixture))).not.toContain('fixture@example.test');
   });
 
   test('已就绪：折叠/展开、详情、更新提示、重新检测、启用开关、验证 ACP 与路径覆盖', async () => {

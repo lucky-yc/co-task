@@ -3,9 +3,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  buildSanitizedCommandEnv,
   detectExternalAgent,
   parseStatusJson,
+  probeQoderCnLoginStatus,
+  qoderCnCredentialFilePaths,
   resolveExternalAgentProbeCwd,
+  resolveQoderCnConfigDir,
   runCommandProbe,
   type CommandProbeOptions,
   type CommandProbeResult,
@@ -18,7 +22,10 @@ import {
   parseSemver
 } from '../../src/main/services/external-agents/update-checker';
 import {
+  buildQoderCnLoginSpec,
   buildQoderCnSpawnSpec,
+  extractQoderCnLoginUrl,
+  isAllowedQoderCnLoginUrl,
   isQoderCnAuthError,
   qoderCnPermissionPlan,
   withQoderCnAuthHint
@@ -692,5 +699,195 @@ describe('qoder-cn ACP helpers', () => {
     );
     expect(withQoderCnAuthHint('请先运行 qodercn login')).toBe('请先运行 qodercn login');
     expect(withQoderCnAuthHint('network timeout')).toBe('network timeout');
+  });
+
+  it('builds login specs without --acp/yolo and validates login URLs strictly', () => {
+    const selfNode = buildQoderCnLoginSpec({
+      kind: 'node',
+      command: process.execPath,
+      args: ['C:\\pkg\\dispatcher.cjs'],
+      installChannel: 'npm',
+      entryPath: 'C:\\pkg\\dispatcher.cjs'
+    });
+    expect(selfNode).toEqual({
+      command: process.execPath,
+      args: ['C:\\pkg\\dispatcher.cjs', 'login'],
+      env: { ELECTRON_RUN_AS_NODE: '1' }
+    });
+    const native = buildQoderCnLoginSpec({
+      kind: 'native',
+      command: 'C:\\tools\\qoderclicn.exe',
+      args: [],
+      installChannel: 'native'
+    });
+    expect(native).toEqual({ command: 'C:\\tools\\qoderclicn.exe', args: ['login'], env: {} });
+    for (const spec of [selfNode, native]) {
+      expect(spec.args).not.toContain('--acp');
+      expect(spec.args).not.toContain('--yolo');
+      expect(spec.args).not.toContain('--dangerously-skip-permissions');
+    }
+
+    expect(isAllowedQoderCnLoginUrl('https://qoder.cn/device/selectAccounts?code=abc')).toBe(true);
+    expect(isAllowedQoderCnLoginUrl('https://auth.qoder.com.cn/login?state=1')).toBe(true);
+    expect(isAllowedQoderCnLoginUrl('http://qoder.com.cn/login')).toBe(false);
+    expect(isAllowedQoderCnLoginUrl('https://evil-qoder.com.cn/login')).toBe(false);
+    expect(isAllowedQoderCnLoginUrl('https://qoder.com.cn.evil.example/login')).toBe(false);
+    expect(isAllowedQoderCnLoginUrl('https://user:pass@qoder.com.cn/login')).toBe(false);
+    expect(isAllowedQoderCnLoginUrl('https://qoder.com.cn:8443/login')).toBe(false);
+    expect(isAllowedQoderCnLoginUrl('javascript:alert(1)')).toBe(false);
+
+    expect(
+      extractQoderCnLoginUrl(
+        'Starting browser login...\n  https://qoder.com.cn/device/selectAccounts?code=abc\nWaiting...'
+      )
+    ).toBe('https://qoder.com.cn/device/selectAccounts?code=abc');
+    expect(
+      extractQoderCnLoginUrl('open (https://qoder.cn/login?state=xyz). then continue')
+    ).toBe('https://qoder.cn/login?state=xyz');
+    expect(
+      extractQoderCnLoginUrl('https://evil.example/login then https://qoder.cn/login?state=ok')
+    ).toBe('https://qoder.cn/login?state=ok');
+    expect(extractQoderCnLoginUrl('no url here')).toBeNull();
+  });
+});
+
+describe('qoder-cn config dir and status probe helpers', () => {
+  it('resolves the CLI config directory, validates the dir name and lists exact credential files', () => {
+    const root = makeTempDir();
+    expect(
+      resolveQoderCnConfigDir({ QODERCN_CONFIG_DIR: path.join(root, 'custom') }, 'win32')
+    ).toBe(path.resolve(root, 'custom'));
+    expect(
+      resolveQoderCnConfigDir(
+        { USERPROFILE: path.join(root, 'home'), HOME: path.join(root, 'home') },
+        'win32'
+      )
+    ).toBe(path.join(root, 'home', '.qoder-cn'));
+    expect(
+      resolveQoderCnConfigDir({ QODERCN_CLI_HOME: path.join(root, 'cli-home'), HOME: '/ignored' }, 'linux')
+    ).toBe(path.join(root, 'cli-home', '.qoder-cn'));
+    expect(
+      resolveQoderCnConfigDir(
+        { QODERCN_CLI_HOME: path.join(root, 'cli-home'), QODERCN_CONFIG_DIR_NAME: 'custom-dir' },
+        'linux'
+      )
+    ).toBe(path.join(root, 'cli-home', 'custom-dir'));
+    for (const unsafe of ['..', '.', 'a/b', 'a\\b', '../escape', 'bad name', '']) {
+      expect(
+        resolveQoderCnConfigDir(
+          { QODERCN_CLI_HOME: path.join(root, 'cli-home'), QODERCN_CONFIG_DIR_NAME: unsafe },
+          'linux'
+        )
+      ).toBe(path.join(root, 'cli-home', '.qoder-cn'));
+    }
+    const configDir = path.join(root, 'config');
+    expect(
+      qoderCnCredentialFilePaths({ QODERCN_CONFIG_DIR: configDir }, 'win32')
+    ).toEqual([
+      path.join(configDir, '.auth', 'user'),
+      path.join(configDir, '.auth', 'user.daily'),
+      path.join(configDir, '.auth', 'user.test'),
+      path.join(configDir, 'qoder_oauth_creds.json')
+    ]);
+  });
+
+  it('sanitizes provided base env for child probes and retains non-sensitive config overrides', async () => {
+    const root = makeTempDir();
+    const cwd = makeTempDir();
+    const sanitized = buildSanitizedCommandEnv(
+      {
+        PATH: process.env.PATH,
+        HOME: root,
+        QODERCN_CONFIG_DIR: path.join(root, 'cfg'),
+        MY_TEST_TOKEN: 'secret-token',
+        QODERCN_FIXTURE_LOGIN: '1'
+      },
+      { ELECTRON_RUN_AS_NODE: '1' }
+    );
+    expect(sanitized.HOME).toBe(root);
+    expect(sanitized.QODERCN_CONFIG_DIR).toBe(path.join(root, 'cfg'));
+    expect(sanitized.QODERCN_FIXTURE_LOGIN).toBe('1');
+    expect(sanitized.ELECTRON_RUN_AS_NODE).toBe('1');
+    expect(sanitized.MY_TEST_TOKEN).toBeUndefined();
+
+    const probe = await runCommandProbe(
+      process.execPath,
+      [
+        '-e',
+        'process.stdout.write(JSON.stringify({ home: process.env.HOME ?? null, token: process.env.MY_TEST_TOKEN ?? null, cfg: process.env.QODERCN_CONFIG_DIR ?? null }))'
+      ],
+      {
+        timeoutMs: 5000,
+        cwd,
+        baseEnv: {
+          PATH: process.env.PATH,
+          HOME: root,
+          QODERCN_CONFIG_DIR: path.join(root, 'cfg'),
+          MY_TEST_TOKEN: 'must-not-leak'
+        }
+      }
+    );
+    expect(probe.exitCode).toBe(0);
+    expect(JSON.parse(probe.stdout)).toEqual({
+      home: root,
+      token: null,
+      cfg: path.join(root, 'cfg')
+    });
+  });
+
+  it('probes login status and degrades to null on failure or unavailable cwd', async () => {
+    const launcher = {
+      kind: 'native' as const,
+      command: 'qoderclicn',
+      args: [],
+      installChannel: 'native' as const
+    };
+    const runner = (result: CommandProbeResult): CommandRunner => async (_command, args) => {
+      expect(args).toEqual(['status', '-o', 'json']);
+      return result;
+    };
+    const cwd = makeTempDir();
+    await expect(
+      probeQoderCnLoginStatus({
+        launcher,
+        cwd,
+        runCommand: runner({ stdout: '{"logged_in":true,"username":"secret"}', stderr: '', exitCode: 0, timedOut: false })
+      })
+    ).resolves.toBe(true);
+    await expect(
+      probeQoderCnLoginStatus({
+        launcher,
+        cwd,
+        runCommand: runner({ stdout: '{"logged_in":false}', stderr: '', exitCode: 0, timedOut: false })
+      })
+    ).resolves.toBe(false);
+    await expect(
+      probeQoderCnLoginStatus({
+        launcher,
+        cwd,
+        runCommand: runner({ stdout: '', stderr: 'fail', exitCode: 1, timedOut: false })
+      })
+    ).resolves.toBeNull();
+    await expect(
+      probeQoderCnLoginStatus({
+        launcher,
+        cwd,
+        runCommand: runner({ stdout: '', stderr: '', exitCode: null, timedOut: true })
+      })
+    ).resolves.toBeNull();
+    const notADirectory = path.join(makeTempDir(), 'file');
+    writeFileSync(notADirectory, 'x', 'utf8');
+    let called = false;
+    await expect(
+      probeQoderCnLoginStatus({
+        launcher,
+        cwd: notADirectory,
+        runCommand: async () => {
+          called = true;
+          return { stdout: '{"logged_in":true}', stderr: '', exitCode: 0, timedOut: false };
+        }
+      })
+    ).resolves.toBeNull();
+    expect(called).toBe(false);
   });
 });

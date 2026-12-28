@@ -9,12 +9,19 @@ import {
   nativeTheme,
   Notification as ElectronNotification,
   safeStorage,
-  session
+  session,
+  shell
 } from 'electron';
 import { IPC_CHANNELS, type AppearancePatch, type OnboardingState, type SystemStatus } from '@cotask/core';
 import { resolveAppIconPath } from './app-icon';
 import { createSettingsRepo, openAppDatabase, type AppDatabase } from './db';
-import { broadcastAppearance, broadcastSessionEvent, broadcastWorkspaceChanged, registerIpcHandlers } from './ipc/register';
+import {
+  broadcastAppearance,
+  broadcastExternalAgentLoginEvent,
+  broadcastSessionEvent,
+  broadcastWorkspaceChanged,
+  registerIpcHandlers
+} from './ipc/register';
 import type { IpcHandlers } from './ipc/router';
 import { resolveDataDir } from './paths';
 import { registerAppProtocol } from './protocol';
@@ -281,6 +288,13 @@ async function startDesktopServices(): Promise<void> {
       ...(smokeHooks.bridge ? { smokeBridge: { outPath: smokeHooks.bridge.outPath } } : {}),
       broadcastSessionEvent,
       broadcastWorkspaceChanged,
+      broadcastExternalAgentLoginEvent,
+      openExternalUrl: async (url) => {
+        if (!url.startsWith('https://')) {
+          throw new Error('unsupported external url');
+        }
+        await shell.openExternal(url);
+      },
       notify: (input) => {
         notificationService?.notify(input);
       },

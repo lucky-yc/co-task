@@ -14,7 +14,7 @@ CoTask 已具备 ACP v1 宿主（`packages/acp-host`）与会话管理器（`app
   - 原生/手动可执行文件：`{ command: exe, args: ['--acp'] }`；
   - npm shim：`{ command: nodeAbs, args: [entryJs, '--acp'] }`；若使用 Electron 可执行文件作为 Node，会话启动器保留 `ELECTRON_RUN_AS_NODE=1`（沿用现有机制）。
 - 始终 `shell: false`，argv 固定以 `--acp` 结尾；**不注入 `--yolo`、`--dangerously-skip-permissions` 或任何默认放行参数**。
-- 保留用户默认的 `QODERCN_CONFIG_DIR` / `~/.qoder-cn` 登录态；不读取、不复制、不注入 `.auth/` 凭据；不自动拉起浏览器登录。
+- 保留用户默认的 `QODERCN_CONFIG_DIR` / `~/.qoder-cn` 登录态；不读取、不复制、不注入 `.auth/` 凭据；不自动拉起浏览器登录。（ADR-0027 起：用户显式点击「登录」时由主进程启动 `[...launcher.args, 'login']` 并经显式 IPC 打开允许的 HTTPS 登录链接；退出登录仅删除精确凭据文件而不读取内容，认证/登录变更后仍需重启已运行会话生效。）
 - 启动器写入 `agents.command/args`，现有 `SessionManager.spawnHostFor` 与 `probeAgent` 直接复用，避免第二套会话实现；会话创建/探测前 preflight 检查外部 Agent 行存在、enabled、可执行文件/入口仍存在，失败给出中文可操作提示并指向「设置 → 外部智能体」（ADR-0025 起由原「智能体 → 外部智能体」迁移）。
 - 进程退出/取消/超时沿用 `@cotask/acp-host` 的进程树终止（Windows `taskkill /T /F`，POSIX 进程组信号）。
 
@@ -30,7 +30,7 @@ CoTask 已具备 ACP v1 宿主（`packages/acp-host`）与会话管理器（`app
 - 仅展示握手能力快照中声明的能力；`availableModels/configOptions` 动态读取允许空模型列表（免费账号可能为空）并快速返回。
 - 事件流容错：`session/update` 未知类型归一化记录脱敏摘要；`session/request_permission` 走现有权限经纪；`session/cancel`、`session/resume`、MCP 服务器注入沿用现有 ACP 宿主。
 - **已接受限制（elicitation）**：`@agentclientprotocol/sdk` 仅在提供处理器时声明表单 `elicitation/create` 能力；桌面当前没有表单 UI 与处理器，因此不声明该能力并对 elicitation 请求安全拒绝（decline）。真实 Qoder 若依赖表单 elicitation（如 AskUserQuestion）的流程未验证、不进入等待用户输入状态；基础 ACP 握手/会话/权限/取消/恢复不受影响。若后续需要该交互，需单独设计表单 UI 与权限/输入校验后再启用。
-- 认证/登录失败（HTTP 401/authRequired/未登录错误）映射为中文提示“请先在终端运行 `qodercn login` 后重新验证”，不展示/记录敏感错误体。
+- 认证/登录失败（HTTP 401/authRequired/未登录错误）映射为中文提示“请先在终端运行 `qodercn login` 后重新验证”，不展示/记录敏感错误体；额度/积分耗尽（403 + pricingUrl）仍显示上游错误，用户可在「设置 → 外部智能体」退出并重新登录（ADR-0027）。
 
 ### 4. 测试与证据口径
 - 单测覆盖 launcher 两种形态的 spawn 参数、无 shell、不传 `--yolo`、权限映射、认证错误映射、status 解析降级。

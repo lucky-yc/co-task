@@ -5165,6 +5165,94 @@ ol {
   color: var(--text-secondary);
 }
 
+.settings-external-auth {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-inset);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.settings-external-auth__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-external-auth__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.settings-external-login {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-inset);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.settings-external-login--error {
+  border-color: color-mix(in srgb, var(--status-red) 40%, var(--border));
+  background: var(--status-red-soft);
+  color: var(--status-red-ink);
+}
+
+.settings-external-login--success {
+  border-color: color-mix(in srgb, var(--status-green) 40%, var(--border));
+  background: var(--status-green-soft);
+  color: var(--status-green-ink);
+}
+
+.settings-external-login__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-external-login__url {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-external-login__url code {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--code-border);
+  border-radius: 7px;
+  background: var(--code-bg);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.settings-external-login__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .settings-external-details {
   min-width: 0;
   font-size: var(--text-xs);

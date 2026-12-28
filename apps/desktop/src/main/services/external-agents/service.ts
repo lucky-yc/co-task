@@ -1,4 +1,5 @@
-import { mkdirSync } from 'node:fs';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -7,6 +8,7 @@ import {
   externalAgentRuntimeSettingsSchema,
   type ExternalAgentDto,
   type ExternalAgentLauncherKind,
+  type ExternalAgentLoginState,
   type ExternalAgentModelOption,
   type ExternalAgentProviderId,
   type ExternalAgentRuntimeSettings,
@@ -14,7 +16,7 @@ import {
   type ExternalAgentUpdateStatus,
   type WorkspaceChangeScope
 } from '@cotask/core';
-import { spawnAcpAgent, type AcpHostSession } from '@cotask/acp-host';
+import { killProcessTree, spawnAcpAgent, type AcpHostSession } from '@cotask/acp-host';
 import type { AppDatabase } from '../../db/database';
 import {
   getExternalAgentRecord,
@@ -24,12 +26,22 @@ import {
 import { syncExternalAgentAgentRecord } from '../../db/repos/agents';
 import { createSettingsRepo } from '../../db/repos/settings';
 import {
+  buildSanitizedCommandEnv,
   detectExternalAgent,
+  probeQoderCnLoginStatus,
+  qoderCnCredentialFilePaths,
+  type CommandRunner,
   type ExternalAgentDetection,
   type ExternalAgentLauncher
 } from './qodercn-detector';
 import { checkQoderCnUpdate } from './update-checker';
-import { buildQoderCnSpawnSpec, withQoderCnAuthHint } from './qodercn-acp';
+import {
+  buildQoderCnLoginSpec,
+  buildQoderCnSpawnSpec,
+  extractQoderCnLoginUrl,
+  normalizeAllowedQoderCnLoginUrl,
+  withQoderCnAuthHint
+} from './qodercn-acp';
 import { extractModelOptions } from './model-options';
 import {
   externalAgentsAgentId,
@@ -51,10 +63,18 @@ export interface ExternalAgentServiceOptions {
   startupDelayMs?: number;
   cacheDir?: string;
   detect?: typeof detectExternalAgent;
+  runCommand?: CommandRunner;
+  loginTimeoutMs?: number;
+  emitLoginEvent?: (state: ExternalAgentLoginState) => void;
   log?: (message: string) => void;
 }
 
 const DETECT_COOLDOWN_MS = 5000;
+const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
+const LOGIN_OUTPUT_CAP = 32 * 1024;
+const LOGIN_FAILED_MESSAGE = '登录失败，请稍后重试或在终端运行 qodercn login。';
+const LOGIN_TIMEOUT_MESSAGE = '登录超时，请重试或在终端运行 qodercn login。';
+const LOGIN_WAITING_MESSAGE = '请在浏览器中打开登录链接完成登录，完成后会自动检测登录状态。';
 const RUNTIME_SETTINGS_KEY = 'external-agent-runtime-settings';
 const runtimeEntrySchema = externalAgentRuntimeSettingsSchema.omit({ providerId: true });
 type RuntimeEntry = ReturnType<typeof runtimeEntrySchema.parse>;
@@ -173,6 +193,38 @@ function sanitizeFailureMessage(message: string): string {
   return withQoderCnAuthHint(firstLine.trim().slice(0, 400));
 }
 
+function statusForLogin(loggedIn: boolean | null): ExternalAgentStatus {
+  return loggedIn === true ? 'ready' : loggedIn === false ? 'needs_login' : 'installed';
+}
+
+function isInstalledStatus(status: string): boolean {
+  const normalized = normalizeStatus(status);
+  return normalized === 'installed' || normalized === 'needs_login' || normalized === 'ready';
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+}
+
+interface LoginRun {
+  providerId: ExternalAgentProviderId;
+  launcher: ExternalAgentLauncher;
+  child: ChildProcess;
+  epoch: number;
+  targetIdentity: string;
+  output: string;
+  loginUrl: string | null;
+  timer: NodeJS.Timeout | null;
+  finalized: boolean;
+  cancelRequested: boolean;
+  exited: Promise<void>;
+  resolveExited: () => void;
+  killPromise: Promise<void> | null;
+}
+
 export class ExternalAgentService {
   private readonly appDb: AppDatabase;
   private readonly workspaceId: string;
@@ -186,8 +238,15 @@ export class ExternalAgentService {
   private readonly startupDelayMs: number;
   private readonly cacheDir?: string;
   private readonly detectImpl: typeof detectExternalAgent;
+  private readonly runCommand?: CommandRunner;
+  private readonly loginTimeoutMs: number;
+  private readonly emitLoginEvent?: (state: ExternalAgentLoginState) => void;
   private readonly log: (message: string) => void;
   private readonly settingsRepo: ReturnType<typeof createSettingsRepo>;
+  private readonly loginRuns = new Map<ExternalAgentProviderId, LoginRun>();
+  private readonly loginStates = new Map<ExternalAgentProviderId, ExternalAgentLoginState>();
+  private readonly loginTerminations = new Map<ExternalAgentProviderId, Promise<void>>();
+  private readonly loginEpochs = new Map<ExternalAgentProviderId, number>();
   private readonly detectInFlight = new Map<string, DetectInFlightEntry>();
   private readonly updateInFlight = new Map<string, Promise<ExternalAgentDto>>();
   private readonly modelListInFlight = new Map<
@@ -211,6 +270,9 @@ export class ExternalAgentService {
     this.startupDelayMs = options.startupDelayMs ?? 3000;
     this.cacheDir = options.cacheDir;
     this.detectImpl = options.detect ?? detectExternalAgent;
+    this.runCommand = options.runCommand;
+    this.loginTimeoutMs = options.loginTimeoutMs ?? LOGIN_TIMEOUT_MS;
+    this.emitLoginEvent = options.emitLoginEvent;
     this.log = options.log ?? ((message) => console.warn(`[cotask] ${message}`));
     this.settingsRepo = createSettingsRepo(this.appDb);
   }
@@ -455,6 +517,7 @@ export class ExternalAgentService {
         ...(this.env ? { env: this.env } : {}),
         ...(this.platform ? { platform: this.platform } : {}),
         ...(this.cacheDir ? { cwd: this.cacheDir } : {}),
+        ...(this.runCommand ? { runCommand: this.runCommand } : {}),
         now: this.now
       });
     } catch (error) {
@@ -758,6 +821,424 @@ export class ExternalAgentService {
     return this.toDto(provider, row);
   }
 
+  private requireInstalledLauncher(
+    provider: ExternalAgentProviderDefinition,
+    providerId: ExternalAgentProviderId,
+    actionLabel: string
+  ): { record: ExternalAgentRecord; launcher: ExternalAgentLauncher } {
+    const record = this.recordOrNull(providerId);
+    const launcher = record ? parseLauncher(record.launcherJson) : null;
+    if (!record || !launcher || !isInstalledStatus(record.status)) {
+      throw new AppError('CONFLICT', `未检测到可用的 ${provider.name} CLI，无法${actionLabel}`);
+    }
+    return { record, launcher };
+  }
+
+  private bumpLoginEpoch(providerId: ExternalAgentProviderId): number {
+    const next = (this.loginEpochs.get(providerId) ?? 0) + 1;
+    this.loginEpochs.set(providerId, next);
+    return next;
+  }
+
+  private isLoginEpoch(providerId: ExternalAgentProviderId, epoch: number): boolean {
+    return (this.loginEpochs.get(providerId) ?? 0) === epoch;
+  }
+
+  private currentLoginState(providerId: ExternalAgentProviderId): ExternalAgentLoginState {
+    return (
+      this.loginStates.get(providerId) ?? {
+        providerId,
+        state: 'idle',
+        loginUrl: null,
+        message: null
+      }
+    );
+  }
+
+  private setLoginState(
+    providerId: ExternalAgentProviderId,
+    patch: {
+      state: ExternalAgentLoginState['state'];
+      loginUrl: string | null;
+      message: string | null;
+    }
+  ): ExternalAgentLoginState {
+    const next: ExternalAgentLoginState = { providerId, ...patch };
+    this.loginStates.set(providerId, next);
+    try {
+      this.emitLoginEvent?.(next);
+    } catch (error) {
+      this.log(`external agent login event failed: ${error instanceof Error ? error.name : 'unknown'}`);
+    }
+    return next;
+  }
+
+  private async probeLoginStatus(launcher: ExternalAgentLauncher): Promise<boolean | null> {
+    try {
+      return await probeQoderCnLoginStatus({
+        launcher,
+        ...(this.env ? { env: this.env } : {}),
+        ...(this.platform ? { platform: this.platform } : {}),
+        ...(this.cacheDir ? { cwd: this.cacheDir } : {}),
+        ...(this.runCommand ? { runCommand: this.runCommand } : {})
+      });
+    } catch (error) {
+      this.log(`external agent status probe failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      return null;
+    }
+  }
+
+  private killRunChild(run: LoginRun): Promise<void> {
+    if (run.killPromise) return run.killPromise;
+    run.killPromise = (async () => {
+      const pid = run.child.pid;
+      if (pid !== undefined) {
+        try {
+          await killProcessTree(pid, run.child);
+        } catch {
+          try {
+            run.child.kill('SIGKILL');
+          } catch {
+            // Already gone.
+          }
+        }
+      }
+      await Promise.race([run.exited, delay(1500)]);
+    })();
+    return run.killPromise;
+  }
+
+  private abortLoginRun(
+    run: LoginRun,
+    state: 'failed' | 'cancelled',
+    message: string
+  ): ExternalAgentLoginState {
+    if (!run.finalized) {
+      run.finalized = true;
+      run.cancelRequested = state === 'cancelled';
+      if (run.timer) {
+        clearTimeout(run.timer);
+        run.timer = null;
+      }
+      this.bumpLoginEpoch(run.providerId);
+      if (this.loginRuns.get(run.providerId) === run) {
+        this.loginRuns.delete(run.providerId);
+      }
+    }
+    const next = this.setLoginState(run.providerId, { state, loginUrl: null, message });
+    const termination = this.killRunChild(run)
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.loginTerminations.get(run.providerId) === termination) {
+          this.loginTerminations.delete(run.providerId);
+        }
+      });
+    this.loginTerminations.set(run.providerId, termination);
+    void termination;
+    return next;
+  }
+
+  private async finalizeLoginRun(
+    run: LoginRun,
+    outcome: 'exited' | 'error',
+    exitCode: number | null
+  ): Promise<void> {
+    if (run.finalized) return;
+    run.finalized = true;
+    if (run.timer) {
+      clearTimeout(run.timer);
+      run.timer = null;
+    }
+    const providerId = run.providerId;
+    if (this.loginRuns.get(providerId) === run) {
+      this.loginRuns.delete(providerId);
+    }
+    if (outcome === 'error' || exitCode !== 0) {
+      this.setLoginState(providerId, {
+        state: 'failed',
+        loginUrl: null,
+        message: LOGIN_FAILED_MESSAGE
+      });
+      return;
+    }
+    const probed = await this.probeLoginStatus(run.launcher);
+    if (!this.isLoginEpoch(providerId, run.epoch)) return;
+    const provider = this.provider(providerId);
+    const latest = this.recordOrNull(providerId);
+    if (latest && targetIdentity(latest) === run.targetIdentity) {
+      const nowIso = this.now().toISOString();
+      const nextStatus = statusForLogin(probed);
+      const authChanged = latest.loggedIn !== probed || normalizeStatus(latest.status) !== nextStatus;
+      const row: ExternalAgentRecord = {
+        ...latest,
+        status: nextStatus,
+        loggedIn: probed,
+        accountLabel: null,
+        acpReady: authChanged && probed === true ? null : latest.acpReady,
+        lastVerifiedAt: authChanged && probed === true ? null : latest.lastVerifiedAt,
+        lastError: probed === null ? '无法确认登录状态（CLI 状态探测失败）' : null,
+        updatedAt: nowIso
+      };
+      if (this.appDb.status === 'ready') {
+        saveExternalAgentRecord(this.appDb, row);
+        this.syncInternalAgent(provider, row);
+      }
+      this.emitChanged();
+    }
+    if (probed === true) {
+      this.setLoginState(providerId, {
+        state: 'succeeded',
+        loginUrl: null,
+        message: '登录成功，已更新登录状态。'
+      });
+    } else if (probed === false) {
+      this.setLoginState(providerId, {
+        state: 'failed',
+        loginUrl: null,
+        message: '登录未完成，请重试或在终端运行 qodercn login。'
+      });
+    } else {
+      this.setLoginState(providerId, {
+        state: 'failed',
+        loginUrl: null,
+        message: '登录命令已结束，但无法确认登录状态，请重试检测。'
+      });
+    }
+  }
+
+  async checkLogin(providerId: ExternalAgentProviderId): Promise<ExternalAgentDto> {
+    const provider = this.provider(providerId);
+    const { record, launcher } = this.requireInstalledLauncher(provider, providerId, '检测登录状态');
+    const identity = targetIdentity(record);
+    const probed = await this.probeLoginStatus(launcher);
+    const latest = this.recordOrNull(providerId);
+    if (latest && targetIdentity(latest) !== identity) {
+      return this.toDto(provider, latest);
+    }
+    const base = latest ?? record;
+    const nowIso = this.now().toISOString();
+    const row: ExternalAgentRecord = {
+      ...base,
+      status: statusForLogin(probed),
+      loggedIn: probed,
+      accountLabel: null,
+      lastError: probed === null ? '无法确认登录状态（CLI 状态探测失败）' : null,
+      updatedAt: nowIso
+    };
+    if (this.appDb.status === 'ready') {
+      saveExternalAgentRecord(this.appDb, row);
+      this.syncInternalAgent(provider, row);
+    }
+    this.emitChanged();
+    return this.toDto(provider, row);
+  }
+
+  getLoginState(providerId: ExternalAgentProviderId): ExternalAgentLoginState {
+    this.provider(providerId);
+    return this.currentLoginState(providerId);
+  }
+
+  getActiveLoginUrl(providerId: ExternalAgentProviderId): string | null {
+    this.provider(providerId);
+    const state = this.currentLoginState(providerId);
+    if (state.state !== 'starting' && state.state !== 'waiting') return null;
+    if (!state.loginUrl) return null;
+    return normalizeAllowedQoderCnLoginUrl(state.loginUrl);
+  }
+
+  async startLogin(providerId: ExternalAgentProviderId): Promise<{ login: ExternalAgentLoginState }> {
+    const provider = this.provider(providerId);
+    const pendingTermination = this.loginTerminations.get(providerId);
+    if (pendingTermination) {
+      await pendingTermination.catch(() => undefined);
+    }
+    const active = this.loginRuns.get(providerId);
+    if (active && !active.finalized) {
+      return { login: this.currentLoginState(providerId) };
+    }
+    const { record, launcher } = this.requireInstalledLauncher(provider, providerId, '登录');
+    if (record.loggedIn === true) {
+      return {
+        login: this.setLoginState(providerId, {
+          state: 'succeeded',
+          loginUrl: null,
+          message: '当前已登录；如需切换账号，请先退出登录。'
+        })
+      };
+    }
+    let spec: ReturnType<typeof buildQoderCnLoginSpec>;
+    try {
+      spec = buildQoderCnLoginSpec(launcher);
+    } catch (error) {
+      throw new AppError('CONFLICT', `${provider.name} 启动器不受支持，无法登录`, { cause: error });
+    }
+    const cwd = this.cacheDir
+      ? path.join(this.cacheDir, 'login')
+      : path.join(tmpdir(), 'cotask-external-agent-login');
+    try {
+      mkdirSync(cwd, { recursive: true });
+      if (!statSync(cwd).isDirectory()) throw new Error('登录工作目录不是目录');
+    } catch (error) {
+      throw new AppError('INTERNAL', '登录工作目录不可用，无法启动登录', { cause: error });
+    }
+    const epoch = this.bumpLoginEpoch(providerId);
+    const identity = targetIdentity(record);
+    this.setLoginState(providerId, {
+      state: 'starting',
+      loginUrl: null,
+      message: '正在启动登录流程…'
+    });
+    let child: ChildProcess;
+    try {
+      child = spawn(spec.command, spec.args, {
+        env: buildSanitizedCommandEnv(this.env, spec.env),
+        cwd,
+        detached: process.platform !== 'win32',
+        windowsHide: true,
+        shell: false,
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+    } catch {
+      return {
+        login: this.setLoginState(providerId, {
+          state: 'failed',
+          loginUrl: null,
+          message: LOGIN_FAILED_MESSAGE
+        })
+      };
+    }
+    let resolveExited!: () => void;
+    const exited = new Promise<void>((resolve) => {
+      resolveExited = resolve;
+    });
+    const run: LoginRun = {
+      providerId,
+      launcher,
+      child,
+      epoch,
+      targetIdentity: identity,
+      output: '',
+      loginUrl: null,
+      timer: null,
+      finalized: false,
+      cancelRequested: false,
+      exited,
+      resolveExited,
+      killPromise: null
+    };
+    this.loginRuns.set(providerId, run);
+    const appendOutput = (chunk: Buffer): void => {
+      if (run.finalized || run.loginUrl) return;
+      run.output += chunk.toString('utf8');
+      if (run.output.length > LOGIN_OUTPUT_CAP) {
+        run.output = run.output.slice(-LOGIN_OUTPUT_CAP);
+      }
+      const url = extractQoderCnLoginUrl(run.output);
+      if (url && !run.finalized) {
+        run.loginUrl = url;
+        this.setLoginState(providerId, {
+          state: 'waiting',
+          loginUrl: url,
+          message: LOGIN_WAITING_MESSAGE
+        });
+      }
+    };
+    child.stdout?.on('data', appendOutput);
+    child.stderr?.on('data', appendOutput);
+    child.once('error', () => {
+      resolveExited();
+      if (!run.finalized) void this.finalizeLoginRun(run, 'error', null);
+    });
+    child.once('close', (code) => {
+      resolveExited();
+      if (!run.finalized) void this.finalizeLoginRun(run, 'exited', code);
+    });
+    const timer = setTimeout(() => {
+      if (run.finalized) return;
+      this.abortLoginRun(run, 'failed', LOGIN_TIMEOUT_MESSAGE);
+    }, Math.max(1, this.loginTimeoutMs));
+    timer.unref?.();
+    run.timer = timer;
+    return { login: this.currentLoginState(providerId) };
+  }
+
+  async cancelLogin(
+    providerId: ExternalAgentProviderId
+  ): Promise<{ login: ExternalAgentLoginState }> {
+    this.provider(providerId);
+    const active = this.loginRuns.get(providerId);
+    if (active && !active.finalized) {
+      return { login: this.abortLoginRun(active, 'cancelled', '已取消登录。') };
+    }
+    const current = this.currentLoginState(providerId);
+    if (current.state === 'starting' || current.state === 'waiting') {
+      return {
+        login: this.setLoginState(providerId, {
+          state: 'cancelled',
+          loginUrl: null,
+          message: '已取消登录。'
+        })
+      };
+    }
+    return { login: current };
+  }
+
+  async logout(providerId: ExternalAgentProviderId): Promise<ExternalAgentDto> {
+    const provider = this.provider(providerId);
+    const { launcher } = this.requireInstalledLauncher(provider, providerId, '退出登录');
+    this.bumpLoginEpoch(providerId);
+    const active = this.loginRuns.get(providerId);
+    if (active && !active.finalized) {
+      this.abortLoginRun(active, 'cancelled', '已取消登录。');
+    }
+    const pendingTermination = this.loginTerminations.get(providerId);
+    if (pendingTermination) {
+      await pendingTermination.catch(() => undefined);
+    }
+    const recordBefore = this.recordOrNull(providerId);
+    const baseBefore = recordBefore ?? defaultRecord(providerId, this.now().toISOString());
+    const identity = targetIdentity(baseBefore);
+    const credentialFiles = qoderCnCredentialFilePaths(
+      this.env ?? process.env,
+      this.platform ?? process.platform
+    );
+    try {
+      for (const file of credentialFiles) {
+        rmSync(file, { force: true });
+      }
+    } catch (error) {
+      throw new AppError('INTERNAL', '退出登录失败：无法删除本机登录凭据', { cause: error });
+    }
+    const probed = await this.probeLoginStatus(launcher);
+    const latest = this.recordOrNull(providerId);
+    if (latest && targetIdentity(latest) !== identity) {
+      return this.toDto(provider, latest);
+    }
+    const nowIso = this.now().toISOString();
+    const lastError =
+      probed === true
+        ? '已清除本机登录凭据，但检测到仍处于登录状态（可能由环境变量提供凭据）'
+        : probed === null
+          ? '已清除本机登录凭据，但无法确认当前登录状态'
+          : null;
+    const row: ExternalAgentRecord = {
+      ...(latest ?? baseBefore),
+      status: statusForLogin(probed),
+      loggedIn: probed,
+      accountLabel: null,
+      acpReady: null,
+      lastVerifiedAt: null,
+      lastError,
+      updatedAt: nowIso
+    };
+    if (this.appDb.status === 'ready') {
+      saveExternalAgentRecord(this.appDb, row);
+      this.syncInternalAgent(provider, row);
+    }
+    this.emitChanged();
+    return this.toDto(provider, row);
+  }
+
   scheduleStartupTasks(): void {
     if (this.disposed || this.startupTimer) return;
     const delay = Math.max(0, this.startupDelayMs);
@@ -778,6 +1259,18 @@ export class ExternalAgentService {
     if (this.startupTimer) {
       clearTimeout(this.startupTimer);
       this.startupTimer = null;
+    }
+    for (const run of [...this.loginRuns.values()]) {
+      if (run.finalized) continue;
+      run.finalized = true;
+      run.cancelRequested = true;
+      if (run.timer) {
+        clearTimeout(run.timer);
+        run.timer = null;
+      }
+      this.bumpLoginEpoch(run.providerId);
+      this.loginRuns.delete(run.providerId);
+      void this.killRunChild(run).catch(() => undefined);
     }
   }
 }

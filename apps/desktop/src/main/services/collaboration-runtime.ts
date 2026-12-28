@@ -5,6 +5,7 @@ import {
   IPC_CHANNELS,
   applyTaskTransition,
   type AgentDto,
+  type ExternalAgentLoginState,
   type ExternalAgentProviderId,
   type ExternalAgentRuntimeSettings,
   type McpAuditRecord,
@@ -88,6 +89,8 @@ export interface CollaborationRuntimeOptions {
   smokeBridge?: { outPath: string };
   broadcastSessionEvent: (envelope: SessionEventEnvelope) => void;
   broadcastWorkspaceChanged: (scopes: WorkspaceChangeScope[]) => void;
+  broadcastExternalAgentLoginEvent?: (state: ExternalAgentLoginState) => void;
+  openExternalUrl?: (url: string) => Promise<void> | void;
   notify?: (input: NotificationInput) => void;
   secretCipher?: SecretCipher;
   log?: (message: string) => void;
@@ -360,6 +363,9 @@ export async function createCollaborationRuntime(
     probeAgent: (agentId) => sessionManager.probeAgent(agentId),
     broadcast,
     cacheDir: join(options.dataDir, 'cache', 'external-agents'),
+    ...(options.broadcastExternalAgentLoginEvent
+      ? { emitLoginEvent: options.broadcastExternalAgentLoginEvent }
+      : {}),
     ...(externalAgentUpdateUrl ? { latestVersionUrl: externalAgentUpdateUrl } : {}),
     ...(process.env['COTASK_LOG_LEVEL'] === 'silent' ? {} : { log })
   });
@@ -572,6 +578,30 @@ export async function createCollaborationRuntime(
     [IPC_CHANNELS.externalAgentsSetRuntimeSettings]: (input) => ({
       settings: externalAgentService.setRuntimeSettings(input)
     }),
+    [IPC_CHANNELS.externalAgentsCheckLogin]: async (input) => ({
+      agent: await externalAgentService.checkLogin(input.providerId)
+    }),
+    [IPC_CHANNELS.externalAgentsStartLogin]: (input) =>
+      externalAgentService.startLogin(input.providerId),
+    [IPC_CHANNELS.externalAgentsCancelLogin]: (input) =>
+      externalAgentService.cancelLogin(input.providerId),
+    [IPC_CHANNELS.externalAgentsGetLoginState]: (input) => ({
+      login: externalAgentService.getLoginState(input.providerId)
+    }),
+    [IPC_CHANNELS.externalAgentsLogout]: async (input) => ({
+      agent: await externalAgentService.logout(input.providerId)
+    }),
+    [IPC_CHANNELS.externalAgentsOpenLoginUrl]: async (input) => {
+      const url = externalAgentService.getActiveLoginUrl(input.providerId);
+      if (!url) {
+        throw new AppError('CONFLICT', '当前没有可打开的登录链接');
+      }
+      if (!options.openExternalUrl) {
+        throw new AppError('INTERNAL', '当前环境无法打开浏览器');
+      }
+      await options.openExternalUrl(url);
+      return { opened: true as const };
+    },
     [IPC_CHANNELS.sessionsList]: () => ({ sessions: collabStore.listSessions(workspaceId) }),
     [IPC_CHANNELS.sessionsGet]: (input) => {
       const session = requireSession(input.sessionId);

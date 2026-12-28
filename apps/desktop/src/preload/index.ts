@@ -11,6 +11,9 @@ import type {
   DraftParseInput,
   DraftParseOutput,
   ExternalAgentInput,
+  ExternalAgentLoginOutput,
+  ExternalAgentLoginState,
+  ExternalAgentOpenLoginUrlOutput,
   ExternalAgentOutput,
   ExternalAgentSetEnabledInput,
   ExternalAgentSetExecutablePathInput,
@@ -139,6 +142,13 @@ const CHANNELS = {
   externalAgentsListModels: 'external-agents:list-models',
   externalAgentsGetRuntimeSettings: 'external-agents:get-runtime-settings',
   externalAgentsSetRuntimeSettings: 'external-agents:set-runtime-settings',
+  externalAgentsCheckLogin: 'external-agents:check-login',
+  externalAgentsStartLogin: 'external-agents:start-login',
+  externalAgentsCancelLogin: 'external-agents:cancel-login',
+  externalAgentsGetLoginState: 'external-agents:get-login-state',
+  externalAgentsLogout: 'external-agents:logout',
+  externalAgentsOpenLoginUrl: 'external-agents:open-login-url',
+  externalAgentsLoginEvent: 'external-agents:login-event',
   sessionsList: 'sessions:list',
   sessionsGet: 'sessions:get',
   sessionsStart: 'sessions:start',
@@ -288,7 +298,21 @@ const externalAgents = Object.freeze({
   setRuntimeSettings: (
     input: ExternalAgentRuntimeSettingsInput
   ): Promise<ExternalAgentRuntimeSettingsOutput> =>
-    invoke<ExternalAgentRuntimeSettingsOutput>(CHANNELS.externalAgentsSetRuntimeSettings, input)
+    invoke<ExternalAgentRuntimeSettingsOutput>(CHANNELS.externalAgentsSetRuntimeSettings, input),
+  checkLogin: (input: ExternalAgentInput): Promise<ExternalAgentOutput> =>
+    invoke<ExternalAgentOutput>(CHANNELS.externalAgentsCheckLogin, input),
+  startLogin: (input: ExternalAgentInput): Promise<ExternalAgentLoginOutput> =>
+    invoke<ExternalAgentLoginOutput>(CHANNELS.externalAgentsStartLogin, input),
+  cancelLogin: (input: ExternalAgentInput): Promise<ExternalAgentLoginOutput> =>
+    invoke<ExternalAgentLoginOutput>(CHANNELS.externalAgentsCancelLogin, input),
+  getLoginState: (input: ExternalAgentInput): Promise<ExternalAgentLoginOutput> =>
+    invoke<ExternalAgentLoginOutput>(CHANNELS.externalAgentsGetLoginState, input),
+  logout: (input: ExternalAgentInput): Promise<ExternalAgentOutput> =>
+    invoke<ExternalAgentOutput>(CHANNELS.externalAgentsLogout, input),
+  openLoginUrl: (input: ExternalAgentInput): Promise<ExternalAgentOpenLoginUrlOutput> =>
+    invoke<ExternalAgentOpenLoginUrlOutput>(CHANNELS.externalAgentsOpenLoginUrl, input),
+  onLoginEvent: (listener: (state: ExternalAgentLoginState) => void): (() => void) =>
+    subscribe<ExternalAgentLoginState>(CHANNELS.externalAgentsLoginEvent, listener)
 });
 
 const sessions = Object.freeze({

@@ -3,6 +3,7 @@ import type {
   ExternalAgentDefaultModel,
   ExternalAgentDto,
   ExternalAgentEffort,
+  ExternalAgentLoginState,
   ExternalAgentModelOption,
   ExternalAgentRuntimeSettings
 } from '@cotask/core';
@@ -18,6 +19,7 @@ import {
   ExternalLink,
   Info,
   LogIn,
+  LogOut,
   RefreshCw,
   Search,
   Settings,
@@ -733,6 +735,9 @@ export function ExternalAgentsSettings() {
     agent: ExternalAgentDto;
     settings: ExternalAgentRuntimeSettings;
   } | null>(null);
+  const [loginStates, setLoginStates] = useState<Record<string, ExternalAgentLoginState>>({});
+  const [logoutTarget, setLogoutTarget] = useState<ExternalAgentDto | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const api = window.api?.externalAgents;
   const mountedRef = useRef(true);
@@ -768,7 +773,24 @@ export function ExternalAgentsSettings() {
             loaded.agents.map((agent) => api.detect({ providerId: agent.providerId }))
           );
           if (!active) return;
-          setAgents(results.map((result) => result.agent));
+          const detectedAgents = results.map((result) => result.agent);
+          setAgents(detectedAgents);
+          const loginResults = await Promise.all(
+            detectedAgents.map((agent) =>
+              api
+                .getLoginState({ providerId: agent.providerId })
+                .then((result) => result.login)
+                .catch(() => null)
+            )
+          );
+          if (!active) return;
+          setLoginStates(
+            Object.fromEntries(
+              loginResults
+                .filter((login): login is ExternalAgentLoginState => login !== null)
+                .map((login) => [login.providerId, login])
+            )
+          );
         }
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : '检测外部智能体失败');
@@ -779,6 +801,21 @@ export function ExternalAgentsSettings() {
     return () => {
       active = false;
     };
+  }, [api]);
+
+  useEffect(() => {
+    if (!api) return;
+    return api.onLoginEvent((event) => {
+      setLoginStates((prev) => ({ ...prev, [event.providerId]: event }));
+      if (event.state === 'succeeded' || event.state === 'failed' || event.state === 'cancelled') {
+        void api
+          .list()
+          .then((result) => {
+            if (mountedRef.current) setAgents(result.agents);
+          })
+          .catch(() => undefined);
+      }
+    });
   }, [api]);
 
   const replaceAgent = (agent: ExternalAgentDto) => {
@@ -846,6 +883,70 @@ export function ExternalAgentsSettings() {
     }
   };
 
+  const startLogin = async (providerId: ExternalAgentDto['providerId']) => {
+    if (!api || busy) return;
+    setBusy(`${providerId}:login`);
+    setError(null);
+    try {
+      const result = await api.startLogin({ providerId });
+      if (!mountedRef.current) return;
+      setLoginStates((prev) => ({ ...prev, [providerId]: result.login }));
+    } catch (err) {
+      if (mountedRef.current) {
+        setError(err instanceof Error ? err.message : '登录失败');
+      }
+    } finally {
+      if (mountedRef.current) setBusy(null);
+    }
+  };
+
+  const cancelLogin = async (providerId: ExternalAgentDto['providerId']) => {
+    if (!api) return;
+    setError(null);
+    try {
+      const result = await api.cancelLogin({ providerId });
+      if (!mountedRef.current) return;
+      setLoginStates((prev) => ({ ...prev, [providerId]: result.login }));
+    } catch (err) {
+      if (mountedRef.current) {
+        setError(err instanceof Error ? err.message : '取消登录失败');
+      }
+    }
+  };
+
+  const openLoginUrl = async (providerId: ExternalAgentDto['providerId']) => {
+    if (!api) return;
+    setError(null);
+    try {
+      await api.openLoginUrl({ providerId });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '打开登录页面失败');
+    }
+  };
+
+  const confirmLogout = async () => {
+    if (!api || !logoutTarget || loggingOut) return;
+    const providerId = logoutTarget.providerId;
+    setLoggingOut(true);
+    setError(null);
+    try {
+      const result = await api.logout({ providerId });
+      if (!mountedRef.current) return;
+      replaceAgent(result.agent);
+      setLoginStates((prev) => ({
+        ...prev,
+        [providerId]: { providerId, state: 'idle', loginUrl: null, message: null }
+      }));
+      setLogoutTarget(null);
+    } catch (err) {
+      if (mountedRef.current) {
+        setError(err instanceof Error ? err.message : '退出登录失败');
+      }
+    } finally {
+      if (mountedRef.current) setLoggingOut(false);
+    }
+  };
+
   const copyText = async (key: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -906,7 +1007,7 @@ export function ExternalAgentsSettings() {
             <h3 id="settings-external-installed-heading">这台电脑上的外部智能体</h3>
             <p className="settings-external-hint">
               <Info size={13} aria-hidden="true" />
-              仅检测与提示更新，不会自动安装或升级 CLI，也不会读取 ~/.qoder-cn/.auth 目录。
+              仅检测与提示更新，不会自动安装或升级 CLI；检测不读取 ~/.qoder-cn/.auth 目录内容，退出登录仅删除本机凭据文件。
             </p>
           </div>
           <Button
@@ -946,6 +1047,9 @@ export function ExternalAgentsSettings() {
                 const bodyId = `external-agent-body-${agent.providerId}`;
                 const detailsOpen = detailsOpenMap[agent.providerId] ?? notInstalled;
                 const installOpen = installOpenMap[agent.providerId] ?? notInstalled;
+                const loginState = loginStates[agent.providerId];
+                const loginActive =
+                  loginState?.state === 'starting' || loginState?.state === 'waiting';
                 const updateLabel =
                   agent.updateStatus === 'update_available'
                     ? `发现新版本 ${agent.latestVersion ?? ''}`
@@ -1084,6 +1188,161 @@ export function ExternalAgentsSettings() {
                           />
                           <span>{meta.environment}</span>
                         </div>
+
+                        {!notInstalled ? (
+                          <div
+                            className="settings-external-auth"
+                            data-testid={`external-agent-auth-${agent.providerId}`}
+                          >
+                            <div className="settings-external-auth__status">
+                              <span
+                                className={cn(
+                                  'dot',
+                                  agent.loggedIn === true
+                                    ? 'dot--green'
+                                    : agent.loggedIn === false
+                                      ? 'dot--amber'
+                                      : 'dot--neutral'
+                                )}
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {agent.loggedIn === true
+                                  ? '登录状态：已登录（不展示账号信息）'
+                                  : agent.loggedIn === false
+                                    ? '登录状态：未登录'
+                                    : '登录状态：未知'}
+                              </span>
+                            </div>
+                            <div className="settings-external-auth__actions">
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={busy !== null}
+                                onClick={() =>
+                                  void runAction(agent.providerId, 'check-login', () =>
+                                    api.checkLogin({ providerId: agent.providerId })
+                                  )
+                                }
+                                data-testid={`external-agent-check-login-${agent.providerId}`}
+                              >
+                                <RefreshCw
+                                  size={14}
+                                  aria-hidden="true"
+                                  className={cn(
+                                    busy === `${agent.providerId}:check-login` && 'is-spinning'
+                                  )}
+                                />
+                                {busy === `${agent.providerId}:check-login`
+                                  ? '检测中…'
+                                  : '检测登录状态'}
+                              </Button>
+                              {agent.loggedIn === true ? (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={busy !== null}
+                                  onClick={() => setLogoutTarget(agent)}
+                                  data-testid={`external-agent-logout-${agent.providerId}`}
+                                >
+                                  <LogOut size={14} aria-hidden="true" />
+                                  退出登录
+                                </Button>
+                              ) : (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  disabled={busy !== null || loginActive}
+                                  onClick={() => void startLogin(agent.providerId)}
+                                  data-testid={`external-agent-login-${agent.providerId}`}
+                                >
+                                  <LogIn size={14} aria-hidden="true" />
+                                  {loginActive ? '等待登录…' : '登录'}
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        ) : null}
+
+                        {loginState && loginState.state !== 'idle' ? (
+                          <div
+                            className={cn(
+                              'settings-external-login',
+                              loginState.state === 'failed' && 'settings-external-login--error',
+                              loginState.state === 'succeeded' &&
+                                'settings-external-login--success'
+                            )}
+                            role="status"
+                            data-testid={`external-agent-login-panel-${agent.providerId}`}
+                          >
+                            <div className="settings-external-login__head">
+                              {loginState.state === 'succeeded' ? (
+                                <CircleCheck size={15} aria-hidden="true" />
+                              ) : loginState.state === 'failed' ? (
+                                <CircleAlert size={15} aria-hidden="true" />
+                              ) : (
+                                <LogIn size={15} aria-hidden="true" />
+                              )}
+                              <span>{loginState.message ?? '登录状态已更新'}</span>
+                            </div>
+                            {loginState.loginUrl ? (
+                              <>
+                                <div className="settings-external-login__url">
+                                  <code
+                                    className="ui-mono"
+                                    data-testid={`external-agent-login-url-${agent.providerId}`}
+                                  >
+                                    {loginState.loginUrl}
+                                  </code>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() =>
+                                      void copyText(
+                                        `${agent.providerId}-login-url`,
+                                        loginState.loginUrl ?? ''
+                                      )
+                                    }
+                                  >
+                                    {copied === `${agent.providerId}-login-url` ? (
+                                      <CircleCheck size={14} aria-hidden="true" />
+                                    ) : (
+                                      <Copy size={14} aria-hidden="true" />
+                                    )}
+                                    {copied === `${agent.providerId}-login-url`
+                                      ? '已复制'
+                                      : '复制链接'}
+                                  </Button>
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    onClick={() => void openLoginUrl(agent.providerId)}
+                                    data-testid={`external-agent-open-login-${agent.providerId}`}
+                                  >
+                                    <ExternalLink size={14} aria-hidden="true" />
+                                    打开登录页面
+                                  </Button>
+                                </div>
+                                <p className="hint">
+                                  请在浏览器中完成登录；CoTask
+                                  仅显示登录链接，不会读取或展示账号信息。
+                                </p>
+                              </>
+                            ) : null}
+                            {loginActive ? (
+                              <div className="settings-external-login__actions">
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => void cancelLogin(agent.providerId)}
+                                  data-testid={`external-agent-cancel-login-${agent.providerId}`}
+                                >
+                                  取消登录
+                                </Button>
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : null}
 
                         <details
                           className="settings-external-details"
@@ -1244,7 +1503,7 @@ export function ExternalAgentsSettings() {
                                 </Button>
                               </div>
                               <span className="hint">
-                                {'不通过 shell 执行；npm 启动脚本会校验真实路径与 package.json 包名，不读取 .auth 目录。'}
+                                {'不通过 shell 执行；npm 启动脚本会校验真实路径与 package.json 包名，检测不读取 .auth 目录内容，退出登录仅删除凭据文件。'}
                               </span>
                             </div>
 
@@ -1433,6 +1692,64 @@ export function ExternalAgentsSettings() {
           ))}
         </div>
       </details>
+
+      <Dialog.Root
+        open={logoutTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !loggingOut) setLogoutTarget(null);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="ui-overlay" />
+          <ModalContent className="ui-modal" data-testid="external-logout-dialog">
+            <div className="ui-modal__header">
+              <div className="ui-modal__heading">
+                <Dialog.Title className="ui-modal__title">
+                  退出 {logoutTarget?.name ?? '外部智能体'} 登录
+                </Dialog.Title>
+                <Dialog.Description className="ui-modal__desc">
+                  将删除本机登录凭据文件并重新检测登录状态；CoTask
+                  只删除文件，不读取凭据内容。
+                </Dialog.Description>
+              </div>
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  className="ui-modal__close"
+                  aria-label="关闭弹窗"
+                  disabled={loggingOut}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <div className="ui-modal__body">
+              <p className="hint">
+                如果 CLI 通过环境变量提供凭据，退出后可能仍显示已登录；已在运行的会话可能需要重启后生效。
+              </p>
+            </div>
+            <div className="ui-modal__footer">
+              <Dialog.Close asChild>
+                <Button
+                  variant="secondary"
+                  disabled={loggingOut}
+                  data-testid="external-logout-cancel"
+                >
+                  取消
+                </Button>
+              </Dialog.Close>
+              <Button
+                variant="danger"
+                disabled={loggingOut}
+                onClick={() => void confirmLogout()}
+                data-testid="external-logout-confirm"
+              >
+                {loggingOut ? '退出中…' : '确认退出'}
+              </Button>
+            </div>
+          </ModalContent>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       {settingsTarget ? (
         <SettingsDialog

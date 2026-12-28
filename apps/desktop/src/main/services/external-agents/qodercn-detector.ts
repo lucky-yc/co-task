@@ -16,7 +16,7 @@ import type {
   ExternalAgentProviderId,
   ExternalAgentStatus
 } from '@cotask/core';
-import { buildSanitizedEnv, killProcessTree } from '@cotask/acp-host';
+import { isSensitiveEnvName, killProcessTree } from '@cotask/acp-host';
 import {
   getExternalAgentProvider,
   type ExternalAgentProviderDefinition
@@ -45,6 +45,7 @@ export interface CommandProbeOptions {
   timeoutMs?: number;
   maxBytes?: number;
   env?: Record<string, string>;
+  baseEnv?: NodeJS.ProcessEnv;
   cwd?: string;
 }
 
@@ -109,12 +110,27 @@ function ensureProbeCwd(cwd: string): string | null {
   }
 }
 
+export function buildSanitizedCommandEnv(
+  baseEnv: NodeJS.ProcessEnv | undefined,
+  extra?: Record<string, string>
+): Record<string, string> {
+  const source = baseEnv ?? process.env;
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (typeof value !== 'string') continue;
+    if (isSensitiveEnvName(name)) continue;
+    env[name] = value;
+  }
+  for (const [name, value] of Object.entries(extra ?? {})) {
+    if (typeof value === 'string') env[name] = value;
+  }
+  return env;
+}
+
 export const runCommandProbe: CommandRunner = (command, args, options = {}) => {
   const timeoutMs = options.timeoutMs ?? defaultTimeout();
   const maxBytes = options.maxBytes ?? 4096;
-  const env = buildSanitizedEnv(
-    Object.entries(options.env ?? {}).map(([name, value]) => ({ name, value }))
-  );
+  const env = buildSanitizedCommandEnv(options.baseEnv, options.env);
   const cwd = ensureProbeCwd(options.cwd ?? resolveExternalAgentProbeCwd(process.env, process.platform));
   if (!cwd) {
     return Promise.resolve({
@@ -412,6 +428,47 @@ function findOnPath(
   return found;
 }
 
+const SAFE_CONFIG_DIR_NAME = /^[A-Za-z0-9._-]+$/;
+
+function sanitizeConfigDirName(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed || trimmed === '.' || trimmed === '..' || trimmed.length > 128) return null;
+  if (!SAFE_CONFIG_DIR_NAME.test(trimmed)) return null;
+  return trimmed;
+}
+
+export function resolveQoderCnConfigDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const override = env['QODERCN_CONFIG_DIR']?.trim();
+  if (override) return path.resolve(override);
+  const cliHome = env['QODERCN_CLI_HOME']?.trim();
+  let home: string;
+  if (cliHome) {
+    home = cliHome;
+  } else if (platform === 'win32') {
+    home = env.USERPROFILE?.trim() || env.HOME?.trim() || homedir();
+  } else {
+    home = env.HOME?.trim() || homedir();
+  }
+  const dirName = sanitizeConfigDirName(env['QODERCN_CONFIG_DIR_NAME']) ?? '.qoder-cn';
+  return path.join(home, dirName);
+}
+
+export function qoderCnCredentialFilePaths(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): string[] {
+  const configDir = resolveQoderCnConfigDir(env, platform);
+  return [
+    path.join(configDir, '.auth', 'user'),
+    path.join(configDir, '.auth', 'user.daily'),
+    path.join(configDir, '.auth', 'user.test'),
+    path.join(configDir, 'qoder_oauth_creds.json')
+  ];
+}
+
 function homeConfigBinDirs(
   provider: ExternalAgentProviderDefinition,
   env: NodeJS.ProcessEnv,
@@ -419,9 +476,10 @@ function homeConfigBinDirs(
 ): string[] {
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
   const dirs: string[] = [];
-  const configDir = env['QODERCN_CONFIG_DIR']?.trim();
-  if (configDir) dirs.push(path.join(configDir, 'bin'));
-  dirs.push(path.join(home, provider.defaultConfigDirName, 'bin'));
+  const resolvedBin = path.join(resolveQoderCnConfigDir(env, platform), 'bin');
+  dirs.push(resolvedBin);
+  const defaultBin = path.join(home, provider.defaultConfigDirName, 'bin');
+  if (path.resolve(defaultBin) !== path.resolve(resolvedBin)) dirs.push(defaultBin);
   if (platform === 'win32') {
     const appData = env.APPDATA;
     if (appData) dirs.push(path.join(appData, provider.defaultConfigDirName, 'bin'));
@@ -449,6 +507,43 @@ export function launcherSpawnEnv(launcher: ExternalAgentLauncher): Record<string
     return { ELECTRON_RUN_AS_NODE: '1' };
   }
   return {};
+}
+
+export interface QoderCnStatusProbeOptions {
+  launcher: ExternalAgentLauncher;
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  cwd?: string;
+  runCommand?: CommandRunner;
+  timeoutMs?: number;
+}
+
+export async function probeQoderCnLoginStatus(
+  options: QoderCnStatusProbeOptions
+): Promise<boolean | null> {
+  if (options.launcher.kind === 'unsupported') return null;
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const runner = options.runCommand ?? runCommandProbe;
+  const probeCwd = ensureProbeCwd(
+    options.cwd?.trim()
+      ? path.resolve(options.cwd.trim())
+      : resolveExternalAgentProbeCwd(env, platform)
+  );
+  if (!probeCwd) return null;
+  const result = await runner(
+    options.launcher.command,
+    [...options.launcher.args, 'status', '-o', 'json'],
+    {
+      timeoutMs: options.timeoutMs ?? DETECT_TIMEOUT_MS,
+      maxBytes: STATUS_OUTPUT_CAP,
+      env: launcherSpawnEnv(options.launcher),
+      baseEnv: env,
+      cwd: probeCwd
+    }
+  );
+  if (result.exitCode !== 0 || result.timedOut) return null;
+  return parseStatusJson(result.stdout).loggedIn;
 }
 
 export interface DetectExternalAgentOptions {
@@ -542,6 +637,7 @@ export async function detectExternalAgent(
             timeoutMs: DETECT_TIMEOUT_MS,
             maxBytes: VERSION_OUTPUT_CAP,
             env: {},
+            baseEnv: env,
             cwd: probeCwd
           });
           const helpOutput = `${help.stdout}\n${help.stderr}`;
@@ -602,6 +698,7 @@ export async function detectExternalAgent(
     timeoutMs: DETECT_TIMEOUT_MS,
     maxBytes: VERSION_OUTPUT_CAP,
     env: probeEnv,
+    baseEnv: env,
     cwd: probeCwd
   });
   const version =
@@ -611,15 +708,13 @@ export async function detectExternalAgent(
 
   let loggedIn: boolean | null = null;
   if (!options.disableStatusProbe && versionResult.exitCode === 0) {
-    const statusResult = await runner(launcher.command, [...launcher.args, 'status', '-o', 'json'], {
-      timeoutMs: DETECT_TIMEOUT_MS,
-      maxBytes: STATUS_OUTPUT_CAP,
-      env: probeEnv,
-      cwd: probeCwd
+    loggedIn = await probeQoderCnLoginStatus({
+      launcher,
+      env,
+      platform,
+      cwd: probeCwd,
+      runCommand: runner
     });
-    if (statusResult.exitCode === 0 && !statusResult.timedOut) {
-      loggedIn = parseStatusJson(statusResult.stdout).loggedIn;
-    }
   }
 
   const status: ExternalAgentStatus =

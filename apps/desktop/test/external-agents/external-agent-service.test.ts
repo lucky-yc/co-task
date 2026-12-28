@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AppError, externalAgentDtoSchema, type AgentDto } from '@cotask/core';
+import {
+  AppError,
+  externalAgentDtoSchema,
+  type AgentDto,
+  type ExternalAgentLoginState
+} from '@cotask/core';
 import { openAppDatabase, type AppDatabase } from '../../src/main/db/database';
 import { ensureCollaborationSeed } from '../../src/main/db/seed';
 import { getAgentDto } from '../../src/main/db/repos/agents';
@@ -110,6 +115,153 @@ function baseEnv(prefix: string): NodeJS.ProcessEnv {
     USERPROFILE: path.join(empty, 'home'),
     APPDATA: path.join(empty, 'appdata'),
     QODERCN_CONFIG_DIR: path.join(empty, 'config')
+  };
+}
+
+interface LoginFixture {
+  root: string;
+  prefix: string;
+  shimPath: string;
+  entryPath: string;
+  logPath: string;
+  configDir: string;
+  invocationArgs: () => string[][];
+  loginPid: () => number;
+  grandchildPid: () => number;
+}
+
+function writeCredential(fixture: LoginFixture): void {
+  mkdirSync(path.join(fixture.configDir, '.auth'), { recursive: true });
+  writeFileSync(path.join(fixture.configDir, '.auth', 'user'), 'secret-user-marker', 'utf8');
+}
+
+function readPid(file: string): number {
+  if (!existsSync(file)) return 0;
+  const value = Number.parseInt(readFileSync(file, 'utf8').trim(), 10);
+  return Number.isFinite(value) ? value : 0;
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function makeLoginFixture(
+  root: string,
+  options: { loggedIn?: boolean } = {}
+): LoginFixture {
+  mkdirSync(root, { recursive: true });
+  const mockAgentPath = fileURLToPath(
+    new URL('../../../../tests/mock-acp-agent/src/index.js', import.meta.url)
+  );
+  const prefix = path.join(root, 'npm-prefix');
+  const packageRoot = path.join(prefix, 'node_modules', '@qodercn-ai', 'qoderclicn');
+  mkdirSync(path.join(packageRoot, 'bundle'), { recursive: true });
+  writeFileSync(
+    path.join(packageRoot, 'package.json'),
+    JSON.stringify({ name: '@qodercn-ai/qoderclicn', version: '1.2.6' }),
+    'utf8'
+  );
+  const logPath = path.join(root, 'invocations.log');
+  const configDir = path.join(root, 'config');
+  const userFile = path.join(configDir, '.auth', 'user');
+  const loginPidFile = path.join(root, 'login.pid');
+  const grandchildPidFile = path.join(root, 'grandchild.pid');
+  const releaseFile = path.join(root, 'release-login');
+  const loginEnvFile = path.join(root, 'login-env.txt');
+  if (options.loggedIn) {
+    mkdirSync(path.dirname(userFile), { recursive: true });
+    writeFileSync(userFile, 'secret-user-marker', 'utf8');
+  }
+  mkdirSync(configDir, { recursive: true });
+  const entryPath = path.join(packageRoot, 'bundle', 'qodercn-npm-dispatcher.cjs');
+  writeFileSync(
+    entryPath,
+    [
+      `const fs = require('node:fs');`,
+      `const { spawn } = require('node:child_process');`,
+      `const args = process.argv.slice(2);`,
+      `const userFile = ${JSON.stringify(userFile)};`,
+      `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args }) + '\\n');`,
+      `if (args.includes('--version')) { process.stdout.write('qodercn 1.2.6\\n'); process.exit(0); }`,
+      `if (args.includes('status')) {`,
+      `  if (process.env.QODERCN_FIXTURE_STATUS_FAIL === '1') { process.stderr.write('status unavailable'); process.exit(1); }`,
+      `  const loggedIn = process.env.QODERCN_FIXTURE_FORCE_LOGIN === '1' || fs.existsSync(userFile);`,
+      `  process.stdout.write(JSON.stringify({ logged_in: loggedIn, username: 'fixture-account', email: 'fixture@example.test' }));`,
+      `  process.exit(0);`,
+      `}`,
+      `if (args.includes('--acp')) {`,
+      `  const child = spawn(process.execPath, [${JSON.stringify(mockAgentPath)}, '--profile', 'full'], { stdio: 'inherit' });`,
+      `  child.on('exit', (code) => process.exit(code ?? 0));`,
+      `  return;`,
+      `}`,
+      `if (args.includes('login')) {`,
+      `  fs.writeFileSync(${JSON.stringify(loginPidFile)}, String(process.pid));`,
+      `  fs.writeFileSync(${JSON.stringify(loginEnvFile)}, process.env.MY_TEST_TOKEN ?? '');`,
+      `  const mode = process.env.QODERCN_FIXTURE_LOGIN_MODE ?? 'success';`,
+      `  if (mode === 'fail') { process.stderr.write('login failed for fixture@example.test'); process.exit(1); }`,
+      `  if (mode === 'noop') { process.stdout.write('done'); process.exit(0); }`,
+      `  process.stdout.write('Open this URL to sign in: https://qoder.com.cn/device/selectAccounts?code=fixture-login\\n');`,
+      `  if (mode === 'hang') {`,
+      `    const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });`,
+      `    fs.writeFileSync(${JSON.stringify(grandchildPidFile)}, String(grandchild.pid));`,
+      `    setInterval(() => {}, 1000);`,
+      `    return;`,
+      `  }`,
+      `  if (mode === 'wait-for-file') {`,
+      `    const timer = setInterval(() => {`,
+      `      if (!fs.existsSync(${JSON.stringify(releaseFile)})) return;`,
+      `      clearInterval(timer);`,
+      `      fs.mkdirSync(require('node:path').dirname(userFile), { recursive: true });`,
+      `      fs.writeFileSync(userFile, 'secret-user-marker');`,
+      `      process.exit(0);`,
+      `    }, 20);`,
+      `    return;`,
+      `  }`,
+      `  fs.mkdirSync(require('node:path').dirname(userFile), { recursive: true });`,
+      `  fs.writeFileSync(userFile, 'secret-user-marker');`,
+      `  process.exit(0);`,
+      `}`,
+      `process.stderr.write('unexpected args'); process.exit(1);`
+    ].join('\n'),
+    'utf8'
+  );
+  const shimPath = path.join(prefix, 'qodercn.cmd');
+  writeFileSync(
+    shimPath,
+    [
+      '@ECHO off',
+      'GOTO start',
+      ':find_dp0',
+      'SET dp0=%~dp0',
+      'EXIT /b',
+      ':start',
+      'SETLOCAL',
+      'CALL :find_dp0',
+      'endLocal & goto #_undefined_# 2>/dev/null || title %COMSPEC% & "%dp0%\\node.exe"  "%dp0%\\node_modules\\@qodercn-ai\\qoderclicn\\bundle\\qodercn-npm-dispatcher.cjs" %*'
+    ].join('\r\n'),
+    'utf8'
+  );
+  return {
+    root,
+    prefix,
+    shimPath,
+    entryPath,
+    logPath,
+    configDir,
+    invocationArgs: () => {
+      if (!existsSync(logPath)) return [];
+      const text = readFileSync(logPath, 'utf8').trim();
+      return text === ''
+        ? []
+        : text.split('\n').map((line) => (JSON.parse(line) as { args: string[] }).args);
+    },
+    loginPid: () => readPid(loginPidFile),
+    grandchildPid: () => readPid(grandchildPidFile)
   };
 }
 
@@ -958,6 +1110,396 @@ describe('ExternalAgentService', () => {
     expect(thrown).toBeInstanceOf(AppError);
     expect((thrown as AppError).code).toBe('INTERNAL');
     expect((thrown as AppError).message).toContain('读取模型列表失败');
+  });
+
+  it('checks login status on demand without a full detection and degrades honestly on probe failure', async () => {
+    const loginFixture = makeLoginFixture(path.join(tempDir, 'login-check'));
+    const svc = createService({
+      env: { ...baseEnv(loginFixture.prefix), QODERCN_CONFIG_DIR: loginFixture.configDir }
+    });
+    const detected = await svc.detect('qoder-cn', { force: true });
+    expect(detected).toMatchObject({ status: 'needs_login', loggedIn: false, accountLabel: null });
+    expect(loginFixture.invocationArgs()).toEqual([['--version'], ['status', '-o', 'json']]);
+
+    writeCredential(loginFixture);
+    const checked = await svc.checkLogin('qoder-cn');
+    expect(externalAgentDtoSchema.parse(checked)).toEqual(checked);
+    expect(checked).toMatchObject({
+      status: 'ready',
+      loggedIn: true,
+      accountLabel: null,
+      lastError: null,
+      updatedAt: clock.toISOString()
+    });
+    expect(JSON.stringify(checked)).not.toContain('fixture-account');
+    expect(JSON.stringify(checked)).not.toContain('fixture@example.test');
+    expect(loginFixture.invocationArgs()).toEqual([
+      ['--version'],
+      ['status', '-o', 'json'],
+      ['status', '-o', 'json']
+    ]);
+
+    rmSync(path.join(loginFixture.configDir, '.auth', 'user'), { force: true });
+    const checkedOut = await svc.checkLogin('qoder-cn');
+    expect(checkedOut).toMatchObject({ status: 'needs_login', loggedIn: false, lastError: null });
+
+    const svcUnknown = createService({
+      env: {
+        ...baseEnv(loginFixture.prefix),
+        QODERCN_CONFIG_DIR: loginFixture.configDir,
+        QODERCN_FIXTURE_STATUS_FAIL: '1'
+      }
+    });
+    const unknown = await svcUnknown.checkLogin('qoder-cn');
+    expect(unknown).toMatchObject({
+      status: 'installed',
+      loggedIn: null,
+      accountLabel: null,
+      lastError: '无法确认登录状态（CLI 状态探测失败）'
+    });
+  });
+
+  it('rejects login actions when no supported launcher is installed', async () => {
+    const missing = createService({
+      detect: async () => ({
+        status: 'not_installed',
+        executablePath: null,
+        launcher: null,
+        version: null,
+        installChannel: 'unknown',
+        loggedIn: null,
+        lastError: null,
+        detectedAt: '2026-12-26T09:00:00.000Z'
+      })
+    });
+    await missing.detect('qoder-cn', { force: true });
+    for (const action of [
+      () => missing.checkLogin('qoder-cn'),
+      () => missing.startLogin('qoder-cn'),
+      () => missing.logout('qoder-cn')
+    ]) {
+      let thrown: unknown;
+      try {
+        await action();
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(AppError);
+      expect((thrown as AppError).code).toBe('CONFLICT');
+    }
+    expect(missing.getLoginState('qoder-cn')).toEqual({
+      providerId: 'qoder-cn',
+      state: 'idle',
+      loginUrl: null,
+      message: null
+    });
+  });
+
+  it('short-circuits login when already logged in and reports the login URL then success', async () => {
+    const alreadyFixture = makeLoginFixture(path.join(tempDir, 'login-already'), { loggedIn: true });
+    const events: ExternalAgentLoginState[] = [];
+    const already = createService({
+      env: { ...baseEnv(alreadyFixture.prefix), QODERCN_CONFIG_DIR: alreadyFixture.configDir },
+      emitLoginEvent: (state) => events.push(state)
+    });
+    await already.detect('qoder-cn', { force: true });
+    const before = alreadyFixture.invocationArgs().length;
+    const short = await already.startLogin('qoder-cn');
+    expect(short.login).toEqual({
+      providerId: 'qoder-cn',
+      state: 'succeeded',
+      loginUrl: null,
+      message: '当前已登录；如需切换账号，请先退出登录。'
+    });
+    expect(alreadyFixture.invocationArgs()).toHaveLength(before);
+    expect(already.getActiveLoginUrl('qoder-cn')).toBeNull();
+
+    const loginFixture = makeLoginFixture(path.join(tempDir, 'login-success'));
+    const loginEvents: ExternalAgentLoginState[] = [];
+    const svc = createService({
+      env: {
+        ...baseEnv(loginFixture.prefix),
+        QODERCN_CONFIG_DIR: loginFixture.configDir,
+        QODERCN_FIXTURE_LOGIN_MODE: 'wait-for-file',
+        MY_TEST_TOKEN: 'must-not-leak-to-login'
+      },
+      emitLoginEvent: (state) => loginEvents.push(state)
+    });
+    const detected = await svc.detect('qoder-cn', { force: true });
+    expect(detected.status).toBe('needs_login');
+    const started = await svc.startLogin('qoder-cn');
+    expect(started.login).toMatchObject({ providerId: 'qoder-cn', state: 'starting', loginUrl: null });
+    await vi.waitFor(() => {
+      expect(svc.getLoginState('qoder-cn').state).toBe('waiting');
+    });
+    const waiting = svc.getLoginState('qoder-cn');
+    expect(waiting.loginUrl).toBe('https://qoder.com.cn/device/selectAccounts?code=fixture-login');
+    expect(waiting.message).toContain('请在浏览器中打开登录链接完成登录');
+    expect(svc.getActiveLoginUrl('qoder-cn')).toBe(waiting.loginUrl);
+    expect(loginFixture.loginPid()).toBeGreaterThan(0);
+
+    const loginArgs = loginFixture.invocationArgs().filter((args) => args[0] === 'login');
+    expect(loginArgs).toEqual([['login']]);
+    for (const args of loginArgs) {
+      expect(args).not.toContain('--acp');
+      expect(args).not.toContain('--yolo');
+      expect(args).not.toContain('--dangerously-skip-permissions');
+    }
+    writeFileSync(path.join(loginFixture.root, 'release-login'), 'ok', 'utf8');
+    await vi.waitFor(() => {
+      expect(loginEvents.some((event) => event.state === 'succeeded')).toBe(true);
+    });
+    const finalState = svc.getLoginState('qoder-cn');
+    expect(finalState).toMatchObject({
+      providerId: 'qoder-cn',
+      state: 'succeeded',
+      loginUrl: null,
+      message: '登录成功，已更新登录状态。'
+    });
+    expect(svc.getActiveLoginUrl('qoder-cn')).toBeNull();
+    expect(svc.list().agents[0]).toMatchObject({
+      status: 'ready',
+      loggedIn: true,
+      accountLabel: null,
+      lastError: null,
+      acpReady: null,
+      lastVerifiedAt: null
+    });
+    expect(getExternalAgentRecord(appDb, 'qoder-cn')?.accountLabel).toBeNull();
+    expect(JSON.stringify(loginEvents)).not.toContain('fixture-account');
+    expect(JSON.stringify(loginEvents)).not.toContain('fixture@example.test');
+    expect(readFileSync(path.join(loginFixture.root, 'login-env.txt'), 'utf8')).toBe('');
+    expect(loginEvents.map((event) => event.state)).toEqual(['starting', 'waiting', 'succeeded']);
+    expect(existsSync(path.join(tempDir, 'external-agent-cache', 'login'))).toBe(true);
+  });
+
+  it('reports generic failure messages and detects incomplete login after exit', async () => {
+    const failingFixture = makeLoginFixture(path.join(tempDir, 'login-fail'));
+    const events: ExternalAgentLoginState[] = [];
+    const observed = createService({
+      env: {
+        ...baseEnv(failingFixture.prefix),
+        QODERCN_CONFIG_DIR: failingFixture.configDir,
+        QODERCN_FIXTURE_LOGIN_MODE: 'fail'
+      },
+      emitLoginEvent: (state) => events.push(state)
+    });
+    await observed.detect('qoder-cn', { force: true });
+    await observed.startLogin('qoder-cn');
+    await vi.waitFor(() => {
+      expect(observed.getLoginState('qoder-cn').state).toBe('failed');
+    });
+    const failed = observed.getLoginState('qoder-cn');
+    expect(failed.message).toBe('登录失败，请稍后重试或在终端运行 qodercn login。');
+    expect(JSON.stringify(failed)).not.toContain('fixture@example.test');
+    expect(JSON.stringify(events)).not.toContain('fixture@example.test');
+    expect(observed.list().agents[0]?.status).toBe('needs_login');
+
+    const incompleteFixture = makeLoginFixture(path.join(tempDir, 'login-incomplete'));
+    const incomplete = createService({
+      env: {
+        ...baseEnv(incompleteFixture.prefix),
+        QODERCN_CONFIG_DIR: incompleteFixture.configDir,
+        QODERCN_FIXTURE_LOGIN_MODE: 'noop'
+      }
+    });
+    await incomplete.detect('qoder-cn', { force: true });
+    await incomplete.startLogin('qoder-cn');
+    await vi.waitFor(() => {
+      expect(incomplete.getLoginState('qoder-cn').state).toBe('failed');
+    });
+    expect(incomplete.getLoginState('qoder-cn').message).toBe(
+      '登录未完成，请重试或在终端运行 qodercn login。'
+    );
+    expect(incomplete.list().agents[0]?.status).toBe('needs_login');
+  });
+
+  it('cancels, times out and disposes active login processes without leaving them running', async () => {
+    const cancelFixture = makeLoginFixture(path.join(tempDir, 'login-cancel'));
+    const events: ExternalAgentLoginState[] = [];
+    const svc = createService({
+      env: {
+        ...baseEnv(cancelFixture.prefix),
+        QODERCN_CONFIG_DIR: cancelFixture.configDir,
+        QODERCN_FIXTURE_LOGIN_MODE: 'hang'
+      },
+      loginTimeoutMs: 60_000,
+      emitLoginEvent: (state) => events.push(state)
+    });
+    await svc.detect('qoder-cn', { force: true });
+    await svc.startLogin('qoder-cn');
+    await vi.waitFor(() => {
+      expect(svc.getLoginState('qoder-cn').state).toBe('waiting');
+    });
+    const pid = cancelFixture.loginPid();
+    expect(pid).toBeGreaterThan(0);
+    const grandchildPid = cancelFixture.grandchildPid();
+    expect(grandchildPid).toBeGreaterThan(0);
+    const cancelled = await svc.cancelLogin('qoder-cn');
+    expect(cancelled.login).toEqual({
+      providerId: 'qoder-cn',
+      state: 'cancelled',
+      loginUrl: null,
+      message: '已取消登录。'
+    });
+    await vi.waitFor(() => {
+      expect(isProcessAlive(pid)).toBe(false);
+      expect(isProcessAlive(grandchildPid)).toBe(false);
+    });
+    expect(events.map((event) => event.state)).toContain('cancelled');
+    expect(svc.getActiveLoginUrl('qoder-cn')).toBeNull();
+    // Repeated cancel is idempotent.
+    expect((await svc.cancelLogin('qoder-cn')).login.state).toBe('cancelled');
+
+    const timeoutFixture = makeLoginFixture(path.join(tempDir, 'login-timeout'));
+    const timeoutSvc = createService({
+      env: {
+        ...baseEnv(timeoutFixture.prefix),
+        QODERCN_CONFIG_DIR: timeoutFixture.configDir,
+        QODERCN_FIXTURE_LOGIN_MODE: 'hang'
+      },
+      loginTimeoutMs: 150
+    });
+    await timeoutSvc.detect('qoder-cn', { force: true });
+    await timeoutSvc.startLogin('qoder-cn');
+    await vi.waitFor(() => {
+      expect(timeoutSvc.getLoginState('qoder-cn').state).toBe('failed');
+    }, { timeout: 5000 });
+    expect(timeoutSvc.getLoginState('qoder-cn').message).toBe(
+      '登录超时，请重试或在终端运行 qodercn login。'
+    );
+    await vi.waitFor(() => {
+      expect(isProcessAlive(timeoutFixture.loginPid())).toBe(false);
+    });
+    timeoutSvc.dispose();
+    service = null;
+
+    const disposeFixture = makeLoginFixture(path.join(tempDir, 'login-dispose'));
+    const disposeSvc = createService({
+      env: {
+        ...baseEnv(disposeFixture.prefix),
+        QODERCN_CONFIG_DIR: disposeFixture.configDir,
+        QODERCN_FIXTURE_LOGIN_MODE: 'hang'
+      }
+    });
+    await disposeSvc.detect('qoder-cn', { force: true });
+    await disposeSvc.startLogin('qoder-cn');
+    await vi.waitFor(() => {
+      expect(disposeFixture.loginPid()).toBeGreaterThan(0);
+      expect(disposeSvc.getLoginState('qoder-cn').state).toBe('waiting');
+    });
+    const disposePid = disposeFixture.loginPid();
+    disposeSvc.dispose();
+    service = null;
+    await vi.waitFor(() => {
+      expect(isProcessAlive(disposePid)).toBe(false);
+    });
+  });
+
+  it('logs out by deleting exact credential files without touching sentinels and re-probes status', async () => {
+    const logoutFixture = makeLoginFixture(path.join(tempDir, 'logout'), { loggedIn: true });
+    const authDir = path.join(logoutFixture.configDir, '.auth');
+    writeFileSync(path.join(authDir, 'user.daily'), 'secret-daily', 'utf8');
+    writeFileSync(path.join(authDir, 'user.test'), 'secret-test', 'utf8');
+    writeFileSync(path.join(logoutFixture.configDir, 'qoder_oauth_creds.json'), 'secret-oauth', 'utf8');
+    writeFileSync(path.join(authDir, 'machine_id'), 'machine-123', 'utf8');
+    writeFileSync(path.join(authDir, '.credential-transaction-abc'), 'tx', 'utf8');
+    writeFileSync(path.join(logoutFixture.configDir, 'settings.json'), '{"theme":"dark"}', 'utf8');
+    const svc = createService({
+      env: { ...baseEnv(logoutFixture.prefix), QODERCN_CONFIG_DIR: logoutFixture.configDir }
+    });
+    await svc.detect('qoder-cn', { force: true });
+    probeAgent.mockResolvedValueOnce({} as AgentDto);
+    await svc.verify('qoder-cn');
+    expect(getExternalAgentRecord(appDb, 'qoder-cn')).toMatchObject({
+      status: 'ready',
+      loggedIn: true,
+      acpReady: true
+    });
+
+    const loggedOut = await svc.logout('qoder-cn');
+    expect(externalAgentDtoSchema.parse(loggedOut)).toEqual(loggedOut);
+    expect(loggedOut).toMatchObject({
+      status: 'needs_login',
+      loggedIn: false,
+      accountLabel: null,
+      acpReady: null,
+      lastVerifiedAt: null,
+      lastError: null,
+      updatedAt: clock.toISOString()
+    });
+    expect(existsSync(path.join(authDir, 'user'))).toBe(false);
+    expect(existsSync(path.join(authDir, 'user.daily'))).toBe(false);
+    expect(existsSync(path.join(authDir, 'user.test'))).toBe(false);
+    expect(existsSync(path.join(logoutFixture.configDir, 'qoder_oauth_creds.json'))).toBe(false);
+    expect(readFileSync(path.join(authDir, 'machine_id'), 'utf8')).toBe('machine-123');
+    expect(readFileSync(path.join(authDir, '.credential-transaction-abc'), 'utf8')).toBe('tx');
+    expect(readFileSync(path.join(logoutFixture.configDir, 'settings.json'), 'utf8')).toBe(
+      '{"theme":"dark"}'
+    );
+    expect(logoutFixture.invocationArgs().slice(-1)).toEqual([['status', '-o', 'json']]);
+
+    const stillFixture = makeLoginFixture(path.join(tempDir, 'logout-still'), { loggedIn: true });
+    const stillSvc = createService({
+      env: {
+        ...baseEnv(stillFixture.prefix),
+        QODERCN_CONFIG_DIR: stillFixture.configDir,
+        QODERCN_FIXTURE_FORCE_LOGIN: '1'
+      }
+    });
+    await stillSvc.detect('qoder-cn', { force: true });
+    const still = await stillSvc.logout('qoder-cn');
+    expect(still).toMatchObject({
+      status: 'ready',
+      loggedIn: true,
+      accountLabel: null,
+      lastError: '已清除本机登录凭据，但检测到仍处于登录状态（可能由环境变量提供凭据）'
+    });
+    expect(existsSync(path.join(stillFixture.configDir, '.auth', 'user'))).toBe(false);
+
+    const unknownFixture = makeLoginFixture(path.join(tempDir, 'logout-unknown'), { loggedIn: true });
+    const unknownSvc = createService({
+      env: {
+        ...baseEnv(unknownFixture.prefix),
+        QODERCN_CONFIG_DIR: unknownFixture.configDir,
+        QODERCN_FIXTURE_STATUS_FAIL: '1'
+      }
+    });
+    const detected = await unknownSvc.detect('qoder-cn', { force: true });
+    expect(detected.loggedIn).toBeNull();
+    const unknown = await unknownSvc.logout('qoder-cn');
+    expect(unknown).toMatchObject({
+      status: 'installed',
+      loggedIn: null,
+      accountLabel: null,
+      lastError: '已清除本机登录凭据，但无法确认当前登录状态'
+    });
+    expect(existsSync(path.join(unknownFixture.configDir, '.auth', 'user'))).toBe(false);
+  });
+
+  it('cancels an active login before logging out', async () => {
+    const fixtureOut = makeLoginFixture(path.join(tempDir, 'logout-active'));
+    const events: ExternalAgentLoginState[] = [];
+    const svc = createService({
+      env: {
+        ...baseEnv(fixtureOut.prefix),
+        QODERCN_CONFIG_DIR: fixtureOut.configDir,
+        QODERCN_FIXTURE_LOGIN_MODE: 'hang'
+      },
+      emitLoginEvent: (state) => events.push(state)
+    });
+    await svc.detect('qoder-cn', { force: true });
+    await svc.startLogin('qoder-cn');
+    await vi.waitFor(() => {
+      expect(svc.getLoginState('qoder-cn').state).toBe('waiting');
+      expect(fixtureOut.loginPid()).toBeGreaterThan(0);
+    });
+    const pid = fixtureOut.loginPid();
+    const result = await svc.logout('qoder-cn');
+    expect(result).toMatchObject({ status: 'needs_login', loggedIn: false, accountLabel: null });
+    expect(svc.getLoginState('qoder-cn').state).toBe('cancelled');
+    await vi.waitFor(() => expect(isProcessAlive(pid)).toBe(false));
+    expect(events.map((event) => event.state)).toContain('cancelled');
   });
 
   it('reloads persisted state into a new service instance', async () => {

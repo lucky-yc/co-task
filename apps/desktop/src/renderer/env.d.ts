@@ -11,6 +11,9 @@ import type {
   DraftParseInput,
   DraftParseOutput,
   ExternalAgentInput,
+  ExternalAgentLoginOutput,
+  ExternalAgentLoginState,
+  ExternalAgentOpenLoginUrlOutput,
   ExternalAgentOutput,
   ExternalAgentSetEnabledInput,
   ExternalAgentSetExecutablePathInput,
@@ -144,6 +147,13 @@ declare global {
     listModels(input: ExternalAgentInput): Promise<ExternalAgentModelListOutput>;
     getRuntimeSettings(input: ExternalAgentInput): Promise<ExternalAgentRuntimeSettingsOutput>;
     setRuntimeSettings(input: ExternalAgentRuntimeSettingsInput): Promise<ExternalAgentRuntimeSettingsOutput>;
+    checkLogin(input: ExternalAgentInput): Promise<ExternalAgentOutput>;
+    startLogin(input: ExternalAgentInput): Promise<ExternalAgentLoginOutput>;
+    cancelLogin(input: ExternalAgentInput): Promise<ExternalAgentLoginOutput>;
+    getLoginState(input: ExternalAgentInput): Promise<ExternalAgentLoginOutput>;
+    logout(input: ExternalAgentInput): Promise<ExternalAgentOutput>;
+    openLoginUrl(input: ExternalAgentInput): Promise<ExternalAgentOpenLoginUrlOutput>;
+    onLoginEvent(listener: (state: ExternalAgentLoginState) => void): () => void;
   }
 
   interface CotaskSessionsBridge {

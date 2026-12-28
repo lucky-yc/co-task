@@ -25,8 +25,8 @@
 - 非 Windows 候选 `qoderclicn`/`qodercn` 需可执行并通过 `--help` 校验（退出码 0、未超时且输出包含 `qoder` 标识，不依赖 shell）；未通过则跳过该候选且 `unsupported`，不执行 `--version`/`status`。
 
 ### 3. 探测防护与状态读取
-- 固定 argv `['--version']` 与只读 `['status', '-o', 'json']`；3 秒超时；stdout/stderr 各 4KB 上限；剥离敏感环境变量（复用 `@cotask/acp-host` 的 `buildSanitizedEnv`）；cwd 使用受控的应用缓存目录（运行时 `dataDir/cache/external-agents`，检测器支持 `COTASK_DATA_DIR` 与 `COTASK_EXTERNAL_AGENTS_CACHE_DIR` 回退）；POSIX 下以独立进程组（`detached`）启动，超时/取消时终止进程树。**探测工作目录不可创建/不可用时失败关闭**：不派生子进程（不回退到继承的进程 cwd），检测结果为 `unsupported` 且无启动器。
-- 从 `--version` 输出解析 semver；无法解析时记录错误但不伪造版本。登录状态仅从 `status -o json` 解析 `logged_in` 布尔值；**不读取、不保存、不输出 `username`/`email` 等账号展示名（`accountLabel` 恒为空）**，不读取 `~/.qoder-cn/.auth/`；status 失败降级为 `loggedIn=null`，不阻塞检测。检测过程抛异常时状态记录为 `unsupported`（无启动器），不会把失败标记为已安装。
+- 固定 argv `['--version']` 与只读 `['status', '-o', 'json']`；3 秒超时；stdout/stderr 各 4KB 上限；剥离敏感环境变量（复用 `@cotask/acp-host` 的 `buildSanitizedEnv`；ADR-0027 起统一经 `buildSanitizedCommandEnv` 过滤敏感项并保留非敏感 `QODERCN_*` 配置，使受控 `QODERCN_CONFIG_DIR` 等在探测/登录子进程中生效）；cwd 使用受控的应用缓存目录（运行时 `dataDir/cache/external-agents`，检测器支持 `COTASK_DATA_DIR` 与 `COTASK_EXTERNAL_AGENTS_CACHE_DIR` 回退）；POSIX 下以独立进程组（`detached`）启动，超时/取消时终止进程树。**探测工作目录不可创建/不可用时失败关闭**：不派生子进程（不回退到继承的进程 cwd），检测结果为 `unsupported` 且无启动器。
+- 从 `--version` 输出解析 semver；无法解析时记录错误但不伪造版本。登录状态仅从 `status -o json` 解析 `logged_in` 布尔值；**不读取、不保存、不输出 `username`/`email` 等账号展示名（`accountLabel` 恒为空）**，不读取 `~/.qoder-cn/.auth/` 凭据内容（ADR-0027 起退出登录仅按精确路径删除凭据文件，同样不读取内容）；status 失败降级为 `loggedIn=null`，不阻塞检测。检测过程抛异常时状态记录为 `unsupported`（无启动器），不会把失败标记为已安装。
 - 检测结果写库并广播；手动“重新检测”单飞 + 5 秒冷却；启动后延迟异步检测一次，不阻塞首屏。异步检测、更新检查与 ACP 验证写库前均读取最新记录合并状态，并按目标配置/路径丢弃过期结果，避免覆盖并发的启用切换或路径覆盖。
 
 ### 4. 更新检测（只读提示，不自动更新）
@@ -37,7 +37,7 @@
 
 ### 5. 安装指引与 IPC/UI
 - 未安装时展示官方脚本命令（Windows PowerShell `irm https://static.qoder.com.cn/qoder-cli-cn/install.ps1 | iex`；macOS/Linux `curl -fsSL https://static.qoder.com.cn/qoder-cli-cn/install.sh | bash`）与 npm 备选 `npm install -g @qodercn-ai/qoderclicn`，每行可复制并附官方文档链接。
-- 新增 IPC：`externalAgents:list/detect/checkUpdates/setEnabled/setExecutablePath/resetPath/verify`，全部限制为主窗口受信帧；设置路径/启用状态仅主进程改库。
+- 新增 IPC：`externalAgents:list/detect/checkUpdates/setEnabled/setExecutablePath/resetPath/verify`，全部限制为主窗口受信帧；设置路径/启用状态仅主进程改库。ADR-0027 起新增 `checkLogin/startLogin/cancelLogin/getLoginState/logout/openLoginUrl` 与 `loginEvent` 广播，同样仅主窗口可调用。
 - `AgentsPage` 新增「外部智能体」页签，明确文案“仅检测与提示更新，不会自动安装或升级”。（后续变更见 ADR-0025：外部智能体设置已迁入「设置 → 智能体 → 外部智能体」，`AgentsPage` 不再保留该页签。）
 
 ## 影响与取舍
