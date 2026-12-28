@@ -153,15 +153,32 @@ test.describe('@visual M8 外部智能体与禅道配置视觉基线', () => {
     await expect(page.locator('[data-testid$="-db-indicator"]')).toContainText('数据库正常');
   }
 
+  async function waitForQoderReady(): Promise<void> {
+    const status = page.getByTestId('external-status-qoder-cn');
+    const redetect = page.getByTestId('external-agents-redetect');
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (attempt > 0) {
+        await expect(redetect).toBeEnabled({ timeout: 15_000 });
+        await redetect.click();
+      }
+      try {
+        await expect(status).toHaveText('已就绪', { timeout: attempt === 0 ? 8_000 : 12_000 });
+        return;
+      } catch (error) {
+        if (attempt === 1) {
+          throw error;
+        }
+      }
+    }
+  }
+
   async function openExternalSettings(options: { expand?: boolean } = {}): Promise<void> {
     await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
     await page.getByTestId('settings-nav-external').click();
     await expect(page.getByTestId('settings-panel-external')).toBeVisible();
     await expect(page.getByTestId('external-agents-panel')).toBeVisible();
     const card = page.getByTestId('external-agent-card-qoder-cn');
-    await expect(page.getByTestId('external-status-qoder-cn')).toHaveText('已就绪', {
-      timeout: 15_000
-    });
+    await waitForQoderReady();
     await expect(page.getByTestId('external-agents-redetect')).toBeEnabled({ timeout: 15_000 });
     if (options.expand) {
       const toggle = card.getByTestId('external-agent-toggle-qoder-cn');

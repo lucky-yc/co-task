@@ -128,10 +128,17 @@ async function freezeViewport(): Promise<void> {
 const SCREENSHOT_OPTIONS = { animations: 'disabled', caret: 'hide' } as const;
 
 async function dismissToasts(): Promise<void> {
-  const closeButtons = page.locator('.toast-viewport .toast__close');
-  while ((await closeButtons.count()) > 0) {
-    await closeButtons.first().click();
-  }
+  await page.evaluate(() => {
+    const surface = globalThis as unknown as {
+      document: {
+        querySelectorAll(selector: string): ArrayLike<{ click(): void }>;
+      };
+    };
+    const closeButtons = surface.document.querySelectorAll('.toast-viewport .toast__close');
+    for (const button of Array.from(closeButtons)) {
+      button.click();
+    }
+  });
   await expect(page.locator('.toast-viewport .toast')).toHaveCount(0);
 }
 
