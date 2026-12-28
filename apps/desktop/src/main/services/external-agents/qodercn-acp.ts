@@ -8,7 +8,10 @@ export interface QoderCnSpawnSpec {
   env: Record<string, string>;
 }
 
-export function buildQoderCnSpawnSpec(launcher: ExternalAgentLauncher): QoderCnSpawnSpec {
+export function buildQoderCnCommandSpec(
+  launcher: ExternalAgentLauncher,
+  args: string[]
+): QoderCnSpawnSpec {
   if (launcher.kind === 'unsupported') {
     throw new Error('Qoder CN 启动器不受支持');
   }
@@ -18,9 +21,52 @@ export function buildQoderCnSpawnSpec(launcher: ExternalAgentLauncher): QoderCnS
   }
   return {
     command: launcher.command,
-    args: [...launcher.args, '--acp'],
+    args: [...launcher.args, ...args],
     env
   };
+}
+
+export function buildQoderCnSpawnSpec(launcher: ExternalAgentLauncher): QoderCnSpawnSpec {
+  return buildQoderCnCommandSpec(launcher, ['--acp']);
+}
+
+export function buildQoderCnLoginSpec(launcher: ExternalAgentLauncher): QoderCnSpawnSpec {
+  return buildQoderCnCommandSpec(launcher, ['login']);
+}
+
+const ALLOWED_LOGIN_URL_HOSTS = ['qoder.cn', 'qoder.com.cn'] as const;
+
+export function isAllowedQoderCnLoginUrl(raw: string): boolean {
+  return normalizeAllowedQoderCnLoginUrl(raw) !== null;
+}
+
+export function normalizeAllowedQoderCnLoginUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== 'https:') return null;
+    if (url.username !== '' || url.password !== '') return null;
+    if (url.port !== '') return null;
+    const host = url.hostname.toLowerCase();
+    const allowed = ALLOWED_LOGIN_URL_HOSTS.some(
+      (domain) => host === domain || host.endsWith(`.${domain}`)
+    );
+    if (!allowed) return null;
+    const normalized = url.toString();
+    if (normalized.length > 4096) return null;
+    return normalized;
+  } catch {
+    return null;
+  }
+}
+
+export function extractQoderCnLoginUrl(output: string): string | null {
+  const candidates = output.match(/https:\/\/[^\s"'`<>]+/gi) ?? [];
+  for (const candidate of candidates) {
+    const trimmed = candidate.replace(/[),.;:!?\]]+$/g, '');
+    const normalized = normalizeAllowedQoderCnLoginUrl(trimmed);
+    if (normalized) return normalized;
+  }
+  return null;
 }
 
 export interface QoderCnPermissionPlan {

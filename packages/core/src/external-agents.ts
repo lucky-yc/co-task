@@ -81,6 +81,46 @@ export const externalAgentOutputSchema = z
   .strict();
 export type ExternalAgentOutput = z.infer<typeof externalAgentOutputSchema>;
 
+export const EXTERNAL_AGENT_LOGIN_STATES = [
+  'idle',
+  'starting',
+  'waiting',
+  'succeeded',
+  'failed',
+  'cancelled'
+] as const;
+export type ExternalAgentLoginStatus = (typeof EXTERNAL_AGENT_LOGIN_STATES)[number];
+
+const externalAgentLoginUrlSchema = z
+  .string()
+  .url()
+  .max(4096)
+  .refine((value) => value.startsWith('https://'), {
+    message: '登录链接必须使用 HTTPS'
+  });
+
+export const externalAgentLoginStateSchema = z
+  .object({
+    providerId: externalAgentProviderIdSchema,
+    state: z.enum(EXTERNAL_AGENT_LOGIN_STATES),
+    loginUrl: externalAgentLoginUrlSchema.nullable(),
+    message: z.string().max(500).nullable()
+  })
+  .strict();
+export type ExternalAgentLoginState = z.infer<typeof externalAgentLoginStateSchema>;
+
+export const externalAgentLoginOutputSchema = z
+  .object({ login: externalAgentLoginStateSchema })
+  .strict();
+export type ExternalAgentLoginOutput = z.infer<typeof externalAgentLoginOutputSchema>;
+
+export const externalAgentOpenLoginUrlOutputSchema = z
+  .object({ opened: z.literal(true) })
+  .strict();
+export type ExternalAgentOpenLoginUrlOutput = z.infer<
+  typeof externalAgentOpenLoginUrlOutputSchema
+>;
+
 export const externalAgentInputSchema = z
   .object({ providerId: externalAgentProviderIdSchema })
   .strict();

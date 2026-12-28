@@ -47,7 +47,13 @@ const MAIN_WINDOW_ONLY_CHANNELS = new Set<string>([
   IPC_CHANNELS.externalAgentsVerify,
   IPC_CHANNELS.externalAgentsListModels,
   IPC_CHANNELS.externalAgentsGetRuntimeSettings,
-  IPC_CHANNELS.externalAgentsSetRuntimeSettings
+  IPC_CHANNELS.externalAgentsSetRuntimeSettings,
+  IPC_CHANNELS.externalAgentsCheckLogin,
+  IPC_CHANNELS.externalAgentsStartLogin,
+  IPC_CHANNELS.externalAgentsCancelLogin,
+  IPC_CHANNELS.externalAgentsGetLoginState,
+  IPC_CHANNELS.externalAgentsLogout,
+  IPC_CHANNELS.externalAgentsOpenLoginUrl
 ]);
 
 const WIDGET_ALLOWED_CHANNELS = new Set<string>([

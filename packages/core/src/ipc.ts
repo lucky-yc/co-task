@@ -11,7 +11,10 @@ import { appearancePatchSchema, appearanceStateSchema } from './appearance.js';
 import {
   externalAgentInputSchema,
   externalAgentListOutputSchema,
+  externalAgentLoginOutputSchema,
+  externalAgentLoginStateSchema,
   externalAgentModelListOutputSchema,
+  externalAgentOpenLoginUrlOutputSchema,
   externalAgentOutputSchema,
   externalAgentRuntimeSettingsInputSchema,
   externalAgentRuntimeSettingsOutputSchema,
@@ -135,6 +138,13 @@ export const IPC_CHANNELS = {
   externalAgentsListModels: 'external-agents:list-models',
   externalAgentsGetRuntimeSettings: 'external-agents:get-runtime-settings',
   externalAgentsSetRuntimeSettings: 'external-agents:set-runtime-settings',
+  externalAgentsCheckLogin: 'external-agents:check-login',
+  externalAgentsStartLogin: 'external-agents:start-login',
+  externalAgentsCancelLogin: 'external-agents:cancel-login',
+  externalAgentsGetLoginState: 'external-agents:get-login-state',
+  externalAgentsLogout: 'external-agents:logout',
+  externalAgentsOpenLoginUrl: 'external-agents:open-login-url',
+  externalAgentsLoginEvent: 'external-agents:login-event',
   sessionsList: 'sessions:list',
   sessionsGet: 'sessions:get',
   sessionsStart: 'sessions:start',
@@ -289,6 +299,30 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.externalAgentsSetRuntimeSettings]: {
     input: externalAgentRuntimeSettingsInputSchema,
     output: externalAgentRuntimeSettingsOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsCheckLogin]: {
+    input: externalAgentInputSchema,
+    output: externalAgentOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsStartLogin]: {
+    input: externalAgentInputSchema,
+    output: externalAgentLoginOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsCancelLogin]: {
+    input: externalAgentInputSchema,
+    output: externalAgentLoginOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsGetLoginState]: {
+    input: externalAgentInputSchema,
+    output: externalAgentLoginOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsLogout]: {
+    input: externalAgentInputSchema,
+    output: externalAgentOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsOpenLoginUrl]: {
+    input: externalAgentInputSchema,
+    output: externalAgentOpenLoginUrlOutputSchema
   },
   [IPC_CHANNELS.sessionsList]: {
     input: z.undefined(),
@@ -484,7 +518,8 @@ export const IPC_CONTRACTS = {
 
 export const IPC_BROADCAST_SCHEMAS = {
   [IPC_CHANNELS.sessionEvent]: sessionEventEnvelopeSchema,
-  [IPC_CHANNELS.workspaceChanged]: workspaceChangedEventSchema
+  [IPC_CHANNELS.workspaceChanged]: workspaceChangedEventSchema,
+  [IPC_CHANNELS.externalAgentsLoginEvent]: externalAgentLoginStateSchema
 } as const;
 
 export type IpcInvokeChannel = keyof typeof IPC_CONTRACTS;

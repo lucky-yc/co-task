@@ -87,7 +87,13 @@ describe('security: IPC sender trust', () => {
       IPC_CHANNELS.usageUpdateSettings,
       IPC_CHANNELS.externalAgentsListModels,
       IPC_CHANNELS.externalAgentsGetRuntimeSettings,
-      IPC_CHANNELS.externalAgentsSetRuntimeSettings
+      IPC_CHANNELS.externalAgentsSetRuntimeSettings,
+      IPC_CHANNELS.externalAgentsCheckLogin,
+      IPC_CHANNELS.externalAgentsStartLogin,
+      IPC_CHANNELS.externalAgentsCancelLogin,
+      IPC_CHANNELS.externalAgentsGetLoginState,
+      IPC_CHANNELS.externalAgentsLogout,
+      IPC_CHANNELS.externalAgentsOpenLoginUrl
     ]) {
       expect(isMainWindowOnlyChannel(channel), channel).toBe(true);
     }
@@ -115,6 +121,17 @@ describe('security: IPC sender trust', () => {
     expect(
       isChannelAllowedForFrame(IPC_CHANNELS.externalAgentsSetRuntimeSettings, widgetFrame)
     ).toBe(false);
+    for (const channel of [
+      IPC_CHANNELS.externalAgentsCheckLogin,
+      IPC_CHANNELS.externalAgentsStartLogin,
+      IPC_CHANNELS.externalAgentsCancelLogin,
+      IPC_CHANNELS.externalAgentsGetLoginState,
+      IPC_CHANNELS.externalAgentsLogout,
+      IPC_CHANNELS.externalAgentsOpenLoginUrl
+    ]) {
+      expect(isChannelAllowedForFrame(channel, mainFrame), channel).toBe(true);
+      expect(isChannelAllowedForFrame(channel, widgetFrame), channel).toBe(false);
+    }
     expect(isChannelAllowedForFrame(IPC_CHANNELS.appearanceGet, widgetFrame)).toBe(true);
     expect(isChannelAllowedForFrame(IPC_CHANNELS.appearanceGet, childFrame)).toBe(false);
     expect(isChannelAllowedForFrame(IPC_CHANNELS.usageGetSummary, null)).toBe(false);

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { projectRoot } from './launch';
 
@@ -45,6 +45,21 @@ export interface QoderFixture {
   shimPath: string;
   registryShimPath: string;
   logPath: string;
+  configDir: string;
+  authDir: string;
+  userFile: string;
+  loginModePath: string;
+  loginReleasePath: string;
+  loginPidPath: string;
+}
+
+export function setQoderLoginMode(fixture: QoderFixture, mode: 'wait' | 'hang' | 'fail' | 'noop'): void {
+  rmSync(fixture.loginReleasePath, { force: true });
+  writeFileSync(fixture.loginModePath, mode, 'utf8');
+}
+
+export function releaseQoderLogin(fixture: QoderFixture): void {
+  writeFileSync(fixture.loginReleasePath, 'release', 'utf8');
 }
 
 /**
@@ -66,6 +81,18 @@ export function createQoderFixture(root: string, options: QoderFixtureOptions = 
     'utf8'
   );
   const logPath = path.join(root, 'qoder-invocations.log');
+  const configDir = path.join(root, 'qoder-config');
+  const authDir = path.join(configDir, '.auth');
+  const userFile = path.join(authDir, 'user');
+  const loginModePath = path.join(root, 'qoder-login-mode');
+  const loginReleasePath = path.join(root, 'qoder-login-release');
+  const loginPidPath = path.join(root, 'qoder-login.pid');
+  mkdirSync(authDir, { recursive: true });
+  if (loggedIn) {
+    writeFileSync(userFile, 'fixture-secret-user', 'utf8');
+  } else {
+    rmSync(userFile, { force: true });
+  }
   const mockAgentPath = path.resolve(projectRoot, 'tests/mock-acp-agent/src/index.js');
   const entryPath = path.join(bundleDir, 'qodercn-npm-dispatcher.cjs');
   writeFileSync(
@@ -76,12 +103,32 @@ export function createQoderFixture(root: string, options: QoderFixtureOptions = 
       `const args = process.argv.slice(2);`,
       `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args }) + '\\n');`,
       `if (args.includes('--version')) { process.stdout.write('qodercn ${version}\\n'); process.exit(0); }`,
-      `if (args.includes('status')) { process.stdout.write(JSON.stringify({ logged_in: ${loggedIn}, username: 'fixture-account', email: 'fixture@example.test' })); process.exit(0); }`,
+      `if (args.includes('status')) {`,
+      `  const loggedIn = fs.existsSync(${JSON.stringify(userFile)});`,
+      `  process.stdout.write(JSON.stringify({ logged_in: loggedIn, username: 'fixture-account', email: 'fixture@example.test' }));`,
+      `  process.exit(0);`,
+      `}`,
       `if (args.includes('--acp')) {`,
       `  const env = Object.assign({}, process.env, { MOCK_ACP_SESSION_CONFIG_OPTIONS: '1' }, ${JSON.stringify(acpEnvOverrides)});`,
       `  const child = spawn(process.execPath, [${JSON.stringify(mockAgentPath)}, '--profile', 'full'], { stdio: 'inherit', env });`,
       `  child.on('exit', (code) => process.exit(code ?? 0));`,
       `  process.on('SIGTERM', () => { try { child.kill(); } catch {} });`,
+      `  return;`,
+      `}`,
+      `if (args.includes('login')) {`,
+      `  fs.writeFileSync(${JSON.stringify(loginPidPath)}, String(process.pid));`,
+      `  const mode = fs.existsSync(${JSON.stringify(loginModePath)}) ? fs.readFileSync(${JSON.stringify(loginModePath)}, 'utf8').trim() : 'wait';`,
+      `  if (mode === 'fail') { process.stderr.write('login failed for fixture@example.test'); process.exit(1); }`,
+      `  if (mode === 'noop') { process.stdout.write('done'); process.exit(0); }`,
+      `  process.stdout.write('Sign in for fixture@example.test: https://qoder.com.cn/device/selectAccounts?code=cotask-e2e-login\\n');`,
+      `  if (mode === 'hang') { setInterval(() => {}, 1000); return; }`,
+      `  const timer = setInterval(() => {`,
+      `    if (!fs.existsSync(${JSON.stringify(loginReleasePath)})) return;`,
+      `    clearInterval(timer);`,
+      `    fs.mkdirSync(${JSON.stringify(authDir)}, { recursive: true });`,
+      `    fs.writeFileSync(${JSON.stringify(userFile)}, JSON.stringify({ username: 'fixture-account', email: 'fixture@example.test', token: 'fixture-secret-user' }));`,
+      `    process.exit(0);`,
+      `  }, 50);`,
       `  return;`,
       `}`,
       `process.stderr.write('unexpected args: ' + args.join(' '));`,
@@ -111,7 +158,19 @@ export function createQoderFixture(root: string, options: QoderFixtureOptions = 
     `process.stdout.write('not a registered qoder cli\\n'); process.exit(1);`,
     'utf8'
   );
-  return { prefix, entryPath, shimPath, registryShimPath, logPath };
+  return {
+    prefix,
+    entryPath,
+    shimPath,
+    registryShimPath,
+    logPath,
+    configDir,
+    authDir,
+    userFile,
+    loginModePath,
+    loginReleasePath,
+    loginPidPath
+  };
 }
 
 export interface QoderInvocation {

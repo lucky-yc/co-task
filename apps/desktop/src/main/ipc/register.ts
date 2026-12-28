@@ -5,6 +5,7 @@ import {
   IPC_CONTRACTS,
   serializeAppError,
   type AppearanceState,
+  type ExternalAgentLoginState,
   type IpcInvokeChannel,
   type IpcResult,
   type SessionEventEnvelope,
@@ -82,4 +83,8 @@ export function broadcastWorkspaceChanged(scopes: WorkspaceChangeScope[]): void 
   if (scopes.length === 0) return;
   const event: WorkspaceChangedEvent = { scopes };
   broadcastToWindows(IPC_CHANNELS.workspaceChanged, event);
+}
+
+export function broadcastExternalAgentLoginEvent(state: ExternalAgentLoginState): void {
+  broadcastToWindows(IPC_CHANNELS.externalAgentsLoginEvent, state);
 }

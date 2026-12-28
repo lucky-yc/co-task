@@ -189,6 +189,43 @@ describe('core: agents and sessions contracts', () => {
       scopes: ['tasks']
     });
     expect(IPC_BROADCAST_SCHEMAS['workspace:changed'].safeParse({ scopes: [] }).success).toBe(false);
+    for (const channel of [
+      IPC_CHANNELS.externalAgentsCheckLogin,
+      IPC_CHANNELS.externalAgentsStartLogin,
+      IPC_CHANNELS.externalAgentsCancelLogin,
+      IPC_CHANNELS.externalAgentsGetLoginState,
+      IPC_CHANNELS.externalAgentsLogout,
+      IPC_CHANNELS.externalAgentsOpenLoginUrl
+    ]) {
+      expect(isIpcInvokeChannel(channel), channel).toBe(true);
+      expect(IPC_CONTRACTS[channel].input.safeParse({ providerId: 'qoder-cn' }).success).toBe(true);
+      expect(IPC_CONTRACTS[channel].input.safeParse({ providerId: 'other' }).success).toBe(false);
+    }
+    expect(
+      IPC_BROADCAST_SCHEMAS[IPC_CHANNELS.externalAgentsLoginEvent].parse({
+        providerId: 'qoder-cn',
+        state: 'waiting',
+        loginUrl: 'https://qoder.com.cn/device/selectAccounts?code=abc',
+        message: '请在浏览器中打开登录链接完成登录'
+      })
+    ).toMatchObject({ state: 'waiting' });
+    expect(
+      IPC_BROADCAST_SCHEMAS[IPC_CHANNELS.externalAgentsLoginEvent].safeParse({
+        providerId: 'qoder-cn',
+        state: 'waiting',
+        loginUrl: 'http://qoder.com.cn/device/selectAccounts',
+        message: null
+      }).success
+    ).toBe(false);
+    expect(
+      IPC_BROADCAST_SCHEMAS[IPC_CHANNELS.externalAgentsLoginEvent].safeParse({
+        providerId: 'qoder-cn',
+        state: 'idle',
+        loginUrl: null,
+        message: null,
+        extra: true
+      }).success
+    ).toBe(false);
     expect(IPC_CONTRACTS['tasks:list'].input.safeParse(undefined).success).toBe(true);
     expect(IPC_CONTRACTS['tasks:list'].input.safeParse({ workspaceId: 'other' }).success).toBe(false);
     expect(IPC_CONTRACTS['sessions:respond-permission'].input.safeParse({
