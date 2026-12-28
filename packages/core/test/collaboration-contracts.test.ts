@@ -10,6 +10,10 @@ import {
   applyTaskTransition,
   canApplyTaskAction,
   createTaskInputSchema,
+  externalAgentDtoSchema,
+  externalAgentLoginStateSchema,
+  externalAgentProviderIdSchema,
+  externalAgentRuntimeSettingsSchema,
   isIpcInvokeChannel,
   parseSessionEventInput,
   reduceSessionEvents,
@@ -226,6 +230,92 @@ describe('core: agents and sessions contracts', () => {
         extra: true
       }).success
     ).toBe(false);
+    for (const providerId of ['qoder-cn', 'workbuddy', 'doubao'] as const) {
+      expect(externalAgentProviderIdSchema.parse(providerId)).toBe(providerId);
+      for (const channel of [
+        IPC_CHANNELS.externalAgentsCheckLogin,
+        IPC_CHANNELS.externalAgentsStartLogin,
+        IPC_CHANNELS.externalAgentsCancelLogin,
+        IPC_CHANNELS.externalAgentsGetLoginState,
+        IPC_CHANNELS.externalAgentsLogout,
+        IPC_CHANNELS.externalAgentsOpenLoginUrl
+      ]) {
+        expect(IPC_CONTRACTS[channel].input.safeParse({ providerId }).success).toBe(true);
+      }
+      expect(externalAgentRuntimeSettingsSchema.parse({
+        providerId,
+        defaultModel: null,
+        effort: 'high',
+        startupTimeoutSeconds: null
+      }).providerId).toBe(providerId);
+    }
+    expect(externalAgentProviderIdSchema.safeParse('other').success).toBe(false);
+    expect(
+      IPC_BROADCAST_SCHEMAS[IPC_CHANNELS.externalAgentsLoginEvent].parse({
+        providerId: 'workbuddy',
+        state: 'waiting',
+        loginUrl: 'https://www.codebuddy.cn/login?state=abc',
+        message: '请在浏览器中打开登录链接完成登录'
+      })
+    ).toMatchObject({ providerId: 'workbuddy', state: 'waiting' });
+    expect(
+      externalAgentLoginStateSchema.safeParse({
+        providerId: 'doubao',
+        state: 'idle',
+        loginUrl: null,
+        message: null
+      }).success
+    ).toBe(true);
+    const dtoBase = {
+      providerId: 'workbuddy',
+      name: 'WorkBuddy',
+      description: 'fixture',
+      status: 'ready',
+      enabled: true,
+      executablePath: null,
+      configuredPath: null,
+      launchCommand: null,
+      launchArgs: [],
+      launcherKind: null,
+      version: null,
+      installChannel: 'unknown',
+      loggedIn: true,
+      accountLabel: null,
+      latestVersion: null,
+      updateStatus: 'unknown',
+      updateCheckedAt: null,
+      updateMessage: null,
+      updateCommand: 'codebuddy update',
+      detectedAt: null,
+      lastVerifiedAt: null,
+      acpReady: null,
+      lastError: null,
+      acpSupported: true,
+      loginMode: 'browser',
+      loginCommand: null,
+      logoutMode: 'cli',
+      logoutCommand: null,
+      installInstructions: {
+        windowsCommand: 'npm install -g @tencent-ai/codebuddy-code',
+        macosLinuxCommand: 'npm install -g @tencent-ai/codebuddy-code',
+        npmCommand: 'npm install -g @tencent-ai/codebuddy-code',
+        docsUrl: 'https://cnb.cool/codebuddy/codebuddy-code',
+        acpDocsUrl: 'https://cnb.cool/codebuddy/codebuddy-code/-/blob/main/docs'
+      },
+      updatedAt: '2026-12-28T00:00:00.000Z'
+    };
+    expect(externalAgentDtoSchema.parse(dtoBase)).toMatchObject({
+      providerId: 'workbuddy',
+      loginMode: 'browser',
+      loginCommand: null,
+      logoutMode: 'cli',
+      logoutCommand: null
+    });
+    expect(externalAgentDtoSchema.safeParse({ ...dtoBase, loginMode: 'unknown' }).success).toBe(false);
+    expect(
+      externalAgentDtoSchema.safeParse({ ...dtoBase, loginCommand: '' }).success
+    ).toBe(false);
+    expect(externalAgentDtoSchema.safeParse({ ...dtoBase, accountEmail: 'x' }).success).toBe(false);
     expect(IPC_CONTRACTS['tasks:list'].input.safeParse(undefined).success).toBe(true);
     expect(IPC_CONTRACTS['tasks:list'].input.safeParse({ workspaceId: 'other' }).success).toBe(false);
     expect(IPC_CONTRACTS['sessions:respond-permission'].input.safeParse({
