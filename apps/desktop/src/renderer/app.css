@@ -254,11 +254,6 @@ ol {
   color: var(--status-blue-ink);
 }
 
-.source-tag[data-source='feishu'] .source-tag__mark {
-  background: var(--status-green-soft);
-  color: var(--status-green-ink);
-}
-
 .source-tag[data-source='github'] .source-tag__mark {
   background: var(--status-neutral-soft);
   color: var(--status-neutral-ink);
@@ -2310,11 +2305,6 @@ ol {
 .source-tag__mark[data-source='zentao'] {
   background: var(--status-blue-soft);
   color: var(--status-blue-ink);
-}
-
-.source-tag__mark[data-source='feishu'] {
-  background: var(--status-green-soft);
-  color: var(--status-green-ink);
 }
 
 .source-tag__mark[data-source='github'] {

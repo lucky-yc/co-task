@@ -5,7 +5,6 @@ import { PRIORITY_LABEL } from '../lib/format';
 
 export const SOURCE_META: Record<InboxSourceId, { name: string; short: string; mark: string }> = {
   zentao: { name: '禅道', short: '禅道', mark: '禅' },
-  feishu: { name: '飞书多维表格', short: '飞书', mark: '飞' },
   github: { name: 'GitHub Issues', short: 'GitHub', mark: 'GH' }
 };
 

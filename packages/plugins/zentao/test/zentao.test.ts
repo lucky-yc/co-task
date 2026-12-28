@@ -13,6 +13,8 @@ import { PLUGIN_ID, manifest, normalizeZentaoApiBaseUrl, plugin } from '../src/i
 
 const EXECUTION_ID = '7';
 const TASKS_PREFIX = `/zentao/api.php/v1/executions/${EXECUTION_ID}/tasks`;
+const EXECUTION_8_PREFIX = '/zentao/api.php/v1/executions/8/tasks';
+const MY_TASKS_PATH = '/zentao/api.php/v1/tasks';
 const TOKENS_PATH = '/zentao/api.php/v1/tokens';
 
 const TASKS = [
@@ -61,9 +63,37 @@ const TASKS = [
   }
 ];
 
+const MY_TASKS = [
+  {
+    id: 301,
+    name: '我负责的默认任务',
+    status: 'doing',
+    assignedTo: { account: 'zhangsan', realname: '张三' },
+    lastEditedDate: '2026-12-23 09:00:00'
+  }
+];
+
+const EXECUTION_8_TASKS = [
+  {
+    id: 201,
+    name: '执行 8 的任务 A',
+    status: 'wait',
+    assignedTo: { account: 'zhangsan', realname: '张三' },
+    lastEditedDate: '2026-12-23 10:00:00'
+  },
+  {
+    id: 202,
+    name: '执行 8 的任务 B',
+    status: 'done',
+    assignedTo: null,
+    lastEditedDate: '2026-12-23 11:00:00'
+  }
+];
+
 interface CapturedRequest {
   method: string;
   path: string;
+  query: string;
   token: string | undefined;
 }
 
@@ -84,13 +114,25 @@ beforeAll(async () => {
     };
     const tokenHeader = req.headers['token'];
     const token = typeof tokenHeader === 'string' ? tokenHeader : undefined;
-    captured.push({ method: req.method ?? '', path: url.pathname, token });
+    captured.push({ method: req.method ?? '', path: url.pathname, query: url.search, token });
     if (url.pathname === TOKENS_PATH) {
       // Login is not exercised by this adapter test; any attempt is recorded.
       write(methodNotAllowedJson('POST'));
       return;
     }
-    if (url.pathname !== TASKS_PREFIX) {
+    let scopeTasks: Array<Record<string, unknown>> | undefined;
+    if (url.pathname === TASKS_PREFIX) {
+      scopeTasks = TASKS;
+    } else if (url.pathname === EXECUTION_8_PREFIX) {
+      scopeTasks = EXECUTION_8_TASKS;
+    } else if (url.pathname === MY_TASKS_PATH) {
+      if (url.searchParams.get('type') !== 'assignedTo') {
+        write(sendJson(400, { error: 'unexpected_type' }));
+        return;
+      }
+      scopeTasks = MY_TASKS;
+    }
+    if (scopeTasks === undefined) {
       write({ status: 404, body: 'not found', headers: { 'content-type': 'text/plain' } });
       return;
     }
@@ -140,9 +182,9 @@ beforeAll(async () => {
     write(
       sendJson(200, {
         page,
-        total: TASKS.length,
+        total: scopeTasks.length,
         limit,
-        tasks: TASKS.slice(start, start + limit)
+        tasks: scopeTasks.slice(start, start + limit)
       })
     );
   });
@@ -185,15 +227,22 @@ function makeContext(config: Record<string, unknown>): PluginContext {
 const hostOptions = { allowLoopbackForTests: true } as const;
 
 describe('zentao v1 plugin contract', () => {
-  it('exposes a valid read-only v0.2.0 manifest with executionId and $config.baseUrl egress', () => {
+  it('exposes a valid read-only v0.3.0 manifest with optional executionId, password/token secrets and $config.baseUrl egress', () => {
     expect(PLUGIN_ID).toBe('zentao');
     expect(manifest.id).toBe('zentao');
-    expect(manifest.version).toBe('0.2.0');
+    expect(manifest.version).toBe('0.3.0');
     expect(DataSourceManifestSchema.safeParse(manifest).success).toBe(true);
     expect(manifest.readOnly).toBe(true);
     expect(manifest.permissions.network).toEqual(['$config.baseUrl']);
-    expect(manifest.permissions.secrets).toEqual(['token']);
-    expect(manifest.configSchema.required).toEqual(['baseUrl', 'token', 'executionId']);
+    expect(manifest.permissions.secrets).toEqual(['password', 'token']);
+    expect(manifest.configSchema.required).toEqual(['baseUrl']);
+    const properties = manifest.configSchema.properties;
+    expect(properties.authMode).toMatchObject({ type: 'string', default: 'password' });
+    expect(properties.password).toMatchObject({ type: 'string', secret: true });
+    expect(properties.token).toMatchObject({ type: 'string', secret: true });
+    expect(properties.autoRefreshToken).toMatchObject({ type: 'boolean', default: true });
+    expect(properties.executionId).toMatchObject({ type: 'string' });
+    expect(properties.executionId?.description).toContain('逗号');
   });
 
   it('normalizes baseUrl to {siteRoot}/api.php/v1 and rejects unsafe forms', () => {
@@ -221,18 +270,105 @@ describe('zentao v1 plugin contract', () => {
     }
   });
 
-  it('rejects missing or non-numeric executionId', async () => {
+  it('defaults to my assigned tasks when executionId is omitted', async () => {
+    captured.length = 0;
     const { executionId: _omit, ...withoutExecution } = makeConfig('zt-valid-token');
-    await expect(
-      runPluginSync(plugin, { config: withoutExecution, mode: 'full', hostOptions })
-    ).rejects.toMatchObject({ name: 'PluginError', code: 'unknown' });
+    const result = await runPluginSync(plugin, { config: withoutExecution, mode: 'full', hostOptions });
+    expect(result.items.map((item) => item.externalId)).toEqual(['zentao:task:301']);
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toMatchObject({ method: 'GET', path: MY_TASKS_PATH, token: 'zt-valid-token' });
+    expect(captured[0]?.query).toContain('type=assignedTo');
+
+    captured.length = 0;
+    await expect(plugin.testConnection(makeContext(withoutExecution))).resolves.toEqual({ ok: true });
+    expect(captured[0]).toMatchObject({ method: 'GET', path: MY_TASKS_PATH });
+    expect(captured[0]?.query).toContain('type=assignedTo');
+    expect(captured[0]?.query).toContain('limit=1');
+  });
+
+  it('accepts comma-separated execution IDs and rejects non-numeric values', async () => {
     await expect(
       runPluginSync(plugin, {
-        config: makeConfig('zt-valid-token', { executionId: '../admin' }),
+        config: makeConfig('zt-valid-token', { executionId: '7, 8' }),
         mode: 'full',
         hostOptions
       })
-    ).rejects.toMatchObject({ name: 'PluginError', code: 'unknown' });
+    ).resolves.toMatchObject({ pages: 2 });
+    for (const executionId of ['../admin', '1,abc', '-1', '1, 2,bad']) {
+      await expect(
+        runPluginSync(plugin, {
+          config: makeConfig('zt-valid-token', { executionId }),
+          mode: 'full',
+          hostOptions
+        })
+      ).rejects.toMatchObject({
+        name: 'PluginError',
+        code: 'unknown',
+        message: '执行 ID 必须为纯数字，多个执行 ID 请用逗号分隔'
+      });
+    }
+  });
+
+  it('walks multiple execution scopes with composite cursors and deduplicates repeated IDs', async () => {
+    captured.length = 0;
+    const result = await runPluginSync(plugin, {
+      config: makeConfig('zt-valid-token', { executionId: '7, 7，8' }),
+      mode: 'full',
+      pageSize: 2,
+      hostOptions
+    });
+    expect(captured.every((entry) => entry.method === 'GET')).toBe(true);
+    expect(captured.map((entry) => entry.path)).toEqual([
+      TASKS_PREFIX,
+      TASKS_PREFIX,
+      TASKS_PREFIX,
+      EXECUTION_8_PREFIX
+    ]);
+    expect(result.pages).toBe(4);
+    expect(result.hasMore).toBe(false);
+    expect(result.items.map((item) => item.externalId)).toEqual([
+      'zentao:task:101',
+      'zentao:task:102',
+      'zentao:task:103',
+      'zentao:task:104',
+      'zentao:task:105',
+      'zentao:task:201',
+      'zentao:task:202'
+    ]);
+
+    const multiConfig = makeConfig('zt-valid-token', { executionId: '7, 8' });
+    const firstScopeLastPage = await plugin.pull(
+      {
+        config: multiConfig,
+        fetch: (async () =>
+          new Response(JSON.stringify({ page: 1, total: 5, limit: 5, tasks: TASKS }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          })) as typeof fetch,
+        now: () => new Date(),
+        logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+        signal: new AbortController().signal
+      },
+      { mode: 'full', pageSize: 5 }
+    );
+    expect(firstScopeLastPage.hasMore).toBe(true);
+    expect(firstScopeLastPage.nextCursor).toBe('i:1:1');
+
+    captured.length = 0;
+    const secondScope = await plugin.pull(makeContext(multiConfig), {
+      mode: 'full',
+      pageSize: 5,
+      cursor: 'i:1:1'
+    });
+    expect(secondScope.hasMore).toBe(false);
+    expect(secondScope.nextCursor).toBeUndefined();
+    expect(secondScope.items.map((item) => item.externalId)).toEqual(['zentao:task:201', 'zentao:task:202']);
+    expect(captured[0]).toMatchObject({ method: 'GET', path: EXECUTION_8_PREFIX });
+
+    await expect(plugin.pull(makeContext(multiConfig), { mode: 'full', cursor: 'i:2:1' })).rejects.toMatchObject({
+      name: 'PluginError',
+      code: 'unknown'
+    });
   });
 
   it('testConnection probes credentials with a single light GET and maps errors', async () => {
@@ -373,7 +509,7 @@ describe('zentao v1 plugin contract', () => {
     ).rejects.toMatchObject({
       code: 'auth_expired',
       status: 403,
-      message: expect.stringContaining('执行查看权限')
+      message: expect.stringContaining('任务或执行查看权限')
     });
   });
 

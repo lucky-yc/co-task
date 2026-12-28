@@ -252,9 +252,6 @@ importers:
       '@cotask/mcp-bridge':
         specifier: workspace:*
         version: link:../../packages/mcp-bridge
-      '@cotask/plugin-feishu-bitable':
-        specifier: workspace:*
-        version: link:../../packages/plugins/feishu-bitable
       '@cotask/plugin-github-issues':
         specifier: workspace:*
         version: link:../../packages/plugins/github-issues

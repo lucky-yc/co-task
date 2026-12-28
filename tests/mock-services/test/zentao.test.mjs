@@ -46,6 +46,22 @@ describe('ZenTao v1 POST /zentao/api.php/v1/tokens', () => {
   });
 });
 
+describe('ZenTao v1 GET /zentao/api.php/v1/tasks (assignedTo)', () => {
+  it('serves my assigned tasks and requires type=assignedTo', async () => {
+    const { url } = await startServices();
+    const headers = { Token: 'zt-valid-token' };
+    const mine = await request(`${API(url)}/tasks?type=assignedTo&page=1&limit=20`, { headers });
+    expect(mine.status).toBe(200);
+    expect(mine.body.total).toBe(7);
+    expect(mine.body.tasks).toHaveLength(7);
+    expect(mine.body.tasks.map((task) => task.id)).toEqual([101, 102, 103, 104, 105, 106, 107]);
+
+    const missingType = await request(`${API(url)}/tasks?page=1&limit=20`, { headers });
+    expect(missingType.status).toBe(400);
+    expect(missingType.body).toEqual({ error: 'invalid_query' });
+  });
+});
+
 describe('ZenTao v1 GET /zentao/api.php/v1/executions/:id/tasks', () => {
   it('returns 7 deterministic v1 tasks with object assignees and ISO dates', async () => {
     const { url } = await startServices();

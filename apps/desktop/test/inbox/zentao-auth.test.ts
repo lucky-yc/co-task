@@ -20,6 +20,8 @@ const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url)
 const TEST_ACCOUNT = 'tester';
 const TEST_PASSWORD = 'FakePass!ZentaoTest#2026';
 const TEST_TOKEN = 'mock-zt-token-ZentaoTest-2026';
+const SEED_ACCOUNT = 'seed-account';
+const SEED_PASSWORD = 'SeedPass!ZentaoTest#2026';
 const UPSTREAM_MARKER = 'upstream-secret-body-marker';
 
 class ReverseCipher implements SecretCipher {
@@ -159,7 +161,13 @@ describe('ZenTao controlled login (POST /tokens only)', () => {
     const basePath = options.basePath ?? '/zentao';
     await service.upsertSource({
       sourceId: 'zentao',
-      config: { baseUrl: `${baseUrl}${basePath}`, executionId: '1' },
+      config: {
+        baseUrl: `${baseUrl}${basePath}`,
+        authMode: 'password',
+        account: SEED_ACCOUNT,
+        executionId: '1'
+      },
+      secrets: { password: SEED_PASSWORD },
       allowLoopback: options.allowLoopback ?? true,
       allowPrivateNetwork: options.allowPrivateNetwork ?? false
     });
@@ -191,20 +199,24 @@ describe('ZenTao controlled login (POST /tokens only)', () => {
     const ref = sourceSecretRef('zentao', 'token');
     await expect(service.getSecretStore().getSecret(ref)).resolves.toBe(TEST_TOKEN);
     const rows = requireDb(appDb).select().from(secrets).all();
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.ciphertext).not.toContain(TEST_TOKEN);
-    expect(rows[0]?.ciphertext).not.toContain(TEST_PASSWORD);
-    expect(Buffer.from(rows[0]?.ciphertext ?? '', 'base64').toString('utf8')).not.toContain(TEST_TOKEN);
+    expect(rows).toHaveLength(2);
+    const tokenRow = rows.find((row) => row.ref === ref);
+    expect(tokenRow).toBeDefined();
+    expect(tokenRow?.ciphertext).not.toContain(TEST_TOKEN);
+    expect(tokenRow?.ciphertext).not.toContain(TEST_PASSWORD);
+    expect(Buffer.from(tokenRow?.ciphertext ?? '', 'base64').toString('utf8')).not.toContain(TEST_TOKEN);
 
     const record = getSourceRecord(appDb, 'zentao');
-    expect(record?.secretRefsJson).toMatchObject({ token: ref });
+    expect(record?.secretRefsJson).toMatchObject({ token: ref, password: sourceSecretRef('zentao', 'password') });
     expect(JSON.stringify(record)).not.toContain(TEST_TOKEN);
     expect(JSON.stringify(record)).not.toContain(TEST_PASSWORD);
+    expect(JSON.stringify(record)).not.toContain(SEED_PASSWORD);
     const listed = await service.listSources();
     const dto = listed.sources.find((source) => source.id === 'zentao');
-    expect(dto?.secretConfigured).toEqual(['token']);
+    expect(dto?.secretConfigured).toEqual(['password', 'token']);
     expect(JSON.stringify(listed)).not.toContain(TEST_TOKEN);
     expect(JSON.stringify(listed)).not.toContain(TEST_PASSWORD);
+    expect(JSON.stringify(listed)).not.toContain(SEED_PASSWORD);
 
     const dbBytes = readTreeBytes(tempDir);
     expect(dbBytes.includes(Buffer.from(TEST_TOKEN))).toBe(false);
@@ -226,7 +238,7 @@ describe('ZenTao controlled login (POST /tokens only)', () => {
   });
 
   it('rejects non-ZenTao sources and invalid/missing inputs without any network call', async () => {
-    await expect(loginZentaoWithPassword(service, { sourceId: 'feishu', account: TEST_ACCOUNT, password: TEST_PASSWORD }))
+    await expect(loginZentaoWithPassword(service, { sourceId: 'github', account: TEST_ACCOUNT, password: TEST_PASSWORD }))
       .rejects.toMatchObject({ code: 'VALIDATION_FAILED', message: '仅禅道数据源支持账号登录' });
     await expect(loginZentaoWithPassword(service, { sourceId: 'zentao', account: TEST_ACCOUNT, password: TEST_PASSWORD }))
       .rejects.toMatchObject({ code: 'VALIDATION_FAILED', message: '请先保存禅道 API 地址后再登录' });
@@ -302,5 +314,6 @@ describe('ZenTao controlled login (POST /tokens only)', () => {
     expect(record?.secretRefsJson ?? {}).not.toHaveProperty('token');
     expect(JSON.stringify(record)).not.toContain(TEST_TOKEN);
     expect(JSON.stringify(record)).not.toContain(TEST_PASSWORD);
+    expect(JSON.stringify(record)).not.toContain(SEED_PASSWORD);
   });
 });

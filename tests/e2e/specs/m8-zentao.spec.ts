@@ -20,7 +20,8 @@ interface AuditEntry {
 const MOCK_ACCOUNT = 'mock-user';
 const MOCK_PASSWORD = 'mock-pass';
 const MOCK_TOKEN = 'zt-valid-token';
-const TASKS_PATH = '/zentao/api.php/v1/executions/1/tasks';
+const MY_TASKS_PATH = '/zentao/api.php/v1/tasks';
+const EXECUTION_TASKS_PATH = '/zentao/api.php/v1/executions/1/tasks';
 const TOKENS_PATH = '/zentao/api.php/v1/tokens';
 
 interface ApiSurface {
@@ -88,7 +89,7 @@ test.describe('M8 禅道 v1 只读数据源', () => {
     await expect(drawer).toBeVisible();
     const card = drawer.getByTestId('source-config-zentao');
     await expect(card).toBeVisible();
-    await card.getByText('配置与字段映射', { exact: true }).click();
+    await card.getByText('配置', { exact: true }).click();
     await expect(card.getByLabel('禅道 禅道 API 地址')).toBeVisible();
   }
 
@@ -106,7 +107,7 @@ test.describe('M8 禅道 v1 只读数据源', () => {
     };
   }
 
-  test('要求账号登录换 Token、只读同步、转任务，审计仅 POST /tokens 与 GET tasks 且无明文凭据', async () => {
+  test('默认账号密码登录：留空执行 ID 拉取我负责的任务、只读同步、转任务，审计仅 POST /tokens 与 GET tasks 且无明文凭据', async () => {
     const mod = (await import(
       pathToFileURL(path.resolve(projectRoot, 'tests/mock-services/src/index.js')).href
     )) as MockServicesModule;
@@ -121,52 +122,60 @@ test.describe('M8 禅道 v1 只读数据源', () => {
     const card = page.getByTestId('source-config-zentao');
     const drawer = page.getByTestId('source-drawer');
     await expect(drawer.getByTestId('zentao-http-warning')).toHaveCount(0);
+    await expect(card.getByLabel('禅道 认证方式')).toHaveValue('password');
+    await expect(card.getByLabel('禅道 禅道账号')).toBeVisible();
+    await expect(card.getByLabel('禅道 禅道密码')).toBeVisible();
+    await expect(card.getByRole('checkbox', { name: /自动刷新 Token/ })).toBeChecked();
+    await expect(card.getByLabel('禅道 API Token', { exact: true })).toHaveCount(0);
+    await expect(card.getByTestId('source-field-mapping-zentao')).toHaveCount(0);
+
     await card.getByLabel('禅道 禅道 API 地址').fill(`${baseUrl}/zentao/api.php/v1`);
     await expect(drawer.getByTestId('zentao-http-warning')).toBeVisible();
     await expect(drawer.getByTestId('zentao-http-warning')).toContainText('仅内网 HTTP 明文传输，请确认网络可信；不会跳过 TLS 校验。');
-    await card.getByLabel('禅道 执行 ID').fill('1');
+    await expect(card.getByLabel(/禅道 执行 ID/)).toHaveValue('');
     await card.getByLabel('禅道 每页数量（默认 20）').fill('20');
     await card.getByLabel('禅道 允许本机回环地址').check();
     await card.getByLabel('禅道 允许 RFC1918 内网地址').check();
+    await card.getByLabel('禅道 禅道账号').fill(MOCK_ACCOUNT);
+    await card.getByLabel('禅道 禅道密码').fill(MOCK_PASSWORD);
+    await expect(card.getByLabel('禅道 禅道密码')).toHaveAttribute('type', 'password');
+    expect(await drawer.innerText()).not.toContain(MOCK_PASSWORD);
+
     await card.getByRole('button', { name: '保存配置', exact: true }).click();
     await expect(page.locator('.toast').filter({ hasText: '数据源配置已保存' }).last()).toBeVisible();
+    await expect(card).toContainText(`禅道 API 地址：${baseUrl}/zentao/api.php/v1`);
+    await expect(card).toContainText('认证方式：账号密码登录（默认）');
+    await expect(card).toContainText(`禅道账号：${MOCK_ACCOUNT}`);
+    await expect(card).toContainText('禅道密码：已保存到系统安全存储（safeStorage）');
+    await expect(card).toContainText('自动刷新 Token：开启');
+    await expect(card).toContainText('API Token（自动获取）：登录后自动保存');
+    await expect(card).toContainText('执行 ID：未填写（默认拉取我负责的任务）');
     await expect(card).toContainText('传输安全：仅内网 HTTP 明文传输，请确认网络可信');
     await expect(card).toContainText('出网策略：允许本机回环与RFC1918 私网地址（仅本地联调/受信任内网）');
-    await expect(card).toContainText('API Token（可粘贴，或下方登录自动获取）：未配置');
+    await expect(card.getByLabel('禅道 禅道密码')).toHaveValue('');
+    const drawerText = await drawer.innerText();
+    expect(drawerText).not.toContain(MOCK_PASSWORD);
+    expect(drawerText).not.toContain(MOCK_TOKEN);
     expect((await readAudit(baseUrl)).requests).toEqual([]);
-
-    await card.getByLabel('禅道账号').fill(MOCK_ACCOUNT);
-    await card.getByLabel('禅道密码').fill(MOCK_PASSWORD);
-    await expect(card.getByLabel('禅道密码')).toHaveAttribute('type', 'password');
-    expect(await drawer.innerText()).not.toContain(MOCK_PASSWORD);
-    await card.getByRole('button', { name: '登录并保存 Token', exact: true }).click();
-    await expect(page.locator('.toast').filter({ hasText: '「禅道」登录成功，Token 已加密保存' }).last()).toBeVisible();
-    await expect(card.getByLabel('禅道密码')).toHaveValue('');
-    await expect(card).toContainText('API Token（可粘贴，或下方登录自动获取）：已保存到系统安全存储（safeStorage）');
-    expect(await drawer.innerText()).not.toContain(MOCK_PASSWORD);
-    expect(await drawer.innerText()).not.toContain(MOCK_TOKEN);
-    expect(await drawer.innerText()).not.toContain(MOCK_ACCOUNT);
-
-    let audit = await readAudit(baseUrl);
-    expect(audit.requests).toEqual([{ method: 'POST', path: TOKENS_PATH }]);
-    expect(audit.text).not.toContain(MOCK_PASSWORD);
-    expect(audit.text).not.toContain(MOCK_TOKEN);
-    expect(audit.text).not.toContain(MOCK_ACCOUNT);
 
     await card.getByRole('button', { name: '测试连接', exact: true }).click();
     await expect(page.locator('.toast').filter({ hasText: '「禅道」连接正常（插件宿主应答）' }).last()).toBeVisible({
       timeout: 15_000
     });
-    audit = await readAudit(baseUrl);
+    let audit = await readAudit(baseUrl);
     expect(audit.requests).toEqual([
       { method: 'POST', path: TOKENS_PATH },
-      { method: 'GET', path: TASKS_PATH }
+      { method: 'GET', path: MY_TASKS_PATH }
     ]);
+    expect(audit.text).not.toContain(MOCK_PASSWORD);
+    expect(audit.text).not.toContain(MOCK_TOKEN);
+    expect(audit.text).not.toContain(MOCK_ACCOUNT);
 
     await card.getByRole('button', { name: '立即同步', exact: true }).click();
     await expect(
       page.locator('.toast').filter({ hasText: '「禅道」同步完成：获取 7 条，新增 7 条，去重 0 条' }).last()
     ).toBeVisible({ timeout: 15_000 });
+    await expect(card).toContainText('API Token（自动获取）：已保存到系统安全存储（safeStorage）');
     await expect(page.locator('.toast').filter({ hasText: '「禅道」同步完成' }).last()).toBeHidden({ timeout: 8_000 });
     const synced = await listInboxItems(page);
     expect(synced).toHaveLength(7);
@@ -191,13 +200,13 @@ test.describe('M8 禅道 v1 只读数据源', () => {
     audit = await readAudit(baseUrl);
     expect(audit.requests.map((entry) => `${entry.method} ${entry.path}`)).toEqual([
       `POST ${TOKENS_PATH}`,
-      `GET ${TASKS_PATH}`,
-      `GET ${TASKS_PATH}`,
-      `GET ${TASKS_PATH}`
+      `GET ${MY_TASKS_PATH}`,
+      `GET ${MY_TASKS_PATH}`,
+      `GET ${MY_TASKS_PATH}`
     ]);
     for (const entry of audit.requests) {
       expect(entry.method === 'GET' || (entry.method === 'POST' && entry.path === TOKENS_PATH)).toBe(true);
-      expect(entry.path).not.toMatch(/\/zentao\/api\.php\/v1\/(?!tokens$|executions\/1\/tasks$)/);
+      expect([TOKENS_PATH, MY_TASKS_PATH]).toContain(entry.path);
     }
     expect(audit.text).not.toContain(MOCK_PASSWORD);
     expect(audit.text).not.toContain(MOCK_TOKEN);
@@ -232,9 +241,9 @@ test.describe('M8 禅道 v1 只读数据源', () => {
     const finalAudit = await readAudit(baseUrl);
     expect(finalAudit.requests.map((entry) => `${entry.method} ${entry.path}`)).toEqual([
       `POST ${TOKENS_PATH}`,
-      `GET ${TASKS_PATH}`,
-      `GET ${TASKS_PATH}`,
-      `GET ${TASKS_PATH}`
+      `GET ${MY_TASKS_PATH}`,
+      `GET ${MY_TASKS_PATH}`,
+      `GET ${MY_TASKS_PATH}`
     ]);
 
     await app?.close();
@@ -244,7 +253,7 @@ test.describe('M8 禅道 v1 只读数据源', () => {
     expect(bytes.includes(Buffer.from(MOCK_TOKEN))).toBe(false);
   });
 
-  test('支持粘贴 API Token 保存且不触发登录接口，出网策略默认仅回环', async () => {
+  test('支持切换 API Token 认证并填写执行 ID，不触发登录接口，出网策略默认仅回环', async () => {
     const mod = (await import(
       pathToFileURL(path.resolve(projectRoot, 'tests/mock-services/src/index.js')).href
     )) as MockServicesModule;
@@ -258,17 +267,29 @@ test.describe('M8 禅道 v1 只读数据源', () => {
 
     const card = page.getByTestId('source-config-zentao');
     const drawer = page.getByTestId('source-drawer');
+    await expect(card.getByLabel('禅道 认证方式')).toHaveValue('password');
+    await expect(card.getByLabel('禅道 API Token', { exact: true })).toHaveCount(0);
+    await card.getByLabel('禅道 认证方式').selectOption('token');
+    await expect(card.getByLabel('禅道 禅道账号')).toHaveCount(0);
+    await expect(card.getByLabel('禅道 禅道密码')).toHaveCount(0);
+    await expect(card.getByRole('checkbox', { name: /自动刷新 Token/ })).toHaveCount(0);
+    await expect(card.getByLabel('禅道 API Token', { exact: true })).toBeVisible();
+
     await card.getByLabel('禅道 禅道 API 地址').fill(`${baseUrl}/zentao/api.php/v1`);
     await expect(drawer.getByTestId('zentao-http-warning')).toBeVisible();
-    await card.getByLabel('禅道 执行 ID').fill('1');
-    await card.getByLabel('禅道 API Token（可粘贴，或下方登录自动获取）').fill(MOCK_TOKEN);
+    await card.getByLabel(/禅道 执行 ID/).fill('1');
+    await card.getByLabel('禅道 API Token', { exact: true }).fill(MOCK_TOKEN);
     await card.getByLabel('禅道 允许本机回环地址').check();
     await expect(card.getByLabel('禅道 允许 RFC1918 内网地址')).not.toBeChecked();
     await card.getByRole('button', { name: '保存配置', exact: true }).click();
     await expect(page.locator('.toast').filter({ hasText: '数据源配置已保存' }).last()).toBeVisible();
-    await expect(card).toContainText('API Token（可粘贴，或下方登录自动获取）：已保存到系统安全存储（safeStorage）');
+    await expect(card).toContainText('认证方式：API Token');
+    await expect(card).toContainText('API Token：已保存到系统安全存储（safeStorage）');
+    await expect(card).toContainText('执行 ID：1');
+    await expect(card).not.toContainText('禅道账号：');
+    await expect(card).not.toContainText('自动刷新 Token：');
     await expect(card).toContainText('出网策略：允许本机回环地址（仅本地联调/受信任内网）');
-    await expect(card.getByLabel('禅道 API Token（可粘贴，或下方登录自动获取）')).toHaveValue('');
+    await expect(card.getByLabel('禅道 API Token', { exact: true })).toHaveValue('');
     expect(await drawer.innerText()).not.toContain(MOCK_TOKEN);
 
     await card.getByRole('button', { name: '测试连接', exact: true }).click();
@@ -276,7 +297,7 @@ test.describe('M8 禅道 v1 只读数据源', () => {
       timeout: 15_000
     });
     let audit = await readAudit(baseUrl);
-    expect(audit.requests).toEqual([{ method: 'GET', path: TASKS_PATH }]);
+    expect(audit.requests).toEqual([{ method: 'GET', path: EXECUTION_TASKS_PATH }]);
     expect(audit.text).not.toContain(MOCK_TOKEN);
 
     await card.getByRole('button', { name: '立即同步', exact: true }).click();
@@ -285,8 +306,8 @@ test.describe('M8 禅道 v1 只读数据源', () => {
     ).toBeVisible({ timeout: 15_000 });
     audit = await readAudit(baseUrl);
     expect(audit.requests).toEqual([
-      { method: 'GET', path: TASKS_PATH },
-      { method: 'GET', path: TASKS_PATH }
+      { method: 'GET', path: EXECUTION_TASKS_PATH },
+      { method: 'GET', path: EXECUTION_TASKS_PATH }
     ]);
     expect((await listInboxItems(page)).length).toBe(7);
   });

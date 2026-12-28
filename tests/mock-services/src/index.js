@@ -96,6 +96,9 @@ async function handleRequest(req, res, state, { log }) {
   if (pathname === '/zentao/api.php/v1/tokens') {
     return handleZentaoTokens(req, res);
   }
+  if (pathname === '/zentao/api.php/v1/tasks') {
+    return handleZentaoTasks(req, res, url, state, undefined);
+  }
   const zentaoMatch = ZENTAO_TASKS_PATTERN.exec(pathname);
   if (zentaoMatch) {
     return handleZentaoTasks(req, res, url, state, safeDecode(zentaoMatch[1]));

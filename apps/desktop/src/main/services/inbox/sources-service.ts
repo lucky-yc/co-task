@@ -18,13 +18,13 @@ import {
   type InboxErrorCode,
   type InboxItem as SdkInboxItem
 } from '@cotask/plugin-sdk';
-import { manifest as feishuManifest } from '@cotask/plugin-feishu-bitable';
 import { manifest as githubManifest } from '@cotask/plugin-github-issues';
 import { manifest as zentaoManifest } from '@cotask/plugin-zentao';
 import { requireDb } from '../../db/database';
 import type { AppDatabase } from '../../db/database';
 import {
   createSourceRecord,
+  deleteSourceRecord,
   findInboxItemByExternal,
   getInboxItemWithSource,
   getSourceRecord,
@@ -41,10 +41,10 @@ import {
 import { applyFieldMapping } from './field-mapping';
 import { PluginHostError, sanitizePluginMessage, type PluginHostService } from '../plugin-host-service';
 import { sourceSecretRef, type SecretStore } from './secret-store';
+import { requestZentaoToken } from './zentao-auth';
 
 export const BUILTIN_SOURCE_IDS = {
   zentao: 'zentao',
-  feishu: 'feishu',
   github: 'github'
 } as const;
 
@@ -63,13 +63,6 @@ const BUILTIN_SOURCES: BuiltinSourceDefinition[] = [
     manifest: validateDataSourceManifest(zentaoManifest),
     name: '禅道',
     defaultFieldMapping: {}
-  },
-  {
-    id: BUILTIN_SOURCE_IDS.feishu,
-    pluginId: 'feishu-bitable',
-    manifest: validateDataSourceManifest(feishuManifest),
-    name: '飞书多维表格',
-    defaultFieldMapping: { priority: 'fields.Priority', due: 'fields.DueDate' }
   },
   {
     id: BUILTIN_SOURCE_IDS.github,
@@ -97,7 +90,10 @@ const SCHEDULER_INTERVAL_MS = 30_000;
 export function ensureDefaultSources(appDb: AppDatabase, workspaceId: string, now: Date = new Date()): void {
   if (appDb.status !== 'ready') return;
   const existing = listSourceRecords(appDb, workspaceId);
-  const seededPlugins = new Set(existing.map((row) => row.pluginId));
+  for (const row of existing) {
+    if (row.pluginId === 'feishu-bitable') deleteSourceRecord(appDb, row.id);
+  }
+  const seededPlugins = new Set(existing.filter((row) => row.pluginId !== 'feishu-bitable').map((row) => row.pluginId));
   BUILTIN_SOURCES.forEach((definition, index) => {
     if (seededPlugins.has(definition.pluginId)) return;
     const desiredId = getSourceRecord(appDb, definition.id)
@@ -124,6 +120,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parseFieldMapping(raw: Record<string, unknown> | null | undefined, pluginId: string): InboxFieldMapping {
+  if (pluginId === 'zentao') return {};
   if (!raw) return getDefaultFieldMapping(pluginId);
   const out: InboxFieldMapping = {};
   for (const [key, value] of Object.entries(raw)) {
@@ -178,7 +175,6 @@ function normalizeScalar(manifest: DataSourceManifest, key: string, value: unkno
 }
 
 function sourceTypeFor(pluginId: string, raw: unknown): string {
-  if (pluginId === 'feishu-bitable') return 'row';
   if (pluginId === 'github-issues') {
     return isRecord(raw) && raw.pull_request !== undefined && raw.pull_request !== null ? 'pr' : 'issue';
   }
@@ -226,6 +222,38 @@ function readCursor(record: SourceRecord): CursorState {
     if (typeof raw.pendingSince === 'string' && raw.pendingSince !== '') out.pendingSince = raw.pendingSince;
   }
   return out;
+}
+
+type ZentaoAuthMode = 'password' | 'token';
+
+function resolveZentaoAuthMode(
+  config: Record<string, unknown>,
+  hasPassword: boolean,
+  hasToken: boolean
+): ZentaoAuthMode {
+  if (config.authMode === 'password' || config.authMode === 'token') return config.authMode;
+  const account = typeof config.account === 'string' ? config.account.trim() : '';
+  if (account !== '' && hasPassword) return 'password';
+  if (hasToken) return 'token';
+  return 'password';
+}
+
+function zentaoAutoRefreshEnabled(config: Record<string, unknown>): boolean {
+  return config.autoRefreshToken !== false;
+}
+
+interface ResolvedPluginCall {
+  config: Record<string, unknown>;
+  zentao?: {
+    canAutoRefresh: boolean;
+    tokenRefreshed: boolean;
+  };
+}
+
+class RecordedSyncError extends Error {
+  constructor(readonly appError: AppError) {
+    super(appError.message);
+  }
 }
 
 export interface InboxSourceServiceOptions {
@@ -382,7 +410,135 @@ export class InboxSourceService implements InboxServiceLike {
     });
   }
 
-  private async resolvePluginConfig(record: SourceRecord, manifest: DataSourceManifest): Promise<Record<string, unknown>> {
+  private zentaoPluginConfig(rawConfig: Record<string, unknown>, token: string): Record<string, unknown> {
+    const config: Record<string, unknown> = { baseUrl: rawConfig.baseUrl, token };
+    if (typeof rawConfig.executionId === 'string' && rawConfig.executionId.trim() !== '') {
+      config.executionId = rawConfig.executionId.trim();
+    }
+    if (typeof rawConfig.pageSize === 'number') {
+      config.pageSize = rawConfig.pageSize;
+    }
+    return config;
+  }
+
+  private async readStoredSecret(ref: string | undefined, key: string): Promise<string> {
+    if (typeof ref !== 'string') {
+      throw new AppError('VALIDATION_FAILED', `数据源凭据未配置：${key}`);
+    }
+    const value = await this.secretStore.getSecret(ref);
+    if (value === null || value === '') {
+      throw new AppError('VALIDATION_FAILED', `数据源凭据无法解密：${key}`);
+    }
+    return value;
+  }
+
+  private async loginAndStoreZentaoToken(
+    record: SourceRecord,
+    baseUrl: string,
+    account: string,
+    password: string
+  ): Promise<string> {
+    let token: string;
+    try {
+      token = await requestZentaoToken({
+        baseUrl,
+        allowLoopback: record.allowLoopback,
+        allowPrivateNetwork: record.allowPrivateNetwork,
+        account,
+        password
+      });
+    } catch (error) {
+      if (error instanceof AppError) {
+        throw new AppError(error.code, error.message, {
+          cause: error,
+          details: { ...(error.details ?? {}), zentaoAuthFailed: true }
+        });
+      }
+      throw error;
+    }
+    if (!(await this.secretStore.isAvailable())) {
+      throw new AppError('INTERNAL', '系统安全存储不可用，无法保存禅道 Token');
+    }
+    const now = this.now();
+    const ref = sourceSecretRef(record.id, 'token');
+    try {
+      await this.secretStore.setSecret(ref, 'source', token, now);
+    } catch {
+      throw new AppError('INTERNAL', '无法安全保存禅道 Token');
+    }
+    const existingRefs = isRecord(record.secretRefsJson) ? record.secretRefsJson : {};
+    const secretRefs: Record<string, string> = {};
+    for (const [key, value] of Object.entries(existingRefs)) {
+      if (typeof value === 'string') secretRefs[key] = value;
+    }
+    secretRefs.token = ref;
+    updateSourceRecord(this.appDb, record.id, { secretRefsJson: secretRefs }, now);
+    record.secretRefsJson = secretRefs;
+    return token;
+  }
+
+  private async resolveZentaoPluginCallConfig(
+    record: SourceRecord,
+    forceTokenRefresh: boolean
+  ): Promise<ResolvedPluginCall> {
+    const rawConfig = isRecord(record.configJson) ? record.configJson : {};
+    if (typeof rawConfig.baseUrl !== 'string' || rawConfig.baseUrl.trim() === '') {
+      throw new AppError('VALIDATION_FAILED', '缺少必填配置：baseUrl');
+    }
+    const refs = isRecord(record.secretRefsJson) ? record.secretRefsJson : {};
+    const hasPassword =
+      typeof refs.password === 'string' && (await this.secretStore.hasSecret(refs.password));
+    const hasToken = typeof refs.token === 'string' && (await this.secretStore.hasSecret(refs.token));
+    const mode = resolveZentaoAuthMode(rawConfig, hasPassword, hasToken);
+
+    if (mode === 'token') {
+      if (!hasToken) throw new AppError('VALIDATION_FAILED', '缺少必填配置：API Token');
+      const token = await this.readStoredSecret(
+        typeof refs.token === 'string' ? refs.token : undefined,
+        'token'
+      );
+      return {
+        config: this.zentaoPluginConfig(rawConfig, token),
+        zentao: { canAutoRefresh: false, tokenRefreshed: false }
+      };
+    }
+
+    const account = typeof rawConfig.account === 'string' ? rawConfig.account.trim() : '';
+    if (account === '') throw new AppError('VALIDATION_FAILED', '缺少必填配置：禅道账号');
+    if (!hasPassword) throw new AppError('VALIDATION_FAILED', '缺少必填配置：禅道密码');
+    const password = await this.readStoredSecret(
+      typeof refs.password === 'string' ? refs.password : undefined,
+      'password'
+    );
+    const canAutoRefresh = zentaoAutoRefreshEnabled(rawConfig);
+    if (forceTokenRefresh && !canAutoRefresh) {
+      throw new AppError('VALIDATION_FAILED', '禅道未开启自动刷新 Token');
+    }
+
+    let token: string | null = null;
+    if (hasToken && typeof refs.token === 'string') {
+      const cached = await this.secretStore.getSecret(refs.token);
+      if (cached !== null && cached !== '') token = cached;
+    }
+    let tokenRefreshed = false;
+    if (forceTokenRefresh || token === null) {
+      token = await this.loginAndStoreZentaoToken(record, rawConfig.baseUrl, account, password);
+      tokenRefreshed = true;
+    }
+    return {
+      config: this.zentaoPluginConfig(rawConfig, token),
+      zentao: { canAutoRefresh, tokenRefreshed }
+    };
+  }
+
+  private async resolvePluginCallConfig(
+    record: SourceRecord,
+    manifest: DataSourceManifest,
+    options: { forceZentaoTokenRefresh?: boolean } = {}
+  ): Promise<ResolvedPluginCall> {
+    if (record.pluginId === 'zentao') {
+      return this.resolveZentaoPluginCallConfig(record, options.forceZentaoTokenRefresh === true);
+    }
     const config: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(record.configJson ?? {})) {
       if (manifest.configSchema.properties[key]?.secret === true) continue;
@@ -400,7 +556,11 @@ export class InboxSourceService implements InboxServiceLike {
       }
       config[secretKey] = value;
     }
-    return config;
+    return { config };
+  }
+
+  private canRefreshZentaoAuth(prepared: ResolvedPluginCall): boolean {
+    return prepared.zentao?.canAutoRefresh === true && prepared.zentao.tokenRefreshed === false;
   }
 
   async listSources(): Promise<{ sources: SourceDto[] }> {
@@ -470,33 +630,68 @@ export class InboxSourceService implements InboxServiceLike {
       }
     }
 
-    const missing: string[] = [];
-    for (const key of manifest.configSchema.required) {
-      const property = manifest.configSchema.properties[key];
-      if (property?.secret === true) {
-        const existing = secretRefs[key];
-        const configured =
-          pendingSecrets[key] !== undefined ||
-          (typeof existing === 'string' && (await this.secretStore.hasSecret(existing)));
-        if (!configured) missing.push(key);
-      } else {
-        const value = persistedConfig[key];
-        if (value === undefined || value === null || value === '') missing.push(key);
+    const shouldValidate = isNew || input.config !== undefined || input.secrets !== undefined;
+    if (pluginId === 'zentao') {
+      const authModeRaw = persistedConfig.authMode;
+      if (authModeRaw !== undefined && authModeRaw !== 'password' && authModeRaw !== 'token') {
+        throw new AppError('VALIDATION_FAILED', `认证方式无效：${String(authModeRaw)}`);
       }
-    }
-    // ZenTao 账号登录流需先保存非敏感连接配置，换取 Token 前允许仅缺 secret。
-    const missingNonSecret = missing.filter((key) => manifest.configSchema.properties[key]?.secret !== true);
-    const pendingSecretOnly =
-      pluginId === 'zentao' &&
-      missing.length > 0 &&
-      missingNonSecret.length === 0 &&
-      input.secrets === undefined;
-    if (
-      missing.length > 0 &&
-      !pendingSecretOnly &&
-      (isNew || input.config !== undefined || input.secrets !== undefined)
-    ) {
-      throw new AppError('VALIDATION_FAILED', `缺少必填配置：${missing.join('、')}`);
+      const hasPassword =
+        pendingSecrets.password !== undefined ||
+        (typeof secretRefs.password === 'string' && (await this.secretStore.hasSecret(secretRefs.password)));
+      const hasToken =
+        pendingSecrets.token !== undefined ||
+        (typeof secretRefs.token === 'string' && (await this.secretStore.hasSecret(secretRefs.token)));
+      const mode = resolveZentaoAuthMode(persistedConfig, hasPassword, hasToken);
+      const missing: string[] = [];
+      if (persistedConfig.baseUrl === undefined || persistedConfig.baseUrl === null || persistedConfig.baseUrl === '') {
+        missing.push('baseUrl');
+      }
+      if (mode === 'password') {
+        const account = typeof persistedConfig.account === 'string' ? persistedConfig.account.trim() : '';
+        if (account === '') missing.push('禅道账号');
+        if (!hasPassword) missing.push('禅道密码');
+      } else if (!hasToken) {
+        missing.push('API Token');
+      }
+      if (shouldValidate && missing.length > 0) {
+        throw new AppError('VALIDATION_FAILED', `缺少必填配置：${missing.join('、')}`);
+      }
+      if (mode === 'password') {
+        const previousAccount =
+          current && isRecord(current.configJson) && typeof current.configJson.account === 'string'
+            ? current.configJson.account.trim()
+            : '';
+        const nextAccount = typeof persistedConfig.account === 'string' ? persistedConfig.account.trim() : '';
+        const passwordChanged = pendingSecrets.password !== undefined;
+        const accountChanged = current !== undefined && previousAccount !== nextAccount;
+        if ((passwordChanged || accountChanged) && typeof secretRefs.token === 'string') {
+          try {
+            await this.secretStore.deleteSecret(secretRefs.token);
+          } catch {
+            // A stale token cache is harmless; it will be replaced on the next login.
+          }
+          delete secretRefs.token;
+        }
+      }
+    } else {
+      const missing: string[] = [];
+      for (const key of manifest.configSchema.required) {
+        const property = manifest.configSchema.properties[key];
+        if (property?.secret === true) {
+          const existing = secretRefs[key];
+          const configured =
+            pendingSecrets[key] !== undefined ||
+            (typeof existing === 'string' && (await this.secretStore.hasSecret(existing)));
+          if (!configured) missing.push(key);
+        } else {
+          const value = persistedConfig[key];
+          if (value === undefined || value === null || value === '') missing.push(key);
+        }
+      }
+      if (missing.length > 0 && shouldValidate) {
+        throw new AppError('VALIDATION_FAILED', `缺少必填配置：${missing.join('、')}`);
+      }
     }
 
     const targetId = current?.id ?? input.sourceId ?? uuidFallbackSourceId(pluginId);
@@ -546,6 +741,10 @@ export class InboxSourceService implements InboxServiceLike {
       patch.failureCount = 0;
       patch.nextRetryAt = null;
       patch.lastErrorJson = null;
+      if (pluginId === 'zentao') {
+        // Execution scopes / credentials may change the endpoint shape; restart from page 1.
+        patch.cursorJson = null;
+      }
       if (manuallyPaused) {
         patch.pausedFromError = false;
         patch.status = 'paused';
@@ -564,19 +763,49 @@ export class InboxSourceService implements InboxServiceLike {
   async testSource(sourceId: string): Promise<{ ok: boolean; message?: string }> {
     const record = this.getSourceRecordForWorkspace(sourceId);
     const manifest = this.manifestFor(record.pluginId);
-    let config: Record<string, unknown>;
+    let prepared: ResolvedPluginCall;
     try {
-      config = await this.resolvePluginConfig(record, manifest);
+      prepared = await this.resolvePluginCallConfig(record, manifest);
     } catch (error) {
       return { ok: false, message: error instanceof AppError ? error.message : '配置不完整' };
     }
-    try {
-      const result = await this.pluginHost.testConnection(record.pluginId, config, {
+    const invoke = () =>
+      this.pluginHost.testConnection(record.pluginId, prepared.config, {
         allowLoopback: record.allowLoopback,
         allowPrivateNetwork: record.allowPrivateNetwork
       });
+    try {
+      let result = await invoke();
+      if (
+        !result.ok &&
+        result.message === 'auth_expired' &&
+        this.canRefreshZentaoAuth(prepared)
+      ) {
+        try {
+          prepared = await this.resolvePluginCallConfig(record, manifest, { forceZentaoTokenRefresh: true });
+        } catch (refreshError) {
+          return {
+            ok: false,
+            message: refreshError instanceof AppError ? refreshError.message : '禅道 Token 刷新失败'
+          };
+        }
+        result = await invoke();
+      }
       return result.message !== undefined ? { ok: result.ok, message: result.message } : { ok: result.ok };
     } catch (error) {
+      if (error instanceof PluginHostError && error.code === 'auth_expired' && this.canRefreshZentaoAuth(prepared)) {
+        try {
+          prepared = await this.resolvePluginCallConfig(record, manifest, { forceZentaoTokenRefresh: true });
+          const retried = await invoke();
+          return retried.message !== undefined ? { ok: retried.ok, message: retried.message } : { ok: retried.ok };
+        } catch (refreshOrRetryError) {
+          if (refreshOrRetryError instanceof AppError) {
+            return { ok: false, message: refreshOrRetryError.message };
+          }
+          const code = refreshOrRetryError instanceof PluginHostError ? refreshOrRetryError.code : 'unknown';
+          return { ok: false, message: code };
+        }
+      }
       const code = error instanceof PluginHostError ? error.code : 'unknown';
       return { ok: false, message: code };
     }
@@ -622,7 +851,10 @@ export class InboxSourceService implements InboxServiceLike {
     sourceId: string,
     fieldMapping: InboxFieldMapping
   ): Promise<{ source: SourceDto; remappedItems: number }> {
-    this.getSourceRecordForWorkspace(sourceId);
+    const record = this.getSourceRecordForWorkspace(sourceId);
+    if (record.pluginId === 'zentao') {
+      throw new AppError('VALIDATION_FAILED', '禅道数据源不支持字段映射配置');
+    }
     const clean = cleanFieldMapping(fieldMapping);
     const now = this.now();
     const updated = updateSourceRecord(this.appDb, sourceId, { fieldMappingJson: clean }, now);
@@ -673,30 +905,50 @@ export class InboxSourceService implements InboxServiceLike {
 
   private async runSync(record: SourceRecord, modeInput?: SourceSyncMode): Promise<SourceSyncOutput> {
     const manifest = this.manifestFor(record.pluginId);
-    let config: Record<string, unknown>;
+    let prepared: ResolvedPluginCall;
     try {
-      config = await this.resolvePluginConfig(record, manifest);
+      prepared = await this.resolvePluginCallConfig(record, manifest);
     } catch (error) {
       const message = error instanceof AppError ? error.message : '数据源配置不完整';
-      this.recordFailure(record, { code: 'unknown', message });
+      const code: InboxErrorCode =
+        error instanceof AppError && error.details?.zentaoAuthFailed === true ? 'auth_expired' : 'unknown';
+      this.recordFailure(record, { code, message });
       throw new AppError('VALIDATION_FAILED', message);
     }
+    let config = prepared.config;
     const cursor = readCursor(record);
     const mode: SourceSyncMode = modeInput ?? (cursor.since !== undefined ? 'incremental' : 'full');
     const startedAt = this.now();
     updateSourceRecord(this.appDb, record.id, { status: 'syncing', enabled: true }, startedAt);
     try {
-      const result = await this.pluginHost.sync(record.pluginId, {
-        config,
-        mode,
-        ...(mode === 'incremental' && cursor.since !== undefined ? { since: cursor.since } : {}),
-        ...(cursor.pendingCursor !== undefined ? { cursor: cursor.pendingCursor } : {}),
-        ...(cursor.pendingCursor === undefined && cursor.etag !== undefined ? { etag: cursor.etag } : {}),
-        hostOptions: {
-          allowLoopback: record.allowLoopback,
-          allowPrivateNetwork: record.allowPrivateNetwork
+      const invokeSync = () =>
+        this.pluginHost.sync(record.pluginId, {
+          config,
+          mode,
+          ...(mode === 'incremental' && cursor.since !== undefined ? { since: cursor.since } : {}),
+          ...(cursor.pendingCursor !== undefined ? { cursor: cursor.pendingCursor } : {}),
+          ...(cursor.pendingCursor === undefined && cursor.etag !== undefined ? { etag: cursor.etag } : {}),
+          hostOptions: {
+            allowLoopback: record.allowLoopback,
+            allowPrivateNetwork: record.allowPrivateNetwork
+          }
+        });
+      let result: Awaited<ReturnType<PluginHostService['sync']>>;
+      try {
+        result = await invokeSync();
+      } catch (error) {
+        const authExpired = error instanceof PluginHostError && error.code === 'auth_expired';
+        if (!authExpired || !this.canRefreshZentaoAuth(prepared)) throw error;
+        try {
+          prepared = await this.resolvePluginCallConfig(record, manifest, { forceZentaoTokenRefresh: true });
+          config = prepared.config;
+        } catch (refreshError) {
+          const message = refreshError instanceof AppError ? refreshError.message : '禅道 Token 刷新失败';
+          this.recordFailure(record, { code: 'auth_expired', message });
+          throw new RecordedSyncError(new AppError('VALIDATION_FAILED', message));
         }
-      });
+        result = await invokeSync();
+      }
       const finishedAt = this.now();
       const mapping = parseFieldMapping(record.fieldMappingJson, record.pluginId);
       let stored = 0;
@@ -806,6 +1058,9 @@ export class InboxSourceService implements InboxServiceLike {
         ...(warning !== undefined ? { warning } : {})
       };
     } catch (error) {
+      if (error instanceof RecordedSyncError) {
+        throw error.appError;
+      }
       if (error instanceof PluginHostError) {
         const secretValues = manifest.permissions.secrets
           .map((key) => config[key])
@@ -1025,6 +1280,16 @@ export class InboxSourceService implements InboxServiceLike {
   private async isConfigComplete(record: SourceRecord, manifest: DataSourceManifest): Promise<boolean> {
     const configured = new Set(await this.configuredSecretKeys(record));
     const config = record.configJson ?? {};
+    if (record.pluginId === 'zentao') {
+      if (typeof config.baseUrl !== 'string' || config.baseUrl.trim() === '') return false;
+      const mode = resolveZentaoAuthMode(config, configured.has('password'), configured.has('token'));
+      if (mode === 'token') return configured.has('token');
+      return (
+        typeof config.account === 'string' &&
+        config.account.trim() !== '' &&
+        configured.has('password')
+      );
+    }
     for (const key of manifest.configSchema.required) {
       const property = manifest.configSchema.properties[key];
       if (property?.secret === true) {

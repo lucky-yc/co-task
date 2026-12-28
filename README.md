@@ -14,7 +14,7 @@
 
 - `apps/desktop`：Electron 应用（主进程 / preload / renderer / workers）
 - `packages/*`：领域与协议包（`@cotask/*`）
-- `packages/plugins/*`：内置数据源插件（禅道 / 飞书多维表格 / GitHub Issues）
+- `packages/plugins/*`：内置数据源插件（禅道 / GitHub Issues）与未接入桌面的独立飞书多维表格插件包
 - `tests/*`：mock 设施、契约测试、E2E / 安全 / 性能
 - `docs/`：方案书、ADR、执行计划与证据
 
@@ -31,4 +31,4 @@
 | `pnpm perf` | 性能基准 |
 | `pnpm package:win` | Windows 打包冒烟 |
 
-> 当前处于 M7 内测与 RC 门槛阶段（带缺口里程碑，不可发布）：真实外部依赖（2 个真实 ACP Agent、真实三源账号、Windows 签名证书、Apple Developer ID + 公证、macOS 13+、真实 staging）未补齐，§8.4 #3/#11 与部分 §7.2/崩溃率缺口未关闭，不得打 `v1.0.0-rc.1`。详见验收矩阵与发布检查表。
+> 当前处于 M7 内测与 RC 门槛阶段（带缺口里程碑，不可发布）：真实外部依赖（2 个真实 ACP Agent、真实禅道 / GitHub 账号、Windows 签名证书、Apple Developer ID + 公证、macOS 13+、真实 staging）未补齐，§8.4 #3/#11 与部分 §7.2/崩溃率缺口未关闭，不得打 `v1.0.0-rc.1`。详见验收矩阵与发布检查表。
