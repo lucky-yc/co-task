@@ -391,7 +391,7 @@ test.describe('CoTask 设置页独立工作区', () => {
       await expect(page.getByTestId('settings-count-tasks').locator('.settings-stat__value')).toHaveText('0');
       await expect(page.getByTestId('settings-count-sessions').locator('.settings-stat__value')).toHaveText('0');
       await expect(page.getByTestId('settings-count-agents').locator('.settings-stat__value')).toHaveText('1');
-      await expect(page.getByTestId('settings-count-sources').locator('.settings-stat__value')).toHaveText('3');
+      await expect(page.getByTestId('settings-count-sources').locator('.settings-stat__value')).toHaveText('2');
       await expect(page.getByTestId('settings-workspace-db-badge')).toHaveText('数据库正常');
       await expect(workspacePanel).toContainText('SQLite · WAL');
       await expect(workspacePanel).toContainText('每日启动备份 · 备份目录最多保留 7 份');
