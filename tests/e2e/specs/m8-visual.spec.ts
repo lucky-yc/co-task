@@ -165,7 +165,7 @@ test.describe('@visual M8 外部智能体与禅道配置视觉基线', () => {
     await expect(page.getByTestId('source-drawer')).toBeVisible();
     const card = page.getByTestId('source-config-zentao');
     await expect(card).toBeVisible();
-    await card.getByText('配置与字段映射', { exact: true }).click();
+    await card.getByText('配置', { exact: true }).click();
     await expect(card.getByLabel('禅道 禅道 API 地址')).toBeVisible();
   }
 
@@ -224,14 +224,16 @@ test.describe('@visual M8 外部智能体与禅道配置视觉基线', () => {
     const card = page.getByTestId('source-config-zentao');
     await card.getByLabel('禅道 禅道 API 地址').fill('http://192.168.10.20/zentao/api.php/v1');
     await expect(page.getByTestId('source-drawer').getByTestId('zentao-http-warning')).toBeVisible();
-    await card.getByLabel('禅道 执行 ID').fill('1');
+    await card.getByLabel(/禅道 执行 ID/).fill('1');
     await card.getByLabel('禅道 每页数量（默认 20）').fill('20');
     await card.getByLabel('禅道 允许本机回环地址').check();
     await card.getByLabel('禅道 允许 RFC1918 内网地址').check();
-    await card.getByLabel('禅道 API Token（可粘贴，或下方登录自动获取）').fill('visual-demo-token');
+    await card.getByLabel('禅道 禅道账号').fill('visual-user');
+    await card.getByLabel('禅道 禅道密码').fill('visual-demo-password');
     await card.getByRole('button', { name: '保存配置', exact: true }).click();
     await expect(page.locator('.toast').filter({ hasText: '数据源配置已保存' }).last()).toBeVisible();
-    await expect(card).toContainText('API Token（可粘贴，或下方登录自动获取）：已保存到系统安全存储（safeStorage）');
+    await expect(card).toContainText('认证方式：账号密码登录（默认）');
+    await expect(card).toContainText('禅道密码：已保存到系统安全存储（safeStorage）');
     await expect(page.locator('.toast').filter({ hasText: '数据源配置已保存' }).last()).toBeHidden({
       timeout: 10_000
     });
@@ -244,9 +246,25 @@ test.describe('@visual M8 外部智能体与禅道配置视觉基线', () => {
     await bootAt({ mode: 'dark', accent: 'jade' }, '#/inbox');
     await openZentaoDrawer();
     const card = page.getByTestId('source-config-zentao');
-    await expect(card).toContainText('API Token（可粘贴，或下方登录自动获取）：已保存到系统安全存储（safeStorage）');
+    await card.getByLabel('禅道 禅道 API 地址').fill('http://192.168.10.20/zentao/api.php/v1');
+    await expect(page.getByTestId('source-drawer').getByTestId('zentao-http-warning')).toBeVisible();
+    await card.getByLabel(/禅道 执行 ID/).fill('1');
+    await card.getByLabel('禅道 每页数量（默认 20）').fill('20');
+    await card.getByLabel('禅道 允许本机回环地址').check();
+    await card.getByLabel('禅道 允许 RFC1918 内网地址').check();
+    await card.getByLabel('禅道 禅道账号').fill('visual-user');
+    await card.getByLabel('禅道 禅道密码').fill('visual-demo-password');
+    await card.getByRole('button', { name: '保存配置', exact: true }).click();
+    await expect(page.locator('.toast').filter({ hasText: '数据源配置已保存' }).last()).toBeVisible();
+    await expect(card).toContainText('认证方式：账号密码登录（默认）');
+    await expect(card).toContainText('禅道账号：visual-user');
+    await expect(card).toContainText('禅道密码：已保存到系统安全存储（safeStorage）');
+    await expect(card.getByRole('checkbox', { name: /自动刷新 Token/ })).toBeChecked();
     await expect(card.getByLabel('禅道 允许 RFC1918 内网地址')).toBeChecked();
     await expect(page.getByTestId('source-drawer').getByTestId('zentao-http-warning')).toBeVisible();
+    await expect(page.locator('.toast').filter({ hasText: '数据源配置已保存' }).last()).toBeHidden({
+      timeout: 10_000
+    });
     await freezeViewport();
     await expect(page).toHaveScreenshot('zentao-config-dark.png', SCREENSHOT_OPTIONS);
   });

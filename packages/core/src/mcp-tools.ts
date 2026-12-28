@@ -66,7 +66,7 @@ const taskStatusSchema = z.enum([
   'done',
   'canceled'
 ]);
-const inboxSourceSchema = z.enum(['zentao', 'feishu-bitable', 'github-issues']);
+const inboxSourceSchema = z.enum(['zentao', 'github-issues']);
 
 const taskTitleSchema = z.string().min(1).max(200);
 const limitSchema = z.number().int().min(1).max(MCP_MAX_LIST_LIMIT).default(MCP_DEFAULT_LIST_LIMIT);

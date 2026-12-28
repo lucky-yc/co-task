@@ -256,7 +256,7 @@ async function main() {
     widget: '透明待办窗（Windows 11，真实 Electron 窗口 + IPC 桥）',
     acp: 'ACP 宿主最小闭环（mock-acp-agent + 官方 SDK 客户端）',
     mcp: 'MCP task_create 与本地 RPC 范围隔离（mcp-bridge stdio）',
-    plugins: 'plugin-host utilityProcess + 三源适配器（mock-services）',
+    plugins: 'plugin-host utilityProcess + 禅道/GitHub 适配器（mock-services）',
     session: '会话回放导入（SQLite 暂存 / 原子切换 / 幂等刷新）',
     release: '未签名 NSIS 构建 + 本地更新源（v0.0.1 → v0.0.2）'
   };

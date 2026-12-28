@@ -24,13 +24,13 @@ const ZENTAO_TZ_OFFSET = '+08:00';
 export const manifest: DataSourceManifest = {
   id: PLUGIN_ID,
   name: '禅道',
-  version: '0.2.0',
+  version: '0.3.0',
   apiVersion: 1,
   entry: 'dist/index.js',
-  description: '禅道 REST API v1 只读任务数据源（执行任务列表，仅 GET）',
+  description: '禅道 REST API v1 只读任务数据源（默认拉取我负责的任务，可按执行 ID 列表读取，仅 GET）',
   readOnly: true,
   poll: { minIntervalSec: 300, defaultIntervalSec: 900 },
-  permissions: { network: ['$config.baseUrl'], secrets: ['token'] },
+  permissions: { network: ['$config.baseUrl'], secrets: ['password', 'token'] },
   capabilities: {
     incremental: true,
     pagination: 'page',
@@ -38,27 +38,56 @@ export const manifest: DataSourceManifest = {
   },
   configSchema: {
     type: 'object',
-    required: ['baseUrl', 'token', 'executionId'],
+    required: ['baseUrl'],
     properties: {
       baseUrl: {
         type: 'string',
         title: '禅道 API 地址',
         format: 'uri',
-        placeholder: 'http://10.10.0.66/zentao/api.php/v1'
+        placeholder: 'https://zentao.example.com/zentao/api.php/v1'
       },
-      token: { type: 'string', title: 'API Token', secret: true },
+      authMode: {
+        type: 'string',
+        title: '认证方式',
+        description: 'password 为账号密码登录（默认），token 为 API Token',
+        default: 'password'
+      },
+      account: {
+        type: 'string',
+        title: '禅道账号',
+        description: '账号密码登录时填写',
+        placeholder: 'zhangsan'
+      },
+      password: {
+        type: 'string',
+        title: '禅道密码',
+        description: '加密保存，仅用于登录换取 Token',
+        secret: true
+      },
+      autoRefreshToken: {
+        type: 'boolean',
+        title: '自动刷新 Token',
+        description: 'Token 失效时使用保存的账号密码自动重新登录',
+        default: true
+      },
+      token: {
+        type: 'string',
+        title: 'API Token',
+        description: '可选；Token 认证方式下必填，账号密码方式下由系统自动获取并加密保存',
+        secret: true
+      },
       executionId: {
         type: 'string',
         title: '执行 ID',
-        description: '禅道执行（Execution）的数字 ID',
-        placeholder: '1'
+        description: '可选；多个执行 ID 用逗号分隔；留空拉取当前账号负责的任务',
+        placeholder: '1, 2'
       },
       pageSize: { type: 'number', title: '每页数量', placeholder: '20' }
     }
   }
 };
 
-const executionIdSchema = z.string().trim().regex(/^\d+$/, '执行 ID 必须为纯数字');
+const executionIdSchema = z.string().trim().optional();
 
 const zentaoConfigSchema = z.object({
   baseUrl: z.string().min(1),
@@ -68,6 +97,20 @@ const zentaoConfigSchema = z.object({
 });
 
 type ZentaoConfig = z.infer<typeof zentaoConfigSchema>;
+
+function parseExecutionIds(raw: string | undefined): string[] {
+  if (raw === undefined) return [];
+  const ids = raw
+    .split(/[,，]/)
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+  for (const id of ids) {
+    if (!/^\d+$/.test(id)) {
+      throw new PluginError('unknown', '执行 ID 必须为纯数字，多个执行 ID 请用逗号分隔');
+    }
+  }
+  return Array.from(new Set(ids));
+}
 
 const zentaoStatusSchema = z.union([
   z.string(),
@@ -104,12 +147,28 @@ const zentaoResponseSchema = z.object({
   limit: pagerNumberSchema.optional()
 });
 
-function parseConfig(config: Record<string, unknown>): ZentaoConfig & { apiBase: string } {
+type TaskScope = { kind: 'my' } | { kind: 'execution'; executionId: string };
+
+interface ParsedZentaoConfig extends ZentaoConfig {
+  apiBase: string;
+  scopes: TaskScope[];
+}
+
+function parseConfig(config: Record<string, unknown>): ParsedZentaoConfig {
   const parsed = zentaoConfigSchema.safeParse(config);
   if (!parsed.success) {
     throw new PluginError('unknown', `Invalid zentao plugin config: ${formatZodError(parsed.error)}`);
   }
-  return { ...parsed.data, apiBase: normalizeZentaoApiBaseUrl(parsed.data.baseUrl) };
+  const executionIds = parseExecutionIds(parsed.data.executionId);
+  const scopes: TaskScope[] =
+    executionIds.length === 0
+      ? [{ kind: 'my' }]
+      : executionIds.map((executionId) => ({ kind: 'execution' as const, executionId }));
+  return {
+    ...parsed.data,
+    apiBase: normalizeZentaoApiBaseUrl(parsed.data.baseUrl),
+    scopes
+  };
 }
 
 /**
@@ -147,13 +206,38 @@ export function normalizeZentaoApiBaseUrl(raw: string): string {
   return `${url.origin}${siteRoot}/api.php/v1`;
 }
 
-function parsePageCursor(cursor: string | undefined): number {
-  if (cursor === undefined || cursor.trim() === '') return 1;
+interface ZentaoPageCursor {
+  scopeIndex: number;
+  page: number;
+}
+
+function parsePageCursor(cursor: string | undefined, scopeCount: number): ZentaoPageCursor {
+  if (cursor === undefined || cursor.trim() === '') return { scopeIndex: 0, page: 1 };
   const trimmed = cursor.trim();
-  if (!/^[1-9]\d*$/.test(trimmed)) {
+  if (/^[1-9]\d*$/.test(trimmed)) {
+    return { scopeIndex: 0, page: Number(trimmed) };
+  }
+  const match = /^i:(\d+):([1-9]\d*)$/.exec(trimmed);
+  if (!match) {
     throw new PluginError('unknown', `Invalid zentao page cursor "${cursor}"`);
   }
-  return Number(trimmed);
+  const scopeIndex = Number(match[1]);
+  const page = Number(match[2]);
+  if (!Number.isSafeInteger(scopeIndex) || scopeIndex < 0 || scopeIndex >= scopeCount) {
+    throw new PluginError('unknown', `Invalid zentao page cursor "${cursor}"`);
+  }
+  return { scopeIndex, page };
+}
+
+function encodePageCursor(scopeIndex: number, page: number, scopeCount: number): string {
+  return scopeCount > 1 ? `i:${scopeIndex}:${page}` : String(page);
+}
+
+function scopeTasksUrl(apiBase: string, scope: TaskScope, page: number, limit: number): string {
+  if (scope.kind === 'my') {
+    return `${apiBase}/tasks?type=assignedTo&page=${page}&limit=${limit}`;
+  }
+  return `${apiBase}/executions/${encodeURIComponent(scope.executionId)}/tasks?page=${page}&limit=${limit}`;
 }
 
 function parseSinceMs(since: string | undefined): number | undefined {
@@ -291,11 +375,15 @@ function parseRetryAfterMs(response: Response): number | undefined {
 export async function pull(ctx: PluginContext, options: PullOptions): Promise<PullResult> {
   const config = parseConfig(ctx.config);
   const limit = Math.max(1, Math.min(100, Math.trunc(options.pageSize ?? config.pageSize ?? DEFAULT_PAGE_SIZE)));
-  const page = parsePageCursor(options.cursor);
+  const cursor = parsePageCursor(options.cursor, config.scopes.length);
+  const scope = config.scopes[cursor.scopeIndex];
+  if (!scope) {
+    throw new PluginError('unknown', 'Invalid zentao task scope');
+  }
   const sinceMs = options.mode === 'incremental' ? parseSinceMs(options.since) : undefined;
-  const executionId = encodeURIComponent(config.executionId);
+  const endpointLabel = scope.kind === 'my' ? '我的任务' : '执行任务';
 
-  const url = `${config.apiBase}/executions/${executionId}/tasks?page=${page}&limit=${limit}`;
+  const url = scopeTasksUrl(config.apiBase, scope, cursor.page, limit);
   const response = await ctx.fetch(url, {
     method: 'GET',
     headers: {
@@ -310,7 +398,7 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
     });
   }
   if (response.status === 403) {
-    throw new PluginError('auth_expired', 'ZenTao 拒绝访问（HTTP 403）：请确认 Token 有效且当前账号有执行查看权限', {
+    throw new PluginError('auth_expired', 'ZenTao 拒绝访问（HTTP 403）：请确认 Token 有效且当前账号有任务或执行查看权限', {
       status: 403
     });
   }
@@ -325,12 +413,12 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
     throw new PluginError('unknown', `ZenTao 请求失败（HTTP ${response.status}）`, { status: response.status });
   }
 
-  const payload = await readJsonBody(response, 'ZenTao execution tasks');
+  const payload = await readJsonBody(response, `ZenTao ${endpointLabel}`);
   const envelope = zentaoResponseSchema.safeParse(payload);
   if (!envelope.success) {
     throw new PluginError(
       'schema_mismatch',
-      `ZenTao execution tasks response shape mismatch: ${formatZodError(envelope.error)}`,
+      `ZenTao ${endpointLabel} response shape mismatch: ${formatZodError(envelope.error)}`,
       { status: response.status }
     );
   }
@@ -354,9 +442,18 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
   const responseLimit = parsePagerInt(envelope.data.limit);
   const effectiveLimit = responseLimit !== undefined && responseLimit > 0 ? responseLimit : limit;
   const total = parsePagerInt(envelope.data.total);
-  const hasMore =
-    total !== undefined ? page * effectiveLimit < total : envelope.data.tasks.length >= effectiveLimit;
-  const nextCursor = hasMore ? String(page + 1) : undefined;
+  const moreInScope =
+    total !== undefined ? cursor.page * effectiveLimit < total : envelope.data.tasks.length >= effectiveLimit;
+  const hasNextScope = cursor.scopeIndex < config.scopes.length - 1;
+  let hasMore = false;
+  let nextCursor: string | undefined;
+  if (moreInScope) {
+    hasMore = true;
+    nextCursor = encodePageCursor(cursor.scopeIndex, cursor.page + 1, config.scopes.length);
+  } else if (hasNextScope) {
+    hasMore = true;
+    nextCursor = encodePageCursor(cursor.scopeIndex + 1, 1, config.scopes.length);
+  }
   const result: PullResult = { items, hasMore };
   if (nextCursor !== undefined) result.nextCursor = nextCursor;
   return result;

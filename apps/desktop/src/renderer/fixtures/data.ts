@@ -815,17 +815,9 @@ export const INBOX_SOURCES: InboxSource[] = [
   {
     id: 'zentao',
     name: '禅道',
-    pluginId: 'zentao-issues',
+    pluginId: 'zentao',
     status: 'synced',
     lastSyncLabel: '今天 10:42'
-  },
-  {
-    id: 'feishu',
-    name: '飞书多维表格',
-    pluginId: 'feishu-bitable',
-    status: 'error',
-    lastSyncLabel: '今天 09:15',
-    errorMessage: '访问令牌已过期（invalid_token），同步已暂停。请检查数据源配置后重试。'
   },
   {
     id: 'github',
@@ -866,36 +858,6 @@ export const INBOX_ITEMS: InboxItem[] = [
     assignees: ['李敏'],
     labels: ['周报', '需求'],
     receivedLabel: '今天 09:31',
-    status: 'unread'
-  },
-  {
-    id: 'in_feishu_yunshan',
-    sourceId: 'feishu',
-    externalId: 'recv8Hq2',
-    type: 'row',
-    title: '客户「云杉科技」续约意向待回访',
-    body: '多维表格《客户跟进表》新增一行：客户名称 云杉科技；到期日 2026-01-15；意向 待回访；对接人 陈经理。',
-    urlLabel: 'feishu.cn/base/bascn…/tbl…',
-    externalStatus: '待跟进',
-    priority: 'high',
-    assignees: ['我'],
-    labels: ['续约', 'Q4'],
-    receivedLabel: '今天 09:20',
-    status: 'unread'
-  },
-  {
-    id: 'in_feishu_feedback',
-    sourceId: 'feishu',
-    externalId: 'recv2Kp9',
-    type: 'row',
-    title: '12 月客户反馈汇总（待分类）',
-    body: '多维表格《客户反馈汇总》本日新增 14 条反馈，其中 3 条标记为「紧急」，需要归类到 Top 5 问题。',
-    urlLabel: 'feishu.cn/base/bascn…/tbl…',
-    externalStatus: '待分类',
-    priority: 'medium',
-    assignees: [],
-    labels: ['客户反馈', '12月'],
-    receivedLabel: '今天 09:22',
     status: 'unread'
   },
   {

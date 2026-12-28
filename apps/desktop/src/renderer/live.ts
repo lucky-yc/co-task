@@ -47,20 +47,18 @@ const TONE_ALIASES: Record<string, AvatarTone> = {
   violet: 'plum'
 };
 
-const SOURCE_IDS: readonly InboxSourceId[] = ['zentao', 'feishu', 'github'];
+const SOURCE_IDS: readonly InboxSourceId[] = ['zentao', 'github'];
 
 function mapInboxSourceId(sourceId: string, pluginId: string): InboxSourceId {
   if ((SOURCE_IDS as readonly string[]).includes(sourceId)) return sourceId as InboxSourceId;
-  if ((SOURCE_IDS as readonly string[]).includes(pluginId)) return pluginId as InboxSourceId;
-  if (pluginId === 'feishu-bitable') return 'feishu';
-  if (pluginId === 'github-issues') return 'github';
+  if (pluginId === 'github-issues' || pluginId === 'github') return 'github';
   return 'zentao';
 }
 
 export function describeSourceError(code: string, message?: string): string {
   const label =
     code === 'auth_expired'
-      ? '认证已失效，请重新填写令牌后重试'
+      ? '认证失败，请检查账号密码或令牌后重试'
       : code === 'rate_limited'
         ? '触发限流，稍后会自动重试'
         : code === 'network'
@@ -112,7 +110,7 @@ export function mapSourceDto(dto: SourceDto, now = Date.now()): InboxSource {
   };
 }
 
-const INBOX_ITEM_TYPES = new Set(['bug', 'story', 'row', 'issue', 'pr', 'task']);
+const INBOX_ITEM_TYPES = new Set(['bug', 'story', 'issue', 'pr', 'task']);
 
 export function mapInboxItemDto(dto: InboxItemDto, now = Date.now()): InboxItem {
   let urlLabel = '无外部链接';

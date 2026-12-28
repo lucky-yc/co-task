@@ -138,7 +138,7 @@ test.describe('M4 数据源同步、字段映射与收件箱转任务', () => {
     await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
     await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '收件箱', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: '收件箱', exact: true })).toBeVisible();
-    await expect(page.locator('.source-card')).toHaveCount(3);
+    await expect(page.locator('.source-card')).toHaveCount(2);
     await expect(page.locator('.panel').filter({ hasText: '没有符合条件的事项' })).toBeVisible();
 
     await page.getByRole('button', { name: '数据源管理', exact: true }).click();
@@ -267,7 +267,7 @@ test.describe('M4 数据源同步、字段映射与收件箱转任务', () => {
 
     await githubCard.getByRole('button', { name: '测试连接', exact: true }).click();
     await expect(
-      page.locator('.toast').filter({ hasText: '「GitHub Issues」连接失败：认证失败，请检查令牌' }).last()
+      page.locator('.toast').filter({ hasText: '「GitHub Issues」连接失败：认证失败，请检查账号密码或令牌' }).last()
     ).toBeVisible({ timeout: 15_000 });
 
     await githubCard.getByRole('button', { name: '立即同步', exact: true }).click();
@@ -277,7 +277,7 @@ test.describe('M4 数据源同步、字段映射与收件箱转任务', () => {
 
     const errorBanner = page.getByTestId('source-error-github');
     await expect(errorBanner).toBeVisible();
-    await expect(errorBanner).toContainText('认证已失效，请重新填写令牌后重试');
+    await expect(errorBanner).toContainText('认证失败，请检查账号密码或令牌后重试');
     await expect(errorBanner).toContainText('[auth_expired]');
     const bodyText = await page.locator('body').innerText();
     expect(bodyText).not.toContain(VALID_TOKEN);

@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { uuidv7 } from '@cotask/core';
 import { requireDb, type AppDatabase } from '../database';
-import { inboxItems, inboxSources } from '../schema';
+import { inboxItems, inboxSources, secrets } from '../schema';
 
 export type SourceRecord = typeof inboxSources.$inferSelect;
 export type InboxItemRecord = typeof inboxItems.$inferSelect;
@@ -62,6 +62,22 @@ export function listSourceRecords(appDb: AppDatabase, workspaceId: string): Sour
 export function getSourceRecord(appDb: AppDatabase, sourceId: string): SourceRecord | undefined {
   if (!appDb.db) return undefined;
   return requireDb(appDb).select().from(inboxSources).where(eq(inboxSources.id, sourceId)).get();
+}
+
+export function deleteSourceRecord(appDb: AppDatabase, sourceId: string): void {
+  appDb.assertWritable();
+  const db = requireDb(appDb);
+  const record = getSourceRecord(appDb, sourceId);
+  if (!record) return;
+  db.transaction((txDb) => {
+    const refs = record.secretRefsJson && typeof record.secretRefsJson === 'object' && !Array.isArray(record.secretRefsJson)
+      ? Object.values(record.secretRefsJson).filter((value): value is string => typeof value === 'string')
+      : [];
+    for (const ref of refs) {
+      txDb.delete(secrets).where(eq(secrets.ref, ref)).run();
+    }
+    txDb.delete(inboxSources).where(eq(inboxSources.id, sourceId)).run();
+  });
 }
 
 export function updateSourceRecord(

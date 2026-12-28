@@ -7,7 +7,7 @@ import { AppError, uuidv7 } from '@cotask/core';
 import { openAppDatabase, requireDb, type AppDatabase } from '../../src/main/db/database';
 import { projects } from '../../src/main/db/schema';
 import { createWorkspace } from '../../src/main/db/repos/workspaces';
-import { createSourceRecord, insertInboxItemRecord, listInboxItemsWithSource } from '../../src/main/db/repos/inbox';
+import { createSourceRecord, insertInboxItemRecord, listInboxItemsWithSource, updateInboxItemRecord } from '../../src/main/db/repos/inbox';
 import { listTaskRecords } from '../../src/main/db/repos/tasks';
 import { ensureCollaborationSeed } from '../../src/main/db/seed';
 import type { PluginHostService, PluginHostSyncInput } from '../../src/main/services/plugin-host-service';
@@ -95,7 +95,10 @@ describe('inbox convert to task', () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  async function seedSyncedItem(overrides: Record<string, unknown> = {}) {
+  async function seedSyncedItem(
+    overrides: Record<string, unknown> = {},
+    itemPatch: { priority?: string | null; dueAt?: string | null } = {}
+  ) {
     await service.upsertSource({
       sourceId: 'zentao',
       config: { baseUrl: 'https://zentao.example.com', executionId: '1' },
@@ -131,16 +134,15 @@ describe('inbox convert to task', () => {
     const items = service.listItems({ includeIgnored: true }).items;
     const item = items.find((entry) => entry.externalId === 'zentao:7');
     if (!item) throw new Error('seeded item missing');
+    if (itemPatch.priority !== undefined || itemPatch.dueAt !== undefined) {
+      updateInboxItemRecord(appDb, item.id, itemPatch, now());
+      return { item: service.getItemDto(item.id), sync: result };
+    }
     return { item, sync: result };
   }
 
   it('creates a task with a source link and untrusted content notice, then marks item converted', async () => {
-    const { item } = await seedSyncedItem();
-    await service.updateFieldMapping('zentao', {
-      priority: 'priority',
-      due: 'dueDate',
-      body: 'desc'
-    });
+    const { item } = await seedSyncedItem({}, { priority: 'high', dueAt: '2026-12-30T00:00:00.000Z' });
     service.ignoreItem(item.id);
 
     const result = convertInboxItemToTask(
@@ -222,10 +224,10 @@ describe('inbox convert to task', () => {
   });
 
   it('defaults missing optional fields and keeps item priority when not requested', async () => {
-    const { item } = await seedSyncedItem({
-      raw: { id: 7, priority: 'high', dueDate: '2026-12-31T00:00:00.000Z' }
-    });
-    await service.updateFieldMapping('zentao', { priority: 'priority', due: 'dueDate' });
+    const { item } = await seedSyncedItem(
+      { raw: { id: 7, priority: 'high', dueDate: '2026-12-31T00:00:00.000Z' } },
+      { priority: 'high', dueAt: '2026-12-31T00:00:00.000Z' }
+    );
     const result = convertInboxItemToTask(
       { appDb, workspaceId, defaultProjectId: null, now },
       { itemId: item.id }
@@ -236,6 +238,15 @@ describe('inbox convert to task', () => {
       projectId: null,
       assigneeAgentId: null
     });
+  });
+
+  it('defaults priority when the synced item has none', async () => {
+    const { item } = await seedSyncedItem();
+    const result = convertInboxItemToTask(
+      { appDb, workspaceId, defaultProjectId: null, now },
+      { itemId: item.id }
+    );
+    expect(result.task).toMatchObject({ priority: 'medium', dueAt: null });
   });
 
   it('rejects projects and agents outside the current workspace without side effects', async () => {

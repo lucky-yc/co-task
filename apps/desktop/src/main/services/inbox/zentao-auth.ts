@@ -25,22 +25,22 @@ function loginFailure(status: number): string {
   return '禅道登录失败，请检查地址与接口配置';
 }
 
+export interface ZentaoTokenRequestInput {
+  baseUrl: string;
+  allowLoopback?: boolean;
+  allowPrivateNetwork?: boolean;
+  account: string;
+  password: string;
+}
+
 /**
- * Explicit user-triggered ZenTao login: the only permitted non-GET request.
- * Sends one POST to the exact `{apiBase}/tokens` endpoint with redirects
- * rejected and the same egress guard as business sync. Password and token
- * stay in memory only; the token is written to the OS-backed secret store.
+ * Exchange ZenTao account/password for an API token.
+ * This is the only permitted non-GET request: one POST to the exact
+ * `{apiBase}/tokens` endpoint with redirects rejected and the same egress
+ * guard as business sync. Secrets stay in memory only.
  */
-export async function loginZentaoWithPassword(
-  inboxService: InboxServiceLike,
-  input: ZentaoLoginInput
-): Promise<ZentaoLoginOutput> {
-  const record = inboxService.getSourceRecordForWorkspace(input.sourceId);
-  if (record.pluginId !== 'zentao') {
-    throw new AppError('VALIDATION_FAILED', '仅禅道数据源支持账号登录');
-  }
-  const savedConfig = isRecord(record.configJson) ? record.configJson : {};
-  const rawBaseUrl = typeof savedConfig.baseUrl === 'string' ? savedConfig.baseUrl.trim() : '';
+export async function requestZentaoToken(input: ZentaoTokenRequestInput): Promise<string> {
+  const rawBaseUrl = input.baseUrl.trim();
   if (rawBaseUrl === '') {
     throw new AppError('VALIDATION_FAILED', '请先保存禅道 API 地址后再登录');
   }
@@ -63,8 +63,8 @@ export async function loginZentaoWithPassword(
   const guard = createEgressGuard({
     manifest: validateDataSourceManifest(zentaoManifest),
     config: { baseUrl: rawBaseUrl },
-    allowLoopback: record.allowLoopback,
-    allowPrivateNetwork: record.allowPrivateNetwork,
+    allowLoopback: input.allowLoopback,
+    allowPrivateNetwork: input.allowPrivateNetwork,
     rejectRedirects: true,
     timeoutMs: 10_000
   });
@@ -101,38 +101,70 @@ export async function loginZentaoWithPassword(
       const text = await response.text();
       if (text.length > MAX_LOGIN_RESPONSE_CHARS) throw new Error('response too large');
       const parsed: unknown = JSON.parse(text);
-      if (!isRecord(parsed) || typeof parsed.token !== 'string' || parsed.token.trim() === '') {
+      if (!isRecord(parsed) || typeof parsed.token !== 'string') {
         throw new Error('missing token');
       }
-      if (parsed.token.length > MAX_TOKEN_CHARS) throw new Error('token too large');
-      secret.token = parsed.token;
+      const token = parsed.token.trim();
+      if (token === '' || token.length > MAX_TOKEN_CHARS) throw new Error('invalid token');
+      secret.token = token;
     } catch {
       throw new AppError('VALIDATION_FAILED', '禅道登录响应格式异常，未获取到 Token');
     }
 
-    const secretStore = inboxService.getSecretStore();
-    if (!(await secretStore.isAvailable())) {
-      throw new AppError('INTERNAL', '系统安全存储不可用，无法保存禅道 Token');
-    }
-    const now = inboxService.getNow();
-    const ref = sourceSecretRef(record.id, 'token');
-    try {
-      await secretStore.setSecret(ref, 'source', secret.token, now);
-    } catch {
-      throw new AppError('INTERNAL', '无法安全保存禅道 Token');
-    }
-    secret.token = '';
-    const existingRefs = isRecord(record.secretRefsJson) ? record.secretRefsJson : {};
-    const secretRefs: Record<string, string> = {};
-    for (const [key, value] of Object.entries(existingRefs)) {
-      if (typeof value === 'string') secretRefs[key] = value;
-    }
-    secretRefs.token = ref;
-    updateSourceRecord(inboxService.getAppDb(), record.id, { secretRefsJson: secretRefs }, now);
-    inboxService.broadcast(['inbox']);
-    return { ok: true };
+    return secret.token;
   } finally {
     secret.password = '';
     secret.token = '';
   }
+}
+
+/**
+ * Explicit ZenTao login: exchanges the supplied account/password for a token
+ * and writes only the encrypted token to the OS-backed secret store.
+ */
+export async function loginZentaoWithPassword(
+  inboxService: InboxServiceLike,
+  input: ZentaoLoginInput
+): Promise<ZentaoLoginOutput> {
+  const record = inboxService.getSourceRecordForWorkspace(input.sourceId);
+  if (record.pluginId !== 'zentao') {
+    throw new AppError('VALIDATION_FAILED', '仅禅道数据源支持账号登录');
+  }
+  const savedConfig = isRecord(record.configJson) ? record.configJson : {};
+  const rawBaseUrl = typeof savedConfig.baseUrl === 'string' ? savedConfig.baseUrl.trim() : '';
+  if (rawBaseUrl === '') {
+    throw new AppError('VALIDATION_FAILED', '请先保存禅道 API 地址后再登录');
+  }
+  if (input.account.trim() === '' || input.password.length === 0) {
+    throw new AppError('VALIDATION_FAILED', '请输入禅道账号和密码');
+  }
+
+  const token = await requestZentaoToken({
+    baseUrl: rawBaseUrl,
+    allowLoopback: record.allowLoopback,
+    allowPrivateNetwork: record.allowPrivateNetwork,
+    account: input.account,
+    password: input.password
+  });
+
+  const secretStore = inboxService.getSecretStore();
+  if (!(await secretStore.isAvailable())) {
+    throw new AppError('INTERNAL', '系统安全存储不可用，无法保存禅道 Token');
+  }
+  const now = inboxService.getNow();
+  const ref = sourceSecretRef(record.id, 'token');
+  try {
+    await secretStore.setSecret(ref, 'source', token, now);
+  } catch {
+    throw new AppError('INTERNAL', '无法安全保存禅道 Token');
+  }
+  const existingRefs = isRecord(record.secretRefsJson) ? record.secretRefsJson : {};
+  const secretRefs: Record<string, string> = {};
+  for (const [key, value] of Object.entries(existingRefs)) {
+    if (typeof value === 'string') secretRefs[key] = value;
+  }
+  secretRefs.token = ref;
+  updateSourceRecord(inboxService.getAppDb(), record.id, { secretRefsJson: secretRefs }, now);
+  inboxService.broadcast(['inbox']);
+  return { ok: true };
 }

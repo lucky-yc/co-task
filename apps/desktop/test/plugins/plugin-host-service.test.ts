@@ -163,12 +163,12 @@ describe('PluginHostService', () => {
         return transport;
       }
     });
-    const pending = service.sync('feishu-bitable', { config: {}, mode: 'full' });
+    const pending = service.sync('zentao', { config: {}, mode: 'full' });
     await new Promise((resolve) => setTimeout(resolve, 10));
     transports[0]?.emitExit(134);
     await expect(pending).rejects.toMatchObject({ code: 'network' });
     expect(service.running).toBe(false);
-    await expect(service.sync('feishu-bitable', { config: {}, mode: 'full' })).resolves.toMatchObject({
+    await expect(service.sync('zentao', { config: {}, mode: 'full' })).resolves.toMatchObject({
       etag: '"e1"'
     });
     expect(transports).toHaveLength(2);

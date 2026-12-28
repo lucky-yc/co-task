@@ -157,14 +157,7 @@ async function run(): Promise<void> {
     const reset = await fetch(`${mockUrl}/__control/reset`, { method: 'POST' });
     record('mock-services-reset', reset.ok, { status: reset.status });
 
-    const zentaoConfig = { baseUrl: `${mockUrl}/zentao`, token: 'zt-valid-token' };
-    const feishuConfig = {
-      baseUrl: `${mockUrl}/feishu`,
-      appId: 'cli_mock_app',
-      appSecret: 'valid-secret',
-      appToken: 'bascnMockAppToken',
-      tableId: 'tblMockTable'
-    };
+    const zentaoConfig = { baseUrl: `${mockUrl}/zentao`, authMode: 'token', token: 'zt-valid-token' };
     const githubConfig = { baseUrl: `${mockUrl}/github`, token: 'ghp_mocktoken', owner: 'octocat', repo: 'hello-world' };
 
     {
@@ -174,14 +167,6 @@ async function run(): Promise<void> {
         'zentao-full-paginated',
         zentao.ok && zentao.result?.pages === 3 && zentao.result?.items.length === 7 && new Set(ids).size === 7 && zentao.result?.hasMore === false,
         { pages: zentao.result?.pages, count: ids.length, ids, error: zentao.error }
-      );
-
-      const feishu = await allowed.sync('feishu-bitable', feishuConfig, { pageSize: 2 });
-      const fids = feishu.result?.items.map((item) => item.externalId) ?? [];
-      record(
-        'feishu-full-cursor-paginated',
-        feishu.ok && feishu.result?.pages === 3 && feishu.result?.items.length === 5 && new Set(fids).size === 5,
-        { pages: feishu.result?.pages, count: fids.length, ids: fids, error: feishu.error }
       );
 
       const github = await allowed.sync('github-issues', githubConfig, { perPage: 2, pageSize: 2 });
@@ -210,20 +195,8 @@ async function run(): Promise<void> {
       const zentaoIds = zentaoInc.result?.items.map((item) => item.externalId) ?? [];
       record(
         'zentao-incremental',
-        zentaoInc.ok && zentaoIds.includes('zentao:108') && zentaoIds.includes('zentao:102') && zentaoIds.length === 2,
+        zentaoInc.ok && zentaoIds.includes('zentao:task:108') && zentaoIds.includes('zentao:task:102') && zentaoIds.length === 2,
         { ids: zentaoIds, error: zentaoInc.error, note: 'ZenTao local wall-clock assumed +08:00' }
-      );
-
-      const feishuInc = await allowed.sync('feishu-bitable', feishuConfig, {
-        mode: 'incremental',
-        since: '2026-12-10T11:59:00.000Z',
-        pageSize: 2
-      });
-      const feishuIds = feishuInc.result?.items.map((item) => item.externalId) ?? [];
-      record(
-        'feishu-incremental',
-        feishuInc.ok && feishuIds.includes('feishu:rec006') && feishuIds.includes('feishu:rec001') && feishuIds.length === 2,
-        { ids: feishuIds, error: feishuInc.error }
       );
 
       const githubInc = await allowed.sync('github-issues', githubConfig, {
@@ -253,13 +226,6 @@ async function run(): Promise<void> {
 
       const zentaoSchema = await allowed.sync('zentao', { ...zentaoConfig, token: 'schema-error-token' });
       record('zentao-schema_mismatch', !zentaoSchema.ok && zentaoSchema.error?.code === 'schema_mismatch', zentaoSchema.error);
-
-      const feishu429 = await allowed.sync('feishu-bitable', { ...feishuConfig, appSecret: 'rate-limit-secret' });
-      record(
-        'feishu-429-rate_limited',
-        !feishu429.ok && feishu429.error?.code === 'rate_limited' && typeof feishu429.error?.retryAfterMs === 'number',
-        feishu429.error
-      );
 
       const github401 = await allowed.sync('github-issues', { ...githubConfig, token: 'bad-token' });
       record('github-401-auth_expired', !github401.ok && github401.error?.code === 'auth_expired', github401.error);

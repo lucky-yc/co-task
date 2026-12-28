@@ -29,15 +29,13 @@ type InboxStatusFilter = 'all' | InboxItemStatus;
 const TYPE_LABEL: Record<InboxItem['type'], string> = {
   bug: '缺陷',
   story: '需求',
-  row: '表格行',
   issue: 'Issue',
   pr: '合并请求',
   task: '任务'
 };
 
 const SOURCE_CONFIG: Record<InboxSourceId, string[]> = {
-  zentao: ['地址：http://10.10.0.66/zentao/api.php/v1（内网）', '接口：REST API v1 · 执行任务只读（仅 GET）', '令牌：未配置'],
-  feishu: ['应用：cli_a8f…（多维表格只读）', '表格：客户跟进表 / 客户反馈汇总', '令牌：已过期，需重新授权'],
+  zentao: ['认证：默认账号密码登录，API Token 可选', '接口：REST API v1 · 默认拉取我负责的任务（仅 GET）', '凭据：未配置'],
   github: ['仓库：cotask/cotask', '范围：Issues 与标签', '令牌：已保存到系统安全存储（safeStorage）']
 };
 
@@ -45,23 +43,37 @@ interface SourceFieldSpec {
   key: string;
   label: string;
   secret?: boolean;
-  type?: 'text' | 'boolean';
+  type?: 'text' | 'boolean' | 'select';
   placeholder?: string;
+  options?: Array<{ value: string; label: string }>;
+  showForAuthMode?: 'password' | 'token';
+  defaultChecked?: boolean;
 }
 
 const SOURCE_FIELD_SCHEMAS: Record<InboxSourceId, SourceFieldSpec[]> = {
   zentao: [
-    { key: 'baseUrl', label: '禅道 API 地址', placeholder: 'http://10.10.0.66/zentao/api.php/v1' },
-    { key: 'executionId', label: '执行 ID', placeholder: '1' },
-    { key: 'pageSize', label: '每页数量（默认 20）', placeholder: '20' },
-    { key: 'token', label: 'API Token（可粘贴，或下方登录自动获取）', secret: true }
-  ],
-  feishu: [
-    { key: 'baseUrl', label: '飞书开放平台地址', placeholder: 'https://open.feishu.cn' },
-    { key: 'appId', label: 'App ID', placeholder: 'cli_xxxxxxxx' },
-    { key: 'appSecret', label: 'App Secret', secret: true },
-    { key: 'appToken', label: '多维表格 App Token', placeholder: 'bascnxxxxxxxx' },
-    { key: 'tableId', label: '数据表 Table ID', placeholder: 'tblxxxxxxxx' }
+    { key: 'baseUrl', label: '禅道 API 地址', placeholder: 'https://zentao.example.com/zentao/api.php/v1' },
+    {
+      key: 'authMode',
+      label: '认证方式',
+      type: 'select',
+      options: [
+        { value: 'password', label: '账号密码登录（默认）' },
+        { value: 'token', label: 'API Token' }
+      ]
+    },
+    { key: 'account', label: '禅道账号', placeholder: '输入禅道账号', showForAuthMode: 'password' },
+    { key: 'password', label: '禅道密码', secret: true, showForAuthMode: 'password' },
+    {
+      key: 'autoRefreshToken',
+      label: '自动刷新 Token（默认开启，失效时用账号密码自动重新登录）',
+      type: 'boolean',
+      defaultChecked: true,
+      showForAuthMode: 'password'
+    },
+    { key: 'token', label: 'API Token', secret: true, showForAuthMode: 'token' },
+    { key: 'executionId', label: '执行 ID（可选，多个用逗号分隔；留空拉取我负责的任务）', placeholder: '1, 2' },
+    { key: 'pageSize', label: '每页数量（默认 20）', placeholder: '20' }
   ],
   github: [
     { key: 'baseUrl', label: 'API 地址（可选）', placeholder: 'https://api.github.com' },
@@ -94,17 +106,48 @@ const FIELD_MAPPING_PLACEHOLDERS: Record<InboxFieldMappingField, string> = {
   link: 'fields.Link'
 };
 
+function inferZentaoAuthMode(source: InboxSource): 'password' | 'token' {
+  const raw = source.config?.authMode;
+  if (raw === 'password' || raw === 'token') return raw;
+  const configured = new Set(source.secretConfigured ?? []);
+  const account = typeof source.config?.account === 'string' ? source.config.account.trim() : '';
+  if (account !== '' || configured.has('password')) return 'password';
+  if (configured.has('token')) return 'token';
+  return 'password';
+}
+
 function liveConfigSummary(source: InboxSource): string[] {
   const config = source.config ?? {};
   const configured = new Set(source.secretConfigured ?? []);
   const lines: string[] = [];
-  for (const spec of SOURCE_FIELD_SCHEMAS[source.id]) {
-    if (spec.secret) {
-      lines.push(`${spec.label}：${configured.has(spec.key) ? '已保存到系统安全存储（safeStorage）' : '未配置'}`);
+  if (source.id === 'zentao') {
+    const mode = inferZentaoAuthMode(source);
+    const baseUrl = typeof config.baseUrl === 'string' ? config.baseUrl.trim() : '';
+    if (baseUrl !== '') lines.push(`禅道 API 地址：${baseUrl.slice(0, 80)}`);
+    lines.push(`认证方式：${mode === 'token' ? 'API Token' : '账号密码登录（默认）'}`);
+    if (mode === 'token') {
+      lines.push(`API Token：${configured.has('token') ? '已保存到系统安全存储（safeStorage）' : '未配置'}`);
     } else {
-      const value = config[spec.key];
-      if (value !== undefined && value !== null && value !== '') {
-        lines.push(`${spec.label}：${String(value).slice(0, 80)}`);
+      const account = typeof config.account === 'string' ? config.account.trim() : '';
+      lines.push(`禅道账号：${account !== '' ? account : '未配置'}`);
+      lines.push(`禅道密码：${configured.has('password') ? '已保存到系统安全存储（safeStorage）' : '未配置'}`);
+      lines.push(`自动刷新 Token：${config.autoRefreshToken === false ? '关闭' : '开启'}`);
+      lines.push(`API Token（自动获取）：${configured.has('token') ? '已保存到系统安全存储（safeStorage）' : '登录后自动保存'}`);
+    }
+    const executionId = typeof config.executionId === 'string' ? config.executionId.trim() : '';
+    lines.push(`执行 ID：${executionId !== '' ? executionId.slice(0, 80) : '未填写（默认拉取我负责的任务）'}`);
+    if (config.pageSize !== undefined && config.pageSize !== null && config.pageSize !== '') {
+      lines.push(`每页数量：${String(config.pageSize)}`);
+    }
+  } else {
+    for (const spec of SOURCE_FIELD_SCHEMAS[source.id]) {
+      if (spec.secret) {
+        lines.push(`${spec.label}：${configured.has(spec.key) ? '已保存到系统安全存储（safeStorage）' : '未配置'}`);
+      } else {
+        const value = config[spec.key];
+        if (value !== undefined && value !== null && value !== '') {
+          lines.push(`${spec.label}：${String(value).slice(0, 80)}`);
+        }
       }
     }
   }
@@ -127,30 +170,36 @@ function SourceConfigFields({ source }: { source: InboxSource }) {
   const store = usePrototypeStore();
   const specs = SOURCE_FIELD_SCHEMAS[source.id];
   const configured = new Set(source.secretConfigured ?? []);
+  const initialAuthMode: string = source.id === 'zentao' ? inferZentaoAuthMode(source) : 'password';
   const [values, setValues] = useState<Record<string, string | boolean>>(() => {
     const initial: Record<string, string | boolean> = {};
     for (const spec of specs) {
       const raw = source.config?.[spec.key];
-      if (spec.type === 'boolean') initial[spec.key] = raw === true;
-      else initial[spec.key] = raw === undefined || raw === null ? '' : String(raw);
+      if (spec.type === 'boolean') {
+        initial[spec.key] = raw === undefined || raw === null ? (spec.defaultChecked ?? false) : raw === true;
+      } else if (spec.key === 'authMode') {
+        initial[spec.key] = initialAuthMode;
+      } else {
+        initial[spec.key] = raw === undefined || raw === null ? '' : String(raw);
+      }
     }
     return initial;
   });
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [allowLoopback, setAllowLoopback] = useState(Boolean(source.allowLoopback ?? false));
   const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(Boolean(source.allowPrivateNetwork ?? false));
-  const [zentaoAccount, setZentaoAccount] = useState('');
-  const [zentaoPassword, setZentaoPassword] = useState('');
-  const [loggingIn, setLoggingIn] = useState(false);
   const [mapping, setMapping] = useState<Record<string, string>>(() => ({ ...(source.fieldMapping ?? {}) }));
   const [saving, setSaving] = useState(false);
+
+  const authMode = source.id === 'zentao' ? (values.authMode === 'token' ? 'token' : 'password') : 'password';
+  const visibleSpecs = specs.filter((spec) => !spec.showForAuthMode || spec.showForAuthMode === authMode);
 
   const handleSaveConfig = async () => {
     if (saving) return;
     setSaving(true);
     const config: Record<string, unknown> = {};
-    const secrets: Record<string, string> = {};
-    for (const spec of specs) {
+    const secrets: Record<string, string | null> = {};
+    for (const spec of visibleSpecs) {
       if (spec.secret) {
         const value = (secretValues[spec.key] ?? '').trim();
         if (value) secrets[spec.key] = value;
@@ -161,6 +210,14 @@ function SourceConfigFields({ source }: { source: InboxSource }) {
         config[spec.key] = value === '' ? null : value;
       }
     }
+    if (source.id === 'zentao') {
+      config.authMode = authMode;
+      if (authMode === 'token') {
+        config.account = null;
+        config.autoRefreshToken = null;
+        secrets.password = null;
+      }
+    }
     const saved = await store.saveSourceConfig(source.id, {
       config,
       ...(Object.keys(secrets).length > 0 ? { secrets } : {}),
@@ -169,19 +226,6 @@ function SourceConfigFields({ source }: { source: InboxSource }) {
     });
     setSaving(false);
     if (saved) setSecretValues({});
-  };
-
-  const handleZentaoLogin = async () => {
-    if (loggingIn || source.id !== 'zentao') return;
-    const account = zentaoAccount.trim();
-    if (account === '' || zentaoPassword === '') return;
-    setLoggingIn(true);
-    try {
-      await store.zentaoLogin(source.id, account, zentaoPassword);
-    } finally {
-      setLoggingIn(false);
-      setZentaoPassword('');
-    }
   };
 
   const isPlainHttpZentao =
@@ -200,10 +244,10 @@ function SourceConfigFields({ source }: { source: InboxSource }) {
 
   return (
     <details className="source-config__details" data-testid={`source-config-details-${source.id}`}>
-      <summary>配置与字段映射</summary>
+      <summary>{source.id === 'zentao' ? '配置' : '配置与字段映射'}</summary>
       <div className="form-stack">
         <div className="form-stack" data-testid={`source-config-fields-${source.id}`}>
-          {specs.map((spec) =>
+          {visibleSpecs.map((spec) =>
             spec.type === 'boolean' ? (
               <label key={spec.key} className="field field--checkbox">
                 <input
@@ -213,6 +257,22 @@ function SourceConfigFields({ source }: { source: InboxSource }) {
                   aria-label={`${source.name} ${spec.label}`}
                 />
                 <span>{spec.label}</span>
+              </label>
+            ) : spec.type === 'select' ? (
+              <label key={spec.key} className="field">
+                <span className="field__label">{spec.label}</span>
+                <select
+                  className="ui-select"
+                  value={String(values[spec.key] ?? '')}
+                  onChange={(event) => setValues((prev) => ({ ...prev, [spec.key]: event.target.value }))}
+                  aria-label={`${source.name} ${spec.label}`}
+                >
+                  {spec.options?.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
               </label>
             ) : (
               <label key={spec.key} className="field">
@@ -259,46 +319,6 @@ function SourceConfigFields({ source }: { source: InboxSource }) {
             />
             <span>允许 RFC1918 内网地址（10/8、172.16/12、192.168/16；仅受信任内网；链路本地/元数据/保留地址始终禁止）</span>
           </label>
-          {source.id === 'zentao' ? (
-            <div className="form-stack" data-testid="zentao-login-fields">
-              <div className="source-config__name">禅道账号登录（可选，换取 API Token）</div>
-              <label className="field">
-                <span className="field__label">禅道账号</span>
-                <input
-                  className="ui-input"
-                  type="text"
-                  value={zentaoAccount}
-                  autoComplete="off"
-                  placeholder="输入禅道账号"
-                  onChange={(event) => setZentaoAccount(event.target.value)}
-                  aria-label="禅道账号"
-                />
-              </label>
-              <label className="field">
-                <span className="field__label">禅道密码（仅本次使用，不保存）</span>
-                <input
-                  className="ui-input"
-                  type="password"
-                  value={zentaoPassword}
-                  autoComplete="off"
-                  placeholder="输入密码以换取 Token"
-                  onChange={(event) => setZentaoPassword(event.target.value)}
-                  aria-label="禅道密码"
-                />
-              </label>
-              <div className="source-config__actions">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={loggingIn || zentaoAccount.trim() === '' || zentaoPassword === ''}
-                  onClick={() => void handleZentaoLogin()}
-                >
-                  {loggingIn ? '登录中…' : '登录并保存 Token'}
-                </Button>
-                <span className="hint">请先保存禅道 API 地址与私网放行配置；账号密码仅用于本次向 /api.php/v1/tokens 换取 Token，不落盘、不记录；Token 由系统安全存储加密保存。</span>
-              </div>
-            </div>
-          ) : null}
           <div className="source-config__actions">
             <Button variant="primary" size="sm" disabled={saving} onClick={() => void handleSaveConfig()}>
               保存配置
@@ -307,27 +327,29 @@ function SourceConfigFields({ source }: { source: InboxSource }) {
           </div>
         </div>
 
-        <div className="form-stack" data-testid={`source-field-mapping-${source.id}`}>
-          <div className="source-config__name">字段映射</div>
-          {INBOX_FIELD_MAPPING_FIELDS.map((field) => (
-            <label key={field} className="field">
-              <span className="field__label">{FIELD_MAPPING_LABELS[field]}</span>
-              <input
-                className="ui-input"
-                value={mapping[field] ?? ''}
-                placeholder={FIELD_MAPPING_PLACEHOLDERS[field]}
-                onChange={(event) => setMapping((prev) => ({ ...prev, [field]: event.target.value }))}
-                aria-label={`字段映射 ${FIELD_MAPPING_LABELS[field]}`}
-              />
-            </label>
-          ))}
-          <div className="source-config__actions">
-            <Button variant="secondary" size="sm" onClick={() => void handleSaveMapping()}>
-              保存字段映射
-            </Button>
-            <span className="hint">留空使用插件默认字段；支持点号路径，如 fields.Priority；未映射字段保留在原始数据中。</span>
+        {source.id !== 'zentao' ? (
+          <div className="form-stack" data-testid={`source-field-mapping-${source.id}`}>
+            <div className="source-config__name">字段映射</div>
+            {INBOX_FIELD_MAPPING_FIELDS.map((field) => (
+              <label key={field} className="field">
+                <span className="field__label">{FIELD_MAPPING_LABELS[field]}</span>
+                <input
+                  className="ui-input"
+                  value={mapping[field] ?? ''}
+                  placeholder={FIELD_MAPPING_PLACEHOLDERS[field]}
+                  onChange={(event) => setMapping((prev) => ({ ...prev, [field]: event.target.value }))}
+                  aria-label={`字段映射 ${FIELD_MAPPING_LABELS[field]}`}
+                />
+              </label>
+            ))}
+            <div className="source-config__actions">
+              <Button variant="secondary" size="sm" onClick={() => void handleSaveMapping()}>
+                保存字段映射
+              </Button>
+              <span className="hint">留空使用插件默认字段；支持点号路径，如 fields.Priority；未映射字段保留在原始数据中。</span>
+            </div>
           </div>
-        </div>
+        ) : null}
       </div>
     </details>
   );
@@ -365,9 +387,6 @@ function sourceStatusBadge(source: InboxSource) {
 /* ---------------------------- Convert dialog ---------------------------- */
 
 function defaultProjectFor(item: InboxItem): string {
-  if (item.sourceId === 'feishu') {
-    return 'proj_feedback';
-  }
   if (item.sourceId === 'zentao' && item.type === 'bug') {
     return 'proj_tools';
   }
@@ -685,7 +704,7 @@ function SourceDrawer() {
           <div className="ui-modal__eyebrow">收件箱 · 数据源</div>
           <Dialog.Title className="ui-modal__title">数据源管理</Dialog.Title>
           <Dialog.Description className="ui-modal__desc">
-            三个内置数据源作为独立插件运行在宿主进程中，经宿主代理出网；令牌使用系统安全存储加密，渲染进程不可直接读取。
+            内置数据源作为独立插件运行在宿主进程中，经宿主代理出网；凭据使用系统安全存储加密，渲染进程不可直接读取。
           </Dialog.Description>
         </div>
         <Dialog.Close asChild>
@@ -737,7 +756,7 @@ export function InboxPage() {
   };
 
   const counts = useMemo(() => {
-    const bySource: Record<InboxSourceId, number> = { zentao: 0, feishu: 0, github: 0 };
+    const bySource: Record<InboxSourceId, number> = { zentao: 0, github: 0 };
     for (const item of store.inboxItems) {
       bySource[item.sourceId] += 1;
     }
@@ -772,7 +791,7 @@ export function InboxPage() {
       <PageHeader
         eyebrow="外部事项入口"
         title="收件箱"
-        description="三个内置数据源（禅道 / 飞书多维表格 / GitHub Issues）经插件宿主同步；外部内容一律按不可信内容处理，不回写外部系统。"
+        description="内置数据源（禅道 / GitHub Issues）经插件宿主同步；外部内容一律按不可信内容处理，不回写外部系统。"
         actions={
           <Button variant="secondary" onClick={() => setDrawerOpen(true)}>
             <Settings2 size={15} aria-hidden="true" />
@@ -1033,7 +1052,7 @@ export function InboxPage() {
       )}
 
       <p className="page-footnote">
-        来源关联会在任务详情与任务列表中保留（如「{SOURCE_META.feishu.name} #recv8Hq2」）；V1 不提供回写外部系统的能力。
+        来源关联会在任务详情与任务列表中保留（如「{SOURCE_META.zentao.name} #recv8Hq2」）；V1 不提供回写外部系统的能力。
       </p>
 
       {convertItem ? (

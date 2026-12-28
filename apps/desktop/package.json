@@ -28,7 +28,6 @@
     "@cotask/acp-host": "workspace:*",
     "@cotask/core": "workspace:*",
     "@cotask/mcp-bridge": "workspace:*",
-    "@cotask/plugin-feishu-bitable": "workspace:*",
     "@cotask/plugin-github-issues": "workspace:*",
     "@cotask/plugin-sdk": "workspace:*",
     "@cotask/plugin-zentao": "workspace:*",

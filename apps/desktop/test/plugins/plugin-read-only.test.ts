@@ -11,7 +11,6 @@ import {
 } from '@cotask/plugin-sdk';
 import { isGetOnlyPlugin, workerHostOptions } from '../../src/workers/plugin-host';
 import { PLUGIN_ID as ZENTAO_ID, plugin as zentaoPlugin } from '@cotask/plugin-zentao';
-import { PLUGIN_ID as FEISHU_ID, plugin as feishuPlugin } from '@cotask/plugin-feishu-bitable';
 
 const servers: Server[] = [];
 
@@ -80,8 +79,6 @@ describe('M8 read-only plugin worker guard', () => {
       }
     } as unknown as Parameters<typeof workerHostOptions>[0];
     expect(isGetOnlyPlugin(zentaoPlugin)).toBe(true);
-    expect(isGetOnlyPlugin(feishuPlugin)).toBe(false);
-    expect(feishuPlugin.manifest.readOnly).toBe(true);
     expect(isGetOnlyPlugin({ manifest: readOnlyManifest('read-only-probe') })).toBe(false);
     expect(isGetOnlyPlugin({ manifest: readOnlyManifest() })).toBe(true);
     const readOnly = workerHostOptions(request, isGetOnlyPlugin({ manifest: readOnlyManifest() }));
@@ -134,53 +131,4 @@ describe('M8 read-only plugin worker guard', () => {
     expect(requests).toEqual([{ method: 'GET', url: '/write' }]);
   });
 
-  it('keeps Feishu POST auth and records search working through worker host options', async () => {
-    const requests: Array<{ method: string; url: string }> = [];
-    const server = createServer((req, res) => {
-      requests.push({ method: req.method ?? '', url: req.url ?? '' });
-      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
-      if (req.url?.startsWith('/auth/v3/tenant_access_token/internal')) {
-        res.end(JSON.stringify({ code: 0, msg: 'ok', tenant_access_token: 't-worker-mock', expire: 7200 }));
-        return;
-      }
-      res.end(
-        JSON.stringify({
-          code: 0,
-          msg: 'success',
-          data: {
-            items: [{ record_id: 'rec1', fields: { Title: 'Worker path record' }, last_modified_time: 1766100000000 }],
-            has_more: false,
-            total: 1
-          }
-        })
-      );
-    });
-    servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const config = {
-      baseUrl,
-      appId: 'cli_worker_probe',
-      appSecret: 'worker-probe-secret',
-      appToken: 'app_worker',
-      tableId: 'tbl_worker',
-      pageSize: 10
-    };
-    expect(feishuPlugin.manifest.readOnly).toBe(true);
-    expect(isGetOnlyPlugin(feishuPlugin)).toBe(false);
-    const hostOptions = {
-      ...workerHostOptions({ pluginId: FEISHU_ID, config, hostOptions: { allowLoopback: true } }, isGetOnlyPlugin(feishuPlugin)),
-      allowLoopback: true
-    };
-    expect(hostOptions.readOnlyOnly).toBe(false);
-
-    const result = await runPluginSync(feishuPlugin, { config, mode: 'full', hostOptions });
-    expect(result.items).toHaveLength(1);
-    expect(result.items[0]?.title).toBe('Worker path record');
-    const probe = await runPluginTestConnection(feishuPlugin, { config, hostOptions });
-    expect(probe).toEqual({ ok: true });
-    expect(requests.map((entry) => entry.method)).toEqual(['POST', 'POST', 'POST']);
-    expect(requests[0]?.url).toBe('/auth/v3/tenant_access_token/internal');
-    expect(requests[1]?.url).toContain('/bitable/v1/apps/app_worker/tables/tbl_worker/records/search');
-  });
 });

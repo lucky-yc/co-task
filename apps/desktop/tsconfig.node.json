@@ -13,7 +13,6 @@
       "@cotask/plugin-sdk": ["../../packages/plugin-sdk/src/index.ts"],
       "@cotask/session-import": ["../../packages/session-import/src/index.ts"],
       "@cotask/plugin-zentao": ["../../packages/plugins/zentao/src/index.ts"],
-      "@cotask/plugin-feishu-bitable": ["../../packages/plugins/feishu-bitable/src/index.ts"],
       "@cotask/plugin-github-issues": ["../../packages/plugins/github-issues/src/index.ts"]
     }
   },

@@ -912,7 +912,7 @@ function WorkspaceSection({
                 </span>
                 <span className="link-card__text">
                   <span className="link-card__title">收件箱与数据源</span>
-                  <span className="link-card__desc">配置禅道 / 飞书 / GitHub Issues 同步</span>
+                  <span className="link-card__desc">配置禅道 / GitHub Issues 同步</span>
                 </span>
                 <ArrowUpRight size={14} aria-hidden="true" className="settings-link-arrow" />
               </button>

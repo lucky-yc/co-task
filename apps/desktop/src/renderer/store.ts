@@ -1157,7 +1157,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
           const message = result.message ?? '';
           const label =
             message === 'auth_expired'
-              ? '认证失败，请检查令牌'
+              ? '认证失败，请检查账号密码或令牌'
               : message === 'rate_limited'
                 ? '被限流，请稍后重试'
                 : message === 'network'

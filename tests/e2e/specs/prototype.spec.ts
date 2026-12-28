@@ -201,8 +201,10 @@ test.describe('CoTask M0 原型端到端走查', () => {
     await nav.getByRole('link', { name: '收件箱', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: '收件箱', exact: true })).toBeVisible();
 
-    await expect(page.locator('.source-card')).toHaveCount(3);
-    await expect(page.getByTestId('source-error-feishu')).toHaveCount(0);
+    await expect(page.locator('.source-card')).toHaveCount(2);
+    await expect(page.locator('.source-card[data-source="zentao"]')).toHaveCount(1);
+    await expect(page.locator('.source-card[data-source="github"]')).toHaveCount(1);
+    await expect(page.locator('.source-card[data-source="feishu"]')).toHaveCount(0);
     await expect(page.locator('.inbox-item')).toHaveCount(0);
     await expect(page.locator('.panel').filter({ hasText: '没有符合条件的事项' })).toBeVisible();
 

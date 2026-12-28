@@ -13,7 +13,6 @@ const workspacePackages = [
   '@cotask/plugin-sdk',
   '@cotask/session-import',
   '@cotask/plugin-zentao',
-  '@cotask/plugin-feishu-bitable',
   '@cotask/plugin-github-issues'
 ];
 

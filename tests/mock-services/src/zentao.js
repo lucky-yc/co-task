@@ -36,6 +36,7 @@ export async function handleZentaoTokens(req, res) {
 }
 
 /**
+ * GET /zentao/api.php/v1/tasks?type=assignedTo&page&limit (my tasks)
  * GET /zentao/api.php/v1/executions/{executionId}/tasks?page&limit
  * Header: Token: <zt-valid-token | rate-limit-token | schema-error-token>
  */
@@ -43,8 +44,11 @@ export function handleZentaoTasks(req, res, url, state, executionId) {
   if (req.method !== 'GET') {
     return methodNotAllowed(res, 'GET');
   }
-  if (!/^\d+$/.test(executionId)) {
+  if (executionId !== undefined && !/^\d+$/.test(executionId)) {
     return sendJson(res, 404, { error: 'not_found' });
+  }
+  if (executionId === undefined && url.searchParams.get('type') !== 'assignedTo') {
+    return sendJson(res, 400, { error: 'invalid_query' });
   }
 
   const token = headerValue(req, 'token');

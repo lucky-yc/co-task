@@ -7,18 +7,16 @@ import {
   type RunPluginSyncResult
 } from '@cotask/plugin-sdk';
 import { PLUGIN_ID as ZENTAO_ID, plugin as zentaoPlugin } from '@cotask/plugin-zentao';
-import { PLUGIN_ID as FEISHU_ID, plugin as feishuPlugin } from '@cotask/plugin-feishu-bitable';
 import { PLUGIN_ID as GITHUB_ID, plugin as githubPlugin } from '@cotask/plugin-github-issues';
 
 const parentPort = process.parentPort;
 
 const plugins = new Map<string, DataSourcePlugin>([
   [ZENTAO_ID, zentaoPlugin],
-  [FEISHU_ID, feishuPlugin],
   [GITHUB_ID, githubPlugin]
 ]);
 
-// manifest.readOnly 表示“无外部写回”，不等于 HTTP GET-only：飞书需要 POST 获取 tenant token 与检索记录。
+// 禅道业务接口强制 GET-only；登录换取 Token 只在主进程按白名单显式 POST。
 const GET_ONLY_PLUGIN_IDS = new Set<string>([ZENTAO_ID]);
 
 export function isGetOnlyPlugin(plugin: Pick<DataSourcePlugin, 'manifest'>): boolean {
