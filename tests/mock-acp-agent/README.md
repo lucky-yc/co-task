@@ -114,10 +114,11 @@ node tests/mock-acp-agent/src/index.js --profile load-only --emit-draft-token-us
 提示文本中任意文本块包含 `slow`（不区分大小写）时进入 slow 模式：
 
 1. 发送 `agent_thought_chunk`（`slow 模式：每 150ms 输出一块，直到收到 session/cancel。`）
-2. 发送 `agent_message_chunk`：`mock agent 收到慢速请求：<text>`
-3. 每约 150ms 追加一块 `agent_message_chunk`（` …处理中 <i>`，同一 `messageId: mock-turn-<N>-slow`），
+2. 等待约 1200ms（思考阶段可观察窗口，期间 `session/cancel` 仍可立即结束回合）
+3. 发送 `agent_message_chunk`：`mock agent 收到慢速请求：<text>`
+4. 每约 150ms 追加一块 `agent_message_chunk`（` …处理中 <i>`，同一 `messageId: mock-turn-<N>-slow`），
    **不会自动结束**，也不发起权限/fs/terminal 请求。
-4. 客户端发送通知 `session/cancel { sessionId }`（或会话被 close、stdin EOF）：停止输出并响应
+5. 客户端发送通知 `session/cancel { sessionId }`（或会话被 close、stdin EOF）：停止输出并响应
    `{ stopReason: 'cancelled' }`。
 
 取消同样适用于普通模式：若取消发生在等待客户端反向请求（权限/fs/terminal）期间，待处理的客户端请求被内部丢弃，

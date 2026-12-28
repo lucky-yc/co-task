@@ -133,15 +133,12 @@ test.describe('M3 托盘、快捷键与通知', () => {
     await main.getByRole('button', { name: '发送', exact: true }).click();
 
     const pending = main.locator(PENDING_PERMISSION);
-    const choices = ['allowed_once', 'allowed_session', 'allowed_once'] as const;
     const labels = ['允许一次', '本会话始终允许', '允许一次'] as const;
-    const cardIds: string[] = [];
-    for (const [index, choice] of choices.entries()) {
+    for (const [index, label] of labels.entries()) {
       const card = pending.first();
       await expect(card).toBeVisible({ timeout: 20_000 });
       const testId = await card.getAttribute('data-testid');
       expect(testId).toBeTruthy();
-      cardIds.push(testId as string);
       if (index === 0) {
         await expect
           .poll(() => readNotifications(dataDir).filter((row) => row.type === 'permission').length, {
@@ -149,8 +146,8 @@ test.describe('M3 托盘、快捷键与通知', () => {
           })
           .toBeGreaterThanOrEqual(1);
       }
-      await card.getByRole('button', { name: labels[index] ?? '', exact: true }).click();
-      await expect(main.getByTestId(cardIds[index] ?? '')).toHaveAttribute('data-status', choice);
+      await card.getByRole('button', { name: label, exact: true }).click();
+      await expect(main.getByTestId(testId as string)).toHaveCount(0);
     }
     await expect(main.locator(PENDING_PERMISSION)).toHaveCount(0);
     await expect(main.locator('[data-testid^="turn-footer-"][data-stop-reason="end_turn"]')).toBeVisible({

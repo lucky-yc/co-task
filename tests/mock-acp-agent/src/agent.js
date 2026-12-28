@@ -6,6 +6,7 @@ import {
   FIXTURE_SESSIONS,
   FIRST_NEW_SESSION_NUMBER,
   SLOW_DELAY_MS,
+  SLOW_THOUGHT_LEAD_MS,
   SLOW_CANCELLED_TEXT,
   buildPromptStreamUpdates,
   buildReplayUpdates
@@ -1111,6 +1112,10 @@ export class MockAcpAgent {
       messageId: thoughtId,
       content: { type: 'text', text: SLOW_CANCELLED_TEXT }
     });
+    if (turn.cancelled) {
+      return 'cancelled';
+    }
+    await this.sleep(SLOW_THOUGHT_LEAD_MS, turn);
     if (turn.cancelled) {
       return 'cancelled';
     }

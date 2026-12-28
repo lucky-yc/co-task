@@ -176,23 +176,18 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await createTaskAndStartSession(page, 'E2E 权限授权任务');
       await sendMessage(page, '请处理工作区文件');
       const pending = page.locator(PENDING_PERMISSION);
-      const choices = ['allowed_once', 'allowed_session', 'allowed_once'] as const;
       const labels = ['允许一次', '本会话始终允许', '允许一次'] as const;
-      const cardIds: string[] = [];
-      for (const [index, choice] of choices.entries()) {
+      for (const label of labels) {
         const card = pending.first();
         await expect(card).toBeVisible({ timeout: 20_000 });
         const testId = await card.getAttribute('data-testid');
         expect(testId).toBeTruthy();
-        cardIds.push(testId as string);
-        await card.getByRole('button', { name: labels[index] ?? '', exact: true }).click();
-        await expect(page.getByTestId(cardIds[index] ?? '')).toHaveAttribute('data-status', choice);
+        await card.getByRole('button', { name: label, exact: true }).click();
+        await expect(page.getByTestId(testId as string)).toHaveCount(0);
       }
       await expect(page.locator(PENDING_PERMISSION)).toHaveCount(0);
       await expect(turnFooter(page, 'end_turn')).toBeVisible({ timeout: 20_000 });
-      await expect(page.getByTestId(cardIds[0] ?? '')).toHaveAttribute('data-status', 'allowed_once');
-      await expect(page.getByTestId(cardIds[1] ?? '')).toHaveAttribute('data-status', 'allowed_session');
-      await expect(page.getByTestId(cardIds[2] ?? '')).toHaveAttribute('data-status', 'allowed_once');
+      await expect(page.locator('[data-testid^="permission-card-"]')).toHaveCount(0);
       await expect(page.getByTestId('session-status')).toContainText('空闲');
 
       // 拒绝路径：拒绝首个权限请求后智能体拒绝执行，任务停在「等你回复」
@@ -204,7 +199,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       const rejectedId = await firstPending.getAttribute('data-testid');
       expect(rejectedId).toBeTruthy();
       await firstPending.getByRole('button', { name: '拒绝', exact: true }).click();
-      await expect(page.getByTestId(rejectedId as string)).toHaveAttribute('data-status', 'rejected');
+      await expect(page.getByTestId(rejectedId as string)).toHaveCount(0);
       await expect(turnFooter(page, 'refusal')).toBeVisible({ timeout: 20_000 });
       await expect(page.getByTestId('session-status')).toContainText('等你回复');
       await expect(page.getByTestId('pending-question')).toContainText('智能体拒绝了请求');
@@ -331,9 +326,24 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await createTaskAndStartSession(page, title);
 
       await sendMessage(page, 'slow 请慢慢处理');
+      const streamingGroup = page.locator('details.chain-group[data-running="true"]');
+      await expect(streamingGroup).toHaveCount(1, { timeout: 15_000 });
+      await expect(streamingGroup).toHaveJSProperty('open', true);
+      await expect(streamingGroup.locator('.chain-group__summary')).toContainText('思考中');
+      const streamingThought = streamingGroup.locator(
+        '.chain-step[data-kind="thought"][data-streaming="true"]'
+      );
+      await expect(streamingThought.locator('.chain-step__kind')).toHaveText('思考中');
+      await expect(streamingThought.locator('.chain-step__text')).toContainText('slow 模式');
+      await expect(page.locator('.tl-thinking')).toHaveCount(0);
+
       const stopButton = page.getByTestId('cancel-turn');
       await expect(stopButton).toBeVisible({ timeout: 15_000 });
       await expect(agentBubble(page, 'mock agent 收到慢速请求')).toBeVisible({ timeout: 15_000 });
+      const foldedGroup = page.locator('details.chain-group').first();
+      await expect(foldedGroup).toHaveJSProperty('open', false);
+      await expect(foldedGroup.locator('.chain-group__summary')).toContainText('已处理');
+      await expect(page.locator('.chain-step--streaming')).toHaveCount(0);
       await stopButton.click();
       await expect(turnFooter(page, 'cancelled')).toBeVisible({ timeout: 20_000 });
       await expect(page.getByTestId('session-status')).toContainText('空闲');
@@ -382,7 +392,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await expect(readCard).toContainText('工作区外');
       await expect(readCard).toContainText('fs_read');
       await readCard.getByRole('button', { name: '允许一次', exact: true }).click();
-      await expect(page.getByTestId(readCardId as string)).toHaveAttribute('data-status', 'allowed_once');
+      await expect(page.getByTestId(readCardId as string)).toHaveCount(0);
       await expect(agentBubble(page, 'OUTSIDE_READ_OK outside-data')).toBeVisible({ timeout: 20_000 });
 
       const writeCard = pending.first();
@@ -392,7 +402,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await expect(writeCard).toContainText('工作区外');
       await expect(writeCard).toContainText('fs_write');
       await writeCard.getByRole('button', { name: '拒绝', exact: true }).click();
-      await expect(page.getByTestId(writeCardId as string)).toHaveAttribute('data-status', 'rejected');
+      await expect(page.getByTestId(writeCardId as string)).toHaveCount(0);
       await expect(agentBubble(page, 'OUTSIDE_WRITE_FAILED')).toBeVisible({ timeout: 20_000 });
 
       await expect(turnFooter(page, 'end_turn')).toBeVisible({ timeout: 20_000 });

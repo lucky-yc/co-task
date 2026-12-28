@@ -28,6 +28,7 @@ export const FIXTURE_SESSIONS = Object.freeze([
 export const FIRST_NEW_SESSION_NUMBER = FIXTURE_SESSIONS.length + 1; // mock-session-4, -5, ...
 
 export const SLOW_DELAY_MS = 150;
+export const SLOW_THOUGHT_LEAD_MS = 1200;
 export const SLOW_CANCELLED_TEXT = 'slow 模式：每 150ms 输出一块，直到收到 session/cancel。';
 
 export const UNKNOWN_VENDOR_UPDATE = Object.freeze({
