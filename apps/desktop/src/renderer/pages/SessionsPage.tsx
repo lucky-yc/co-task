@@ -45,7 +45,6 @@ import type {
   Agent,
   PermissionMode,
   PermissionRisk,
-  PermissionStatus,
   ProactiveTaskStatus,
   Session,
   SessionStatus,
@@ -77,15 +76,6 @@ const RISK_LABEL: Record<PermissionRisk, string> = {
   write: '写入文件',
   terminal: '终端命令',
   outside: '工作区外路径'
-};
-
-const RESOLVED_PERMISSION_LABEL: Record<Exclude<PermissionStatus, 'pending'>, string> = {
-  allowed_once: '已允许一次',
-  allowed_session: '已在本会话允许',
-  rejected: '已拒绝',
-  auto_allowed: '已自动放行',
-  auto_denied: '已自动拒绝',
-  cancelled: '已取消'
 };
 
 const PROACTIVE_STATUS_META: Record<ProactiveTaskStatus, { label: string; tone: BadgeToneName }> = {
@@ -203,64 +193,43 @@ function importStatusLabel(status: SessionImportResultDto['status']): string {
 
 function PermissionCard({ item, sessionId }: { item: PermissionItem; sessionId: string }) {
   const resolvePermission = usePrototypeStore((state) => state.resolvePermission);
-  const pending = item.status === 'pending';
-  const failed = item.status === 'rejected' || item.status === 'auto_denied' || item.status === 'cancelled';
-  const title = item.status === 'pending' ? item.title : RESOLVED_PERMISSION_LABEL[item.status];
-  const note =
-    item.status === 'allowed_once'
-      ? '仅本次有效；后续同类请求仍会再次询问。'
-      : item.status === 'rejected'
-        ? '已拒绝该请求，智能体不会执行此操作。'
-        : item.status === 'auto_allowed'
-          ? '该请求符合当前权限策略，已自动放行。'
-          : item.status === 'auto_denied'
-            ? '该请求不符合当前权限策略，已自动拒绝。'
-            : item.status === 'cancelled'
-              ? '该请求已取消（可能因会话结束或超时）。'
-              : '同一会话内相同范围的请求将按该决定处理。';
 
   return (
     <div
-      className={cn('perm-card', pending ? 'perm-card--pending' : 'perm-card--resolved')}
+      className="perm-card perm-card--pending"
       data-testid={`permission-card-${item.id}`}
       data-status={item.status}
     >
       <div className="perm-card__head">
         <span className="perm-card__icon" aria-hidden="true">
-          {pending ? <ShieldAlert size={16} /> : failed ? <CircleX size={16} /> : <CircleCheck size={16} />}
+          <ShieldAlert size={16} />
         </span>
         <div className="perm-card__heading">
-          <div className="perm-card__title">{title}</div>
+          <div className="perm-card__title">{item.title}</div>
           <div className="perm-card__meta">
-            <Badge tone={pending ? 'amber' : failed ? 'red' : 'green'}>{RISK_LABEL[item.risk]}</Badge>
+            <Badge tone="amber">{RISK_LABEL[item.risk]}</Badge>
             <span className="ui-mono">{item.tool}</span>
           </div>
         </div>
-        {pending ? (
-          <span className="perm-card__waiting" role="status">
-            等待你的决定
-            <span className="ui-sr-only">：{title}</span>
-          </span>
-        ) : null}
+        <span className="perm-card__waiting" role="status">
+          等待你的决定
+          <span className="ui-sr-only">：{item.title}</span>
+        </span>
       </div>
       <p className="perm-card__desc">{item.description}</p>
       <pre className="perm-card__target">{item.target}</pre>
       <p className="perm-card__scope">{item.scopeNote}</p>
-      {pending ? (
-        <div className="perm-card__actions">
-          <Button variant="primary" size="sm" onClick={() => resolvePermission(sessionId, item.id, 'allowed_once')}>
-            允许一次
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => resolvePermission(sessionId, item.id, 'allowed_session')}>
-            本会话始终允许
-          </Button>
-          <Button variant="outline-danger" size="sm" onClick={() => resolvePermission(sessionId, item.id, 'rejected')}>
-            拒绝
-          </Button>
-        </div>
-      ) : (
-        <div className="perm-card__note">{note}</div>
-      )}
+      <div className="perm-card__actions">
+        <Button variant="primary" size="sm" onClick={() => resolvePermission(sessionId, item.id, 'allowed_once')}>
+          允许一次
+        </Button>
+        <Button variant="secondary" size="sm" onClick={() => resolvePermission(sessionId, item.id, 'allowed_session')}>
+          本会话始终允许
+        </Button>
+        <Button variant="outline-danger" size="sm" onClick={() => resolvePermission(sessionId, item.id, 'rejected')}>
+          拒绝
+        </Button>
+      </div>
     </div>
   );
 }
@@ -382,6 +351,29 @@ function ChainElapsed() {
 
 function ChainStep({ item, onOpenDraft }: { item: ChainItem; onOpenDraft: () => void }) {
   if (item.kind === 'thought') {
+    if (item.streaming) {
+      return (
+        <div
+          className="chain-step chain-step--streaming"
+          data-kind="thought"
+          data-streaming="true"
+          data-testid={`chain-step-${item.id}`}
+        >
+          <div className="chain-step__summary" title="思考过程进行中，完成后可折叠查看全文">
+            <span className="chain-step__icon" data-status="running" aria-hidden="true">
+              <RefreshCw size={13} className="spin" />
+            </span>
+            <span className="chain-step__kind" role="status">
+              思考中
+            </span>
+            <span className="chain-step__preview">{firstLine(item.text)}</span>
+          </div>
+          <div className="chain-step__body">
+            <pre className="chain-step__text">{item.text}</pre>
+          </div>
+        </div>
+      );
+    }
     return (
       <details className="chain-step" data-kind="thought" data-testid={`chain-step-${item.id}`}>
         <summary className="chain-step__summary" title="思考过程可折叠，不进入后续上下文">
@@ -525,15 +517,44 @@ function ChainGroup({
 }) {
   const toolItems = segment.items.filter((item): item is ToolItem => item.kind === 'tool_call');
   const failedTools = toolItems.filter((item) => item.status === 'failed').length;
-  const running = toolItems.some((item) => item.status === 'running');
-  const label = running ? '正在执行中' : toolItems.length > 0 ? `执行工具 ${toolItems.length} 次` : '已处理';
+  const thinking = segment.items.some((item) => item.kind === 'thought' && item.streaming);
+  const toolRunning = toolItems.some((item) => item.status === 'running');
+  const running = thinking || toolRunning;
+  const [open, setOpen] = useState(thinking);
+  const wasThinking = useRef(thinking);
+  const wasRunning = useRef(running);
+  const userToggled = useRef(false);
+  useEffect(() => {
+    if (thinking && !wasThinking.current) {
+      setOpen(true);
+    } else if (!running && wasRunning.current && !userToggled.current) {
+      setOpen(false);
+    }
+    if (!running) userToggled.current = false;
+    wasThinking.current = thinking;
+    wasRunning.current = running;
+  }, [thinking, running]);
+  const label = thinking
+    ? '思考中'
+    : toolRunning
+      ? '正在执行中'
+      : toolItems.length > 0
+        ? `执行工具 ${toolItems.length} 次`
+        : '已处理';
   return (
     <details
       className="chain-group"
       data-testid={`chain-group-${segment.key}`}
       data-running={running ? 'true' : undefined}
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="chain-group__summary">
+      <summary
+        className="chain-group__summary"
+        onClick={() => {
+          userToggled.current = true;
+        }}
+      >
         <span className="chain-group__chev" aria-hidden="true">
           <ChevronRight size={13} />
         </span>
@@ -929,7 +950,13 @@ function SessionCenter({
 
   const sessionsApi = store.liveMode && typeof window !== 'undefined' ? window.api?.sessions : undefined;
   const importState = session.importState;
-  const timeline = store.timelines[session.id] ?? [];
+  const rawTimeline = store.timelines[session.id] ?? [];
+  const timeline =
+    session.status === 'running'
+      ? rawTimeline
+      : rawTimeline.map((item) =>
+          item.kind === 'thought' && item.streaming ? { ...item, streaming: false } : item
+        );
   const turnCopyTexts = buildTurnCopyTexts(timeline);
   const statusMeta = SESSION_STATUS_META[session.status];
   const usage = session.usage;
@@ -938,6 +965,7 @@ function SessionCenter({
       ? Math.min(1, usage.contextUsed / usage.contextSize)
       : null;
   const pendingPermission = timeline.some((item) => item.kind === 'permission_request' && item.status === 'pending');
+  const hasStreamingThought = timeline.some((item) => item.kind === 'thought' && item.streaming);
   const canSend = draft.trim().length > 0;
   const quickReplies = session.pendingQuestion?.quickReplies ?? [];
 
@@ -1275,7 +1303,7 @@ function SessionCenter({
             );
           })
         )}
-        {session.status === 'running' ? (
+        {session.status === 'running' && !hasStreamingThought ? (
           <div className="tl-thinking" role="status">
             <span className="tl-thinking__dots" aria-hidden="true">
               <span />
