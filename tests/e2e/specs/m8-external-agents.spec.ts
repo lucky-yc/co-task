@@ -12,6 +12,14 @@ import {
   setQoderLoginMode,
   type QoderFixture
 } from './support/qoder-fixture';
+import {
+  createDoubaoFixture,
+  createWorkBuddyFixture,
+  credentialsSentinelSetup,
+  readMultiAgentInvocations,
+  setDoubaoLoggedIn,
+  setWorkBuddyAuthConfig
+} from './support/multi-agent-fixture';
 
 function controlledPath(fixturePrefix: string | null): string {
   const root = process.env['SystemRoot'] ?? process.env['WINDIR'] ?? 'C:\\Windows';
@@ -43,6 +51,20 @@ function baseEnv(root: string, fixturePrefix: string | null, extra: Record<strin
     ...isolatedDirs(root),
     PATH: controlledPath(fixturePrefix),
     QODERCN_CLI_BIN: '',
+    CODEBUDDY_CLI_BIN: '',
+    DOUBAO_CLI_BIN: '',
+    CODEBUDDY_AUTH_FILE_PATH: '',
+    CODEBUDDY_INTERNET_ENVIRONMENT: '',
+    CODEBUDDY_INTERNET_ENVIROMENT: '',
+    CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: '',
+    CODEBUDDY_ACP_SERVER_BIN: '',
+    CODEBUDDY_IS_SANDBOX: '',
+    DOUBAO_CLI_ACP_LOGIN: '',
+    MOCK_ACP_AUTH: '',
+    MOCK_ACP_AUTH_INITIAL: '',
+    MOCK_ACP_AUTH_STATE_FILE: '',
+    MOCK_ACP_AUTH_MODE: '',
+    MOCK_ACP_AUTH_URL: '',
     COTASK_DISABLE_EXTERNAL_AGENTS_STARTUP: '1',
     COTASK_LOG_LEVEL: 'silent',
     ...extra
@@ -65,7 +87,7 @@ async function openExternalSettings(page: Page): Promise<void> {
 }
 
 async function openAgentDetails(card: Locator): Promise<void> {
-  const details = card.getByTestId('external-agent-details-qoder-cn');
+  const details = card.locator('[data-testid^="external-agent-details-"]');
   await expect(details).not.toHaveAttribute('open', '');
   await details.locator('summary').first().click();
   await expect(details).toHaveAttribute('open', '');
@@ -97,7 +119,7 @@ async function startUpdateServer(): Promise<UpdateServer> {
   };
 }
 
-test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
+test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 ACP 验证', () => {
   let app: ElectronApplication | undefined;
   let dataDir = '';
   let fixtureRoot = '';
@@ -120,7 +142,7 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     }
   });
 
-  test('设置页框架与静态可安装目录：摒弃旧页签，展示 WorkBuddy 与 Codex', async () => {
+  test('设置页框架与静态可安装目录：目录不含已接入的 WorkBuddy 与 Doubao', async () => {
     fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-qoder-none-'));
     dataDir = createIsolatedDataDir('cotask-e2e-m8-qoder-none-data');
     const launched = await launchElectron(dataDir, baseEnv(fixtureRoot, null));
@@ -144,14 +166,11 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
 
     const catalog = page.getByTestId('external-catalog');
     await expect(catalog).toHaveAttribute('open', '');
-    await expect(page.getByTestId('external-catalog-count')).toHaveText('7');
+    await expect(page.getByTestId('external-catalog-count')).toHaveText('6');
     await expect(catalog).toContainText('目录为静态展示，检测与安装接入将在后续版本提供');
-
-    const workbuddy = page.getByTestId('external-catalog-card-workbuddy');
-    await expect(workbuddy).toContainText('WorkBuddy');
-    await expect(workbuddy).toContainText('待接入');
-    await expect(workbuddy).toContainText('接入状态：待后续版本支持检测与启动');
-    await expect(workbuddy.getByRole('button')).toHaveCount(0);
+    await expect(catalog).toContainText('当前 Qoder CN、WorkBuddy、Doubao 支持检测与运行');
+    await expect(page.getByTestId('external-catalog-card-workbuddy')).toHaveCount(0);
+    await expect(page.getByTestId('external-catalog-card-doubao')).toHaveCount(0);
 
     const codex = page.getByTestId('external-catalog-card-codex');
     await expect(codex).toContainText('Codex');
@@ -187,7 +206,7 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     await expect(card).toContainText('环境未就绪：未检测到 CLI');
     const panel = page.getByTestId('external-agents-panel');
     await expect(panel).toContainText(
-      '仅检测与提示更新，不会自动安装或升级 CLI；检测不读取 ~/.qoder-cn/.auth 目录内容，退出登录仅删除本机凭据文件'
+      '仅检测与提示更新，不会自动安装或升级 CLI；检测与退出登录均不读取凭据内容，退出登录按提供方清除本机凭据或调用 CLI 退出后重新检测。'
     );
     await expect(card.getByRole('button', { name: '检查更新', exact: true })).toBeDisabled();
     await expect(card.getByRole('button', { name: '验证 ACP', exact: true })).toBeDisabled();
@@ -200,6 +219,33 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     await expect(install).toContainText('npm install -g @qodercn-ai/qoderclicn');
     await expect(install).toContainText('未检测到 Qoder CN CLI。可手动安装后点击「重新检测」，CoTask 不会自动安装或升级。');
     await expect(page.getByTestId('external-agents-redetect')).toBeEnabled({ timeout: 15_000 });
+
+    const workbuddyCard = page.getByTestId('external-agent-card-workbuddy');
+    await expect(workbuddyCard.getByTestId('external-status-workbuddy')).toHaveText('未安装', {
+      timeout: 15_000
+    });
+    await expect(workbuddyCard).toContainText('环境未就绪：未检测到 CLI');
+    await expect(workbuddyCard).toContainText('未检测到 WorkBuddy CLI');
+    await expect(workbuddyCard).toContainText('npm install -g @tencent-ai/codebuddy-code');
+    await expect(workbuddyCard).not.toContainText('codebuddy.ai');
+    await expect(
+      workbuddyCard.getByRole('link', { name: /安装文档/ })
+    ).toHaveAttribute('href', 'https://cnb.cool/codebuddy/codebuddy-code');
+    await expect(workbuddyCard).toContainText('codebuddy update');
+
+    const doubaoCard = page.getByTestId('external-agent-card-doubao');
+    await expect(doubaoCard.getByTestId('external-status-doubao')).toHaveText('未安装', {
+      timeout: 15_000
+    });
+    await expect(doubaoCard).toContainText('环境未就绪：未检测到 CLI');
+    await expect(doubaoCard).toContainText('未检测到 Doubao CLI');
+    await expect(doubaoCard).toContainText(
+      'npm install -g @bytedance/doubao-cli --foreground-scripts'
+    );
+    await expect(doubaoCard).toContainText('doubao update');
+    await expect(
+      doubaoCard.getByRole('link', { name: /安装文档/ })
+    ).toHaveAttribute('href', 'https://www.npmjs.com/package/@bytedance/doubao-cli');
   });
 
   test('启动器不受支持：拒绝包外脚本并可恢复自动检测', async () => {
@@ -538,6 +584,335 @@ test.describe('M8 外部智能体（Qoder CN）检测与 ACP 验证', () => {
     await expect(page.getByTestId('preset-agent-card-preset-weekly')).toBeVisible();
     await expect(page.getByRole('button', { name: '外部智能体', exact: true })).toHaveCount(0);
     await expect(page.getByRole('group', { name: '配置类型' })).toHaveCount(0);
+  });
+
+  test('WorkBuddy 登录与退出：国内环境变量覆盖、登录链接白名单、不回显账号且保留桌面凭据哨兵', async () => {
+    test.setTimeout(120_000);
+    fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-workbuddy-'));
+    const fixture = createWorkBuddyFixture(fixtureRoot, { initialState: 'unauthenticated' });
+    credentialsSentinelSetup(fixture);
+    dataDir = createIsolatedDataDir('cotask-e2e-m8-workbuddy-data');
+    const launched = await launchElectron(
+      dataDir,
+      baseEnv(fixtureRoot, null, {
+        CODEBUDDY_CLI_BIN: fixture.entryPath,
+        CODEBUDDY_INTERNET_ENVIRONMENT: 'public',
+        CODEBUDDY_INTERNET_ENVIROMENT: 'public',
+        CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: 'public',
+        CODEBUDDY_ACP_SERVER_BIN: 'C:\\evil\\codebuddy-acp-server'
+      })
+    );
+    app = launched.app;
+    const page = launched.page;
+    await openExternalSettings(page);
+
+    const card = page.getByTestId('external-agent-card-workbuddy');
+    await expect(card.getByTestId('external-status-workbuddy')).toHaveText('需要登录', {
+      timeout: 15_000
+    });
+    await expect(page.getByTestId('external-installed-count')).toHaveText('1');
+    await expect(card).toContainText('2.192.0');
+    await expect(card).toContainText('环境未就绪：请点击「登录」完成登录');
+    const auth = card.getByTestId('external-agent-auth-workbuddy');
+    await expect(auth).toBeVisible();
+    await expect(auth).toContainText('登录状态：未登录');
+    const loginButton = card.getByTestId('external-agent-login-workbuddy');
+    await expect(loginButton).toBeEnabled();
+    await expect(loginButton).toHaveText('登录');
+    await expect(card.getByTestId('external-agent-logout-workbuddy')).toHaveCount(0);
+    await expect(card).not.toContainText('mock@example.test');
+    await expect(card).not.toContainText('mock-account');
+
+    // 非白名单 .ai 登录链接不会进入等待状态，也不会展示在界面中
+    setWorkBuddyAuthConfig(fixture, {
+      mode: 'hang',
+      url: 'https://www.codebuddy.ai/mock-login?code=bad'
+    });
+    await loginButton.click();
+    const loginPanel = card.getByTestId('external-agent-login-panel-workbuddy');
+    await expect(loginPanel).toContainText('正在启动登录流程…', { timeout: 15_000 });
+    await page.waitForTimeout(600);
+    await expect(card.getByTestId('external-agent-login-url-workbuddy')).toHaveCount(0);
+    await expect(card).not.toContainText('codebuddy.ai');
+    await expect(card.getByTestId('external-agent-cancel-login-workbuddy')).toBeVisible();
+    await card.getByTestId('external-agent-cancel-login-workbuddy').click();
+    await expect(loginPanel).toContainText('已取消登录。', { timeout: 15_000 });
+    await expect(card.getByTestId('external-agent-cancel-login-workbuddy')).toHaveCount(0);
+    await expect(card.getByTestId('external-status-workbuddy')).toHaveText('需要登录');
+
+    // 国内白名单链接进入等待状态，可取消
+    setWorkBuddyAuthConfig(fixture, {
+      mode: 'hang',
+      url: 'https://www.codebuddy.cn/mock-login?code=cotask'
+    });
+    await loginButton.click();
+    const url = card.getByTestId('external-agent-login-url-workbuddy');
+    await expect(url).toHaveText('https://www.codebuddy.cn/mock-login?code=cotask', {
+      timeout: 15_000
+    });
+    await expect(loginPanel).toContainText(
+      '请在浏览器中打开登录链接完成登录，完成后会自动检测登录状态。'
+    );
+    await expect(loginPanel).toContainText('不会读取或展示账号信息');
+    await expect(card).not.toContainText('mock@example.test');
+    await expect(card).not.toContainText('mock-account');
+    await card.getByTestId('external-agent-cancel-login-workbuddy').click();
+    await expect(loginPanel).toContainText('已取消登录。', { timeout: 15_000 });
+
+    // 立即完成登录后状态更新为已就绪
+    setWorkBuddyAuthConfig(fixture, {
+      mode: 'immediate',
+      url: 'https://www.codebuddy.cn/mock-login?code=cotask'
+    });
+    await loginButton.click();
+    await expect(card.getByTestId('external-status-workbuddy')).toHaveText('已就绪', {
+      timeout: 15_000
+    });
+    expect(readFileSync(fixture.stateFile, 'utf8').trim()).toBe('authenticated');
+    const toggle = card.getByTestId('external-agent-toggle-workbuddy');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(card.getByTestId('external-agent-login-panel-workbuddy')).toContainText(
+      '登录成功，已更新登录状态。'
+    );
+    await expect(card.getByTestId('external-agent-auth-workbuddy')).toContainText(
+      '登录状态：已登录（不展示账号信息）'
+    );
+    await expect(card.getByTestId('external-agent-logout-workbuddy')).toBeVisible();
+    await expect(card.getByTestId('external-agent-login-workbuddy')).toHaveCount(0);
+    await expect(card).not.toContainText('mock@example.test');
+    await expect(card).not.toContainText('mock-account');
+
+    // 退出登录走 WorkBuddy ACP 退出并保留桌面客户端哨兵文件
+    await card.getByTestId('external-agent-logout-workbuddy').click();
+    const dialog = page.getByTestId('external-logout-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: '退出 WorkBuddy 登录', exact: true })).toBeVisible();
+    await expect(dialog).toContainText('将通过 WorkBuddy CLI 退出登录');
+    await expect(dialog).toContainText('必要时清除本机精确命名的登录凭据文件');
+    await expect(dialog).toContainText('CoTask 不读取凭据内容或账号信息');
+    await dialog.getByTestId('external-logout-confirm').click();
+    await expect(dialog).toBeHidden({ timeout: 15_000 });
+    await expect(card.getByTestId('external-status-workbuddy')).toHaveText('需要登录', {
+      timeout: 15_000
+    });
+    await expect(card.getByTestId('external-agent-auth-workbuddy')).toContainText('登录状态：未登录');
+    await expect(card.getByTestId('external-agent-login-workbuddy')).toBeEnabled();
+    await expect(card.getByTestId('external-agent-logout-workbuddy')).toHaveCount(0);
+    expect(readFileSync(fixture.stateFile, 'utf8').trim()).toBe('unauthenticated');
+    expect(existsSync(fixture.sentinelFile)).toBe(true);
+    expect(readFileSync(fixture.sentinelFile, 'utf8')).toBe('sentinel-workbuddy-desktop');
+    expect(existsSync(fixture.siblingFile)).toBe(true);
+    await expect(card).not.toContainText('mock@example.test');
+    await expect(card).not.toContainText('mock-account');
+
+    const invocations = readMultiAgentInvocations(fixture.logPath);
+    expect(invocations.some((entry) => entry.kind === 'entry' && entry.args.includes('--version'))).toBe(true);
+    expect(invocations.some((entry) => entry.kind === 'entry' && entry.args.includes('--acp'))).toBe(true);
+    expect(
+      invocations.some(
+        (entry) =>
+          entry.kind === 'harness' && entry.args.join(' ') === '--acp-version v1'
+      )
+    ).toBe(true);
+    for (const invocation of invocations) {
+      expect(invocation.env['CODEBUDDY_INTERNET_ENVIRONMENT']).toBe('internal');
+      expect(invocation.env['CODEBUDDY_INTERNET_ENVIROMENT']).toBe('internal');
+      expect(invocation.env['CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT']).toBe('internal');
+      expect(invocation.env['CODEBUDDY_ACP_SERVER_BIN']).toBe('');
+      expect(invocation.env['CODEBUDDY_IS_SANDBOX']).toBe('');
+      expect(invocation.env['ELECTRON_RUN_AS_NODE']).toBe('1');
+      for (const forbidden of [
+        '--yolo',
+        '--dangerously-skip-permissions',
+        '--permission-mode',
+        '--dangerously-bypass-approvals-and-sandbox',
+        '-y',
+        'update',
+        'install',
+        'login',
+        '--service-stop'
+      ]) {
+        expect(invocation.args).not.toContain(forbidden);
+      }
+    }
+    const serialized = JSON.stringify(invocations);
+    expect(serialized).not.toContain('mock@example.test');
+    expect(serialized).not.toContain('mock-account');
+  });
+
+  test('WorkBuddy 凭据文件回退：退出登录仅删除精确命名的凭据文件并保留其他文件', async () => {
+    fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-workbuddy-files-'));
+    const fixture = createWorkBuddyFixture(fixtureRoot, {
+      includeHarness: false,
+      initialState: 'authenticated'
+    });
+    credentialsSentinelSetup(fixture);
+    writeFileSync(fixture.authFile, 'fixture-secret-auth', 'utf8');
+    writeFileSync(`${fixture.authFile}.logout-origin.json`, '{"origin":"fixture"}', 'utf8');
+    dataDir = createIsolatedDataDir('cotask-e2e-m8-workbuddy-files-data');
+    const launched = await launchElectron(
+      dataDir,
+      baseEnv(fixtureRoot, null, { CODEBUDDY_CLI_BIN: fixture.entryPath })
+    );
+    app = launched.app;
+    const page = launched.page;
+    await openExternalSettings(page);
+
+    const card = page.getByTestId('external-agent-card-workbuddy');
+    await expect(card.getByTestId('external-status-workbuddy')).toHaveText('已就绪', {
+      timeout: 15_000
+    });
+    await expect(card).toContainText('2.192.0');
+    await expect(card).not.toContainText('fixture-secret-auth');
+    const toggle = card.getByTestId('external-agent-toggle-workbuddy');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(card.getByTestId('external-agent-auth-workbuddy')).toContainText(
+      '登录状态：已登录（不展示账号信息）'
+    );
+    const fileInvocations = readMultiAgentInvocations(fixture.logPath);
+    expect(fileInvocations.length).toBeGreaterThan(0);
+    expect(
+      fileInvocations.every((entry) => entry.kind === 'entry' && entry.args.join(' ') === '--version')
+    ).toBe(true);
+
+    await card.getByTestId('external-agent-logout-workbuddy').click();
+    const dialog = page.getByTestId('external-logout-dialog');
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId('external-logout-confirm').click();
+    await expect(dialog).toBeHidden({ timeout: 15_000 });
+    await expect(card.getByTestId('external-status-workbuddy')).toHaveText('需要登录', {
+      timeout: 15_000
+    });
+    await expect(card.getByTestId('external-agent-auth-workbuddy')).toContainText('登录状态：未登录');
+    expect(existsSync(fixture.authFile)).toBe(false);
+    expect(existsSync(`${fixture.authFile}.logout-origin.json`)).toBe(false);
+    expect(readFileSync(fixture.sentinelFile, 'utf8')).toBe('sentinel-workbuddy-desktop');
+    expect(existsSync(fixture.siblingFile)).toBe(true);
+    expect(
+      readMultiAgentInvocations(fixture.logPath).every((entry) => entry.kind === 'entry')
+    ).toBe(true);
+  });
+
+  test('Doubao 终端登录与退出：状态探测不回显原始输出，请求响应均携带 ACP 登录环境', async () => {
+    test.setTimeout(120_000);
+    fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-doubao-'));
+    const fixture = createDoubaoFixture(fixtureRoot, { loggedIn: false });
+    dataDir = createIsolatedDataDir('cotask-e2e-m8-doubao-data');
+    const launched = await launchElectron(
+      dataDir,
+      baseEnv(fixtureRoot, null, {
+        DOUBAO_CLI_BIN: fixture.entryPath,
+        DOUBAO_CLI_ACP_LOGIN: '0'
+      })
+    );
+    app = launched.app;
+    const page = launched.page;
+    await openExternalSettings(page);
+
+    const card = page.getByTestId('external-agent-card-doubao');
+    await expect(card.getByTestId('external-status-doubao')).toHaveText('需要登录', {
+      timeout: 15_000
+    });
+    await expect(page.getByTestId('external-installed-count')).toHaveText('1');
+    await expect(card).toContainText('2.42.1');
+    await expect(card).toContainText('环境未就绪：请在终端运行 doubao login');
+    const auth = card.getByTestId('external-agent-auth-doubao');
+    await expect(auth).toBeVisible();
+    await expect(auth).toContainText('登录状态：未登录');
+    const loginButton = card.getByTestId('external-agent-login-doubao');
+    await expect(loginButton).toBeDisabled();
+    await expect(loginButton).toHaveText('终端登录');
+    const terminalHint = card.getByTestId('external-agent-terminal-login-doubao');
+    await expect(terminalHint).toContainText('doubao login');
+    await expect(terminalHint).toContainText('检测登录状态');
+    await expect(card.getByTestId('external-agent-login-panel-doubao')).toHaveCount(0);
+    await expect(card.getByTestId('external-agent-open-login-doubao')).toHaveCount(0);
+    await expect(card).not.toContainText('raw-secret-doubao-account@example.test');
+    await expect(card).not.toContainText('raw-secret-doubao-stderr');
+
+    const checkLogin = card.getByTestId('external-agent-check-login-doubao');
+    const beforeCheck = readMultiAgentInvocations(fixture.logPath).length;
+    await checkLogin.click();
+    await expect(card.getByTestId('external-status-doubao')).toHaveText('需要登录', {
+      timeout: 15_000
+    });
+    await expect
+      .poll(() => readMultiAgentInvocations(fixture.logPath).length, { timeout: 15_000 })
+      .toBeGreaterThan(beforeCheck);
+    const afterCheck = readMultiAgentInvocations(fixture.logPath)
+      .slice(beforeCheck)
+      .map((entry) => entry.args);
+    expect(afterCheck).toEqual([['auth', 'status']]);
+
+    // 用户在终端完成 doubao login 后，点击“检测登录状态”刷新为已就绪
+    setDoubaoLoggedIn(fixture, true);
+    await checkLogin.click();
+    await expect(card.getByTestId('external-status-doubao')).toHaveText('已就绪', {
+      timeout: 15_000
+    });
+    const toggle = card.getByTestId('external-agent-toggle-doubao');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(card.getByTestId('external-agent-auth-doubao')).toContainText(
+      '登录状态：已登录（不展示账号信息）'
+    );
+    await expect(card.getByTestId('external-agent-logout-doubao')).toBeVisible();
+    await expect(card.getByTestId('external-agent-login-doubao')).toHaveCount(0);
+    await expect(card.getByTestId('external-agent-terminal-login-doubao')).toHaveCount(0);
+    await expect(card).not.toContainText('raw-secret-doubao-account@example.test');
+    await expect(card).not.toContainText('raw-secret-doubao-stderr');
+
+    // 验证 ACP 握手会以 DOUBAO_CLI_ACP_LOGIN=1 启动 doubao --acp
+    await openAgentDetails(card);
+    await card.getByRole('button', { name: '验证 ACP', exact: true }).click();
+    await expect(card).toContainText('ACP 握手成功 ·', { timeout: 20_000 });
+    const acpInvocations = readMultiAgentInvocations(fixture.logPath).filter((entry) =>
+      entry.args.includes('--acp')
+    );
+    expect(acpInvocations.length).toBeGreaterThanOrEqual(1);
+    expect(acpInvocations.at(-1)?.env['DOUBAO_CLI_ACP_LOGIN']).toBe('1');
+    expect(acpInvocations.at(-1)?.env['ELECTRON_RUN_AS_NODE']).toBe('1');
+
+    await card.getByTestId('external-agent-logout-doubao').click();
+    const dialog = page.getByTestId('external-logout-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: '退出 Doubao 登录', exact: true })).toBeVisible();
+    await expect(dialog).toContainText('将通过 doubao logout 退出登录');
+    await expect(dialog).toContainText('CoTask 不读取凭据内容或账号信息');
+    await dialog.getByTestId('external-logout-confirm').click();
+    await expect(dialog).toBeHidden({ timeout: 15_000 });
+    await expect(card.getByTestId('external-status-doubao')).toHaveText('需要登录', {
+      timeout: 15_000
+    });
+    await expect(card.getByTestId('external-agent-auth-doubao')).toContainText('登录状态：未登录');
+    await expect(card.getByTestId('external-agent-login-doubao')).toBeDisabled();
+    await expect(card.getByTestId('external-agent-terminal-login-doubao')).toBeVisible();
+    expect(existsSync(fixture.loginFlagPath)).toBe(false);
+
+    const invocations = readMultiAgentInvocations(fixture.logPath);
+    expect(invocations.map((entry) => entry.args)).toEqual(
+      expect.arrayContaining([['--version'], ['auth', 'status'], ['logout']])
+    );
+    for (const invocation of invocations) {
+      expect(invocation.env['DOUBAO_CLI_ACP_LOGIN']).toBe('1');
+      expect(invocation.env['ELECTRON_RUN_AS_NODE']).toBe('1');
+      for (const forbidden of [
+        'login',
+        'update',
+        'install',
+        '--service-stop',
+        '--yolo',
+        '--dangerously-skip-permissions',
+        '--permission-mode'
+      ]) {
+        expect(invocation.args).not.toContain(forbidden);
+      }
+    }
+    const pageText = await page.locator('body').innerText();
+    expect(pageText).not.toContain('raw-secret-doubao-account@example.test');
+    expect(pageText).not.toContain('raw-secret-doubao-stderr');
   });
 
   test('运行设置弹窗：模型搜索与思考强度联动、超时校验、保存及刷新后保持', async () => {
