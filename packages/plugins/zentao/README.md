@@ -78,7 +78,7 @@ ZenTao's task endpoints have no server-side `since` filter, so `mode: 'increment
 
 ## Assumptions / uncertainties for real ZenTao
 
-- Endpoints follow ZenTao REST API v1 (`/api.php/v1/tasks?search=1&assignedTo={account}`, `/api.php/v1/user` and `/api.php/v1/executions/{id}/tasks`); real deployments/versions may differ in auth headers, response paging fields, execution permissions, or task field names. The `GET /user` response shape (`{ profile: { account } }`) is taken from the ZenTao v1 user entry and covered by unit/mock tests, not yet re-verified against a real authenticated instance.
+- Endpoints follow ZenTao REST API v1 (`/api.php/v1/tasks?search=1&assignedTo={account}`, `/api.php/v1/user` and `/api.php/v1/executions/{id}/tasks`); real deployments/versions may differ in auth headers, response paging fields, execution permissions, or task field names. The `GET /user` response shape (`{ profile: { account } }`) and `search=1&assignedTo` path were verified against a real ZenTao 23.0 instance on 2026-12-28 (read-only, both password and token modes).
 - `total`/`limit` are accepted as numbers or numeric strings; real pager fields may differ.
 - `lastEditedDate` timezone: real instances configured with another timezone will need a configurable offset.
 - Status vocabularies vary by ZenTao version and customization; unknown values fall back to `unknown`.

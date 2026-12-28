@@ -59,4 +59,5 @@
 - 分页游标、增量客户端 `since` 过滤、`testConnection` 轻量探测、字段规范化与错误映射保持不变；mock 服务与单测/E2E 同步覆盖 `GET /user`、`search=1&assignedTo` 与跨账号过滤，默认“我的任务”测试数据中将任务 101/102/107 归属 `mock-user`（共 3 条）。
 
 ### 验证口径
-- 单测/mock/E2E 覆盖修复后的默认“我的任务”路径、Token 模式无账号时 `GET /user` 解析、GET-only 约束与错误映射；由于当前会话未持有可用的真实登录凭据，本次未对真实实例重新执行登录+同步复测，需在有效凭据环境复测（记录见 `docs/evidence/m8/real/zentao.md` §5）。
+- 单测/mock/E2E 覆盖修复后的默认“我的任务”路径、Token 模式无账号时 `GET /user` 解析、GET-only 约束与错误映射。
+- 2026-12-28 使用有效测试凭据在真实实例 `http://192.168.2.211/zentao/api.php/v1` 复测通过：账号密码模式与 Token 模式（无 `account`，经 `GET /user`）的测试连接均通过，只读同步均 `pages: 1`、`itemCount: 2`、`duplicates: 0`、`hasMore: false` 且规范化有效；未执行桌面 UI 逐项点击（由 mock E2E 覆盖），详见 `docs/evidence/m8/real/zentao.md` §6。
