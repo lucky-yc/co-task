@@ -67,11 +67,12 @@ export function AgentsPage() {
   };
 
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>): void => {
+    const currentTab = event.currentTarget.id === 'preset-tab-archived' ? 'archived' : 'active';
     let next: PresetTab | null = null;
     if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
-      next = tab === 'active' ? 'archived' : 'active';
+      next = currentTab === 'active' ? 'archived' : 'active';
     } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
-      next = tab === 'active' ? 'archived' : 'active';
+      next = currentTab === 'active' ? 'archived' : 'active';
     } else if (event.key === 'Home') {
       next = 'active';
     } else if (event.key === 'End') {
