@@ -26,6 +26,8 @@ asarUnpack:
 extraResources:
   - from: ../../.tmp/mcp-bridge-runtime
     to: mcp-bridge
+  - from: resources/icon.png
+    to: icon.png
 win:
   icon: resources/icon.png
   target:

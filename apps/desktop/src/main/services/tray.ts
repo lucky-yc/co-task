@@ -1,12 +1,10 @@
 import { Menu, Tray, nativeImage, type MenuItemConstructorOptions } from 'electron';
 import { buildTrayMenuModel, type TrayMenuAction, type TrayMenuState } from './tray-menu';
 
-export const TRAY_ICON_DATA_URL =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAkElEQVR42mNgGIxAqSD0Py0w0Rbrt6bRBON1CK0tJ+gIeliO7IgBsxyrI0YdMKwdAAID5gBcltPFAfgsp7kDCFlOUwcQYznNHECs5UPLAcQaSorlJIcAIcNJtZysKMBlCTmWk50G0C0j13KKEiHMUkospzgXUGr5aHU86oDB54ABb5YPio7JgHfNBkXndCAAAMSuKaDc64EJAAAAAElFTkSuQmCC';
-
 export interface TrayServiceOptions {
   getState: () => TrayMenuState;
   onAction: (action: TrayMenuAction) => void;
+  iconPath?: string | null;
 }
 
 export interface TrayService {
@@ -15,13 +13,15 @@ export interface TrayService {
   isDestroyed(): boolean;
 }
 
-function createTrayIcon(): Electron.NativeImage {
-  const image = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
-  return process.platform === 'win32' ? image.resize({ width: 16, height: 16 }) : image;
+function createTrayIcon(iconPath: string | null | undefined): Electron.NativeImage {
+  const image = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
+  if (image.isEmpty()) return image;
+  const size = process.platform === 'win32' ? 16 : 32;
+  return image.resize({ width: size, height: size });
 }
 
 export function createTrayService(options: TrayServiceOptions): TrayService {
-  const tray = new Tray(createTrayIcon());
+  const tray = new Tray(createTrayIcon(options.iconPath));
   tray.setToolTip('CoTask');
   let state: TrayMenuState = options.getState();
 

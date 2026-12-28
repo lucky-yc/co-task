@@ -83,6 +83,15 @@ test.describe('CoTask M0 原型端到端走查', () => {
     await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
   });
 
+  test('隐藏应用菜单栏', async () => {
+    test.skip(process.platform === 'darwin', 'macOS 使用系统菜单栏');
+    const hidden = await app.evaluate(({ BrowserWindow, Menu }) => {
+      const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === 'CoTask');
+      return Menu.getApplicationMenu() === null && Boolean(win) && !win?.isMenuBarVisible();
+    });
+    expect(hidden).toBe(true);
+  });
+
   test('点击链路：总览 → 看板 → 新建任务 → 启动会话 → 流式回复 → 验收 → 统计 → 配色 → 待办窗', async () => {
     const nav = page.getByRole('navigation', { name: '主导航' });
     const html = page.locator('html');
