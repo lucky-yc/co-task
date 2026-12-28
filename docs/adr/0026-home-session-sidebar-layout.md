@@ -1,6 +1,6 @@
 # ADR-0026：首页会话侧栏布局、会话标题摘要、折叠对话链路与智能体厂商图标
 
-- 状态：已接受（2026-12-27；首页会话侧栏与对话区布局；独立分支 `feat/home-session-layout`，基于 `main` `804cac8`）
+- 状态：已接受（2026-12-27；首页会话侧栏与对话区布局；独立分支 `feat/home-session-layout`，基于 `main` `804cac8`；2026-12-28 会话区三项缺陷修复见 §9，分支 `fix/session-conversation-issues`）
 - 相关：`docs/项目方案书.md` §1.4 / §4.6.2 / §4.6.5、`docs/plan/m7-acceptance-matrix.md` #10、`docs/user-guide.md` §5 / §7 / §10、`packages/core/src/sessions.ts`、`apps/desktop/src/renderer/components/SidebarNav.tsx`、`apps/desktop/src/renderer/components/AgentLogo.tsx`、`tests/e2e/specs/home-layout.spec.ts`
 
 ## 背景
@@ -92,6 +92,22 @@
 测试同步调整：`home-layout.spec.ts` 断言语音输入按钮不存在、用户气泡无可见角色行且宽度不再被压窄、会话面板无边框、会话顶栏宽度限制在 880px 列内，并断言展开工具步骤显示「工具调用」「已运行」与精确预览「记录 mock 请求」以及思考步骤类型「已思考」；刷新会话页浅色视觉基线并人工检查。
 
 审查修正（P2，合并前关闭）：① 输入框占位文案移除语音措辞，改为「输入消息 · / 查命令，@ 添加上下文」并同步 E2E；② 运行链路不再把每秒变化的计时数字放入 `role="status"`，实时状态仅由静态「正在执行中」标签承担，计时器拆为独立子组件且对读屏隐藏；③ 智能体气泡补充 `role="group"` 与智能体名称标签，与用户气泡语义对齐；④ 思考步骤通过 `title` 保留「过程可折叠，不进入后续上下文」提示；⑤ 禁用状态模型选择不再触发悬停高亮并显示默认光标。
+
+### 9. 会话区三项缺陷修复：移除已处理权限卡、独立多轮输出、展示流式思考（2026-12-28 用户反馈）
+
+按用户截图反馈修复会话区三个问题（独立分支 `fix/session-conversation-issues`，完成后 `--no-ff` 合并回 `main`）：
+
+- **已处理权限卡不再进入会话记录**：`PermissionCard` 简化为仅渲染待确认态（标题、风险、工具、等待状态、描述/目标/范围与允许一次 / 本会话始终允许 / 拒绝操作），移除 `allowed_once` / `allowed_session` / `rejected` / `auto_allowed` / `auto_denied` / `cancelled` 已处理态及对应说明文案；`mapSessionEvents` 在 `permission.resolved` 时直接删除对应 `permission_request` 项，原型 `store.resolvePermission` 同样从时间线移除；待确认卡仍可直接操作且实时模式保持原有通知/消息契约。根因：此前渲染层把 resolve 事件映射为已处理状态并保留在时间线，自动放行也会留下记录卡。
+- **多轮输出不再拼接**：根因是外部 ACP agent 的 `agent_message_chunk` / `agent_thought_chunk` 不带 `messageId` 时，`AcpEventMapper` 使用固定 fallback 常量 `agent-message` / `agent-thought`，每轮都复用同一 id，按 messageId 归并导致第二轮消息与思考被追加到第一轮节点。修复：① `AcpEventMapper` fallback id 改为带 `randomUUID` 的唯一值，在每个回合完成、用户消息切换、工具调用与消息/思考通道切换时轮换，`completeTurn` 清空集合后重置，`userMessage` 使用 UUID；② 渲染层 `mapSessionEvents` 增加 `turnScope`（`turn.completed` 或新用户轮次且上一轮已有助手内容时递增）作为 user/agent/thought 项 id 作用域，兼容数据库历史中已落库的重复 id 会话；`thought.delta` 不再把回放内容标为流式（仅 `origin === 'acp_live'` 才标记），并新增单测覆盖回放多轮无 `turn.completed` 及共享 fallback id 的场景。
+- **思考中展示推理内容**：给 thought 时间线项增加 `streaming` 标记；流式思考时 `ChainGroup` 自动展开、摘要显示「思考中」，`ChainStep` 以可见块直接展示「思考中」状态与完整推理正文；收到消息/工具/权限/完成等非独立事件或 `thought.completed` 后关闭流式并自动折叠为「已处理」/「已思考」，底部 `.tl-thinking` 在已有流式 thought 时隐藏避免重复；非运行会话（历史/导入/中断）强制清除残留流式标记，避免回放末尾思考片段长期显示「思考中」。链路自动展开后若工具仍在运行则保持展开，用户手动切换过分组时不再强制折叠；流式思考块标题改为「思考过程进行中，完成后可折叠查看全文」。
+- **mock ACP agent 与测试**：slow 模式在发送 `agent_thought_chunk` 后增加约 1200ms 的思考观察窗口（期间 `session/cancel` 仍立即生效），同步 README；`collaboration.spec.ts` 慢速回合用例直接断言流式思考的「思考中」摘要、推理正文可见、底部重复指示隐藏，以及进入回复后链路自动折叠；权限矩阵、区外访问与 `m3-system.spec.ts` 通知用例改为断言处理后的权限卡从 DOM 消失；新增/调整 `mapper-broker.test.ts` 与 `renderer-live-timeline.test.ts` 覆盖 fallback 唯一性、通道/工具分段、多轮与回放分离、流式 thought 生命周期与权限卡移除。
+
+测试与验证（本机 Windows 11，mock ACP agent）：
+
+- 定向单测：`corepack pnpm exec vitest run apps/desktop/test/collaboration/mapper-broker.test.ts apps/desktop/test/renderer-live-timeline.test.ts tests/mock-acp-agent/test/prompt.test.mjs tests/mock-acp-agent/test/triggers.test.mjs tests/mock-acp-agent/test/protocol.test.mjs` 通过（5 文件 33 项）。
+- 完整门禁：`corepack pnpm verify` 通过（typecheck / lint / contrast 79 enforced + 4 waived / 0 failure；Vitest 96 文件 795 项；契约 2 文件 8 项；构建通过）。
+- 定向 E2E：`collaboration.spec.ts` 6 项与 `home-layout.spec.ts` 3 项共 9 项通过，`m3-system.spec.ts` 权限通知用例通过；`visual.spec.ts` 实时会话待权限基线 1 项通过（待确认卡布局未变化，无需更新基线）。
+- 边界：验证基于 mock ACP Agent，未与真实 Qoder CN / 其他外部 ACP 实测；仅 Windows 11 本机自动化与视觉检查，未验证 macOS；不移动 milestone tag，不创建 `v1.0.0-rc.1`，不推送远程。
 
 ## 测试与证据
 
