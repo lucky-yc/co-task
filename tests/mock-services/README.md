@@ -63,39 +63,28 @@ await service.close(); // 关闭监听并销毁 keep-alive 连接
 
 ## ZenTao
 
-`GET /zentao/api.php/v1/my-tasks?page&limit`，请求头 `Token: <token>`。
+### 认证与当前用户
+
+- `POST /zentao/api.php/v1/tokens`：请求体 `{ "account": "mock-user", "password": "mock-pass" }` → `200 { "token": "zt-valid-token" }`；其它凭据 `401 { "error": "invalid_credentials" }`；非 `POST` → 405。
+- `GET /zentao/api.php/v1/user`：需请求头 `Token`，正常返回 `{ "profile": { "id": 1, "account": "mock-user", "realname": "模拟用户" } }`；供 Token 模式未配置账号时解析当前账号。
+
+### 任务查询
+
+请求头 `Token: <token>`（上述两个只读端点共用同一鉴权规则）：
 
 | Token | 结果 |
 | --- | --- |
 | `zt-valid-token` | `200` 正常数据 |
 | `rate-limit-token` | `429`，`Retry-After: 1`，`{ "error": "rate_limited" }` |
-| `schema-error-token` | `200`，`{ "tasks": "not-an-array", "pager": null }` |
+| `schema-error-token` | `200` 结构破坏：`/tasks` 返回 `{ "tasks": "not-an-array" }`，`/user` 返回 `{ "profile": {} }` |
 | 缺失 / 其它任意值 | `401`，`{ "error": "unauthorized" }` |
 
-正常响应：
-
-```json
-{
-  "tasks": [
-    {
-      "id": 101,
-      "name": "整理本周评审待办",
-      "status": "wait",
-      "assignedTo": { "account": "dev1", "realname": "张三" },
-      "url": "http://zentao.local/task/101",
-      "lastEditedDate": "2026-12-01 10:00:00"
-    }
-  ],
-  "pager": { "total": 7, "page": 1, "limit": 20, "pageCount": 1 }
-}
-```
-
-- 默认数据集 7 条（`id` 101–107；`assignedTo` 在任务 105 上为 `null`；status 取值 `wait`/`doing`/`done`/`closed`）。
-- `page` 默认 1（最小值 1）；`limit` 默认 20，范围 [1, 100]；`pageCount = max(1, ceil(total / limit))`；
-  超出范围的 `page` 返回 `tasks: []` 但 `pager` 仍如实反映总页数。
-- `limit=3` 时为 3 页：`[101,102,103]`、`[104,105,106]`、`[107]`。
+- 我的任务：`GET /zentao/api.php/v1/tasks?search=1&assignedTo=<account>&page&limit`；必须带 `search=1` 与非空 `assignedTo`，否则 `400 { "error": "invalid_query" }`；按 `assignedTo.account` 过滤。默认数据中 `mock-user` 拥有任务 `101/102/107`（共 3 条）；`dev2` 拥有 `103/104`，`dev3` 拥有 `106`，任务 `105` 的 `assignedTo` 为 `null`。
+- 执行任务：`GET /zentao/api.php/v1/executions/{executionId}/tasks?page&limit`；返回全部 7 条（`id` 101–107），`executionId` 非纯数字返回 404。
+- 响应统一为 `{ "page": 1, "total": <n>, "limit": 20, "tasks": [...] }`，`page` 默认 1（最小值 1），`limit` 默认 20、范围 [1, 100]。任务对象含 `assignedTo: { account, realname } | null`、`assignedToRealName`、ISO UTC 的 `lastEditedDate` 等字段。
+- `limit=3` 时执行任务分页为 3 页：`[101,102,103]`、`[104,105,106]`、`[107]`；超出范围的 `page` 返回 `tasks: []` 且 `total` 如实反映总数。
 - `since` 查询参数被接受并忽略（任务 102 被 mutate 更新后 `lastEditedDate` 变化，插件按 `lastEditedDate` 做增量即可）。
-- `limit=20` 时 7 条在一页内，`pageCount=1`。
+- 业务路径非 `GET` 请求（含修改/删除类路径）统一返回 `405 { "error": "method_not_allowed", "allow": "GET" }`，并在 `/__control/zentao-audit` 记录方法与路径，不改变状态。
 
 ## Feishu（飞书多维表格）
 

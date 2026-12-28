@@ -15,7 +15,7 @@ import {
 } from './http.js';
 import { handleLlmChatCompletions } from './llm.js';
 import { MUTATION_SOURCES, createInitialState, mutateState, resetState } from './state.js';
-import { handleZentaoTasks, handleZentaoTokens } from './zentao.js';
+import { handleZentaoTasks, handleZentaoTokens, handleZentaoUser } from './zentao.js';
 
 const HOST = '127.0.0.1';
 
@@ -95,6 +95,9 @@ async function handleRequest(req, res, state, { log }) {
   }
   if (pathname === '/zentao/api.php/v1/tokens') {
     return handleZentaoTokens(req, res);
+  }
+  if (pathname === '/zentao/api.php/v1/user') {
+    return handleZentaoUser(req, res);
   }
   if (pathname === '/zentao/api.php/v1/tasks') {
     return handleZentaoTasks(req, res, url, state, undefined);

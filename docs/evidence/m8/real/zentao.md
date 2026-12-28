@@ -48,3 +48,10 @@
 | 账号密码登录换取 Token | POST | `/zentao/api.php/v1/tokens` | 400 | 上游返回登录失败提示（用户名或密码不正确）；未记录账号/密码/请求体/响应体原文 |
 
 - 结论：登录未取得 Token，未重试以避免账号锁定风险，未发起任何业务 GET 请求，也未执行任何写接口；本次未能完成最新配置改版后的真实数据对接测试，真实同步仍需在确认账号/密码或账号状态后复测。桌面 UI 的默认账号密码登录、自动换取 Token、Token 模式、执行 ID 与多执行游标、字段映射移除及明文凭据扫描由单元测试与 mock E2E 覆盖。
+
+## 5. 2026-12-28“我的任务”空响应修复记录（未重新执行真实凭据复测）
+
+- 用户截图现象：账号密码配置完备、执行 ID 留空（默认拉取我负责的任务）时，测试连接 Toast 为 `「禅道」连接失败：外部返回格式不符合预期`；数据源卡片错误为 `外部返回格式不符合预期（ZenTao 我的任务: empty response body）[schema_mismatch]`。该错误来自 SDK `readJsonBody` 收到 2xx 空响应体，并非网络不可达或认证失败。
+- 根因（基于上游源码只读分析）：目标实例运行禅道 23.0；`api/v1/entries/tasks.php` 默认“我的任务”分支调用 `my/task`，而 `module/my/control.php::task()` 在 `strict_types=1` 下把 `'id_desc'` 传入 `int $param` 触发 TypeError，上游返回 2xx 空响应体。未访问任何写接口或修改上游数据。
+- 修复：插件 `0.3.1` 在 `executionId` 留空时改请求 `GET {apiBase}/tasks?search=1&assignedTo={account}&page={page}&limit={limit}`（该 search 分支在禅道 18.5、18.12、20.0、21.7.9、23.0 均存在）；账号密码模式由主进程传入账号，Token 模式无账号时先只读 `GET {apiBase}/user` 读取 `profile.account`；业务请求保持 GET-only 与同源 egress 白名单。
+- 验证状态：已由 `packages/plugins/zentao/test/zentao.test.ts`、`apps/desktop/test/inbox/sources-service.test.ts`、`tests/mock-services/test/zentao.test.mjs` 与 `tests/e2e/specs/m8-zentao.spec.ts` 覆盖；**本次未持有有效真实登录凭据，未对真实实例重新执行“登录→测试连接→同步”复测**，需在有效凭据环境按同样只读约束复测并补记脱敏审计（仅方法与路径）。

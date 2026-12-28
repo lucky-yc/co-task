@@ -45,3 +45,18 @@
 - 守卫仅覆盖 `ctx.fetch` 出网路径，不宣称能阻止恶意插件代码直接使用全局网络 API；当前仅加载内置受信任插件。
 - 私网放行按源显式开启且仅 RFC1918，内网 HTTP 明文风险由 UI 显式警告；不提供跳过 TLS 校验选项。
 - 任务主链路优先；需求/Bug 等 v1 端点仅在真机只读验证与时间允许时追加，未验证不启用。
+
+## 补充决策（2026-12-28）：禅道 23.0 下“我的任务”改用 `search=1&assignedTo`
+
+### 根因
+- 真实实例（禅道 23.0）在账号密码配置完备时，测试连接与同步均报 `外部返回格式不符合预期`，卡片错误为 `外部返回格式不符合预期（ZenTao 我的任务: empty response body）[schema_mismatch]`。
+- 上游源码分析：`api/v1/entries/tasks.php` 默认“我的任务”分支路由到 `my/task` 控制器并按 `(type, order, total, limit, page)` 传参；`module/my/control.php::task(string $browseType='assignedTo', int $param=0, string $orderBy='id_desc', ...)` 在 `strict_types=1` 下把 `'id_desc'` 传给 `int $param` 触发 TypeError，接口返回 2xx 空响应体，插件 `readJsonBody` 因而映射为 `schema_mismatch`（不是认证失败或网络失败）。
+
+### 决策
+- 适配器（`0.3.1`）在 `executionId` 留空时改为 `GET {apiBase}/tasks?search=1&assignedTo={encodeURIComponent(account)}&page={page}&limit={limit}`；该 search 分支在禅道 18.5、18.12、20.0、21.7.9、23.0 的 `tasks.php` 均存在，走 `task->getListByCondition`，返回统一的 `{page,total,limit,tasks}`，其中 `assignedTo` 经 `cast('user')` 为 `{id,account,avatar,realname}` 或 `null`，`lastEditedDate` 经 `cast('time')` 为 UTC ISO 时间。
+- 账号来源：账号密码模式由主进程在登录换 Token 后把 `account` 传入插件配置；Token 模式 UI 不保存账号，适配器在需要“我的任务”时先 `GET {apiBase}/user`（同样带 `Token` 头、GET-only、经过 egress guard）读取 `profile.account`，缺失或结构不符映射 `schema_mismatch`。`/user` 与 `/tasks` 同源，符合 `permissions.network: ['$config.baseUrl']` 白名单。
+- 保持既有安全边界：禅道业务与测试连接仍只允许 GET；唯一非 GET 仍为显式登录的精确 `POST {apiBase}/tokens`；不新增写接口、不跳过 TLS、私网仅显式 RFC1918 放行。
+- 分页游标、增量客户端 `since` 过滤、`testConnection` 轻量探测、字段规范化与错误映射保持不变；mock 服务与单测/E2E 同步覆盖 `GET /user`、`search=1&assignedTo` 与跨账号过滤，默认“我的任务”测试数据中将任务 101/102/107 归属 `mock-user`（共 3 条）。
+
+### 验证口径
+- 单测/mock/E2E 覆盖修复后的默认“我的任务”路径、Token 模式无账号时 `GET /user` 解析、GET-only 约束与错误映射；由于当前会话未持有可用的真实登录凭据，本次未对真实实例重新执行登录+同步复测，需在有效凭据环境复测（记录见 `docs/evidence/m8/real/zentao.md` §5）。

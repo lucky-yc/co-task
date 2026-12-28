@@ -36,7 +36,32 @@ export async function handleZentaoTokens(req, res) {
 }
 
 /**
- * GET /zentao/api.php/v1/tasks?type=assignedTo&page&limit (my tasks)
+ * GET /zentao/api.php/v1/user
+ * Header: Token: <zt-valid-token | rate-limit-token | schema-error-token>
+ */
+export function handleZentaoUser(req, res) {
+  if (req.method !== 'GET') {
+    return methodNotAllowed(res, 'GET');
+  }
+  const token = headerValue(req, 'token');
+
+  if (token === ZENTAO_RATE_LIMIT_TOKEN) {
+    return sendJson(res, 429, { error: 'rate_limited' }, { 'Retry-After': '1' });
+  }
+  if (token === ZENTAO_SCHEMA_ERROR_TOKEN) {
+    return sendJson(res, 200, { profile: {} });
+  }
+  if (token !== ZENTAO_VALID_TOKEN) {
+    return sendJson(res, 401, { error: 'unauthorized' });
+  }
+
+  return sendJson(res, 200, {
+    profile: { id: 1, account: ZENTAO_MOCK_ACCOUNT, realname: '模拟用户' }
+  });
+}
+
+/**
+ * GET /zentao/api.php/v1/tasks?search=1&assignedTo=<account>&page&limit (my tasks)
  * GET /zentao/api.php/v1/executions/{executionId}/tasks?page&limit
  * Header: Token: <zt-valid-token | rate-limit-token | schema-error-token>
  */
@@ -47,8 +72,15 @@ export function handleZentaoTasks(req, res, url, state, executionId) {
   if (executionId !== undefined && !/^\d+$/.test(executionId)) {
     return sendJson(res, 404, { error: 'not_found' });
   }
-  if (executionId === undefined && url.searchParams.get('type') !== 'assignedTo') {
-    return sendJson(res, 400, { error: 'invalid_query' });
+  const assignedTo = url.searchParams.get('assignedTo');
+  if (executionId === undefined) {
+    if (
+      url.searchParams.get('search') !== '1' ||
+      assignedTo === null ||
+      assignedTo.trim() === ''
+    ) {
+      return sendJson(res, 400, { error: 'invalid_query' });
+    }
   }
 
   const token = headerValue(req, 'token');
@@ -65,9 +97,13 @@ export function handleZentaoTasks(req, res, url, state, executionId) {
 
   const page = Math.max(1, parseIntParam(url.searchParams.get('page'), 1));
   const limit = clamp(parseIntParam(url.searchParams.get('limit'), 20), 1, 100);
-  const total = state.zentao.length;
+  const scoped =
+    executionId === undefined
+      ? state.zentao.filter((task) => task.assignedTo?.account === assignedTo)
+      : state.zentao;
+  const total = scoped.length;
   const start = (page - 1) * limit;
-  const tasks = state.zentao.slice(start, start + limit).map((task) => structuredClone(task));
+  const tasks = scoped.slice(start, start + limit).map((task) => structuredClone(task));
 
   return sendJson(res, 200, { page, total, limit, tasks });
 }

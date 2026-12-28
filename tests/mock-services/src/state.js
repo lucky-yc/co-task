@@ -69,7 +69,7 @@ function createZentaoTasks() {
       id: 101,
       name: '整理本周评审待办',
       status: 'wait',
-      assignedTo: { account: 'dev1', realname: '张三' },
+      assignedTo: { account: 'mock-user', realname: '张三' },
       desc: '汇总本周待评审事项',
       lastEditedDate: '2026-12-01T10:00:00.000Z'
     }),
@@ -77,7 +77,7 @@ function createZentaoTasks() {
       id: 102,
       name: '修复登录页偶发白屏',
       status: 'doing',
-      assignedTo: { account: 'dev1', realname: '张三' },
+      assignedTo: { account: 'mock-user', realname: '张三' },
       lastEditedDate: '2026-12-01T11:30:00.000Z'
     }),
     zentaoTask({
@@ -112,7 +112,7 @@ function createZentaoTasks() {
       id: 107,
       name: '核对迭代排期',
       status: 'wait',
-      assignedTo: { account: 'dev1', realname: '张三' },
+      assignedTo: { account: 'mock-user', realname: '张三' },
       lastEditedDate: '2026-12-04T10:10:00.000Z'
     })
   ];

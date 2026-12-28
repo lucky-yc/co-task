@@ -157,7 +157,7 @@ async function run(): Promise<void> {
     const reset = await fetch(`${mockUrl}/__control/reset`, { method: 'POST' });
     record('mock-services-reset', reset.ok, { status: reset.status });
 
-    const zentaoConfig = { baseUrl: `${mockUrl}/zentao`, authMode: 'token', token: 'zt-valid-token' };
+    const zentaoConfig = { baseUrl: `${mockUrl}/zentao`, authMode: 'token', token: 'zt-valid-token', executionId: '1' };
     const githubConfig = { baseUrl: `${mockUrl}/github`, token: 'ghp_mocktoken', owner: 'octocat', repo: 'hello-world' };
 
     {

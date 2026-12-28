@@ -416,6 +416,7 @@ describe('inbox sources service', () => {
     expect(testConfig).toEqual({
       baseUrl: `${server.baseUrl}/zentao`,
       token: 'fresh-token',
+      account: 'tester',
       executionId: '1'
     });
     expect(JSON.stringify(testConfig)).not.toContain('pw-secret-1');
@@ -429,7 +430,7 @@ describe('inbox sources service', () => {
     host.sync.mockResolvedValueOnce(syncResult([item('1', '2026-12-20T10:00:00.000Z')]));
     await expect(service.syncSource('zentao')).resolves.toMatchObject({ stored: 1 });
     expect(server.requests).toHaveLength(1);
-    expect(host.sync.mock.calls[0]?.[1].config).toMatchObject({ token: 'fresh-token' });
+    expect(host.sync.mock.calls[0]?.[1].config).toMatchObject({ token: 'fresh-token', account: 'tester' });
 
     server.setTokens(['token-after-change']);
     await service.upsertSource({ sourceId: 'zentao', secrets: { password: 'pw-secret-2' } });

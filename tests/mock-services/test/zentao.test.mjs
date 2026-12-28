@@ -5,6 +5,7 @@ afterAll(stopAllServices);
 
 const API = (base) => `${base}/zentao/api.php/v1`;
 const TOKENS_URL = (base) => `${API(base)}/tokens`;
+const USER_URL = (base) => `${API(base)}/user`;
 const TASKS_URL = (base, executionId = '1') => `${API(base)}/executions/${executionId}/tasks`;
 const AUDIT_URL = (base) => `${base}/__control/zentao-audit`;
 
@@ -46,19 +47,85 @@ describe('ZenTao v1 POST /zentao/api.php/v1/tokens', () => {
   });
 });
 
+describe('ZenTao v1 GET /zentao/api.php/v1/user', () => {
+  it('returns the current user profile for a valid token', async () => {
+    const { url } = await startServices();
+    const { status, body, text } = await request(USER_URL(url), {
+      headers: { Token: 'zt-valid-token' }
+    });
+    expect(status).toBe(200);
+    expect(body).toEqual({
+      profile: { id: 1, account: 'mock-user', realname: '模拟用户' }
+    });
+    expect(text).not.toContain('zt-valid-token');
+  });
+
+  it('rejects missing or invalid tokens and non-GET methods', async () => {
+    const { url } = await startServices();
+    const missing = await request(USER_URL(url));
+    expect(missing.status).toBe(401);
+    expect(missing.body).toEqual({ error: 'unauthorized' });
+
+    const invalid = await request(USER_URL(url), { headers: { Token: 'not-valid' } });
+    expect(invalid.status).toBe(401);
+    expect(invalid.body).toEqual({ error: 'unauthorized' });
+
+    const wrongMethod = await request(USER_URL(url), {
+      method: 'POST',
+      headers: { Token: 'zt-valid-token' }
+    });
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.headers.get('allow')).toBe('GET');
+  });
+
+  it('returns 429 for rate-limit-token and a broken profile for schema-error-token', async () => {
+    const { url } = await startServices();
+    const limited = await request(USER_URL(url), { headers: { Token: 'rate-limit-token' } });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBe('1');
+    expect(limited.body).toEqual({ error: 'rate_limited' });
+
+    const broken = await request(USER_URL(url), { headers: { Token: 'schema-error-token' } });
+    expect(broken.status).toBe(200);
+    expect(broken.body).toEqual({ profile: {} });
+  });
+});
+
 describe('ZenTao v1 GET /zentao/api.php/v1/tasks (assignedTo)', () => {
-  it('serves my assigned tasks and requires type=assignedTo', async () => {
+  it('serves my assigned tasks by assignedTo account and requires search=1&assignedTo', async () => {
     const { url } = await startServices();
     const headers = { Token: 'zt-valid-token' };
-    const mine = await request(`${API(url)}/tasks?type=assignedTo&page=1&limit=20`, { headers });
+    const mine = await request(
+      `${API(url)}/tasks?search=1&assignedTo=mock-user&page=1&limit=20`,
+      { headers }
+    );
     expect(mine.status).toBe(200);
-    expect(mine.body.total).toBe(7);
-    expect(mine.body.tasks).toHaveLength(7);
-    expect(mine.body.tasks.map((task) => task.id)).toEqual([101, 102, 103, 104, 105, 106, 107]);
+    expect(mine.body.total).toBe(3);
+    expect(mine.body.tasks).toHaveLength(3);
+    expect(mine.body.tasks.map((task) => task.id)).toEqual([101, 102, 107]);
 
-    const missingType = await request(`${API(url)}/tasks?page=1&limit=20`, { headers });
-    expect(missingType.status).toBe(400);
-    expect(missingType.body).toEqual({ error: 'invalid_query' });
+    const other = await request(`${API(url)}/tasks?search=1&assignedTo=dev2&page=1&limit=20`, {
+      headers
+    });
+    expect(other.status).toBe(200);
+    expect(other.body.total).toBe(2);
+    expect(other.body.tasks.map((task) => task.id)).toEqual([103, 104]);
+
+    const paged = await request(`${API(url)}/tasks?search=1&assignedTo=mock-user&page=2&limit=2`, {
+      headers
+    });
+    expect(paged.status).toBe(200);
+    expect(paged.body.page).toBe(2);
+    expect(paged.body.total).toBe(3);
+    expect(paged.body.tasks.map((task) => task.id)).toEqual([107]);
+
+    const missingSearch = await request(`${API(url)}/tasks?assignedTo=mock-user`, { headers });
+    expect(missingSearch.status).toBe(400);
+    expect(missingSearch.body).toEqual({ error: 'invalid_query' });
+
+    const missingAssignedTo = await request(`${API(url)}/tasks?search=1`, { headers });
+    expect(missingAssignedTo.status).toBe(400);
+    expect(missingAssignedTo.body).toEqual({ error: 'invalid_query' });
   });
 });
 
@@ -96,7 +163,7 @@ describe('ZenTao v1 GET /zentao/api.php/v1/executions/:id/tasks', () => {
       status: 'wait',
       type: 'task',
       execution: 1,
-      assignedTo: { account: 'dev1', realname: '张三' },
+      assignedTo: { account: 'mock-user', realname: '张三' },
       assignedToRealName: '张三',
       lastEditedDate: '2026-12-01T10:00:00.000Z'
     });

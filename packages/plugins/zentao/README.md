@@ -1,10 +1,10 @@
 # @cotask/plugin-zentao
 
-Read-only ZenTao (禅道) REST API v1 task data source plugin (`0.3.0`). The plugin adapter only performs GET requests; optional account/password login is handled by the desktop main process with one explicit `POST {apiBase}/tokens` call and is not part of the adapter.
+Read-only ZenTao (禅道) REST API v1 task data source plugin (`0.3.1`). The plugin adapter only performs GET requests; optional account/password login is handled by the desktop main process with one explicit `POST {apiBase}/tokens` call and is not part of the adapter.
 
 Exports: `PLUGIN_ID` (`"zentao"`), `manifest` (`DataSourceManifest`), `plugin` (`DataSourcePlugin`, implementing `testConnection` + `pull`), `normalizeZentaoApiBaseUrl`.
 
-Manifest declares `permissions.network: ['$config.baseUrl']` and `permissions.secrets: ['password', 'token']`. Only `baseUrl` is marked as required in the manifest because `authMode` selects between account/password (default) and API Token; the desktop main process resolves the effective auth mode and supplies the adapter config (`baseUrl`, `token`, optional `executionId`, optional `pageSize`).
+Manifest declares `permissions.network: ['$config.baseUrl']` and `permissions.secrets: ['password', 'token']`. Only `baseUrl` is marked as required in the manifest because `authMode` selects between account/password (default) and API Token; the desktop main process resolves the effective auth mode and supplies the adapter config (`baseUrl`, `token`, optional `account`, optional `executionId`, optional `pageSize`).
 
 ## Config
 
@@ -12,7 +12,7 @@ Manifest declares `permissions.network: ['$config.baseUrl']` and `permissions.se
 | --- | --- | --- | --- | --- |
 | `baseUrl` | `string` (`format: uri`) | yes | — | http/https site address or `{siteRoot}/api.php/v1`; normalized to `{origin}{siteRoot}/api.php/v1`; also the egress allowlist source (`$config.baseUrl`) |
 | `authMode` | `string` | no | `password` | `password` (custom account/password login, default) or `token` (API Token) |
-| `account` | `string` | password mode | — | ZenTao account, used by the desktop main process to obtain a Token |
+| `account` | `string` | password mode (optional in token mode) | — | ZenTao account used by the desktop main process to obtain a Token and, when `executionId` is empty, by the adapter to query tasks assigned to that account; if omitted in token mode the adapter resolves it via `GET /user` |
 | `password` | `string` (`secret: true`) | password mode | — | Stored encrypted by desktop `safeStorage`; used only to exchange for a Token |
 | `autoRefreshToken` | `boolean` | no | `true` | When enabled, the desktop main process automatically re-logs in with the saved account/password after `auth_expired` |
 | `token` | `string` (`secret: true`) | token mode | — | Sent as `Token: <token>`; in password mode this is obtained by login and stored encrypted |
@@ -25,8 +25,10 @@ The desktop data source does not expose field mapping for ZenTao; `updateFieldMa
 
 Every adapter request is `GET` with headers `Token: {token}` and `Accept: application/json`:
 
-- Empty `executionId`: `GET {apiBase}/tasks?type=assignedTo&page={page}&limit={limit}` (tasks assigned to me).
+- Empty `executionId`: if `account` is absent (typical when only an API Token is configured), first `GET {apiBase}/user` and read `profile.account`; then `GET {apiBase}/tasks?search=1&assignedTo={encodeURIComponent(account)}&page={page}&limit={limit}` for tasks assigned to that account.
 - One or more `executionId` values: `GET {apiBase}/executions/{executionId}/tasks?page={page}&limit={limit}` for each execution in order.
+
+`search=1&assignedTo=<account>` is used instead of the legacy `type=assignedTo` shortcut because ZenTao 23.0 routes the latter through `my/task` with an argument-order TypeError under `strict_types=1`, producing a 2xx empty response body (`schema_mismatch: ZenTao 我的任务: empty response body`). The search branch is present in ZenTao 18.5, 18.12, 20.0, 21.7.9 and 23.0 and returns the standard `{page,total,limit,tasks}` envelope with `assignedTo` as a user object or `null` and `lastEditedDate` as UTC ISO time; the adapter accepts both.
 
 Credential exchange (desktop main process only, not the adapter):
 
@@ -69,13 +71,14 @@ ZenTao's task endpoints have no server-side `since` filter, so `mode: 'increment
 | HTTP 403 | `auth_expired` (message prompts checking Token and task/execution view permission) |
 | HTTP 429 | `rate_limited` (with `retryAfterMs` from `Retry-After`) |
 | Invalid JSON / wrong envelope / bad task shape / bad date | `schema_mismatch` |
+| `GET /user` malformed profile, missing `profile.account`, or blank account | `schema_mismatch` |
 | Other non-2xx | `unknown` |
 | Egress / network / timeout | `network` |
 | Invalid config, invalid execution ID (non-numeric), or invalid cursor | `unknown` |
 
 ## Assumptions / uncertainties for real ZenTao
 
-- Endpoints follow ZenTao REST API v1 (`/api.php/v1/tasks?type=assignedTo` and `/api.php/v1/executions/{id}/tasks`); real deployments/versions may differ in auth headers, response paging fields, execution permissions, or task field names.
+- Endpoints follow ZenTao REST API v1 (`/api.php/v1/tasks?search=1&assignedTo={account}`, `/api.php/v1/user` and `/api.php/v1/executions/{id}/tasks`); real deployments/versions may differ in auth headers, response paging fields, execution permissions, or task field names. The `GET /user` response shape (`{ profile: { account } }`) is taken from the ZenTao v1 user entry and covered by unit/mock tests, not yet re-verified against a real authenticated instance.
 - `total`/`limit` are accepted as numbers or numeric strings; real pager fields may differ.
 - `lastEditedDate` timezone: real instances configured with another timezone will need a configurable offset.
 - Status vocabularies vary by ZenTao version and customization; unknown values fall back to `unknown`.
