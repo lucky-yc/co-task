@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import {
+  agentCommandsInputSchema,
+  agentCommandsOutputSchema,
   agentCreateInputSchema,
   agentDtoSchema,
   agentModelsInputSchema,
@@ -7,6 +9,12 @@ import {
   agentProbeInputSchema,
   agentUpdateInputSchema
 } from './agents.js';
+import {
+  filesListWorkspaceInputSchema,
+  filesListWorkspaceOutputSchema,
+  filesPickInputSchema,
+  filesPickOutputSchema
+} from './files.js';
 import { appearancePatchSchema, appearanceStateSchema } from './appearance.js';
 import {
   externalAgentInputSchema,
@@ -139,6 +147,9 @@ export const IPC_CHANNELS = {
   agentsUpdate: 'agents:update',
   agentsProbe: 'agents:probe',
   agentsModels: 'agents:models',
+  agentsCommands: 'agents:commands',
+  filesListWorkspace: 'files:list-workspace',
+  filesPick: 'files:pick',
   externalAgentsList: 'external-agents:list',
   externalAgentsDetect: 'external-agents:detect',
   externalAgentsCheckUpdates: 'external-agents:check-updates',
@@ -365,6 +376,18 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.agentsModels]: {
     input: agentModelsInputSchema,
     output: agentModelsOutputSchema
+  },
+  [IPC_CHANNELS.agentsCommands]: {
+    input: agentCommandsInputSchema,
+    output: agentCommandsOutputSchema
+  },
+  [IPC_CHANNELS.filesListWorkspace]: {
+    input: filesListWorkspaceInputSchema,
+    output: filesListWorkspaceOutputSchema
+  },
+  [IPC_CHANNELS.filesPick]: {
+    input: filesPickInputSchema,
+    output: filesPickOutputSchema
   },
   [IPC_CHANNELS.externalAgentsList]: {
     input: z.undefined(),

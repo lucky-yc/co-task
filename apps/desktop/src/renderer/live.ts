@@ -1,5 +1,6 @@
 import { sessionEventPayloadSchemas } from '@cotask/core';
 import type {
+  AgentCommand,
   AgentDto,
   InboxItemDto,
   McpAuditRecord,
@@ -32,6 +33,7 @@ import type {
   SessionStatus,
   Task,
   TaskSourceType,
+  TimelineAttachment,
   TimelineItem,
   ToolName,
   ToolStatus,
@@ -726,8 +728,41 @@ const THOUGHT_INDEPENDENT_EVENTS = new Set<string>([
   'thought.completed',
   'usage.updated',
   'session.info_updated',
+  'session.commands_updated',
   'session.unknown_update'
 ]);
+
+function mapAttachmentMeta(attachment: {
+  kind: TimelineAttachment['kind'];
+  name: string;
+  mimeType: string;
+  size: number;
+  preview?: string;
+  textPreview?: string;
+}): TimelineAttachment {
+  return {
+    kind: attachment.kind,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    size: attachment.size,
+    ...(attachment.preview !== undefined ? { preview: attachment.preview } : {}),
+    ...(attachment.textPreview !== undefined ? { textPreview: attachment.textPreview } : {})
+  };
+}
+
+/**
+ * Returns the latest agent-advertised command/skill list for a session, or
+ * null when the session never received `available_commands_update`.
+ */
+export function extractSessionCommands(events: SessionEventEnvelope[]): AgentCommand[] | null {
+  let latest: AgentCommand[] | null = null;
+  for (const event of sortEvents(events)) {
+    if (event.type !== 'session.commands_updated') continue;
+    const parsed = payloadOf(event, 'session.commands_updated');
+    if (parsed) latest = parsed.commands;
+  }
+  return latest;
+}
 
 export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope[]): TimelineItem[] {
   const map = new Map<string, TimelineItem>();
@@ -781,12 +816,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
           if (existing) {
             if (p.text !== undefined) existing.text = p.text;
             if (attachments && attachments.length > 0) {
-              existing.attachments = attachments.map((attachment) => ({
-                kind: attachment.kind,
-                name: attachment.name,
-                mimeType: attachment.mimeType,
-                size: attachment.size
-              }));
+              existing.attachments = attachments.map(mapAttachmentMeta);
             }
           } else {
             map.set(id, {
@@ -795,12 +825,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
               text: p.text ?? '',
               ...(attachments && attachments.length > 0
                 ? {
-                    attachments: attachments.map((attachment) => ({
-                      kind: attachment.kind,
-                      name: attachment.name,
-                      mimeType: attachment.mimeType,
-                      size: attachment.size
-                    }))
+                    attachments: attachments.map(mapAttachmentMeta)
                   }
                 : {})
             });

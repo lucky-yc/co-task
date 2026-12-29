@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SESSION_EVENT_SCHEMA_VERSION, type SessionEventEnvelope } from '@cotask/core';
-import { mapSessionEvents } from '../src/renderer/live';
+import { extractSessionCommands, mapSessionEvents } from '../src/renderer/live';
 
 function event(
   seq: number,
@@ -194,8 +194,15 @@ describe('renderer: mapSessionEvents', () => {
 
   it('maps attachment metadata onto user messages including attachment-only turns', () => {
     const attachments = [
-      { kind: 'image' as const, name: 'diagram.png', mimeType: 'image/png', size: 4 },
-      { kind: 'text' as const, name: 'notes.txt', mimeType: 'text/plain', size: 13 }
+      {
+        kind: 'image' as const,
+        name: 'diagram.png',
+        mimeType: 'image/png',
+        size: 4,
+        preview: 'data:image/webp;base64,UklGRg==',
+        textPreview: undefined
+      },
+      { kind: 'text' as const, name: 'notes.txt', mimeType: 'text/plain', size: 13, textPreview: '附件正文' }
     ];
     const timeline = mapSessionEvents('s_live', [
       event(1, 'message.completed', { role: 'user', messageId: 'u1', text: '', attachments }),
@@ -206,7 +213,43 @@ describe('renderer: mapSessionEvents', () => {
       kind: 'user_message',
       id: 'user:0:u1',
       text: '',
-      attachments
+      attachments: [
+        {
+          kind: 'image',
+          name: 'diagram.png',
+          mimeType: 'image/png',
+          size: 4,
+          preview: 'data:image/webp;base64,UklGRg=='
+        },
+        { kind: 'text', name: 'notes.txt', mimeType: 'text/plain', size: 13, textPreview: '附件正文' }
+      ]
     });
+  });
+
+  it('extracts the latest agent-advertised commands from session events', () => {
+    expect(extractSessionCommands([])).toBeNull();
+    expect(extractSessionCommands([event(1, 'message.delta', { role: 'agent', delta: 'hi' })])).toBeNull();
+
+    const commands = extractSessionCommands([
+      event(1, 'session.commands_updated', {
+        commands: [{ name: 'old', description: '旧技能', inputHint: null }]
+      }),
+      event(2, 'session.commands_updated', {
+        commands: [
+          { name: 'goal', description: '设定目标', inputHint: '目标' },
+          { name: 'review', description: null, inputHint: null }
+        ]
+      })
+    ]);
+    expect(commands).toEqual([
+      { name: 'goal', description: '设定目标', inputHint: '目标' },
+      { name: 'review', description: null, inputHint: null }
+    ]);
+    expect(
+      extractSessionCommands([
+        event(1, 'session.commands_updated', { commands: [{ name: 'goal', description: null, inputHint: null }] }),
+        event(2, 'session.commands_updated', { commands: [] })
+      ])
+    ).toEqual([]);
   });
 });

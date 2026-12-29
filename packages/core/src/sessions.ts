@@ -118,15 +118,38 @@ export const SESSION_ATTACHMENT_MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 export const SESSION_ATTACHMENT_MAX_TEXT_LENGTH = SESSION_ATTACHMENT_MAX_BYTES;
 export const SESSION_ATTACHMENT_MAX_BASE64_LENGTH =
   Math.ceil(SESSION_ATTACHMENT_MAX_BYTES / 3) * 4;
+/** Max length of a persisted inline preview (compressed image thumbnail or PDF data URL). */
+export const SESSION_ATTACHMENT_PREVIEW_MAX_LENGTH = 1_600_000;
+/** Max length of a persisted plain-text preview snippet for document attachments. */
+export const SESSION_ATTACHMENT_TEXT_PREVIEW_MAX_LENGTH = 20_000;
 
 export const sessionAttachmentKindSchema = z.enum(SESSION_ATTACHMENT_KINDS);
+
+const sessionAttachmentPreviewSchema = z
+  .string()
+  .max(SESSION_ATTACHMENT_PREVIEW_MAX_LENGTH)
+  .refine(
+    (value) =>
+      /^data:(?:image\/(?:png|jpeg|webp|gif|bmp)|application\/pdf);base64,[A-Za-z0-9+/]+={0,2}$/.test(
+        value
+      ),
+    { message: '附件预览不是支持的图片或 PDF 数据' }
+  );
+
+const sessionAttachmentPreviewFields = {
+  /** Renderer-generated, size-bounded data URL used to preview images and PDFs. */
+  preview: sessionAttachmentPreviewSchema.optional(),
+  /** Plain-text snippet used to preview documents (docx/pptx/xlsx/text). */
+  textPreview: z.string().max(SESSION_ATTACHMENT_TEXT_PREVIEW_MAX_LENGTH).optional()
+};
 
 const sessionAttachmentBaseFields = {
   name: z.string().trim().min(1).max(255),
   mimeType: z.string().trim().min(1).max(255),
   size: z.number().int().nonnegative().max(SESSION_ATTACHMENT_MAX_BYTES),
   /** Absolute local path when the file came from a native file picker. */
-  path: z.string().min(1).max(4096).optional()
+  path: z.string().min(1).max(4096).optional(),
+  ...sessionAttachmentPreviewFields
 };
 
 const sessionAttachmentBase64Schema = z
@@ -173,7 +196,8 @@ export const sessionAttachmentMetaSchema = z
     kind: sessionAttachmentKindSchema,
     name: z.string().trim().min(1).max(255),
     mimeType: z.string().trim().min(1).max(255),
-    size: z.number().int().nonnegative()
+    size: z.number().int().nonnegative(),
+    ...sessionAttachmentPreviewFields
   })
   .strict();
 export type SessionAttachmentMeta = z.infer<typeof sessionAttachmentMetaSchema>;

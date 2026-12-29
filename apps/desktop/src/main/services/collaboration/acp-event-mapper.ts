@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { AcpNormalizedUpdate } from '@cotask/acp-host';
-import type { SessionAttachmentMeta, SessionEventInput } from '@cotask/core';
+import {
+  AGENT_COMMAND_DESCRIPTION_MAX_LENGTH,
+  AGENT_COMMAND_HINT_MAX_LENGTH,
+  AGENT_COMMAND_NAME_MAX_LENGTH,
+  AGENT_COMMANDS_MAX_COUNT,
+  type AgentCommand,
+  type SessionAttachmentMeta,
+  type SessionEventInput
+} from '@cotask/core';
 import { redactSensitive } from './redact';
 
 function uniqueFallbackId(prefix: string): string {
@@ -13,6 +21,56 @@ function defined(record: Record<string, unknown>): Record<string, unknown> {
     if (value !== undefined) result[key] = value;
   }
   return result;
+}
+
+function trimmedString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * Normalizes ACP `availableCommands` payloads into agent commands.
+ * ACP names may carry a leading slash; CoTask stores them without one.
+ */
+export function normalizeAvailableCommands(rawList: unknown): AgentCommand[] {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set<string>();
+  const commands: AgentCommand[] = [];
+  for (const entry of rawList) {
+    if (commands.length >= AGENT_COMMANDS_MAX_COUNT) break;
+    const record = recordOf(entry);
+    if (!record) continue;
+    const rawName =
+      typeof record['name'] === 'string'
+        ? record['name']
+        : typeof record['command'] === 'string'
+          ? record['command']
+          : typeof record['id'] === 'string'
+            ? record['id']
+            : '';
+    const name = trimmedString(rawName).replace(/^\/+/, '').trim().slice(0, AGENT_COMMAND_NAME_MAX_LENGTH);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const description = trimmedString(record['description']).slice(0, AGENT_COMMAND_DESCRIPTION_MAX_LENGTH);
+    const input = recordOf(record['input']);
+    const hint = (trimmedString(record['inputHint']) || (input ? trimmedString(input['hint']) : '')).slice(
+      0,
+      AGENT_COMMAND_HINT_MAX_LENGTH
+    );
+    commands.push({
+      name,
+      description: description.length > 0 ? description : null,
+      inputHint: hint.length > 0 ? hint : null
+    });
+  }
+  return commands;
 }
 
 /**
@@ -129,6 +187,15 @@ export class AcpEventMapper {
           }
         ];
       }
+      case 'available_commands_update': {
+        return [
+          {
+            origin: this.origin,
+            type: 'session.commands_updated',
+            payload: { commands: normalizeAvailableCommands(update.availableCommands) }
+          }
+        ];
+      }
       case 'usage_update': {
         const cost =
           update.cost && update.cost.currency.length > 0
@@ -229,12 +296,16 @@ export class AcpEventMapper {
         text,
         ...(attachments.length > 0
           ? {
-              attachments: attachments.map((attachment) => ({
-                kind: attachment.kind,
-                name: attachment.name,
-                mimeType: attachment.mimeType,
-                size: attachment.size
-              }))
+              attachments: attachments.map((attachment) =>
+                defined({
+                  kind: attachment.kind,
+                  name: attachment.name,
+                  mimeType: attachment.mimeType,
+                  size: attachment.size,
+                  preview: attachment.preview,
+                  textPreview: attachment.textPreview
+                })
+              )
             }
           : {})
       })

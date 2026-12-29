@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AGENT_COMMANDS_MAX_COUNT, agentCommandSchema } from './agents.js';
 import { AppError } from './errors.js';
 import { SESSION_ATTACHMENT_MAX_COUNT, sessionAttachmentMetaSchema } from './sessions.js';
 
@@ -15,6 +16,7 @@ export const SESSION_EVENT_TYPES = [
   'permission.requested',
   'permission.resolved',
   'session.info_updated',
+  'session.commands_updated',
   'session.resumed',
   'session.closed',
   'usage.updated',
@@ -133,6 +135,11 @@ export const sessionEventPayloadSchemas = {
     .object({
       title: z.string().nullable().optional(),
       updatedAt: z.string().nullable().optional()
+    })
+    .strict(),
+  'session.commands_updated': z
+    .object({
+      commands: z.array(agentCommandSchema).max(AGENT_COMMANDS_MAX_COUNT)
     })
     .strict(),
   'session.resumed': z.object({}).strict(),
@@ -678,6 +685,7 @@ export function reduceSessionEvents(
         }));
         break;
       }
+      case 'session.commands_updated':
       case 'session.resumed':
       case 'session.closed':
         break;

@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useId,
   useLayoutEffect,
@@ -6,6 +7,8 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
   type KeyboardEvent,
   type ReactNode
 } from 'react';
@@ -16,12 +19,14 @@ import {
   SESSION_ATTACHMENT_MAX_BYTES,
   SESSION_ATTACHMENT_MAX_COUNT,
   SESSION_ATTACHMENT_MAX_TOTAL_BYTES,
+  type AgentCommand,
   type SessionAttachmentInput,
   type SessionAttachmentKind,
   type SessionContextPackDto,
   type SessionDiscoveryBatchDto,
   type SessionImportResultDto,
-  type SessionImportSelection
+  type SessionImportSelection,
+  type WorkspaceFileEntry
 } from '@cotask/core';
 import {
   ArrowDown,
@@ -41,11 +46,16 @@ import {
   Clock,
   CloudDownload,
   Code,
+  Command,
   Copy,
   Eye,
   EyeOff,
   File,
+  FilePlus,
   FileText,
+  Folder,
+  FolderOpen,
+  FolderPlus,
   GitBranch,
   Image as ImageIcon,
   Info,
@@ -74,6 +84,7 @@ import type {
   Session,
   SessionStatus,
   Task,
+  TimelineAttachment,
   TimelineItem,
   ToolName,
   ToolStatus
@@ -84,7 +95,18 @@ import { copyTextToClipboard } from '../lib/clipboard';
 import { usePrototypeStore, type AgentModelsState } from '../store';
 import { AgentLogo } from '../components/AgentLogo';
 import { MarkdownContent } from '../components/MarkdownContent';
+import { AttachmentPreviewDialog } from '../components/AttachmentPreviewDialog';
 import { HealthBadge } from '../components/common';
+import {
+  buildAttachmentPreview,
+  fileExtensionOf,
+  formatAttachmentSize,
+  isDocumentPreviewAttachment,
+  isPreviewableAttachment,
+  type AttachmentPreviewLike
+} from '../lib/attachment-preview';
+import { buildWorkspaceRefs } from '../lib/composer-context';
+import { workspaceNameFromCwd } from '../lib/sessionWorkspace';
 import '../composer-extra.css';
 
 type PermissionItem = Extract<TimelineItem, { kind: 'permission_request' }>;
@@ -671,50 +693,159 @@ function TurnFooter({ item, copyText }: { item: TurnFooterItem; copyText: string
   );
 }
 
+function timelineAttachmentKindLabel(attachment: TimelineAttachment): string {
+  if (attachment.kind === 'image') return '图片';
+  if (attachment.kind === 'text') return '文本';
+  if (attachment.kind === 'audio') return '音频';
+  const extension = fileExtensionOf(attachment.name);
+  if (attachment.mimeType.toLowerCase() === 'application/pdf' || extension === 'pdf') return 'PDF 文档';
+  if (isDocumentPreviewAttachment(attachment)) return extension ? `${extension.toUpperCase()} 文档` : '文档';
+  return '文件';
+}
+
+function TimelineFileBlock({
+  attachment,
+  onPreviewAttachment
+}: {
+  attachment: TimelineAttachment;
+  onPreviewAttachment?: (attachment: TimelineAttachment) => void;
+}) {
+  const previewable = isPreviewableAttachment(attachment);
+  const kind = attachment.kind === 'image' ? 'image' : attachment.kind === 'text' ? 'document' : attachment.kind === 'audio' ? 'audio' : isDocumentPreviewAttachment(attachment) ? 'document' : 'file';
+  const Icon = kind === 'image' ? ImageIcon : kind === 'document' ? FileText : File;
+  const content = (
+    <>
+      <span className="tl-file-block__icon" data-kind={kind} aria-hidden="true">
+        <Icon size={16} />
+      </span>
+      <span className="tl-file-block__body">
+        <span className="tl-file-block__name" title={attachment.name}>
+          {attachment.name}
+        </span>
+        <span className="tl-file-block__meta">
+          {timelineAttachmentKindLabel(attachment)} · {formatAttachmentSize(attachment.size)}
+        </span>
+      </span>
+      {previewable ? (
+        <span className="tl-file-block__action" aria-hidden="true">
+          <Eye size={13} />
+        </span>
+      ) : null}
+    </>
+  );
+  if (previewable) {
+    return (
+      <div className="tl-file-block-item" role="listitem">
+        <button
+          type="button"
+          className="tl-bubble__attachment tl-bubble__attachment--file tl-file-block is-previewable"
+          aria-label={`预览文件 ${attachment.name}`}
+          title={`点击预览 ${attachment.name}`}
+          onClick={() => onPreviewAttachment?.(attachment)}
+        >
+          {content}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <span
+      className="tl-bubble__attachment tl-bubble__attachment--file tl-file-block"
+      role="listitem"
+      title={`${attachment.mimeType} · ${formatAttachmentSize(attachment.size)}`}
+    >
+      {content}
+    </span>
+  );
+}
+
 function TimelineRow({
   item,
   agent,
   sessionId,
-  copyText = ''
+  copyText = '',
+  onPreviewAttachment
 }: {
   item: LeafTimelineItem;
   agent?: Agent;
   sessionId: string;
   copyText?: string;
+  onPreviewAttachment?: (attachment: TimelineAttachment) => void;
 }) {
   switch (item.kind) {
-    case 'user_message':
+    case 'user_message': {
+      const attachments = item.attachments ?? [];
+      const images = attachments.filter((attachment) => attachment.kind === 'image');
+      const files = attachments.filter((attachment) => attachment.kind !== 'image');
+      const hasBubble = Boolean(item.text) || files.length > 0;
       return (
         <div className="tl-row tl-row--user">
-          <div className="tl-bubble tl-bubble--user" role="group" aria-label="我">
-            {item.text ? <div className="tl-bubble__text">{item.text}</div> : null}
-            {item.attachments && item.attachments.length > 0 ? (
-              <div className="tl-bubble__attachments" role="list" aria-label="附件">
-                {item.attachments.map((attachment, index) => (
-                  <span
-                    key={`${attachment.name}-${index}`}
-                    className="tl-bubble__attachment"
-                    role="listitem"
-                    title={`${attachment.mimeType} · ${formatAttachmentSize(attachment.size)}`}
-                  >
-                    {attachment.kind === 'image' ? (
-                      <ImageIcon size={13} aria-hidden="true" />
-                    ) : attachment.kind === 'text' ? (
-                      <FileText size={13} aria-hidden="true" />
-                    ) : (
-                      <File size={13} aria-hidden="true" />
-                    )}
-                    <span className="tl-bubble__attachment-name">{attachment.name}</span>
-                    <span className="tl-bubble__attachment-size">
-                      {formatAttachmentSize(attachment.size)}
-                    </span>
+          {images.length > 0 ? (
+            <div className="tl-user-images" role="list" aria-label="图片附件">
+              {images.map((attachment, index) => {
+                const previewable = Boolean(attachment.preview);
+                const visual = attachment.preview ? (
+                  <img
+                    className="tl-user-image__img"
+                    src={attachment.preview}
+                    alt={attachment.name}
+                    loading="lazy"
+                  />
+                ) : (
+                  <span className="tl-user-image__fallback">
+                    <ImageIcon size={20} aria-hidden="true" />
+                    <span>{attachment.name}</span>
                   </span>
-                ))}
-              </div>
-            ) : null}
-          </div>
+                );
+                return (
+                  <div
+                    key={`${attachment.name}-${index}`}
+                    className="tl-user-image"
+                    role="listitem"
+                    data-testid="timeline-image-attachment"
+                    title={`${attachment.name} · ${attachment.mimeType} · ${formatAttachmentSize(attachment.size)}`}
+                  >
+                    {previewable ? (
+                      <button
+                        type="button"
+                        className="tl-user-image__button"
+                        aria-label={`预览图片 ${attachment.name}`}
+                        title="点击预览图片"
+                        onClick={() => onPreviewAttachment?.(attachment)}
+                      >
+                        {visual}
+                        <span className="tl-user-image__hint" aria-hidden="true">
+                          <Eye size={13} />
+                          预览
+                        </span>
+                      </button>
+                    ) : (
+                      visual
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+          {hasBubble ? (
+            <div className="tl-bubble tl-bubble--user" role="group" aria-label="我">
+              {item.text ? <div className="tl-bubble__text">{item.text}</div> : null}
+              {files.length > 0 ? (
+                <div className="tl-bubble__attachments" role="list" aria-label="附件">
+                  {files.map((attachment, index) => (
+                    <TimelineFileBlock
+                      key={`${attachment.name}-${index}`}
+                      attachment={attachment}
+                      onPreviewAttachment={onPreviewAttachment}
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       );
+    }
     case 'agent_message':
       return (
         <div className="tl-row tl-row--agent">
@@ -882,6 +1013,8 @@ interface ComposerAttachment {
   text?: string;
   data?: string;
   path?: string;
+  preview?: string;
+  textPreview?: string;
 }
 
 interface ComposerPickerOption {
@@ -900,18 +1033,46 @@ interface TriggerPaletteState {
   query: string;
 }
 
+type MentionCategoryKey = 'agents' | 'files' | 'workspaces' | 'tasks';
+
+const MENTION_CATEGORIES: ReadonlyArray<{ key: MentionCategoryKey; label: string }> = [
+  { key: 'agents', label: '智能体' },
+  { key: 'files', label: '文件' },
+  { key: 'workspaces', label: '工作区' },
+  { key: 'tasks', label: '任务' }
+];
+
+type MentionOptionAction =
+  | { type: 'insert'; text: string }
+  | { type: 'pick'; mode: 'file' | 'folder' };
+
+interface MentionOption {
+  key: string;
+  label: string;
+  description: string;
+  leading: ReactNode;
+  trailing?: ReactNode;
+  title?: string;
+  groupLabel?: string;
+  searchText: string;
+  action: MentionOptionAction;
+}
+
 interface SlashPaletteItem {
   id: string;
   name: string;
   description: string;
   keywords: string[];
   icon: LucideIcon;
+  insertion: string;
 }
 
 interface SlashPaletteGroup {
-  key: 'skills' | 'mcp';
+  key: 'skills' | 'agent' | 'mcp';
   label: string;
+  meta?: string;
   entries: Array<{ index: number; item: SlashPaletteItem }>;
+  status?: ReactNode;
 }
 
 type ComposerPickerKind = 'perm' | 'model';
@@ -922,28 +1083,32 @@ const COMPOSER_SKILL_ITEMS: ReadonlyArray<SlashPaletteItem> = [
     name: '代码审查',
     description: '检查改动中的缺陷、风险与可维护性问题',
     keywords: ['review', '审查', '代码'],
-    icon: Code
+    icon: Code,
+    insertion: '/代码审查 '
   },
   {
     id: 'skill-tests',
     name: '测试生成',
     description: '为当前改动补充针对性测试与验证步骤',
     keywords: ['test', '测试', '用例'],
-    icon: TestTube
+    icon: TestTube,
+    insertion: '/测试生成 '
   },
   {
     id: 'skill-docs',
     name: '文档整理',
     description: '整理说明文档、注释与变更记录',
     keywords: ['doc', 'docs', '文档'],
-    icon: FileText
+    icon: FileText,
+    insertion: '/文档整理 '
   },
   {
     id: 'skill-triage',
     name: '任务研判',
     description: '分析任务目标、依赖与下一步执行计划',
     keywords: ['task', 'triage', '任务', '研判'],
-    icon: ListChecks
+    icon: ListChecks,
+    insertion: '/任务研判 '
   }
 ];
 
@@ -953,27 +1118,78 @@ const COMPOSER_MCP_ITEMS: ReadonlyArray<SlashPaletteItem> = [
     name: 'CoTask 任务服务',
     description: '读取与更新本地任务、收件箱和会话',
     keywords: ['cotask', '任务', 'mcp'],
-    icon: SquareKanban
+    icon: SquareKanban,
+    insertion: '/CoTask 任务服务 '
   },
   {
     id: 'mcp-github',
     name: 'GitHub Issues',
     description: '查询与同步 GitHub 仓库 Issues',
     keywords: ['github', 'issue', 'issues'],
-    icon: GitBranch
+    icon: GitBranch,
+    insertion: '/GitHub Issues '
   },
   {
     id: 'mcp-zentao',
     name: '禅道',
     description: '查询与同步禅道任务与缺陷',
     keywords: ['zentao', '禅道', '缺陷'],
-    icon: ClipboardList
+    icon: ClipboardList,
+    insertion: '/禅道 '
   }
 ];
 
-function fileExtensionOf(name: string): string {
-  const index = name.lastIndexOf('.');
-  return index > 0 ? name.slice(index + 1).toLowerCase() : '';
+const EMPTY_AGENT_COMMANDS: AgentCommand[] = [];
+
+function matchesPaletteQuery(query: string, values: Array<string | undefined | null>): boolean {
+  if (!query) return true;
+  return values.some((value) => (value ?? '').toLowerCase().includes(query));
+}
+
+function slashItemFromCommand(command: AgentCommand): SlashPaletteItem {
+  const description =
+    command.description?.trim() ||
+    (command.inputHint ? `输入：${command.inputHint}` : '智能体提供的技能');
+  return {
+    id: `agent-command-${command.name}`,
+    name: `/${command.name}`,
+    description,
+    keywords: [command.name, description, command.inputHint ?? ''],
+    icon: Command,
+    insertion: `/${command.name} `
+  };
+}
+
+function workspaceEntryIconKind(name: string): 'image' | 'document' | 'file' {
+  const extension = fileExtensionOf(name);
+  if (COMPOSER_IMAGE_MIME_BY_EXTENSION[extension]) return 'image';
+  if (
+    extension === 'pdf' ||
+    extension === 'doc' ||
+    extension === 'docx' ||
+    extension === 'ppt' ||
+    extension === 'pptx' ||
+    extension === 'xls' ||
+    extension === 'xlsx' ||
+    COMPOSER_TEXT_EXTENSIONS.has(extension)
+  ) {
+    return 'document';
+  }
+  return 'file';
+}
+
+function workspaceEntryDescription(entry: WorkspaceFileEntry): string {
+  if (entry.kind === 'directory') return '文件夹';
+  const extension = fileExtensionOf(entry.name);
+  if (extension === 'pdf') return 'PDF 文档';
+  const kind = workspaceEntryIconKind(entry.name);
+  if (kind === 'image') return extension ? `${extension.toUpperCase()} 图片` : '图片';
+  if (kind === 'document') return extension ? `${extension.toUpperCase()} 文档` : '文档';
+  return extension ? `${extension.toUpperCase()} 文件` : '文件';
+}
+
+function transferHasFiles(dataTransfer: DataTransfer | null): boolean {
+  return Boolean(dataTransfer && Array.from(dataTransfer.types ?? []).includes('Files'));
 }
 
 function isSensitiveAttachmentName(name: string): boolean {
@@ -1100,20 +1316,14 @@ function toSessionAttachmentInput(attachment: ComposerAttachment): SessionAttach
     name: attachment.name,
     mimeType: attachment.mimeType,
     size: attachment.size,
-    ...(attachment.path ? { path: attachment.path } : {})
+    ...(attachment.path ? { path: attachment.path } : {}),
+    ...(attachment.preview !== undefined ? { preview: attachment.preview } : {}),
+    ...(attachment.textPreview !== undefined ? { textPreview: attachment.textPreview } : {})
   };
   if (attachment.kind === 'text') {
     return { ...base, kind: 'text', text: attachment.text ?? '' };
   }
   return { ...base, kind: attachment.kind, data: attachment.data ?? '' };
-}
-
-function formatAttachmentSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb >= 10 ? Math.round(kb) : kb.toFixed(1)} KB`;
-  const mb = kb / 1024;
-  return `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`;
 }
 
 function ComposerPicker({
@@ -1403,7 +1613,11 @@ function SessionComposer({
   starting,
   hint,
   contextText,
-  contextTitle
+  contextTitle,
+  workspaceCwd,
+  agentId,
+  agentName,
+  sessionId
 }: {
   draft: string;
   onDraftChange: (value: string) => void;
@@ -1423,8 +1637,20 @@ function SessionComposer({
   hint: string;
   contextText: string;
   contextTitle: string;
+  workspaceCwd?: string | null;
+  agentId?: string;
+  agentName?: string;
+  sessionId?: string;
 }) {
   const agents = usePrototypeStore((state) => state.agents);
+  const sessions = usePrototypeStore((state) => state.sessions);
+  const sessionCommands = usePrototypeStore((state) =>
+    sessionId ? state.sessionCommands[sessionId] : undefined
+  );
+  const agentCommandsState = usePrototypeStore((state) =>
+    agentId ? state.agentCommands[agentId] : undefined
+  );
+  const loadAgentCommands = usePrototypeStore((state) => state.loadAgentCommands);
   const pushToast = usePrototypeStore((state) => state.pushToast);
   const idBase = useId();
   const paletteListId = `${idBase}-palette`;
@@ -1440,6 +1666,9 @@ function SessionComposer({
   const attachmentSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const submitLockRef = useRef(false);
+  const dragDepthRef = useRef(0);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -1447,6 +1676,16 @@ function SessionComposer({
   const [openPicker, setOpenPicker] = useState<ComposerPickerKind | null>(null);
   const [triggerPalette, setTriggerPalette] = useState<TriggerPaletteState | null>(null);
   const [paletteActiveIndex, setPaletteActiveIndex] = useState(0);
+  const [mentionCategory, setMentionCategory] = useState<MentionCategoryKey>('agents');
+  const [workspaceFilesReloadToken, setWorkspaceFilesReloadToken] = useState(0);
+  const [workspaceFilesState, setWorkspaceFilesState] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    entries: WorkspaceFileEntry[];
+    truncated: boolean;
+    error?: string;
+  }>({ status: 'idle', entries: [], truncated: false });
+  const [previewAttachment, setPreviewAttachment] = useState<AttachmentPreviewLike | null>(null);
+  const [dragActive, setDragActive] = useState(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1502,15 +1741,245 @@ function SessionComposer({
 
   const paletteKind = triggerPalette?.kind ?? null;
   const paletteQuery = triggerPalette?.query.trim().toLowerCase() ?? '';
-  const mentionAgents = useMemo(() => {
-    if (paletteKind !== 'mention') return [];
-    if (!paletteQuery) return builtinAgents;
-    return builtinAgents.filter((agent) =>
-      `${agent.name} ${agent.glyph} ${agent.description} ${agent.id}`
-        .toLowerCase()
-        .includes(paletteQuery)
+  const paletteQueryRaw = triggerPalette?.query.trim() ?? '';
+  const mentionOpen = paletteKind === 'mention';
+
+  const workspaceRefs = useMemo(
+    () => buildWorkspaceRefs(sessions, workspaceCwd ?? null),
+    [sessions, workspaceCwd]
+  );
+
+  const mentionAgentOptions = useMemo((): MentionOption[] => {
+    if (!mentionOpen) return [];
+    return builtinAgents
+      .filter((agent) =>
+        matchesPaletteQuery(paletteQuery, [agent.name, agent.glyph, agent.description, agent.id])
+      )
+      .map((agent) => ({
+        key: `agent:${agent.id}`,
+        label: agent.name,
+        description: agent.description,
+        leading: <Avatar glyph={agent.glyph} tone={agent.tone} size="sm" />,
+        trailing: <HealthBadge health={agent.health} />,
+        title: agent.description,
+        searchText: `${agent.name} ${agent.description}`,
+        action: { type: 'insert', text: `@${agent.name} ` }
+      }));
+  }, [builtinAgents, mentionOpen, paletteQuery]);
+
+  const pinnedFileOptions = useMemo((): MentionOption[] => {
+    if (!mentionOpen) return [];
+    const pinned: MentionOption[] = [
+      {
+        key: 'pick-file',
+        label: '选择文件',
+        description: '从本机选择文件并引用其路径',
+        groupLabel: '置顶',
+        leading: (
+          <span className="composer__palette-option-icon" data-kind="pick" aria-hidden="true">
+            <FilePlus size={14} />
+          </span>
+        ),
+        searchText: '选择文件 本机 文件',
+        action: { type: 'pick', mode: 'file' }
+      },
+      {
+        key: 'pick-folder',
+        label: '选择文件夹',
+        description: '从本机选择文件夹并引用其路径',
+        groupLabel: '置顶',
+        leading: (
+          <span className="composer__palette-option-icon" data-kind="pick" aria-hidden="true">
+            <FolderPlus size={14} />
+          </span>
+        ),
+        searchText: '选择文件夹 本机 文件夹',
+        action: { type: 'pick', mode: 'folder' }
+      }
+    ];
+    return pinned.filter((option) =>
+      matchesPaletteQuery(paletteQuery, [option.label, option.description])
     );
-  }, [builtinAgents, paletteKind, paletteQuery]);
+  }, [mentionOpen, paletteQuery]);
+
+  const workspaceFileOptions = useMemo((): MentionOption[] => {
+    if (
+      !mentionOpen ||
+      !workspaceCwd ||
+      (workspaceFilesState.status !== 'ready' && workspaceFilesState.status !== 'loading')
+    ) {
+      return [];
+    }
+    return workspaceFilesState.entries
+      .filter((entry) => matchesPaletteQuery(paletteQuery, [entry.name, entry.relativePath]))
+      .map((entry) => {
+        const kind = entry.kind === 'directory' ? 'folder' : workspaceEntryIconKind(entry.name);
+        const Icon = kind === 'folder' ? Folder : kind === 'image' ? ImageIcon : kind === 'document' ? FileText : File;
+        const insertionPath = `${entry.relativePath}${entry.kind === 'directory' ? '/' : ''}`;
+        return {
+          key: `file:${entry.relativePath}`,
+          label: entry.relativePath,
+          description: workspaceEntryDescription(entry),
+          groupLabel: '工作区文件',
+          leading: (
+            <span className="composer__palette-option-icon" data-kind={kind} aria-hidden="true">
+              <Icon size={14} />
+            </span>
+          ),
+          title: entry.relativePath,
+          searchText: `${entry.name} ${entry.relativePath}`,
+          action: { type: 'insert', text: `@${insertionPath} ` }
+        };
+      });
+  }, [mentionOpen, workspaceCwd, workspaceFilesState, paletteQuery]);
+
+  const mentionWorkspaceOptions = useMemo((): MentionOption[] => {
+    if (!mentionOpen) return [];
+    return workspaceRefs
+      .filter((ref) => matchesPaletteQuery(paletteQuery, [ref.name, ref.cwd]))
+      .map((ref) => ({
+        key: `workspace:${ref.cwd}`,
+        label: ref.name,
+        description: ref.cwd,
+        leading: (
+          <span className="composer__palette-option-icon" data-kind="workspace" aria-hidden="true">
+            <FolderOpen size={14} />
+          </span>
+        ),
+        ...(ref.custom ? { trailing: <span className="composer__palette-tag">自定义</span> } : {}),
+        title: ref.cwd,
+        searchText: `${ref.name} ${ref.cwd}`,
+        action: { type: 'insert', text: `@${ref.name} ` }
+      }));
+  }, [mentionOpen, workspaceRefs, paletteQuery]);
+
+  const mentionTaskOptions = useMemo((): MentionOption[] => {
+    if (!mentionOpen) return [];
+    return sessions
+      .filter((session) => session.id !== sessionId)
+      .slice(0, 20)
+      .map((session) => {
+        const owner = agents.find((agent) => agent.id === session.agentId);
+        const description = [
+          owner?.name,
+          SESSION_STATUS_META[session.status].label,
+          session.cwd ? workspaceNameFromCwd(session.cwd) : null
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        return { session, owner, description };
+      })
+      .filter(({ session, owner, description }) =>
+        matchesPaletteQuery(paletteQuery, [session.title, session.summary, owner?.name, description])
+      )
+      .map(({ session, description }) => ({
+        key: `task:${session.id}`,
+        label: session.title,
+        description,
+        leading: (
+          <span className="composer__palette-option-icon" data-kind="task" aria-hidden="true">
+            <ClipboardList size={14} />
+          </span>
+        ),
+        title: session.title,
+        searchText: `${session.title} ${description}`,
+        action: { type: 'insert', text: `@${session.title} ` }
+      }));
+  }, [mentionOpen, sessions, agents, sessionId, paletteQuery]);
+
+  const mentionCounts: Record<MentionCategoryKey, number> = {
+    agents: mentionAgentOptions.length,
+    files: pinnedFileOptions.length + workspaceFileOptions.length,
+    workspaces: mentionWorkspaceOptions.length,
+    tasks: mentionTaskOptions.length
+  };
+  const mentionTabs = MENTION_CATEGORIES.map((category) => ({
+    ...category,
+    count: mentionCounts[category.key]
+  }));
+  const activeMentionOptions: MentionOption[] =
+    mentionCategory === 'agents'
+      ? mentionAgentOptions
+      : mentionCategory === 'files'
+        ? [...pinnedFileOptions, ...workspaceFileOptions]
+        : mentionCategory === 'workspaces'
+          ? mentionWorkspaceOptions
+          : mentionTaskOptions;
+  const activeMentionCategoryLabel =
+    MENTION_CATEGORIES.find((category) => category.key === mentionCategory)?.label ?? '智能体';
+  const mentionEmptyText =
+    mentionCategory === 'agents'
+      ? paletteQueryRaw
+        ? `没有匹配「${paletteQueryRaw}」的内置智能体`
+        : '暂无可用内置智能体'
+      : mentionCategory === 'files'
+        ? '暂无可选文件'
+        : mentionCategory === 'workspaces'
+          ? paletteQueryRaw
+            ? `没有匹配「${paletteQueryRaw}」的工作区`
+            : '暂无已添加的工作区'
+          : paletteQueryRaw
+            ? `没有匹配「${paletteQueryRaw}」的会话任务`
+            : '暂无最近会话任务';
+
+  let mentionFilesStatus: ReactNode = null;
+  if (mentionOpen && mentionCategory === 'files') {
+    if (!workspaceCwd?.trim()) {
+      mentionFilesStatus = (
+        <div className="composer__palette-note">当前会话未指定工作区，仅可选择本地文件或文件夹</div>
+      );
+    } else if (workspaceFilesState.status === 'loading' && workspaceFileOptions.length === 0) {
+      mentionFilesStatus = (
+        <div className="composer__palette-status" role="status">
+          <RefreshCw size={12} className="spin" aria-hidden="true" />
+          <span>正在读取工作区文件…</span>
+        </div>
+      );
+    } else if (workspaceFilesState.status === 'error') {
+      mentionFilesStatus = (
+        <div className="composer__palette-status composer__palette-status--error" role="alert">
+          <CircleAlert size={13} aria-hidden="true" />
+          <span className="composer__palette-status-text">
+            {workspaceFilesState.error || '读取工作区文件失败'}
+          </span>
+          <button
+            type="button"
+            className="composer__palette-retry"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => setWorkspaceFilesReloadToken((value) => value + 1)}
+          >
+            重试
+          </button>
+        </div>
+      );
+    } else if (workspaceFilesState.status === 'ready' && workspaceFileOptions.length === 0) {
+      mentionFilesStatus = (
+        <div className="composer__palette-note">
+          {paletteQueryRaw ? `没有匹配「${paletteQueryRaw}」的工作区文件` : '工作区目录为空'}
+        </div>
+      );
+    } else if (workspaceFilesState.status === 'ready' && workspaceFilesState.truncated) {
+      mentionFilesStatus = (
+        <div className="composer__palette-note">仅显示部分工作区文件，输入名称继续筛选</div>
+      );
+    }
+  }
+
+  const resolvedAgentCommands = sessionCommands ?? agentCommandsState?.commands ?? EMPTY_AGENT_COMMANDS;
+  const agentCommandsLoading =
+    paletteKind === 'slash' &&
+    Boolean(agentId) &&
+    sessionCommands === undefined &&
+    (!agentCommandsState ||
+      agentCommandsState.status === 'loading' ||
+      agentCommandsState.status === 'idle');
+  const agentCommandsError =
+    paletteKind === 'slash' &&
+    Boolean(agentId) &&
+    sessionCommands === undefined &&
+    agentCommandsState?.status === 'error'
+      ? agentCommandsState.error || '读取智能体技能失败'
+      : null;
 
   const slashPalette = useMemo((): {
     groups: SlashPaletteGroup[];
@@ -1520,34 +1989,83 @@ function SessionComposer({
       return { groups: [], flat: [] };
     }
     const matches = (item: SlashPaletteItem) =>
-      !paletteQuery ||
-      `${item.name} ${item.description} ${item.keywords.join(' ')}`
-        .toLowerCase()
-        .includes(paletteQuery);
+      matchesPaletteQuery(paletteQuery, [item.name, item.description, item.keywords.join(' ')]);
     const flat: SlashPaletteItem[] = [];
     const groups: SlashPaletteGroup[] = [];
-    const skillEntries = COMPOSER_SKILL_ITEMS.filter(matches).map((item) => {
-      const entry = { index: flat.length, item };
-      flat.push(item);
-      return entry;
-    });
-    if (skillEntries.length > 0) {
-      groups.push({ key: 'skills', label: '技能', entries: skillEntries });
+    const pushGroup = (
+      key: SlashPaletteGroup['key'],
+      label: string,
+      items: ReadonlyArray<SlashPaletteItem>
+    ) => {
+      const entries = items.filter(matches).map((item) => {
+        const entry = { index: flat.length, item };
+        flat.push(item);
+        return entry;
+      });
+      if (entries.length > 0) {
+        groups.push({ key, label, entries });
+      }
+    };
+    pushGroup('skills', '软件技能', COMPOSER_SKILL_ITEMS);
+    if (agentId) {
+      const agentItems = resolvedAgentCommands.map(slashItemFromCommand);
+      let agentStatus: ReactNode = null;
+      if (agentCommandsLoading) {
+        agentStatus = (
+          <div className="composer__palette-status" role="status">
+            <RefreshCw size={12} className="spin" aria-hidden="true" />
+            <span>正在读取{agentName ? ` ${agentName} ` : '智能体'}的技能…</span>
+          </div>
+        );
+      } else if (agentCommandsError) {
+        agentStatus = (
+          <div className="composer__palette-status composer__palette-status--error" role="alert">
+            <CircleAlert size={13} aria-hidden="true" />
+            <span className="composer__palette-status-text">{agentCommandsError}</span>
+            <button
+              type="button"
+              className="composer__palette-retry"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void loadAgentCommands(agentId)}
+            >
+              重试
+            </button>
+          </div>
+        );
+      } else if (agentItems.length === 0 && !paletteQuery) {
+        agentStatus = <div className="composer__palette-note">当前智能体暂未提供技能</div>;
+      }
+      const agentEntries = agentItems.filter(matches).map((item) => {
+        const entry = { index: flat.length, item };
+        flat.push(item);
+        return entry;
+      });
+      if (agentEntries.length > 0 || agentStatus) {
+        groups.push({
+          key: 'agent',
+          label: '智能体技能',
+          ...(agentName ? { meta: agentName } : {}),
+          entries: agentEntries,
+          ...(agentStatus ? { status: agentStatus } : {})
+        });
+      }
     }
-    const mcpEntries = COMPOSER_MCP_ITEMS.filter(matches).map((item) => {
-      const entry = { index: flat.length, item };
-      flat.push(item);
-      return entry;
-    });
-    if (mcpEntries.length > 0) {
-      groups.push({ key: 'mcp', label: 'MCP 服务', entries: mcpEntries });
-    }
+    pushGroup('mcp', 'MCP 服务', COMPOSER_MCP_ITEMS);
     return { groups, flat };
-  }, [paletteKind, paletteQuery]);
+  }, [
+    paletteKind,
+    paletteQuery,
+    agentId,
+    agentName,
+    resolvedAgentCommands,
+    agentCommandsLoading,
+    agentCommandsError,
+    loadAgentCommands
+  ]);
 
   const paletteCount =
     paletteKind === 'mention'
-      ? mentionAgents.length
+      ? activeMentionOptions.length
       : paletteKind === 'slash'
         ? slashPalette.flat.length
         : 0;
@@ -1594,6 +2112,64 @@ function SessionComposer({
     return () => document.removeEventListener('pointerdown', handlePointerDown, true);
   }, [triggerPalette]);
 
+  useEffect(() => {
+    if (paletteKind !== 'slash' || !agentId) return;
+    if (sessionCommands !== undefined) return;
+    if (agentCommandsState) return;
+    void loadAgentCommands(agentId);
+  }, [paletteKind, agentId, sessionCommands, agentCommandsState, loadAgentCommands]);
+
+  useEffect(() => {
+    if (paletteKind !== 'mention' || mentionCategory !== 'files') return;
+    const root = workspaceCwd?.trim() ?? '';
+    if (!root) {
+      setWorkspaceFilesState({ status: 'idle', entries: [], truncated: false });
+      return;
+    }
+    const filesBridge = typeof window !== 'undefined' ? window.api?.files : undefined;
+    if (!filesBridge?.listWorkspace) {
+      setWorkspaceFilesState({
+        status: 'error',
+        entries: [],
+        truncated: false,
+        error: '当前环境无法读取工作区文件'
+      });
+      return;
+    }
+    let disposed = false;
+    const query = paletteQueryRaw;
+    setWorkspaceFilesState((current) => ({
+      status: 'loading',
+      entries: current.entries,
+      truncated: current.truncated
+    }));
+    const timer = window.setTimeout(() => {
+      filesBridge
+        .listWorkspace({ root, ...(query ? { query } : {}) })
+        .then((result) => {
+          if (disposed) return;
+          setWorkspaceFilesState({
+            status: 'ready',
+            entries: result.entries,
+            truncated: result.truncated
+          });
+        })
+        .catch((error: unknown) => {
+          if (disposed) return;
+          setWorkspaceFilesState({
+            status: 'error',
+            entries: [],
+            truncated: false,
+            error: errorText(error)
+          });
+        });
+    }, 140);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, [paletteKind, mentionCategory, workspaceCwd, paletteQueryRaw, workspaceFilesReloadToken]);
+
   const closeTriggerPalette = () => {
     lastPaletteKeyRef.current = '';
     setTriggerPalette(null);
@@ -1626,12 +2202,19 @@ function SessionComposer({
       lastPaletteKeyRef.current = key;
       setPaletteActiveIndex(0);
     }
+    if (
+      candidate.kind === 'mention' &&
+      (triggerPalette?.kind !== 'mention' || triggerPalette.start !== candidate.start)
+    ) {
+      setMentionCategory('agents');
+    }
     setOpenPicker(null);
     setTriggerPalette(candidate);
   };
 
   const insertPaletteText = (state: TriggerPaletteState, insertion: string) => {
-    const nextValue = `${draft.slice(0, state.start)}${insertion}${draft.slice(state.end)}`;
+    const currentDraft = draftRef.current;
+    const nextValue = `${currentDraft.slice(0, state.start)}${insertion}${currentDraft.slice(state.end)}`;
     pendingCaretRef.current = state.start + insertion.length;
     suppressedRef.current = null;
     lastPaletteKeyRef.current = '';
@@ -1639,17 +2222,55 @@ function SessionComposer({
     onDraftChange(nextValue);
   };
 
+  const handleMentionPick = async (state: TriggerPaletteState, mode: 'file' | 'folder') => {
+    const filesBridge = typeof window !== 'undefined' ? window.api?.files : undefined;
+    if (!filesBridge?.pick) {
+      pushToast('当前环境不支持打开本机文件选择器', 'warning');
+      return;
+    }
+    closeTriggerPalette();
+    try {
+      const result = await filesBridge.pick({
+        mode,
+        multiple: false,
+        title: mode === 'folder' ? '选择文件夹' : '选择文件'
+      });
+      if (!mountedRef.current) return;
+      const picked = result.paths[0]?.trim();
+      if (!picked) {
+        inputRef.current?.focus();
+        return;
+      }
+      const insertion = `@${picked} `;
+      const currentDraft = draftRef.current;
+      const nextValue = `${currentDraft.slice(0, state.start)}${insertion}${currentDraft.slice(state.end)}`;
+      pendingCaretRef.current = state.start + insertion.length;
+      suppressedRef.current = null;
+      lastPaletteKeyRef.current = '';
+      onDraftChange(nextValue);
+    } catch (error) {
+      if (mountedRef.current) {
+        pushToast(errorText(error), 'error');
+        inputRef.current?.focus();
+      }
+    }
+  };
+
   const selectPaletteEntry = (index: number) => {
     if (!triggerPalette) return;
     if (triggerPalette.kind === 'mention') {
-      const agent = mentionAgents[index];
-      if (!agent) return;
-      insertPaletteText(triggerPalette, `@${agent.name} `);
+      const option = activeMentionOptions[index];
+      if (!option) return;
+      if (option.action.type === 'pick') {
+        void handleMentionPick(triggerPalette, option.action.mode);
+        return;
+      }
+      insertPaletteText(triggerPalette, option.action.text);
       return;
     }
     const item = slashPalette.flat[index];
     if (!item) return;
-    insertPaletteText(triggerPalette, `/${item.name} `);
+    insertPaletteText(triggerPalette, item.insertion);
   };
 
   const dismissPalette = () => {
@@ -1736,8 +2357,23 @@ function SessionComposer({
       try {
         const buffer = await file.arrayBuffer();
         if (!mountedRef.current) return;
+        const bytes = new Uint8Array(buffer);
         const mimeType = resolveAttachmentMimeType(file, displayName);
-        const classified = classifyAttachmentBytes(new Uint8Array(buffer), mimeType);
+        const classified = classifyAttachmentBytes(bytes, mimeType);
+        let previewResult: { preview?: string; textPreview?: string } = {};
+        try {
+          previewResult = await buildAttachmentPreview({
+            bytes,
+            mimeType,
+            name: displayName,
+            kind: classified.kind,
+            ...(classified.text !== undefined ? { text: classified.text } : {}),
+            ...(classified.data !== undefined ? { data: classified.data } : {})
+          });
+        } catch {
+          previewResult = {};
+        }
+        if (!mountedRef.current) return;
         attachmentSeqRef.current += 1;
         accepted.push({
           id: `att-${Date.now()}-${attachmentSeqRef.current}`,
@@ -1747,6 +2383,8 @@ function SessionComposer({
           kind: classified.kind,
           ...(classified.text !== undefined ? { text: classified.text } : {}),
           ...(classified.data !== undefined ? { data: classified.data } : {}),
+          ...(previewResult.preview ? { preview: previewResult.preview } : {}),
+          ...(previewResult.textPreview ? { textPreview: previewResult.textPreview } : {}),
           ...(localPath ? { path: localPath } : {})
         });
         remaining -= 1;
@@ -1770,6 +2408,70 @@ function SessionComposer({
     const files = event.target.files ? Array.from(event.target.files) : [];
     event.target.value = '';
     void handleSelectedFiles(files);
+  };
+
+  const handleTextareaPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const files: File[] = clipboard.files ? Array.from(clipboard.files) : [];
+    if (files.length === 0 && clipboard.items) {
+      for (const item of Array.from(clipboard.items)) {
+        if (item.kind !== 'file') continue;
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (files.length === 0) return;
+    event.preventDefault();
+    void handleSelectedFiles(files);
+  };
+
+  const handleComposerDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (!transferHasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragActive(true);
+  };
+
+  const handleComposerDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!transferHasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleComposerDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!transferHasFiles(event.dataTransfer)) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragActive(false);
+  };
+
+  const handleComposerDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!transferHasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDragActive(false);
+    const dataTransfer = event.dataTransfer;
+    const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
+    const files: File[] = [];
+    const skippedFolders: string[] = [];
+    if (items.length > 0) {
+      for (const item of items) {
+        if (item.kind !== 'file') continue;
+        const entry = typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
+        if (entry?.isDirectory) {
+          skippedFolders.push(entry.name || '未命名文件夹');
+          continue;
+        }
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    } else {
+      files.push(...Array.from(dataTransfer.files));
+    }
+    if (skippedFolders.length > 0) {
+      pushToast(`暂不支持直接拖入文件夹：${skippedFolders.join('、')}`, 'warning');
+    }
+    if (files.length > 0) void handleSelectedFiles(files);
   };
 
   const handleSubmit = () => {
@@ -1831,6 +2533,26 @@ function SessionComposer({
         dismissPalette();
         return;
       }
+      if (
+        triggerPalette.kind === 'mention' &&
+        (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+      ) {
+        event.preventDefault();
+        const currentIndex = Math.max(
+          0,
+          MENTION_CATEGORIES.findIndex((category) => category.key === mentionCategory)
+        );
+        const delta = event.key === 'ArrowRight' ? 1 : -1;
+        const nextCategory =
+          MENTION_CATEGORIES[
+            (currentIndex + delta + MENTION_CATEGORIES.length) % MENTION_CATEGORIES.length
+          ];
+        if (nextCategory) {
+          setMentionCategory(nextCategory.key);
+          setPaletteActiveIndex(0);
+        }
+        return;
+      }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         if (paletteCount > 0) {
           event.preventDefault();
@@ -1860,40 +2582,90 @@ function SessionComposer({
   };
 
   return (
-    <div className="composer composer--card">
+    <div
+      className={cn('composer composer--card', dragActive && 'is-dragging')}
+      onDragEnter={handleComposerDragEnter}
+      onDragOver={handleComposerDragOver}
+      onDragLeave={handleComposerDragLeave}
+      onDrop={handleComposerDrop}
+    >
+      {dragActive ? (
+        <div className="composer__drop-overlay" data-testid="composer-drop-overlay" aria-hidden="true">
+          <span className="composer__drop-overlay-icon">
+            <Paperclip size={18} />
+          </span>
+          <span className="composer__drop-overlay-title">松开以添加附件</span>
+          <span className="composer__drop-overlay-desc">
+            支持图片、文本与文档，单个不超过 {formatAttachmentSize(COMPOSER_MAX_ATTACHMENT_BYTES)}
+          </span>
+        </div>
+      ) : null}
       {attachments.length > 0 ? (
         <div className="composer__attachments" role="list" aria-label="已添加附件">
-          {attachments.map((attachment) => (
-            <span
-              key={attachment.id}
-              className="composer__attachment"
-              role="listitem"
-              title={`${attachment.mimeType} · ${formatAttachmentSize(attachment.size)}`}
-            >
-              {attachment.kind === 'image' ? (
-                <ImageIcon size={13} className="composer__attachment-icon" aria-hidden="true" />
-              ) : attachment.kind === 'text' ? (
-                <FileText size={13} className="composer__attachment-icon" aria-hidden="true" />
-              ) : (
-                <File size={13} className="composer__attachment-icon" aria-hidden="true" />
-              )}
-              <span className="composer__attachment-name" title={attachment.name}>
-                {attachment.name}
-              </span>
-              <span className="composer__attachment-size">
-                {formatAttachmentSize(attachment.size)}
-              </span>
-              <button
-                type="button"
-                className="composer__attachment-remove"
-                aria-label={`移除附件 ${attachment.name}`}
-                title="移除附件"
-                onClick={() => removeAttachment(attachment.id)}
+          {attachments.map((attachment) => {
+            const isImageCard = attachment.kind === 'image';
+            const previewable = isPreviewableAttachment(attachment);
+            const AttachmentIcon =
+              attachment.kind === 'image'
+                ? ImageIcon
+                : attachment.kind === 'text'
+                  ? FileText
+                  : File;
+            return (
+              <span
+                key={attachment.id}
+                className={cn(
+                  'composer__attachment',
+                  isImageCard && attachment.preview && 'composer__attachment--image'
+                )}
+                role="listitem"
+                title={`${attachment.name} · ${attachment.mimeType} · ${formatAttachmentSize(attachment.size)}`}
               >
-                <X size={12} aria-hidden="true" />
-              </button>
-            </span>
-          ))}
+                {isImageCard && attachment.preview ? (
+                  <button
+                    type="button"
+                    className="composer__attachment-thumb"
+                    aria-label={`预览图片 ${attachment.name}`}
+                    title="点击预览图片"
+                    onClick={() => setPreviewAttachment(attachment)}
+                  >
+                    <img src={attachment.preview} alt={attachment.name} />
+                  </button>
+                ) : (
+                  <span className="composer__attachment-icon" aria-hidden="true">
+                    <AttachmentIcon size={13} />
+                  </span>
+                )}
+                {previewable && !(isImageCard && attachment.preview) ? (
+                  <button
+                    type="button"
+                    className="composer__attachment-name composer__attachment-name--button"
+                    aria-label={`预览附件 ${attachment.name}`}
+                    title={`点击预览 ${attachment.name}`}
+                    onClick={() => setPreviewAttachment(attachment)}
+                  >
+                    {attachment.name}
+                  </button>
+                ) : (
+                  <span className="composer__attachment-name" title={attachment.name}>
+                    {attachment.name}
+                  </span>
+                )}
+                <span className="composer__attachment-size">
+                  {formatAttachmentSize(attachment.size)}
+                </span>
+                <button
+                  type="button"
+                  className="composer__attachment-remove"
+                  aria-label={`移除附件 ${attachment.name}`}
+                  title="移除附件"
+                  onClick={() => removeAttachment(attachment.id)}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              </span>
+            );
+          })}
         </div>
       ) : null}
       {attachmentError ? (
@@ -1907,55 +2679,102 @@ function SessionComposer({
         </div>
       ) : null}
       {triggerPalette ? (
-        <div ref={paletteRef} className="composer__palette" data-kind={triggerPalette.kind}>
-          {paletteCount === 0 ? (
-            <div className="composer__palette-empty" role="status">
-              {triggerPalette.kind === 'mention'
-                ? '暂无可用内置智能体'
-                : '没有匹配的命令或服务'}
+        <div
+          ref={paletteRef}
+          className="composer__palette"
+          data-kind={triggerPalette.kind}
+          data-testid="composer-palette"
+        >
+          {triggerPalette.kind === 'mention' ? (
+            <div className="composer__palette-tabs" role="tablist" aria-label="引用分类">
+              {mentionTabs.map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={mentionCategory === tab.key}
+                  className={cn(
+                    'composer__palette-tab',
+                    mentionCategory === tab.key && 'is-active'
+                  )}
+                  data-category={tab.key}
+                  data-testid={`mention-tab-${tab.key}`}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setMentionCategory(tab.key);
+                    setPaletteActiveIndex(0);
+                  }}
+                >
+                  <span className="composer__palette-tab-label">{tab.label}</span>
+                  <span className="composer__palette-tab-count">{tab.count}</span>
+                </button>
+              ))}
             </div>
-          ) : (
-            <div
-              id={paletteListId}
-              className="composer__palette-list"
-              role="listbox"
-              aria-label={triggerPalette.kind === 'mention' ? '内置智能体' : '技能与 MCP 服务'}
-            >
-              {triggerPalette.kind === 'mention' ? (
-                <div className="composer__palette-group" role="group" aria-label="内置智能体">
-                  <div className="composer__palette-group-label" aria-hidden="true">
-                    内置智能体
+          ) : null}
+          <div className="composer__palette-body">
+            {triggerPalette.kind === 'mention' ? (
+              <>
+                {activeMentionOptions.length > 0 ? (
+                  <div
+                    id={paletteListId}
+                    className="composer__palette-list"
+                    role="listbox"
+                    aria-label={`${activeMentionCategoryLabel}引用`}
+                  >
+                    {activeMentionOptions.map((option, index) => (
+                      <Fragment key={option.key}>
+                        {option.groupLabel &&
+                        option.groupLabel !== activeMentionOptions[index - 1]?.groupLabel ? (
+                          <div className="composer__palette-group-label" aria-hidden="true">
+                            {option.groupLabel}
+                          </div>
+                        ) : null}
+                        <div
+                          id={`${paletteListId}-opt-${index}`}
+                          role="option"
+                          aria-selected={activePaletteIndex === index}
+                          data-palette-index={index}
+                          className={cn(
+                            'composer__palette-option',
+                            activePaletteIndex === index && 'is-active'
+                          )}
+                          title={option.title ?? option.description}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onMouseEnter={() => setPaletteActiveIndex(index)}
+                          onClick={() => selectPaletteEntry(index)}
+                        >
+                          {option.leading}
+                          <span className="composer__palette-option-text">
+                            <span className="composer__palette-option-title">
+                              <span className="composer__palette-name">{option.label}</span>
+                              {option.trailing ?? null}
+                            </span>
+                            <span
+                              className="composer__palette-option-desc"
+                              title={option.description}
+                            >
+                              {option.description}
+                            </span>
+                          </span>
+                        </div>
+                      </Fragment>
+                    ))}
                   </div>
-                  {mentionAgents.map((agent, index) => (
-                    <div
-                      key={agent.id}
-                      id={`${paletteListId}-opt-${index}`}
-                      role="option"
-                      aria-selected={activePaletteIndex === index}
-                      data-palette-index={index}
-                      className={cn(
-                        'composer__palette-option',
-                        activePaletteIndex === index && 'is-active'
-                      )}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onMouseEnter={() => setPaletteActiveIndex(index)}
-                      onClick={() => selectPaletteEntry(index)}
-                    >
-                      <Avatar glyph={agent.glyph} tone={agent.tone} size="sm" />
-                      <span className="composer__palette-option-text">
-                        <span className="composer__palette-option-title">
-                          <span className="composer__palette-name">{agent.name}</span>
-                          <HealthBadge health={agent.health} />
-                        </span>
-                        <span className="composer__palette-option-desc" title={agent.description}>
-                          {agent.description}
-                        </span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                slashPalette.groups.map((group) => (
+                ) : (
+                  <div className="composer__palette-empty" role="status">
+                    {mentionEmptyText}
+                  </div>
+                )}
+                {mentionFilesStatus}
+              </>
+            ) : slashPalette.groups.length > 0 ? (
+              <div
+                id={paletteListId}
+                className="composer__palette-list"
+                role="listbox"
+                aria-label="命令与技能"
+              >
+                {slashPalette.groups.map((group) => (
                   <div
                     key={group.key}
                     className="composer__palette-group"
@@ -1963,8 +2782,12 @@ function SessionComposer({
                     aria-label={group.label}
                   >
                     <div className="composer__palette-group-label" aria-hidden="true">
-                      {group.label}
+                      <span>{group.label}</span>
+                      {group.meta ? (
+                        <span className="composer__palette-group-meta">{group.meta}</span>
+                      ) : null}
                     </div>
+                    {group.status}
                     {group.entries.map(({ index, item }) => {
                       const ItemIcon = item.icon;
                       return (
@@ -1986,7 +2809,9 @@ function SessionComposer({
                             <ItemIcon size={14} />
                           </span>
                           <span className="composer__palette-option-text">
-                            <span className="composer__palette-name">{item.name}</span>
+                            <span className="composer__palette-option-title">
+                              <span className="composer__palette-name">{item.name}</span>
+                            </span>
                             <span
                               className="composer__palette-option-desc"
                               title={item.description}
@@ -1998,10 +2823,48 @@ function SessionComposer({
                       );
                     })}
                   </div>
-                ))
-              )}
-            </div>
-          )}
+                ))}
+              </div>
+            ) : (
+              <div className="composer__palette-empty" role="status">
+                没有匹配的命令或服务
+              </div>
+            )}
+          </div>
+          <div className="composer__palette-foot" aria-hidden="true">
+            {triggerPalette.kind === 'mention' ? (
+              <>
+                <span className="composer__palette-hint">
+                  <kbd>↑↓</kbd>选择
+                </span>
+                <span className="composer__palette-hint">
+                  <kbd>←→</kbd>切换分类
+                </span>
+                <span className="composer__palette-hint">
+                  <kbd>Enter</kbd>
+                  <kbd>Tab</kbd>引用
+                </span>
+                <span className="composer__palette-hint">
+                  <kbd>Esc</kbd>关闭
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="composer__palette-hint">
+                  <kbd>↑↓</kbd>选择
+                </span>
+                <span className="composer__palette-hint">
+                  <kbd>Enter</kbd>选用
+                </span>
+                <span className="composer__palette-hint">
+                  <kbd>Tab</kbd>补全
+                </span>
+                <span className="composer__palette-hint">
+                  <kbd>Esc</kbd>关闭
+                </span>
+              </>
+            )}
+          </div>
         </div>
       ) : null}
       <textarea
@@ -2011,6 +2874,7 @@ function SessionComposer({
         value={draft}
         onChange={handleTextareaChange}
         onKeyDown={handleTextareaKeyDown}
+        onPaste={handleTextareaPaste}
         onSelect={handleTextareaSelect}
         onBlur={() => {
           if (triggerPalette) {
@@ -2124,6 +2988,10 @@ function SessionComposer({
           {starting ? '创建中…' : contextText}
         </span>
       </div>
+      <AttachmentPreviewDialog
+        attachment={previewAttachment}
+        onClose={() => setPreviewAttachment(null)}
+      />
     </div>
   );
 }
@@ -2160,6 +3028,7 @@ function SessionCenter({
   const [continueError, setContinueError] = useState<string | null>(null);
   const [removeConfirm, setRemoveConfirm] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [previewAttachment, setPreviewAttachment] = useState<TimelineAttachment | null>(null);
 
   useEffect(() => {
     if (session.agentId) void loadAgentModels(session.agentId);
@@ -2634,6 +3503,7 @@ function SessionCenter({
                     agent={agent}
                     sessionId={session.id}
                     copyText={segment.item.kind === 'turn_footer' ? (turnCopyTexts.get(segment.item.id) ?? '') : undefined}
+                    onPreviewAttachment={(attachment) => setPreviewAttachment(attachment)}
                   />
                 );
               }
@@ -2731,8 +3601,16 @@ function SessionCenter({
           }
           contextText={contextRatio !== null ? formatPercent(contextRatio) : '—'}
           contextTitle="上下文快照用量"
+          workspaceCwd={session.cwd}
+          agentId={session.agentId}
+          agentName={agent?.name}
+          sessionId={session.id}
         />
       </div>
+      <AttachmentPreviewDialog
+        attachment={previewAttachment}
+        onClose={() => setPreviewAttachment(null)}
+      />
     </div>
   );
 }
@@ -3713,6 +4591,9 @@ function NewSessionCenter({ workspaceCwd }: { workspaceCwd: string | null }) {
           hint="Enter 发送 · Shift+Enter 换行 · 首次发送自动生成会话标题"
           contextText="新会话"
           contextTitle="新会话"
+          workspaceCwd={workspaceCwd}
+          agentId={selectedAgentId}
+          agentName={selectedAgent?.name}
         />
       </div>
     </div>

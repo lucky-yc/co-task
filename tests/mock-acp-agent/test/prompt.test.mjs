@@ -52,6 +52,7 @@ describe('session/prompt on the full profile', () => {
 
     const updates = agent.sessionUpdates(sessionId);
     expect(updates.map((update) => update.sessionUpdate)).toEqual([
+      'available_commands_update',
       'agent_thought_chunk',
       'agent_message_chunk',
       'agent_message_chunk',
@@ -62,9 +63,15 @@ describe('session/prompt on the full profile', () => {
       'usage_update',
       'vendor_future_update'
     ]);
+    expect(updates[0].availableCommands.map((command) => command.name)).toEqual([
+      'goal',
+      'review',
+      'quest',
+      'skill-creator'
+    ]);
 
     // Thought chunk
-    const thought = updates[0];
+    const thought = updates[1];
     expect(thought.content).toEqual({ type: 'text', text: '正在分析请求并准备 mock 响应。' });
     expect(typeof thought.messageId).toBe('string');
 
@@ -81,8 +88,8 @@ describe('session/prompt on the full profile', () => {
     expect(chunks.some((chunk) => chunk.content.text === USER_TEXT)).toBe(true);
 
     // tool_call + tool_call_update pair sharing toolCallId
-    const toolCall = updates[4];
-    const toolCallUpdate = updates[5];
+    const toolCall = updates[5];
+    const toolCallUpdate = updates[6];
     expect(toolCall.sessionUpdate).toBe('tool_call');
     expect(toolCallUpdate.sessionUpdate).toBe('tool_call_update');
     expect(toolCall.toolCallId).toBe('mock-tool-1');
@@ -101,7 +108,7 @@ describe('session/prompt on the full profile', () => {
     expect(toolCallUpdate.rawOutput).toEqual({ ok: true, echo: USER_TEXT });
 
     // plan snapshot
-    const plan = updates[6];
+    const plan = updates[7];
     expect(plan.entries).toEqual([
       { content: '接收并理解请求', priority: 'high', status: 'completed' },
       { content: '执行 mock 工具', priority: 'medium', status: 'completed' },
@@ -109,7 +116,7 @@ describe('session/prompt on the full profile', () => {
     ]);
 
     // usage_update snapshot (exact v1 shape, not accumulated)
-    expect(updates[7]).toEqual({
+    expect(updates[8]).toEqual({
       sessionUpdate: 'usage_update',
       used: 420,
       size: 128000,
@@ -117,7 +124,7 @@ describe('session/prompt on the full profile', () => {
     });
 
     // unknown future vendor update is passed through untouched
-    expect(updates[8]).toEqual({
+    expect(updates[9]).toEqual({
       sessionUpdate: 'vendor_future_update',
       vendorField: 'preserve-me',
       nested: { foo: 'bar', items: [1, 2, 3] }

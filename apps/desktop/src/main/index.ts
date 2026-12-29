@@ -13,6 +13,7 @@ import {
   shell
 } from 'electron';
 import {
+  FILE_PICK_MAX_PATHS,
   IPC_CHANNELS,
   type AppInfo,
   type AppearancePatch,
@@ -448,6 +449,25 @@ async function startDesktopServices(): Promise<void> {
     [IPC_CHANNELS.windowCloseRespond]: (input): WindowCloseResponse => {
       handleWindowCloseResponse(input);
       return input;
+    },
+    [IPC_CHANNELS.filesPick]: async (input) => {
+      const properties: Array<'openFile' | 'openDirectory' | 'multiSelections'> =
+        input.mode === 'folder'
+          ? input.multiple
+            ? ['openDirectory', 'multiSelections']
+            : ['openDirectory']
+          : input.multiple
+            ? ['openFile', 'multiSelections']
+            : ['openFile'];
+      const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      const options: Electron.OpenDialogOptions = {
+        properties,
+        ...(input.title ? { title: input.title } : {})
+      };
+      const result = parent
+        ? await dialog.showOpenDialog(parent, options)
+        : await dialog.showOpenDialog(options);
+      return { paths: result.canceled ? [] : result.filePaths.slice(0, FILE_PICK_MAX_PATHS) };
     },
     ...(runtime ? runtime.handlers : {})
   };

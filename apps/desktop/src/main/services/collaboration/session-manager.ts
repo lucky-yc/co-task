@@ -7,6 +7,8 @@ import {
   canApplyTaskAction,
   deriveSessionTitle,
   isPlaceholderSessionTitle,
+  type AgentCommand,
+  type AgentCommandsOutput,
   type AgentDto,
   type AgentHealthStatus,
   type AgentModelOption,
@@ -61,7 +63,7 @@ import {
   type ReplayConflict
 } from '@cotask/session-import';
 import type { SessionUsageRecorder } from '../usage/usage-service';
-import { AcpEventMapper } from './acp-event-mapper';
+import { AcpEventMapper, normalizeAvailableCommands } from './acp-event-mapper';
 import { buildPromptContentBlocks, promptCapabilitiesFromSnapshot } from './prompt-content';
 import { withExternalAgentAuthHint } from '../external-agents/qodercn-acp';
 import {
@@ -83,13 +85,16 @@ import { decideToolAction, type ToolActionKind, type ToolActionLocation } from '
 import type { ProactiveTaskEvent, ProactiveTaskPatch } from './proactive';
 
 const MAX_EVENT_OUTPUT_CHARS = 64 * 1024;
+const AGENT_COMMANDS_PROBE_TIMEOUT_MS = 1200;
 
 function attachmentMetaList(attachments: readonly SessionAttachmentInput[]): SessionAttachmentMeta[] {
   return attachments.map((attachment) => ({
     kind: attachment.kind,
     name: attachment.name,
     mimeType: attachment.mimeType,
-    size: attachment.size
+    size: attachment.size,
+    ...(attachment.preview !== undefined ? { preview: attachment.preview } : {}),
+    ...(attachment.textPreview !== undefined ? { textPreview: attachment.textPreview } : {})
   }));
 }
 
@@ -1643,6 +1648,70 @@ export class SessionManager {
         { cause: error }
       );
     } finally {
+      if (host) await host.dispose().catch(() => undefined);
+    }
+  }
+
+  /**
+   * Opens a throwaway ACP session to collect the commands/skills the agent
+   * advertises through `available_commands_update`. Used for the `/` palette
+   * before a session exists (or when no persisted update is available).
+   */
+  async listAgentCommands(agentId: string): Promise<AgentCommandsOutput> {
+    const agent = this.store.getAgent(agentId);
+    if (!agent || agent.workspaceId !== this.workspaceId) {
+      throw new AppError('NOT_FOUND', '智能体不存在');
+    }
+    this.assertAgentRunnable(agent);
+    const workspaceRoot = path.resolve(this.workspaceRootForAgent(agent.id));
+    mkdirSync(workspaceRoot, { recursive: true });
+    const env: Record<string, string> = {};
+    if (agent.command === process.execPath) env['ELECTRON_RUN_AS_NODE'] = '1';
+    const provider = findExternalAgentProviderByAgentId(agent.id);
+    if (provider) Object.assign(env, externalAgentProviderEnv(provider.id));
+    let host: AcpHostSession | null = null;
+    let unsubscribe: (() => void) | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      host = await spawnAcpAgent({
+        command: agent.command,
+        args: agent.args,
+        cwd: workspaceRoot,
+        workspaceRoot,
+        env
+      });
+      const state: { commands: AgentCommand[] | null; notify: (() => void) | null } = {
+        commands: null,
+        notify: null
+      };
+      const waitForCommands = new Promise<void>((resolve) => {
+        state.notify = resolve;
+      });
+      unsubscribe = host.onUpdate((update: AcpNormalizedUpdate) => {
+        if (update.kind !== 'available_commands_update') return;
+        state.commands = normalizeAvailableCommands(update.availableCommands);
+        state.notify?.();
+      });
+      await host.initialize();
+      await host.newSession({ cwd: workspaceRoot, mcpServers: [] });
+      if (state.commands === null) {
+        await Promise.race([
+          waitForCommands,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, AGENT_COMMANDS_PROBE_TIMEOUT_MS);
+          })
+        ]);
+      }
+      return { agentId: agent.id, commands: state.commands ?? [] };
+    } catch (error) {
+      throw new AppError(
+        'INTERNAL',
+        `读取智能体技能失败：${this.withAgentAuthHint(agent.id, describeError(error))}`,
+        { cause: error }
+      );
+    } finally {
+      if (timer) clearTimeout(timer);
+      unsubscribe?.();
       if (host) await host.dispose().catch(() => undefined);
     }
   }

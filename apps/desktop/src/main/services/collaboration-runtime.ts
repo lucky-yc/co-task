@@ -46,6 +46,7 @@ import { SessionManager } from './collaboration/session-manager';
 import { SessionSyncService } from './collaboration/session-sync-service';
 import { agentWorkspaceDirName } from './collaboration/agent-workspace';
 import { ContextPackService, deriveContextPackTaskTitle } from './collaboration/context-pack';
+import { listWorkspaceFiles } from './collaboration/files-service';
 import { UsageService } from './usage/usage-service';
 import { DraftService } from './drafts/draft-service';
 import { readLlmConfigFromEnv } from './drafts/llm-client';
@@ -600,6 +601,8 @@ export async function createCollaborationRuntime(
     },
     [IPC_CHANNELS.agentsProbe]: async (input) => ({ agent: await sessionManager.probeAgent(input.agentId) }),
     [IPC_CHANNELS.agentsModels]: (input) => sessionManager.listAgentModels(input.agentId),
+    [IPC_CHANNELS.agentsCommands]: (input) => sessionManager.listAgentCommands(input.agentId),
+    [IPC_CHANNELS.filesListWorkspace]: (input) => listWorkspaceFiles(input),
     [IPC_CHANNELS.externalAgentsList]: () => externalAgentService.list(),
     [IPC_CHANNELS.externalAgentsDetect]: async (input) => ({
       agent: await externalAgentService.detect(input.providerId, { force: true })

@@ -3,6 +3,7 @@ import {
   deriveSessionTitle,
   describeDraftDate,
   isPlaceholderSessionTitle,
+  type AgentCommand,
   type SessionAttachmentInput,
   type SessionDto,
   type SessionEventEnvelope,
@@ -50,6 +51,7 @@ import {
 } from './fixtures/data';
 import { formatTimestampLabel } from './lib/format';
 import {
+  extractSessionCommands,
   mapAgentDto,
   mapInboxItemDto,
   mapProactiveRecords,
@@ -104,6 +106,12 @@ export interface AgentModelsState {
   status: 'idle' | 'loading' | 'ready' | 'error';
   models: AgentModelOption[];
   currentModelId?: string;
+  error?: string;
+}
+
+export interface AgentCommandsState {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  commands: AgentCommand[];
   error?: string;
 }
 
@@ -169,6 +177,10 @@ export interface PrototypeState {
   sources: InboxSource[];
   agents: Agent[];
   agentModels: Record<string, AgentModelsState>;
+  /** Agent-advertised commands/skills per session, captured from persisted ACP events. */
+  sessionCommands: Record<string, AgentCommand[]>;
+  /** Probe results for the `/` palette before a session exists. */
+  agentCommands: Record<string, AgentCommandsState>;
   drafts: ProactiveDraft[];
   audits: AuditRecord[];
   todos: TodoItem[];
@@ -204,6 +216,7 @@ export interface PrototypeState {
   archiveSession: (sessionId: string) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
   loadAgentModels: (agentId: string) => Promise<void>;
+  loadAgentCommands: (agentId: string) => Promise<void>;
   cancelTurn: (sessionId: string) => Promise<void>;
   importDiscoveredSessions: (agentId: string, discoveredIds: string[]) => string[];
 
@@ -279,7 +292,9 @@ function attachmentMetaList(attachments: readonly SessionAttachmentInput[]): Tim
     kind: attachment.kind,
     name: attachment.name,
     mimeType: attachment.mimeType,
-    size: attachment.size
+    size: attachment.size,
+    ...(attachment.preview !== undefined ? { preview: attachment.preview } : {}),
+    ...(attachment.textPreview !== undefined ? { textPreview: attachment.textPreview } : {})
   }));
 }
 
@@ -366,6 +381,8 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     sources: hasLiveBridge ? [] : cloneInitial(INBOX_SOURCES),
     agents: hasLiveBridge ? [] : cloneInitial(AGENTS),
     agentModels: {},
+    sessionCommands: {},
+    agentCommands: {},
     drafts: hasLiveBridge ? [] : cloneInitial(PROACTIVE_DRAFTS),
     audits: hasLiveBridge ? [] : cloneInitial(AUDIT_RECORDS),
     todos: hasLiveBridge ? [] : cloneInitial(TODOS),
@@ -1046,6 +1063,27 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         models: DEFAULT_FIXTURE_MODELS,
         currentModelId: current
       });
+    },
+
+    loadAgentCommands: async (agentId) => {
+      if (!agentId) return;
+      const existing = get().agentCommands[agentId];
+      if (existing && (existing.status === 'loading' || existing.status === 'ready')) return;
+      const setState = (state: AgentCommandsState): void => {
+        set((current) => ({ agentCommands: { ...current.agentCommands, [agentId]: state } }));
+      };
+      setState({ status: 'loading', commands: [] });
+      const api = getApi();
+      if (api) {
+        try {
+          const result = await api.agents.commands({ agentId });
+          setState({ status: 'ready', commands: result.commands });
+        } catch (error) {
+          setState({ status: 'error', commands: [], error: errorMessage(error) });
+        }
+        return;
+      }
+      setState({ status: 'ready', commands: [] });
     },
 
     cancelTurn: async (sessionId) => {
@@ -1962,10 +2000,14 @@ async function refreshScopes(api: CotaskApi, scopes: WorkspaceChangeScope[]): Pr
   if (sessionsDtos) {
     update.sessions = sessions;
     const timelines = { ...prev.timelines };
+    const sessionCommands = { ...prev.sessionCommands };
     for (const dto of sessionsDtos) {
       timelines[dto.id] = mapSessionEvents(dto.id, liveEvents[dto.id] ?? []);
+      const commands = extractSessionCommands(liveEvents[dto.id] ?? []);
+      if (commands) sessionCommands[dto.id] = commands;
     }
     update.timelines = timelines;
+    update.sessionCommands = sessionCommands;
   }
   if (agentsRes) {
     update.agents = agents;
@@ -2008,12 +2050,21 @@ function scheduleRefresh(scopes: WorkspaceChangeScope[]): void {
 
 function handleSessionEvent(envelope: SessionEventEnvelope): void {
   const events = mergeLiveEvents(envelope.sessionId, [envelope]);
-  usePrototypeStore.setState((state) => ({
-    timelines: {
-      ...state.timelines,
-      [envelope.sessionId]: mapSessionEvents(envelope.sessionId, events)
+  usePrototypeStore.setState((state) => {
+    const next: Partial<PrototypeState> = {
+      timelines: {
+        ...state.timelines,
+        [envelope.sessionId]: mapSessionEvents(envelope.sessionId, events)
+      }
+    };
+    if (envelope.type === 'session.commands_updated') {
+      const commands = extractSessionCommands(events);
+      if (commands) {
+        next.sessionCommands = { ...state.sessionCommands, [envelope.sessionId]: commands };
+      }
     }
-  }));
+    return next;
+  });
   if (SESSION_REFRESH_EVENTS.has(envelope.type)) {
     scheduleRefresh(['tasks', 'sessions', 'agents', 'proactive']);
   }
@@ -2071,9 +2122,12 @@ async function hydrateAll(api: CotaskApi): Promise<void> {
     now
   });
   const timelines: Record<string, TimelineItem[]> = {};
+  const sessionCommands: Record<string, AgentCommand[]> = {};
   const ids = new Set<string>([...sessionsDtos.map((dto) => dto.id), ...Object.keys(liveEvents)]);
   for (const id of ids) {
     timelines[id] = mapSessionEvents(id, liveEvents[id] ?? []);
+    const commands = extractSessionCommands(liveEvents[id] ?? []);
+    if (commands) sessionCommands[id] = commands;
   }
   const partialFailure = [tasksRes, projectsRes, agentsRes, sessionsRes, proactiveRes, sourcesRes, inboxRes].some(
     (item) => item === null
@@ -2085,6 +2139,7 @@ async function hydrateAll(api: CotaskApi): Promise<void> {
     todos: todoItemsFromTasks(taskDtos, new Date(now)),
     sessions,
     timelines,
+    sessionCommands,
     agents,
     projects,
     sources: sourcesRes ? sourcesRes.sources.map((dto) => mapSourceDto(dto, now)) : [],

@@ -163,6 +163,10 @@ export {
 } from './onboarding.js';
 
 export {
+  AGENT_COMMAND_DESCRIPTION_MAX_LENGTH,
+  AGENT_COMMAND_HINT_MAX_LENGTH,
+  AGENT_COMMAND_NAME_MAX_LENGTH,
+  AGENT_COMMANDS_MAX_COUNT,
   AGENT_HEALTH_STATUSES,
   AGENT_MODEL_ID_MAX_LENGTH,
   AGENT_PERMISSION_MODES,
@@ -170,6 +174,9 @@ export {
   DEFAULT_AGENT_PERMISSION_MODE,
   DEFAULT_PROACTIVE_DAILY_LIMIT,
   MAX_PROACTIVE_DAILY_LIMIT,
+  agentCommandSchema,
+  agentCommandsInputSchema,
+  agentCommandsOutputSchema,
   agentCreateInputSchema,
   agentDtoSchema,
   agentHealthSchema,
@@ -180,6 +187,9 @@ export {
   agentPermissionModeSchema,
   agentProbeInputSchema,
   agentUpdateInputSchema,
+  type AgentCommand,
+  type AgentCommandsInput,
+  type AgentCommandsOutput,
   type AgentCreateInput,
   type AgentDto,
   type AgentHealthStatus,
@@ -193,6 +203,26 @@ export {
 } from './agents.js';
 
 export {
+  FILE_PICK_MAX_PATHS,
+  FILE_PICK_MODES,
+  WORKSPACE_FILE_KINDS,
+  WORKSPACE_FILES_MAX_ENTRIES,
+  filesListWorkspaceInputSchema,
+  filesListWorkspaceOutputSchema,
+  filesPickInputSchema,
+  filesPickOutputSchema,
+  workspaceFileEntrySchema,
+  workspaceFileKindSchema,
+  type FilePickMode,
+  type FilesListWorkspaceInput,
+  type FilesListWorkspaceOutput,
+  type FilesPickInput,
+  type FilesPickOutput,
+  type WorkspaceFileEntry,
+  type WorkspaceFileKind
+} from './files.js';
+
+export {
   DEFAULT_SESSION_TITLE,
   PERMISSION_DECISIONS,
   SESSION_ATTACHMENT_KINDS,
@@ -201,6 +231,8 @@ export {
   SESSION_ATTACHMENT_MAX_COUNT,
   SESSION_ATTACHMENT_MAX_TEXT_LENGTH,
   SESSION_ATTACHMENT_MAX_TOTAL_BYTES,
+  SESSION_ATTACHMENT_PREVIEW_MAX_LENGTH,
+  SESSION_ATTACHMENT_TEXT_PREVIEW_MAX_LENGTH,
   SESSION_ORIGINS,
   SESSION_RESUME_MODES,
   SESSION_STATUSES,

@@ -186,6 +186,8 @@ export interface TimelineAttachment {
   name: string;
   mimeType: string;
   size: number;
+  preview?: string;
+  textPreview?: string;
 }
 
 export type TimelineItem =
