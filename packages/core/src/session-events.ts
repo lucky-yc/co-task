@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AppError } from './errors.js';
+import { SESSION_ATTACHMENT_MAX_COUNT, sessionAttachmentMetaSchema } from './sessions.js';
 
 export const SESSION_EVENT_ORIGINS = ['local', 'acp_live', 'acp_replay'] as const;
 export type SessionEventOrigin = (typeof SESSION_EVENT_ORIGINS)[number];
@@ -73,7 +74,8 @@ export const sessionEventPayloadSchemas = {
       role: roleSchema,
       messageId: z.string().min(1),
       text: z.string().optional(),
-      stopReason: z.string().nullable().optional()
+      stopReason: z.string().nullable().optional(),
+      attachments: z.array(sessionAttachmentMetaSchema).max(SESSION_ATTACHMENT_MAX_COUNT).optional()
     })
     .strict(),
   'thought.delta': z
@@ -463,11 +465,13 @@ export function reduceSessionEvents(
         const messageId = String(payload['messageId']);
         const text = payload['text'];
         const stopReason = payload['stopReason'];
+        const attachments = payload['attachments'];
         touchItem(kind, messageId, event, (current) => ({
           ...(typeof text === 'string' ? { text } : {}),
           data: definedEntries({
             ...(current?.data ?? {}),
-            ...(stopReason !== undefined ? { stopReason } : {})
+            ...(stopReason !== undefined ? { stopReason } : {}),
+            ...(Array.isArray(attachments) ? { attachments } : {})
           })
         }));
         break;

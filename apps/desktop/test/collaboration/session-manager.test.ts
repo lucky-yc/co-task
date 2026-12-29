@@ -9,6 +9,7 @@ import {
   type AgentDto,
   type AgentPermissionMode,
   type ExternalAgentRuntimeSettings,
+  type SessionAttachmentInput,
   type SessionDto,
   type SessionEventEnvelope,
   type TaskDto,
@@ -175,6 +176,7 @@ async function startSession(
   input: {
     agentId?: string;
     prompt?: string;
+    attachments?: readonly SessionAttachmentInput[];
     cwd?: string | null;
     permissionMode?: AgentPermissionMode;
     model?: string;
@@ -2365,6 +2367,131 @@ describe('SessionManager with the mock ACP agent', () => {
 
     const noPrompt = await h.manager.startSession({ taskId: h.taskId });
     expect(noPrompt.title).toBe('整理会议纪要');
+  }, 30000);
+
+  it('delivers image, text and binary attachments to ACP prompt blocks and records metadata', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    const imageData = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64');
+    const imagePath = path.join(h.tempRoot, 'diagram.png');
+    const placeholderTask = h.store.proactive.createTask(
+      { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, title: '新会话 · 待补充', assigneeAgentId: h.agentId },
+      { type: 'user' }
+    );
+    const attachments: SessionAttachmentInput[] = [
+      {
+        kind: 'image',
+        name: 'diagram.png',
+        mimeType: 'image/png',
+        size: 4,
+        data: imageData,
+        path: imagePath
+      },
+      {
+        kind: 'text',
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        size: 13,
+        text: '登录流程缺陷说明',
+        path: path.join(h.tempRoot, 'notes.txt')
+      }
+    ];
+    const session = await h.manager.startSession({
+      taskId: placeholderTask.id,
+      agentId: h.agentId,
+      attachments
+    });
+    expect(session.title.startsWith('diagram.png')).toBe(true);
+    const completed = await waitForTurn(h, session.id);
+    expect(completed.payload).toMatchObject({ stopReason: 'end_turn' });
+    const promptText = deltaText(h, session.id);
+    expect(promptText).toContain(
+      'mock-agent 已接收附件：image:image/png、resource:text/plain:text'
+    );
+
+    const userPayloads = payloadsOf<{
+      role: string;
+      text?: string;
+      attachments?: Array<{ kind: string; name: string; mimeType: string; size: number }>;
+    }>(h, session.id, 'message.completed').filter((payload) => payload.role === 'user');
+    expect(userPayloads).toHaveLength(1);
+    expect(userPayloads[0]).toMatchObject({
+      role: 'user',
+      text: '',
+      attachments: [
+        { kind: 'image', name: 'diagram.png', mimeType: 'image/png', size: 4 },
+        { kind: 'text', name: 'notes.txt', mimeType: 'text/plain', size: 13 }
+      ]
+    });
+  }, 30000);
+
+  it('sends attachment-only follow-ups and derives placeholder titles from attachment names', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    const placeholderTask = h.store.proactive.createTask(
+      { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, title: '新会话 · 待补充', assigneeAgentId: h.agentId },
+      { type: 'user' }
+    );
+    const pending = await h.manager.startSession({ taskId: placeholderTask.id });
+    expect(pending.title).toBe('新会话 · 待补充');
+    const active = await h.manager.sendMessage(pending.id, '', [
+      {
+        kind: 'image',
+        name: 'screenshot.webp',
+        mimeType: 'image/webp',
+        size: 4,
+        data: Buffer.from([1, 2, 3, 4]).toString('base64')
+      }
+    ]);
+    expect(active.title).toBe('screenshot.webp');
+    await waitForTurn(h, pending.id);
+    expect(deltaText(h, pending.id)).toContain('mock-agent 已接收附件：image:image/webp');
+  }, 30000);
+
+  it('uses resource_link or text fallback for agents without prompt capabilities', async () => {
+    const h = await createHarness({
+      mode: 'full_access',
+      agentArgs: ['--profile', 'unsupported']
+    });
+    const imageWithPath = await h.manager.startSession({
+      taskId: h.taskId,
+      prompt: '附件请查收',
+      attachments: [
+        {
+          kind: 'image',
+          name: 'diagram.png',
+          mimeType: 'image/png',
+          size: 4,
+          data: Buffer.from([1, 2, 3, 4]).toString('base64'),
+          path: path.join(h.tempRoot, 'diagram.png')
+        }
+      ]
+    });
+    await waitForTurn(h, imageWithPath.id);
+    expect(deltaText(h, imageWithPath.id)).toContain(
+      'mock-agent 已接收附件：resource_link:diagram.png:image/png'
+    );
+
+    const noPathTask = h.store.proactive.createTask(
+      { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, title: '无路径附件', assigneeAgentId: h.agentId },
+      { type: 'user' }
+    );
+    const noPath = await h.manager.startSession({
+      taskId: noPathTask.id,
+      prompt: '附件请查收',
+      attachments: [
+        {
+          kind: 'binary',
+          name: 'data.bin',
+          mimeType: 'application/octet-stream',
+          size: 4,
+          data: Buffer.from([1, 2, 3, 4]).toString('base64')
+        }
+      ]
+    });
+    await waitForTurn(h, noPath.id);
+    const fallbackText = deltaText(h, noPath.id);
+    expect(fallbackText).toContain('data.bin');
+    expect(fallbackText).toContain('未声明支持该类型的内嵌内容');
+    expect(fallbackText).not.toContain('mock-agent 已接收附件');
   }, 30000);
 
   it('persists null cwd for recent tasks and validates custom workspace directories', async () => {

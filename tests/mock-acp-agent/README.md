@@ -245,7 +245,9 @@ Draft 能力，mock 不检查客户端能力，仅当启动时传入 `--emit-dra
 4. **新会话不进入 `session/list`**：`session/new` 创建的会话用于 prompt/slow/cancel 测试，列表始终只含 3 个夹具。
 5. **`session/close` 只在 `full` profile 声明**（`sessionCapabilities.close`）；其它 profile 调用返回 `-32601`。
 6. **`session/load` 的 `cwd`**：未传 `cwd` 时沿用会话已有 `cwd`（来自上次 list/load/resume 或 `MOCK_ACP_DEFAULT_CWD`）。
-7. **`prompt` 输入**：非文本块（image/audio/resource 等）被忽略；`agent_message_chunk` 的文本为三个 chunk 顺序拼接。
+7. **`prompt` 输入**：文本块按顺序用 `\n` 拼接；非文本块（image/audio/resource/resource_link 等）不参与命令触发判断，
+   普通回复会额外输出一个 `agent_message_chunk` 汇总收到的附件类型（`（mock-agent 已接收附件：...）`），便于断言 ACP 投递。
+   仅含文本块时 `agent_message_chunk` 的文本仍为三个 chunk 顺序拼接。
 8. **slow 模式取消后不再发送收尾 chunk**：直接以 `{ stopReason: 'cancelled' }` 结束（规范允许“可选发送最终 chunk”）。
 9. **`initialize` 可重复调用**：每次都会按当前 profile 重新返回能力并更新客户端能力记录；不做拒绝。
 10. **JSON-RPC 批量请求不支持**（数组 → `-32600`）；每帧必须单行且以 `\n` 结尾。

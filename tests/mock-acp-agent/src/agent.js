@@ -18,6 +18,36 @@ import { runMockAgentToolCall } from './mcp-client.js';
 /** Timestamp used for newly created sessions (deterministic, never "now"). */
 const NEW_SESSION_UPDATED_AT = '2026-12-25T00:00:00.000Z';
 
+function summarizePromptAttachments(blocks) {
+  const parts = [];
+  for (const block of blocks) {
+    if (!block || block.type === 'text') {
+      continue;
+    }
+    switch (block.type) {
+      case 'image':
+        parts.push(`image:${block.mimeType ?? 'unknown'}`);
+        break;
+      case 'audio':
+        parts.push(`audio:${block.mimeType ?? 'unknown'}`);
+        break;
+      case 'resource': {
+        const resource = block.resource ?? {};
+        const kind = typeof resource.text === 'string' ? 'text' : 'blob';
+        parts.push(`resource:${resource.mimeType ?? 'unknown'}:${kind}`);
+        break;
+      }
+      case 'resource_link':
+        parts.push(`resource_link:${block.name ?? 'unknown'}:${block.mimeType ?? 'unknown'}`);
+        break;
+      default:
+        parts.push(String(block.type ?? 'unknown'));
+        break;
+    }
+  }
+  return parts.join('、');
+}
+
 /** JSON-RPC error codes mirroring @agentclientprotocol/sdk conventions. */
 const ERROR_PARSE = -32700;
 const ERROR_INVALID_REQUEST = -32600;
@@ -989,6 +1019,7 @@ export class MockAcpAgent {
       .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
       .map((block) => block.text)
       .join('\n');
+    const attachmentNotice = summarizePromptAttachments(params.prompt);
     const trimmed = text.trim();
     const ping = /^ping$/i.test(trimmed);
     const crash = /^\/crash$/i.test(trimmed);
@@ -1023,7 +1054,9 @@ export class MockAcpAgent {
     });
     session.turn = turn;
     this.turns.set(turn.id, turn);
-    this.log(`session/prompt ${sessionId} (turn=${turn.id}, slow=${slow}, chars=${text.length})`);
+    this.log(
+      `session/prompt ${sessionId} (turn=${turn.id}, slow=${slow}, chars=${text.length}${attachmentNotice ? `, attachments=${attachmentNotice}` : ''})`
+    );
 
     try {
       let stopReason;
@@ -1044,7 +1077,7 @@ export class MockAcpAgent {
       } else if (slow) {
         stopReason = await this.runSlowTurn(turn, session, text);
       } else {
-        stopReason = await this.runNormalTurn(turn, session, text);
+        stopReason = await this.runNormalTurn(turn, session, text, attachmentNotice);
       }
       this.log(`session/prompt ${sessionId} (turn=${turn.id}) -> ${stopReason}`);
       return { stopReason };
@@ -1252,8 +1285,8 @@ export class MockAcpAgent {
     }
   }
 
-  async runNormalTurn(turn, session, text) {
-    const updates = buildPromptStreamUpdates(turn.id, text);
+  async runNormalTurn(turn, session, text, attachmentNotice = '') {
+    const updates = buildPromptStreamUpdates(turn.id, text, attachmentNotice);
     for (const update of updates) {
       if (turn.cancelled) {
         return 'cancelled';

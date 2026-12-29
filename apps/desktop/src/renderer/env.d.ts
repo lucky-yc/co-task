@@ -35,6 +35,7 @@ import type {
   OnboardingState,
   PermissionDecision,
   ProjectDto,
+  SessionAttachmentInput,
   SessionCancelImportInput,
   SessionContextPackDto,
   SessionContextPackInput,
@@ -178,7 +179,7 @@ declare global {
     start(input: SessionStartInput): Promise<{ session: SessionDto }>;
     update(input: SessionUpdateInput): Promise<{ session: SessionDto }>;
     remove(input: { sessionId: string }): Promise<{ deleted: true }>;
-    send(input: { sessionId: string; text: string }): Promise<{ session: SessionDto }>;
+    send(input: { sessionId: string; text: string; attachments?: SessionAttachmentInput[] }): Promise<{ session: SessionDto }>;
     cancel(input: { sessionId: string }): Promise<{ session: SessionDto }>;
     recover(input: { sessionId: string }): Promise<{ session: SessionDto }>;
     respondPermission(input: {
@@ -258,6 +259,10 @@ declare global {
     respond(response: WindowCloseResponse): Promise<WindowCloseResponse>;
   }
 
+  interface CotaskFilesBridge {
+    getPathForFile(file: File): string;
+  }
+
   interface CotaskApi {
     platform: string;
     versions: {
@@ -281,6 +286,7 @@ declare global {
     inbox: CotaskInboxBridge;
     workspace: CotaskWorkspaceBridge;
     windowClose: CotaskWindowCloseBridge;
+    files: CotaskFilesBridge;
   }
 
   interface Window {

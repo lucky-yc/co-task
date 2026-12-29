@@ -471,6 +471,38 @@ describe('slow mode and cancellation', () => {
   });
 });
 
+describe('session/prompt non-text content blocks', () => {
+  it('acknowledges image, resource and resource_link blocks alongside text', async () => {
+    const { agent } = await startInitialized({ profile: 'unsupported' });
+    track(agent);
+    const { sessionId } = await agent.request('session/new', { cwd: TEST_CWD, mcpServers: [] });
+    const result = await agent.request('session/prompt', {
+      sessionId,
+      prompt: [
+        { type: 'text', text: '请查看附件' },
+        { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' },
+        {
+          type: 'resource_link',
+          uri: 'file:///tmp/notes.txt',
+          name: 'notes.txt',
+          mimeType: 'text/plain'
+        },
+        {
+          type: 'resource',
+          resource: { uri: 'file:///tmp/a.txt', mimeType: 'text/plain', text: 'abc' }
+        }
+      ]
+    });
+    expect(result).toEqual({ stopReason: 'end_turn' });
+    const chunks = textChunks(agent.sessionUpdates(sessionId)).map((chunk) => chunk.content.text);
+    const joined = chunks.join('');
+    expect(joined).toContain('mock agent 收到消息：请查看附件');
+    expect(joined).toContain(
+      '（mock-agent 已接收附件：image:image/png、resource_link:notes.txt:text/plain、resource:text/plain:text）'
+    );
+  });
+});
+
 describe('session/prompt error handling', () => {
   it('rejects unknown sessions and closed sessions with -32002', async () => {
     const { agent } = await startInitialized({ profile: 'full', clientCapabilities: {} });

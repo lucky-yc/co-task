@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AcpNormalizedUpdate } from '@cotask/acp-host';
-import type { SessionEventInput } from '@cotask/core';
+import type { SessionAttachmentMeta, SessionEventInput } from '@cotask/core';
 import { redactSensitive } from './redact';
 
 function uniqueFallbackId(prefix: string): string {
@@ -219,11 +219,25 @@ export class AcpEventMapper {
     return events;
   }
 
-  userMessage(text: string): SessionEventInput {
+  userMessage(text: string, attachments: readonly SessionAttachmentMeta[] = []): SessionEventInput {
     return {
       origin: this.origin,
       type: 'message.completed',
-      payload: { role: 'user', messageId: `user-${randomUUID()}`, text }
+      payload: defined({
+        role: 'user',
+        messageId: `user-${randomUUID()}`,
+        text,
+        ...(attachments.length > 0
+          ? {
+              attachments: attachments.map((attachment) => ({
+                kind: attachment.kind,
+                name: attachment.name,
+                mimeType: attachment.mimeType,
+                size: attachment.size
+              }))
+            }
+          : {})
+      })
     };
   }
 }

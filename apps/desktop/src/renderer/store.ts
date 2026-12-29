@@ -3,6 +3,7 @@ import {
   deriveSessionTitle,
   describeDraftDate,
   isPlaceholderSessionTitle,
+  type SessionAttachmentInput,
   type SessionDto,
   type SessionEventEnvelope,
   type TaskDraft,
@@ -25,6 +26,7 @@ import type {
   Session,
   Task,
   TaskSourceType,
+  TimelineAttachment,
   TimelineItem,
   TodoItem,
   UsageRecord
@@ -85,6 +87,7 @@ export interface SourceConfigInput {
 
 export interface StartSessionOptions {
   prompt?: string;
+  attachments?: SessionAttachmentInput[];
   /** `undefined` keeps the agent workspace cwd; `null`/empty creates a session without workspace directory. */
   cwd?: string | null;
   permissionMode?: PermissionMode;
@@ -186,7 +189,11 @@ export interface PrototypeState {
   /* session permissions & conversation */
   resolvePermission: (sessionId: string, eventId: string, decision: UiPermissionDecision) => Promise<void>;
   replyToQuestion: (sessionId: string, text: string) => Promise<void>;
-  sendMessage: (sessionId: string, text: string) => Promise<void>;
+  sendMessage: (
+    sessionId: string,
+    text: string,
+    attachments?: SessionAttachmentInput[]
+  ) => Promise<void>;
   startSession: (agentId: string, options?: StartSessionOptions) => Promise<string>;
   recoverSession: (sessionId: string) => Promise<void>;
   updateSessionSettings: (
@@ -267,6 +274,21 @@ function todosFromTasks(tasks: Task[]): TodoItem[] {
   );
 }
 
+function attachmentMetaList(attachments: readonly SessionAttachmentInput[]): TimelineAttachment[] {
+  return attachments.map((attachment) => ({
+    kind: attachment.kind,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    size: attachment.size
+  }));
+}
+
+function attachmentTitleSource(attachments: readonly SessionAttachmentInput[]): string {
+  const first = attachments[0];
+  if (!first) return '';
+  return attachments.length > 1 ? `${first.name} 等 ${attachments.length} 个附件` : first.name;
+}
+
 function newIdempotencyKey(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `${prefix}-${crypto.randomUUID()}`;
@@ -310,9 +332,18 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     }));
   };
 
-  const sendLiveMessage = async (api: CotaskApi, sessionId: string, text: string): Promise<boolean> => {
+  const sendLiveMessage = async (
+    api: CotaskApi,
+    sessionId: string,
+    text: string,
+    attachments?: SessionAttachmentInput[]
+  ): Promise<boolean> => {
     try {
-      await api.sessions.send({ sessionId, text });
+      await api.sessions.send({
+        sessionId,
+        text,
+        ...(attachments && attachments.length > 0 ? { attachments } : {})
+      });
       await refreshScopes(api, ['tasks', 'sessions']);
       return true;
     } catch (error) {
@@ -753,14 +784,15 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       pushToast('回复已发送，智能体继续执行', 'success');
     },
 
-    sendMessage: async (sessionId, text) => {
+    sendMessage: async (sessionId, text, attachments) => {
       const trimmed = text.trim();
-      if (!trimmed) {
+      const files = attachments ?? [];
+      if (!trimmed && files.length === 0) {
         return;
       }
       const api = getApi();
       if (api) {
-        await sendLiveMessage(api, sessionId, trimmed);
+        await sendLiveMessage(api, sessionId, trimmed, files);
         return;
       }
       const state = get();
@@ -768,7 +800,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       if (!session) {
         return;
       }
-      if (session.status === 'waiting_user' && session.pendingQuestion) {
+      if (files.length === 0 && session.status === 'waiting_user' && session.pendingQuestion) {
         await get().replyToQuestion(sessionId, trimmed);
         return;
       }
@@ -776,13 +808,19 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       const isFirstPrompt =
         !existingTimeline.some((item) => item.kind === 'user_message') &&
         isPlaceholderSessionTitle(session.title);
+      const titleSource = trimmed || attachmentTitleSource(files);
       patchTimeline(sessionId, (items) => [
         ...items,
-        { kind: 'user_message', id: nextId('ev_user'), text: trimmed }
+        {
+          kind: 'user_message',
+          id: nextId('ev_user'),
+          text: trimmed,
+          ...(files.length > 0 ? { attachments: attachmentMetaList(files) } : {})
+        }
       ]);
       patchSession(sessionId, (item) => ({
         ...item,
-        ...(isFirstPrompt ? { title: deriveSessionTitle(trimmed) } : {}),
+        ...(isFirstPrompt ? { title: deriveSessionTitle(titleSource) } : {}),
         status: 'running',
         updatedLabel: '刚刚'
       }));
@@ -790,10 +828,16 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
 
     startSession: async (agentId, options) => {
       const prompt = options?.prompt?.trim() ?? '';
+      const attachments = options?.attachments ?? [];
+      const attachmentTitle = attachmentTitleSource(attachments);
       const api = getApi();
       if (api) {
         try {
-          const title = prompt ? deriveSessionTitle(prompt) : '新会话';
+          const title = prompt
+            ? deriveSessionTitle(prompt)
+            : attachmentTitle
+              ? deriveSessionTitle(attachmentTitle)
+              : '新会话';
           const created = await api.tasks.create({
             title,
             ...(agentId ? { assigneeAgentId: agentId } : {})
@@ -802,6 +846,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
             taskId: created.task.id,
             ...(agentId ? { agentId } : {}),
             ...(prompt ? { prompt } : {}),
+            ...(attachments.length > 0 ? { attachments } : {}),
             ...(options && 'cwd' in options ? { cwd: options.cwd && options.cwd.trim() ? options.cwd : null } : {}),
             ...(options?.permissionMode ? { permissionMode: options.permissionMode } : {}),
             ...(options?.model ? { model: options.model } : {})
@@ -823,17 +868,28 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         options?.cwd === undefined
           ? `D:\\CoTask\\workspaces\\${agentId.replace('agent_', '')}`
           : (options.cwd ?? '');
-      const title = prompt ? deriveSessionTitle(prompt) : agent ? `新会话 · ${agent.name}` : '新会话';
+      const hasInput = prompt.length > 0 || attachments.length > 0;
+      const title = prompt
+        ? deriveSessionTitle(prompt)
+        : attachmentTitle
+          ? deriveSessionTitle(attachmentTitle)
+          : agent
+            ? `新会话 · ${agent.name}`
+            : '新会话';
       const session: Session = {
         id,
         title,
         agentId,
         origin: 'local',
-        status: prompt ? 'running' : 'idle',
+        status: hasInput ? 'running' : 'idle',
         permissionMode: options?.permissionMode ?? agent?.permissionMode ?? 'ask',
         cwd: workspaceCwd,
         model: options?.model ?? agent?.model,
-        summary: prompt ? prompt.slice(0, 120) : '新建会话，等待你的第一条消息。',
+        summary: prompt
+          ? prompt.slice(0, 120)
+          : attachments.length > 0
+            ? `已附加 ${attachments.length} 个文件`
+            : '新建会话，等待你的第一条消息。',
         updatedLabel: '刚刚',
         usage: {
           contextUsed: 0,
@@ -841,8 +897,15 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
           snapshotAtLabel: '刚刚'
         }
       };
-      const timeline: TimelineItem[] = prompt
-        ? [{ kind: 'user_message', id: nextId('ev_user'), text: prompt }]
+      const timeline: TimelineItem[] = hasInput
+        ? [
+            {
+              kind: 'user_message',
+              id: nextId('ev_user'),
+              text: prompt,
+              ...(attachments.length > 0 ? { attachments: attachmentMetaList(attachments) } : {})
+            }
+          ]
         : [];
       set((current) => ({
         sessions: [session, ...current.sessions],

@@ -14,6 +14,8 @@ import {
   type ExternalAgentRuntimeSettings,
   type PermissionDecision,
   type PermissionOption,
+  type SessionAttachmentInput,
+  type SessionAttachmentMeta,
   type SessionContinueOutput,
   type SessionDto,
   type SessionEventEnvelope,
@@ -60,6 +62,7 @@ import {
 } from '@cotask/session-import';
 import type { SessionUsageRecorder } from '../usage/usage-service';
 import { AcpEventMapper } from './acp-event-mapper';
+import { buildPromptContentBlocks, promptCapabilitiesFromSnapshot } from './prompt-content';
 import { withExternalAgentAuthHint } from '../external-agents/qodercn-acp';
 import {
   externalAgentProviderEnv,
@@ -80,6 +83,25 @@ import { decideToolAction, type ToolActionKind, type ToolActionLocation } from '
 import type { ProactiveTaskEvent, ProactiveTaskPatch } from './proactive';
 
 const MAX_EVENT_OUTPUT_CHARS = 64 * 1024;
+
+function attachmentMetaList(attachments: readonly SessionAttachmentInput[]): SessionAttachmentMeta[] {
+  return attachments.map((attachment) => ({
+    kind: attachment.kind,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    size: attachment.size
+  }));
+}
+
+function deriveTurnTitleSource(text: string, attachments: readonly SessionAttachmentInput[]): string {
+  const trimmed = text.trim();
+  if (trimmed.length > 0) return trimmed;
+  const first = attachments[0];
+  if (!first) return '';
+  return attachments.length > 1
+    ? `${first.name} 等 ${attachments.length} 个附件`
+    : first.name;
+}
 
 export interface CreateCollabSessionInput {
   workspaceId: string;
@@ -632,6 +654,7 @@ export class SessionManager {
     taskId: string;
     agentId?: string;
     prompt?: string;
+    attachments?: readonly SessionAttachmentInput[];
     cwd?: string | null;
     permissionMode?: AgentPermissionMode;
     model?: string;
@@ -654,7 +677,8 @@ export class SessionManager {
         input.prompt,
         input.cwd,
         input.permissionMode,
-        input.model
+        input.model,
+        input.attachments
       );
     } finally {
       this.startingTasks.delete(task.id);
@@ -667,8 +691,10 @@ export class SessionManager {
     prompt: string | undefined,
     cwdInput?: string | null,
     permissionModeInput?: AgentPermissionMode,
-    modelInput?: string
+    modelInput?: string,
+    attachmentsInput?: readonly SessionAttachmentInput[]
   ): Promise<SessionDto> {
+    const attachments = attachmentsInput ?? [];
     const agent = this.resolveAgent(agentIdInput, task);
     const defaultWorkspaceRoot = path.resolve(this.workspaceRootForAgent(agent.id));
     let workspaceRoot = defaultWorkspaceRoot;
@@ -690,9 +716,10 @@ export class SessionManager {
       mkdirSync(workspaceRoot, { recursive: true });
     }
     const promptText = prompt?.trim() ?? '';
+    const turnTitleSource = deriveTurnTitleSource(promptText, attachments);
     const sessionTitle =
-      isPlaceholderSessionTitle(task.title) && promptText.length > 0
-        ? deriveSessionTitle(promptText)
+      isPlaceholderSessionTitle(task.title) && turnTitleSource.length > 0
+        ? deriveSessionTitle(turnTitleSource)
         : task.title;
     const session = this.store.createSession({
       workspaceId: this.workspaceId,
@@ -721,7 +748,7 @@ export class SessionManager {
       workspaceRoot,
       acpSessionId: null
     });
-    live.pendingTitle = promptText.length === 0 && isPlaceholderSessionTitle(task.title);
+    live.pendingTitle = turnTitleSource.length === 0 && isPlaceholderSessionTitle(task.title);
 
     try {
       const host = await this.spawnHostFor(live, agent);
@@ -756,8 +783,8 @@ export class SessionManager {
       this.live.set(session.id, live);
       this.setSession(live, { status: 'idle', acpSessionId: created.sessionId, summary: null });
       this.broadcast(['tasks', 'sessions', 'agents']);
-      if (prompt !== undefined && prompt.trim().length > 0) {
-        return this.beginTurn(live, prompt) ?? this.requireSession(session.id);
+      if (promptText.length > 0 || attachments.length > 0) {
+        return this.beginTurn(live, prompt ?? '', attachments) ?? this.requireSession(session.id);
       }
       return this.requireSession(session.id);
     } catch (error) {
@@ -782,9 +809,14 @@ export class SessionManager {
     }
   }
 
-  async sendMessage(sessionId: string, text: string): Promise<SessionDto> {
+  async sendMessage(
+    sessionId: string,
+    text: string,
+    attachmentsInput?: readonly SessionAttachmentInput[]
+  ): Promise<SessionDto> {
     const existing = this.requireSession(sessionId);
-    if (text.trim().length === 0) {
+    const attachments = attachmentsInput ?? [];
+    if (text.trim().length === 0 && attachments.length === 0) {
       throw new AppError('VALIDATION_FAILED', '消息不能为空');
     }
     if (this.shutDown) {
@@ -813,7 +845,7 @@ export class SessionManager {
     if (!live) {
       throw new AppError('CONFLICT', '会话尚未就绪');
     }
-    return this.beginTurn(live, text) ?? this.requireSession(sessionId);
+    return this.beginTurn(live, text, attachments) ?? this.requireSession(sessionId);
   }
 
   private async reconnectSessionForSend(
@@ -2009,7 +2041,14 @@ export class SessionManager {
   // Turn execution
   // -------------------------------------------------------------------------
 
-  private beginTurn(live: LiveSession, text: string): SessionDto | null {
+  private beginTurn(
+    live: LiveSession,
+    text: string,
+    attachments: readonly SessionAttachmentInput[] = []
+  ): SessionDto | null {
+    if (text.trim().length === 0 && attachments.length === 0) {
+      throw new AppError('VALIDATION_FAILED', '消息不能为空');
+    }
     if (live.busy) {
       throw new AppError('CONFLICT', '当前会话正在执行中');
     }
@@ -2033,14 +2072,18 @@ export class SessionManager {
     live.mapper = new AcpEventMapper('acp_live');
     if (live.pendingTitle) {
       live.pendingTitle = false;
-      this.setSession(live, { status: 'active', summary: null, title: deriveSessionTitle(text) });
+      this.setSession(live, {
+        status: 'active',
+        summary: null,
+        title: deriveSessionTitle(deriveTurnTitleSource(text, attachments))
+      });
     } else {
       this.setSession(live, { status: 'active', summary: null });
     }
     this.transitionTask(live.taskId, 'unblock');
-    this.appendEvents(live, [live.mapper.userMessage(text)]);
+    this.appendEvents(live, [live.mapper.userMessage(text, attachmentMetaList(attachments))]);
     this.broadcast(['tasks', 'sessions']);
-    void this.runTurn(live, live.host, text);
+    void this.runTurn(live, live.host, text, attachments);
     return this.store.getSession(live.sessionId);
   }
 
@@ -2048,11 +2091,19 @@ export class SessionManager {
     return text.trimStart().startsWith('请先对本任务进行只读分析');
   }
 
-  private async runTurn(live: LiveSession, host: AcpHostSession, text: string): Promise<void> {
+  private async runTurn(
+    live: LiveSession,
+    host: AcpHostSession,
+    text: string,
+    attachments: readonly SessionAttachmentInput[] = []
+  ): Promise<void> {
     const acpSessionId = live.acpSessionId;
     if (!acpSessionId) return;
     try {
-      const result = await host.prompt({ sessionId: acpSessionId, text });
+      const agent = this.store.getAgent(live.agentId);
+      const capabilities = promptCapabilitiesFromSnapshot(agent?.capabilitiesSnapshot);
+      const prompt = buildPromptContentBlocks({ text, attachments, capabilities });
+      const result = await host.prompt({ sessionId: acpSessionId, prompt });
       if (live.crashed || live.closing) return;
       const duration = Math.max(0, this.now().getTime() - live.turnStartMs);
       const { turnId, tokenSummary } = this.recordCompletedTurn(live, result.stopReason, duration);

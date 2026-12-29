@@ -777,10 +777,33 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
           beginUserTurn();
           const id = `user:${turnScope}:${p.messageId}`;
           const existing = asKind(map.get(id), 'user_message');
+          const attachments = p.attachments;
           if (existing) {
             if (p.text !== undefined) existing.text = p.text;
+            if (attachments && attachments.length > 0) {
+              existing.attachments = attachments.map((attachment) => ({
+                kind: attachment.kind,
+                name: attachment.name,
+                mimeType: attachment.mimeType,
+                size: attachment.size
+              }));
+            }
           } else {
-            map.set(id, { kind: 'user_message', id, text: p.text ?? '' });
+            map.set(id, {
+              kind: 'user_message',
+              id,
+              text: p.text ?? '',
+              ...(attachments && attachments.length > 0
+                ? {
+                    attachments: attachments.map((attachment) => ({
+                      kind: attachment.kind,
+                      name: attachment.name,
+                      mimeType: attachment.mimeType,
+                      size: attachment.size
+                    }))
+                  }
+                : {})
+            });
           }
         } else {
           turnHadAssistantContent = true;

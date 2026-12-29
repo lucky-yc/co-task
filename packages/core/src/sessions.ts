@@ -109,11 +109,90 @@ export const defaultSessionImportState = (): SessionImportStateDto => ({
   error: null
 });
 
+export const SESSION_ATTACHMENT_KINDS = ['text', 'image', 'audio', 'binary'] as const;
+export type SessionAttachmentKind = (typeof SESSION_ATTACHMENT_KINDS)[number];
+
+export const SESSION_ATTACHMENT_MAX_COUNT = 5;
+export const SESSION_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+export const SESSION_ATTACHMENT_MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+export const SESSION_ATTACHMENT_MAX_TEXT_LENGTH = SESSION_ATTACHMENT_MAX_BYTES;
+export const SESSION_ATTACHMENT_MAX_BASE64_LENGTH =
+  Math.ceil(SESSION_ATTACHMENT_MAX_BYTES / 3) * 4;
+
+export const sessionAttachmentKindSchema = z.enum(SESSION_ATTACHMENT_KINDS);
+
+const sessionAttachmentBaseFields = {
+  name: z.string().trim().min(1).max(255),
+  mimeType: z.string().trim().min(1).max(255),
+  size: z.number().int().nonnegative().max(SESSION_ATTACHMENT_MAX_BYTES),
+  /** Absolute local path when the file came from a native file picker. */
+  path: z.string().min(1).max(4096).optional()
+};
+
+const sessionAttachmentBase64Schema = z
+  .string()
+  .max(SESSION_ATTACHMENT_MAX_BASE64_LENGTH)
+  .refine((value) => value.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value), {
+    message: '附件内容不是有效的 Base64 数据'
+  });
+
+export const sessionAttachmentInputSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      ...sessionAttachmentBaseFields,
+      kind: z.literal('text'),
+      text: z.string().max(SESSION_ATTACHMENT_MAX_TEXT_LENGTH)
+    })
+    .strict(),
+  z
+    .object({
+      ...sessionAttachmentBaseFields,
+      kind: z.literal('image'),
+      data: sessionAttachmentBase64Schema
+    })
+    .strict(),
+  z
+    .object({
+      ...sessionAttachmentBaseFields,
+      kind: z.literal('audio'),
+      data: sessionAttachmentBase64Schema
+    })
+    .strict(),
+  z
+    .object({
+      ...sessionAttachmentBaseFields,
+      kind: z.literal('binary'),
+      data: sessionAttachmentBase64Schema
+    })
+    .strict()
+]);
+export type SessionAttachmentInput = z.infer<typeof sessionAttachmentInputSchema>;
+
+export const sessionAttachmentMetaSchema = z
+  .object({
+    kind: sessionAttachmentKindSchema,
+    name: z.string().trim().min(1).max(255),
+    mimeType: z.string().trim().min(1).max(255),
+    size: z.number().int().nonnegative()
+  })
+  .strict();
+export type SessionAttachmentMeta = z.infer<typeof sessionAttachmentMetaSchema>;
+
+const sessionAttachmentInputListSchema = z
+  .array(sessionAttachmentInputSchema)
+  .max(SESSION_ATTACHMENT_MAX_COUNT)
+  .refine(
+    (items) =>
+      items.reduce((total, item) => total + item.size, 0) <= SESSION_ATTACHMENT_MAX_TOTAL_BYTES,
+    { message: '附件总大小不能超过 20 MB' }
+  );
+
 export const sessionStartInputSchema = z
   .object({
     taskId: nonEmptyString,
     agentId: nonEmptyString.optional(),
-    prompt: z.string().min(1).max(20000).optional(),
+    prompt: z.string().max(20000).optional(),
+    attachments: sessionAttachmentInputListSchema.optional(),
     /** null = recent task without workspace directory; omitted = agent default workspace. */
     cwd: z.string().trim().min(1).max(4096).nullable().optional(),
     permissionMode: agentPermissionModeSchema.optional(),
@@ -146,9 +225,14 @@ export type SessionUpdateInput = z.infer<typeof sessionUpdateInputSchema>;
 export const sessionSendInputSchema = z
   .object({
     sessionId: nonEmptyString,
-    text: z.string().min(1).max(20000)
+    text: z.string().max(20000),
+    attachments: sessionAttachmentInputListSchema.optional()
   })
-  .strict();
+  .strict()
+  .refine(
+    (value) => value.text.trim().length > 0 || (value.attachments?.length ?? 0) > 0,
+    { message: '消息内容和附件不能同时为空' }
+  );
 export type SessionSendInput = z.infer<typeof sessionSendInputSchema>;
 
 export const sessionIdInputSchema = z.object({ sessionId: nonEmptyString }).strict();

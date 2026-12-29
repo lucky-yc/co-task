@@ -42,7 +42,7 @@ export const UNKNOWN_VENDOR_UPDATE = Object.freeze({
  * All `sessionUpdate` variants except the vendor future update are part of the
  * stable ACP v1 schema in @agentclientprotocol/sdk 2.16.1.
  */
-export function buildPromptStreamUpdates(turnId, text) {
+export function buildPromptStreamUpdates(turnId, text, attachmentNotice = '') {
   const messageId = `mock-turn-${turnId}-agent`;
   const thoughtId = `mock-turn-${turnId}-thought`;
   const toolCallId = `mock-tool-${turnId}`;
@@ -62,6 +62,15 @@ export function buildPromptStreamUpdates(turnId, text) {
       messageId,
       content: { type: 'text', text }
     },
+    ...(attachmentNotice
+      ? [
+          {
+            sessionUpdate: 'agent_message_chunk',
+            messageId,
+            content: { type: 'text', text: `\n（mock-agent 已接收附件：${attachmentNotice}）` }
+          }
+        ]
+      : []),
     {
       sessionUpdate: 'agent_message_chunk',
       messageId,

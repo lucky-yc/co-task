@@ -124,7 +124,7 @@ test.describe('本次迭代新增与优化功能', () => {
     }
   });
 
-  test('对话框支持 @ 内置智能体、/ 技能与 MCP 服务和文本附件发送', async () => {
+  test('对话框支持 @ 内置智能体、/ 技能与 MCP 服务并通过 ACP 发送任意格式附件', async () => {
     test.setTimeout(120_000);
     const dataDir = createIsolatedDataDir('cotask-e2e-new-composer');
     const { app, page } = await launchElectron(dataDir);
@@ -166,15 +166,36 @@ test.describe('本次迭代新增与优化功能', () => {
         mimeType: 'text/plain',
         buffer: Buffer.from('附件正文：检查登录流程缺陷')
       });
-      await expect(view.locator('.composer__attachments')).toContainText('notes.txt');
+      await fileInput.setInputFiles({
+        name: 'screenshot.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01])
+      });
+      await fileInput.setInputFiles({
+        name: 'report.pdf',
+        mimeType: 'application/pdf',
+        buffer: Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.from([0x00, 0xff, 0x10])])
+      });
+      const composerAttachments = view.locator('.composer__attachments');
+      await expect(composerAttachments).toContainText('notes.txt');
+      await expect(composerAttachments).toContainText('screenshot.png');
+      await expect(composerAttachments).toContainText('report.pdf');
       await expect(attachmentError).toHaveCount(0);
 
       await view.getByRole('button', { name: '发送', exact: true }).click();
       await waitForSessionTurns(page, 1);
-      const userBubble = page.locator('.tl-bubble--user').filter({ hasText: '附件正文：检查登录流程缺陷' });
+      const userBubble = page.locator('.tl-bubble--user').filter({ hasText: '/代码审查' });
       await expect(userBubble).toBeVisible();
-      await expect(userBubble).toContainText('notes.txt');
-      await expect(userBubble).toContainText('/代码审查');
+      await expect(userBubble).not.toContainText('附件正文：检查登录流程缺陷');
+      const bubbleAttachments = userBubble.locator('.tl-bubble__attachments');
+      await expect(bubbleAttachments).toContainText('notes.txt');
+      await expect(bubbleAttachments).toContainText('screenshot.png');
+      await expect(bubbleAttachments).toContainText('report.pdf');
+      const agentBubble = page.locator('.tl-bubble--agent');
+      await expect(agentBubble).toContainText('mock-agent 已接收附件', { timeout: 20_000 });
+      await expect(agentBubble).toContainText('image:image/png');
+      await expect(agentBubble).toContainText('resource:text/plain:text');
+      await expect(agentBubble).toContainText('resource:application/pdf:blob');
       await expect(page.locator('.composer__attachments')).toHaveCount(0);
     } finally {
       await app.close().catch(() => {});

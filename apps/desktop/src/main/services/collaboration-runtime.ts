@@ -669,7 +669,7 @@ export async function createCollaborationRuntime(
       deleted: sessionManager.deleteSession(input.sessionId) as true
     }),
     [IPC_CHANNELS.sessionsSend]: async (input) => ({
-      session: await sessionManager.sendMessage(input.sessionId, input.text)
+      session: await sessionManager.sendMessage(input.sessionId, input.text, input.attachments)
     }),
     [IPC_CHANNELS.sessionsCancel]: async (input) => ({
       session: await sessionManager.cancelSession(input.sessionId)

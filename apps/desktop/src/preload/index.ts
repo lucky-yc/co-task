@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type {
   AgentCreateInput,
   AppInfo,
@@ -486,6 +486,16 @@ const windowClose = Object.freeze({
     invoke<WindowCloseResponse>(CHANNELS.windowCloseRespond, response)
 });
 
+const files = Object.freeze({
+  getPathForFile: (file: File): string => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch {
+      return '';
+    }
+  }
+});
+
 const widget = Object.freeze({
   getState: (): Promise<WidgetBridgeState> => ipcRenderer.invoke('widget:get-state') as Promise<WidgetBridgeState>,
   setFolded: (folded: boolean): void => {
@@ -544,7 +554,8 @@ const api = Object.freeze({
   sources,
   inbox,
   workspace,
-  windowClose
+  windowClose,
+  files
 });
 
 contextBridge.exposeInMainWorld('api', api);

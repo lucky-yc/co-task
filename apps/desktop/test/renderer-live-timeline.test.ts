@@ -191,4 +191,22 @@ describe('renderer: mapSessionEvents', () => {
     ]);
     expect(resolved.some((item) => item.kind === 'permission_request')).toBe(false);
   });
+
+  it('maps attachment metadata onto user messages including attachment-only turns', () => {
+    const attachments = [
+      { kind: 'image' as const, name: 'diagram.png', mimeType: 'image/png', size: 4 },
+      { kind: 'text' as const, name: 'notes.txt', mimeType: 'text/plain', size: 13 }
+    ];
+    const timeline = mapSessionEvents('s_live', [
+      event(1, 'message.completed', { role: 'user', messageId: 'u1', text: '', attachments }),
+      event(2, 'message.delta', { role: 'agent', messageId: 'a1', delta: '已收到附件' }),
+      event(3, 'message.completed', { role: 'agent', messageId: 'a1', stopReason: 'end_turn' })
+    ]);
+    expect(timeline.find((item) => item.kind === 'user_message')).toEqual({
+      kind: 'user_message',
+      id: 'user:0:u1',
+      text: '',
+      attachments
+    });
+  });
 });

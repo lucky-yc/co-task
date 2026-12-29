@@ -6404,6 +6404,40 @@ ol {
   white-space: pre-wrap;
 }
 
+.tl-bubble__attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.tl-bubble__attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent-contrast) 16%, transparent);
+  color: inherit;
+  font-size: var(--text-2xs);
+  line-height: 1;
+}
+
+.tl-bubble__attachment-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tl-bubble__attachment-size {
+  flex: none;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+}
+
 .tl-streaming {
   display: inline-flex;
   align-items: center;

@@ -1,3 +1,4 @@
+import type { SessionAttachmentKind } from '@cotask/core';
 import type { AvatarTone } from '@cotask/ui';
 
 /**
@@ -180,8 +181,15 @@ export type ProactiveTaskStatus =
   | 'denied'
   | 'error';
 
+export interface TimelineAttachment {
+  kind: SessionAttachmentKind;
+  name: string;
+  mimeType: string;
+  size: number;
+}
+
 export type TimelineItem =
-  | { kind: 'user_message'; id: string; text: string }
+  | { kind: 'user_message'; id: string; text: string; attachments?: TimelineAttachment[] }
   | { kind: 'agent_message'; id: string; text: string; streaming?: boolean; untrusted?: boolean }
   | { kind: 'thought'; id: string; title: string; text: string; streaming?: boolean }
   | {
