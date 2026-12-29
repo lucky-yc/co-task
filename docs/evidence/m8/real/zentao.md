@@ -65,3 +65,12 @@
   - 账号密码模式（插件配置含 `baseUrl`、`token`、`account`、`pageSize: 20`）：`testConnection` 通过（`GET /tasks?search=1&assignedTo=<当前账号>`）；`runPluginSync` full 分页 `pages: 1`、`itemCount: 2`、`duplicates: 0`、`hasMore: false`，全部条目 `externalId` 为 `zentao:task:*` 且 `title`、`updatedAt` 规范化有效。
   - Token 模式（不传 `account`，先 `GET /user` 解析 `profile.account` 再 `GET /tasks?search=1&assignedTo=<当前账号>`）：`testConnection` 通过；`runPluginSync` full 分页同样 `pages: 1`、`itemCount: 2`、`duplicates: 0`、`hasMore: false`，全部条目规范化有效。
 - 结论：2026-12-28 用户反馈的“配置完备时测试连接/同步失败（2xx 空响应体）”已在真实实例复测通过；复测期间业务与测试连接请求均经 GET-only 守卫，未执行任何业务写请求。
+
+## 7. 2026-12-29 仅同步未开始/进行中任务（源码核对，未做真实实例复测）
+
+- 需求：收件箱禅道数据源「立即同步」只拉取状态为未开始（`wait`）与进行中（`doing`）的任务；其他状态（`done`、`closed`、`pause`、`cancel` 等）不进入收件箱，分页与 `total` 以筛选后的结果为准。
+- 上游源码只读核对（GitHub 禅道 23.0 tag `zentaopms_23.0_20261214`，未对真实实例发起任何请求）：
+  - `api/v1/entries/tasks.php`：`GET /tasks` 的 `search=1` 分支将 query 的 `status` 传入任务查询并转换为逗号分隔状态列表，`isValidTaskStatus()` 接受逗号分隔的多状态值；因此“我的任务”可使用 `search=1&assignedTo={account}&status=wait,doing`。
+  - 执行任务分支：`GET /executions/{executionId}/tasks` 经 `execution->getTasks` → `fetchExecutionTasks` 以 `in()` 条件构造状态过滤并调用 `helper::dbIN()`，同样支持 `status=wait,doing` 多状态过滤。
+- 修复：插件 `0.3.2` 在两个任务端点固定附加 `status=wait,doing`，并在客户端兜底跳过非 `wait`/`doing` 任务（含对象形式 `{ code, name }`）；mock 服务支持并校验 `status` 列表，过滤在分页/`total` 之前；安全边界（GET-only、精确 `POST /tokens`、egress 白名单、凭据不落盘）保持不变。
+- **验证状态（诚实声明）**：本轮未持有有效真实禅道凭据，**未在真实实例复测** `status=wait,doing` 的实际响应、`total` 与分页；不记录或推断真实实例结果。已由 `packages/plugins/zentao/test/zentao.test.ts`、`tests/mock-services/test/zentao.test.mjs`、`apps/desktop/test/inbox/sources-service.test.ts`、插件宿主烟雾与 `tests/e2e/specs/m8-zentao.spec.ts` 覆盖；真实实例行为待有凭据时只读复核。

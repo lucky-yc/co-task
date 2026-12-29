@@ -20,14 +20,17 @@ export const PLUGIN_ID = 'zentao' as const;
 const DEFAULT_PAGE_SIZE = 20;
 /** ZenTao stores local wall-clock times and the first deployment target is China Standard Time. */
 const ZENTAO_TZ_OFFSET = '+08:00';
+/** Inbox only syncs unstarted and in-progress tasks; ZenTao accepts comma-separated status codes. */
+const SYNC_STATUS_QUERY = 'wait,doing';
+const SYNC_STATUSES = new Set(['wait', 'doing', '未开始', '进行中']);
 
 export const manifest: DataSourceManifest = {
   id: PLUGIN_ID,
   name: '禅道',
-  version: '0.3.1',
+  version: '0.3.2',
   apiVersion: 1,
   entry: 'dist/index.js',
-  description: '禅道 REST API v1 只读任务数据源（默认拉取我负责的任务，可按执行 ID 列表读取，仅 GET）',
+  description: '禅道 REST API v1 只读任务数据源（仅拉取未开始和进行中的任务，默认我负责的任务或按执行 ID 列表读取，仅 GET）',
   readOnly: true,
   poll: { minIntervalSec: 300, defaultIntervalSec: 900 },
   permissions: { network: ['$config.baseUrl'], secrets: ['password', 'token'] },
@@ -79,7 +82,7 @@ export const manifest: DataSourceManifest = {
       executionId: {
         type: 'string',
         title: '执行 ID',
-        description: '可选；多个执行 ID 用逗号分隔；留空拉取当前账号负责的任务',
+        description: '可选；多个执行 ID 用逗号分隔；留空拉取当前账号负责的任务；仅同步未开始（wait）和进行中（doing）的任务',
         placeholder: '1, 2'
       },
       pageSize: { type: 'number', title: '每页数量', placeholder: '20' }
@@ -255,9 +258,9 @@ function scopeTasksUrl(
     if (account === undefined || account === '') {
       throw new PluginError('unknown', 'ZenTao 我的任务查询缺少账号');
     }
-    return `${apiBase}/tasks?search=1&assignedTo=${encodeURIComponent(account)}&page=${page}&limit=${limit}`;
+    return `${apiBase}/tasks?search=1&assignedTo=${encodeURIComponent(account)}&status=${SYNC_STATUS_QUERY}&page=${page}&limit=${limit}`;
   }
-  return `${apiBase}/executions/${encodeURIComponent(scope.executionId)}/tasks?page=${page}&limit=${limit}`;
+  return `${apiBase}/executions/${encodeURIComponent(scope.executionId)}/tasks?status=${SYNC_STATUS_QUERY}&page=${page}&limit=${limit}`;
 }
 
 function parseSinceMs(since: string | undefined): number | undefined {
@@ -307,6 +310,10 @@ function rawStatusText(status: ZentaoTask['status']): string {
   if (typeof status === 'string') return status;
   if (status && typeof status === 'object') return status.code ?? status.name ?? '';
   return '';
+}
+
+function isSyncedTaskStatus(status: ZentaoTask['status']): boolean {
+  return SYNC_STATUSES.has(rawStatusText(status).trim().toLowerCase());
 }
 
 const CLOSED_STATUSES = new Set([
@@ -483,8 +490,8 @@ export async function pull(ctx: PluginContext, options: PullOptions): Promise<Pu
       );
     }
     const item = normalizeTask(parsedTask.data, index);
-    // Inbox only syncs unfinished tasks; closed tasks stay in ZenTao and are skipped.
-    if (item.status === 'closed') continue;
+    // Inbox only syncs unstarted and in-progress tasks; other statuses stay in ZenTao and are skipped.
+    if (!isSyncedTaskStatus(parsedTask.data.status)) continue;
     if (sinceMs !== undefined && Date.parse(item.updatedAt) <= sinceMs) continue;
     items.push(item);
   }
