@@ -43,8 +43,9 @@ nsis:
   shortcutName: CoTask
   differentialPackage: true
 publish:
-  - provider: generic
-    url: "http://127.0.0.1:8787/updates"
+  - provider: github
+    owner: lucky-yc
+    repo: co-task
 mac:
   icon: resources/icon.png
   target:

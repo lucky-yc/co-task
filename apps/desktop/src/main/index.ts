@@ -12,14 +12,13 @@ import {
   session,
   shell
 } from 'electron';
-import { autoUpdater } from 'electron-updater';
 import {
   IPC_CHANNELS,
   type AppInfo,
   type AppearancePatch,
-  type CheckUpdateOutput,
   type OnboardingState,
-  type SystemStatus
+  type SystemStatus,
+  type UpdatePreferences
 } from '@cotask/core';
 import { resolveAppIconPath } from './app-icon';
 import { createSettingsRepo, openAppDatabase, type AppDatabase } from './db';
@@ -27,6 +26,7 @@ import {
   broadcastAppearance,
   broadcastExternalAgentLoginEvent,
   broadcastSessionEvent,
+  broadcastUpdateEvent,
   broadcastWorkspaceChanged,
   registerIpcHandlers
 } from './ipc/register';
@@ -45,6 +45,7 @@ import { createOnboardingService, type OnboardingService } from './services/onbo
 import { createQuitGuard, type QuitGuard } from './services/quit-guard';
 import { createTrayService, type TrayService } from './services/tray';
 import type { TrayMenuAction, TrayMenuState } from './services/tray-menu';
+import { createUpdateService } from './services/updates/update-service';
 import { createWidgetRuntime, type WidgetRuntime } from './services/widget-runtime';
 import { createMainWindow } from './windows/main-window';
 import type { WidgetOpenTarget } from './windows/widget-window';
@@ -296,6 +297,17 @@ async function startDesktopServices(): Promise<void> {
   });
   const onboarding = createOnboardingService({ store: settingsRepo });
   onboardingService = onboarding;
+  const updateService = createUpdateService({
+    store: settingsRepo,
+    isPackaged: app.isPackaged,
+    currentVersion: appVersion,
+    platform: process.platform,
+    arch: process.arch,
+    downloadDir: join(app.getPath('temp'), 'cotask-updates'),
+    openPath: (targetPath) => shell.openPath(targetPath),
+    broadcast: broadcastUpdateEvent,
+    log: (message) => console.warn(`[cotask] ${message}`)
+  });
   notificationService = createNotificationService({
     store: createDbNotificationStore(database),
     showSystem: showSystemNotification,
@@ -345,30 +357,12 @@ async function startDesktopServices(): Promise<void> {
       message: database.error
     }),
     [IPC_CHANNELS.systemGetAppInfo]: (): AppInfo => ({ version: appVersion }),
-    [IPC_CHANNELS.systemCheckUpdate]: async (): Promise<CheckUpdateOutput> => {
-      if (!app.isPackaged) {
-        return {
-          status: 'disabled',
-          version: null,
-          message: '开发环境未启用自动更新检查'
-        };
-      }
-      try {
-        autoUpdater.autoDownload = false;
-        autoUpdater.autoInstallOnAppQuit = false;
-        const result = await autoUpdater.checkForUpdates();
-        const latestVersion = result?.updateInfo?.version ?? null;
-        if (latestVersion && latestVersion !== appVersion) {
-          return { status: 'available', version: latestVersion, message: '发现新版本' };
-        }
-        return { status: 'not-available', version: latestVersion, message: '当前已是最新版本' };
-      } catch (error) {
-        console.warn(
-          `[cotask] update check failed: ${error instanceof Error ? error.name : 'unknown error'}`
-        );
-        return { status: 'error', version: null, message: '检查更新失败，请稍后重试' };
-      }
-    },
+    [IPC_CHANNELS.systemGetUpdatePreferences]: () => updateService.getPreferences(),
+    [IPC_CHANNELS.systemSetUpdatePreferences]: (input: UpdatePreferences) =>
+      updateService.setPreferences(input),
+    [IPC_CHANNELS.systemCheckUpdate]: () => updateService.checkForUpdates(),
+    [IPC_CHANNELS.systemDownloadUpdate]: () => updateService.downloadUpdate(),
+    [IPC_CHANNELS.systemInstallUpdate]: () => updateService.installUpdate(),
     ...(runtime ? runtime.handlers : {})
   };
   registerIpcHandlers({

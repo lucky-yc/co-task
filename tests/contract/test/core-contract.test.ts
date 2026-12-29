@@ -117,3 +117,33 @@ describe('@cotask/core contract baseline', () => {
     );
   });
 });
+
+describe('update contract baseline', () => {
+  it('freezes update channels, preferences and check result shape', () => {
+    expect(IPC_CHANNELS).toMatchObject({
+      systemGetUpdatePreferences: 'system:get-update-preferences',
+      systemSetUpdatePreferences: 'system:set-update-preferences',
+      systemCheckUpdate: 'system:check-update',
+      systemDownloadUpdate: 'system:download-update',
+      systemInstallUpdate: 'system:install-update',
+      systemUpdateEvent: 'system:update-event'
+    });
+    const getPrefs = IPC_CONTRACTS[IPC_CHANNELS.systemGetUpdatePreferences];
+    expect(getPrefs.output.safeParse({ allowPrerelease: false }).success).toBe(true);
+    expect(getPrefs.output.safeParse({ allowPrerelease: 'yes' }).success).toBe(false);
+    const checkUpdate = IPC_CONTRACTS[IPC_CHANNELS.systemCheckUpdate];
+    expect(
+      checkUpdate.output.safeParse({
+        status: 'available',
+        version: '0.0.2',
+        message: '发现新版本',
+        releaseNotes: null,
+        releaseUrl: null,
+        publishedAt: null
+      }).success
+    ).toBe(true);
+    expect(
+      checkUpdate.output.safeParse({ status: 'not-available', version: null, message: null }).success
+    ).toBe(false);
+  });
+});

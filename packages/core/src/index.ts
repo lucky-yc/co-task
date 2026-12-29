@@ -35,6 +35,10 @@ export {
   IPC_CONTRACTS,
   isIpcInvokeChannel,
   systemStatusSchema,
+  updateDownloadOutputSchema,
+  updateEventSchema,
+  updateInstallOutputSchema,
+  updatePreferencesSchema,
   type AppInfo,
   type CheckUpdateOutput,
   type DbStatus,
@@ -43,7 +47,11 @@ export {
   type IpcInvokeChannel,
   type IpcOutput,
   type IpcResult,
-  type SystemStatus
+  type SystemStatus,
+  type UpdateDownloadOutput,
+  type UpdateEvent,
+  type UpdateInstallOutput,
+  type UpdatePreferences
 } from './ipc.js';
 
 export { isUuidV7, isoNow, uuidv7, UUIDV7_PATTERN } from './ids.js';

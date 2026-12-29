@@ -9,6 +9,7 @@ import {
   type IpcInvokeChannel,
   type IpcResult,
   type SessionEventEnvelope,
+  type UpdateEvent,
   type WorkspaceChangeScope,
   type WorkspaceChangedEvent
 } from '@cotask/core';
@@ -87,4 +88,8 @@ export function broadcastWorkspaceChanged(scopes: WorkspaceChangeScope[]): void 
 
 export function broadcastExternalAgentLoginEvent(state: ExternalAgentLoginState): void {
   broadcastToWindows(IPC_CHANNELS.externalAgentsLoginEvent, state);
+}
+
+export function broadcastUpdateEvent(event: UpdateEvent): void {
+  broadcastToWindows(IPC_CHANNELS.systemUpdateEvent, event);
 }

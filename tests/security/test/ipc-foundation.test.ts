@@ -71,6 +71,11 @@ describe('security: IPC sender trust', () => {
     for (const channel of [
       IPC_CHANNELS.onboardingGet,
       IPC_CHANNELS.onboardingComplete,
+      IPC_CHANNELS.systemGetUpdatePreferences,
+      IPC_CHANNELS.systemSetUpdatePreferences,
+      IPC_CHANNELS.systemCheckUpdate,
+      IPC_CHANNELS.systemDownloadUpdate,
+      IPC_CHANNELS.systemInstallUpdate,
       IPC_CHANNELS.agentsCreate,
       IPC_CHANNELS.sessionsDiscover,
       IPC_CHANNELS.sessionsImport,
@@ -239,7 +244,10 @@ describe('security: IPC sender trust', () => {
       IPC_CHANNELS.inboxList,
       IPC_CHANNELS.inboxConvert,
       IPC_CHANNELS.usageGetSummary,
-      IPC_CHANNELS.systemGetStatus
+      IPC_CHANNELS.systemGetStatus,
+      IPC_CHANNELS.systemCheckUpdate,
+      IPC_CHANNELS.systemDownloadUpdate,
+      IPC_CHANNELS.systemInstallUpdate
     ];
     for (const channel of widgetDenied) {
       expect(isWidgetAllowedChannel(channel), channel).toBe(false);

@@ -120,7 +120,12 @@ export const IPC_CHANNELS = {
   onboardingComplete: 'onboarding:complete',
   systemGetStatus: 'system:get-status',
   systemGetAppInfo: 'system:get-app-info',
+  systemGetUpdatePreferences: 'system:get-update-preferences',
+  systemSetUpdatePreferences: 'system:set-update-preferences',
   systemCheckUpdate: 'system:check-update',
+  systemDownloadUpdate: 'system:download-update',
+  systemInstallUpdate: 'system:install-update',
+  systemUpdateEvent: 'system:update-event',
   tasksList: 'tasks:list',
   tasksGet: 'tasks:get',
   tasksCreate: 'tasks:create',
@@ -223,14 +228,54 @@ export const appInfoSchema = z
   .strict();
 export type AppInfo = z.infer<typeof appInfoSchema>;
 
+export const updatePreferencesSchema = z
+  .object({
+    allowPrerelease: z.boolean()
+  })
+  .strict();
+export type UpdatePreferences = z.infer<typeof updatePreferencesSchema>;
+
 export const checkUpdateOutputSchema = z
   .object({
     status: z.enum(['available', 'not-available', 'error', 'disabled']),
     version: z.string().nullable(),
-    message: z.string().nullable()
+    message: z.string().nullable(),
+    releaseNotes: z.string().nullable(),
+    releaseUrl: z.string().nullable(),
+    publishedAt: z.string().nullable()
   })
   .strict();
 export type CheckUpdateOutput = z.infer<typeof checkUpdateOutputSchema>;
+
+export const updateDownloadOutputSchema = z
+  .object({
+    status: z.enum(['started', 'downloaded', 'error']),
+    version: z.string().nullable(),
+    message: z.string().nullable()
+  })
+  .strict();
+export type UpdateDownloadOutput = z.infer<typeof updateDownloadOutputSchema>;
+
+export const updateInstallOutputSchema = z
+  .object({
+    status: z.enum(['started', 'error']),
+    version: z.string().nullable(),
+    message: z.string().nullable()
+  })
+  .strict();
+export type UpdateInstallOutput = z.infer<typeof updateInstallOutputSchema>;
+
+export const updateEventSchema = z
+  .object({
+    type: z.enum(['download-progress', 'download-complete', 'download-error']),
+    version: z.string().nullable(),
+    percent: z.number().min(0).max(100).nullable(),
+    transferred: z.number().int().nonnegative().nullable(),
+    total: z.number().int().nonnegative().nullable(),
+    message: z.string().nullable()
+  })
+  .strict();
+export type UpdateEvent = z.infer<typeof updateEventSchema>;
 
 export const IPC_CONTRACTS = {
   [IPC_CHANNELS.appearanceGet]: { input: z.undefined(), output: appearanceStateSchema },
@@ -242,7 +287,23 @@ export const IPC_CONTRACTS = {
   },
   [IPC_CHANNELS.systemGetStatus]: { input: z.undefined(), output: systemStatusSchema },
   [IPC_CHANNELS.systemGetAppInfo]: { input: z.undefined(), output: appInfoSchema },
+  [IPC_CHANNELS.systemGetUpdatePreferences]: {
+    input: z.undefined(),
+    output: updatePreferencesSchema
+  },
+  [IPC_CHANNELS.systemSetUpdatePreferences]: {
+    input: updatePreferencesSchema,
+    output: updatePreferencesSchema
+  },
   [IPC_CHANNELS.systemCheckUpdate]: { input: z.undefined(), output: checkUpdateOutputSchema },
+  [IPC_CHANNELS.systemDownloadUpdate]: {
+    input: z.undefined(),
+    output: updateDownloadOutputSchema
+  },
+  [IPC_CHANNELS.systemInstallUpdate]: {
+    input: z.undefined(),
+    output: updateInstallOutputSchema
+  },
   [IPC_CHANNELS.tasksList]: {
     input: listTasksInputSchema,
     output: z.object({ tasks: z.array(taskDtoSchema) }).strict()
@@ -550,7 +611,8 @@ export const IPC_CONTRACTS = {
 export const IPC_BROADCAST_SCHEMAS = {
   [IPC_CHANNELS.sessionEvent]: sessionEventEnvelopeSchema,
   [IPC_CHANNELS.workspaceChanged]: workspaceChangedEventSchema,
-  [IPC_CHANNELS.externalAgentsLoginEvent]: externalAgentLoginStateSchema
+  [IPC_CHANNELS.externalAgentsLoginEvent]: externalAgentLoginStateSchema,
+  [IPC_CHANNELS.systemUpdateEvent]: updateEventSchema
 } as const;
 
 export type IpcInvokeChannel = keyof typeof IPC_CONTRACTS;

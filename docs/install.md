@@ -42,7 +42,7 @@ corepack pnpm --filter @cotask/desktop preview
 
 - 构建产物：`release/v<version>-rN/CoTask-Setup-<version>.exe`、`latest.yml`、blockmap 等；`release/` 在根目录被 gitignore。
 - 打包配置：`asar` + `asarUnpack` `better-sqlite3`；Electron Fuses 禁用 `RunAsNode`/`NODE_OPTIONS`/`--inspect`，启用 `EnableEmbeddedAsarIntegrityValidation` 与 `OnlyLoadAppFromAsar`（第 9 字节未配置/未断言，详见 ADR-0013）；NSIS 采用向导式安装（`oneClick: false` + `allowToChangeInstallationDirectory: true`），安装时可选择安装目录，默认当前用户安装路径为 `%LOCALAPPDATA%\Programs\CoTask`。
-- 更新源：`electron-builder.yml` 当前配置为本地回环 generic feed `http://127.0.0.1:8787/updates`，仅用于发布冒烟；**尚未配置真实 staging 更新源**。
+- 更新源：应用内「检查与更新」以 GitHub Releases（`https://github.com/lucky-yc/co-task/releases`）为更新源，通过 GitHub Releases API 检测版本、按平台下载安装包并校验 GitHub 提供的 sha256 digest，下载后由用户显式点击启动安装程序；可在设置中开启「接受Beta版本」以接收 Beta 预发布版本。`electron-builder.yml` 的 publish 配置同步为 GitHub provider（`lucky-yc/co-task`）；开发环境不发起更新请求，本地发布冒烟（`update-smoke`）仍通过显式本地 feed 执行。
 - 本地发布冒烟：`node tests/smoke/release-smoke.mjs`（或 `corepack pnpm m0:smoke -- --only=release`）验证未签名 NSIS 产物、Fuses、打包 SQLite、打包内置 bridge 独立握手、打包应用内 bridge→主进程 RPC 回环（含无效 token 401）、本地 feed 版本检测与下载校验；最近一次 17/17 通过（`v0.0.1-r8`/`v0.0.2-r7`，ADR-0015），证据在 `docs/evidence/m0/`。
 - 未验证：Authenticode 签名与时间戳、`quitAndInstall` 实际升级安装、卸载器、NSIS 差分更新、真实 CDN/staging、Apple Developer ID 签名/公证/stapling、macOS 13+、向导式安装界面人工点选安装路径（仅校验打包日志与生成脚本启用 assisted 安装分支）。
 
@@ -56,7 +56,7 @@ corepack pnpm --filter @cotask/desktop preview
 ## 6. 数据、升级与卸载
 
 - 数据目录：Windows 默认 `%APPDATA%\CoTask`（数据库、`backups/`、日志/状态）；卸载器配置 `deleteAppDataOnUninstall: false`，卸载不删除用户数据，如需清除请手动删除数据目录。
-- 本地更新缓存：`%LOCALAPPDATA%\@cotaskdesktop-updater\`；重复冒烟前需清理（发布冒烟脚本会自动清理并校验）。
+- 本地更新缓存：应用内下载的安装包缓存于系统临时目录下的 `cotask-updates/`（Windows 为 `%TEMP%\cotask-updates`）；electron-updater 冒烟缓存位于 `%LOCALAPPDATA%\@cotaskdesktop-updater\`，重复冒烟前需清理（发布冒烟脚本会自动清理并校验）。
 - 卸载：使用安装目录下的卸载器或 Windows「应用和功能」；已知当前未签名版本在本地冒烟中出现过卸载器挂起（见 signing-runbook），正式发布前需在干净环境复验。
 
 ## 7. 故障排查

@@ -28,7 +28,7 @@ CoTask 是本地优先桌面应用：默认不联网、不注册账号、不采�
 | 数据源插件 | 用户配置并触发同步 | 插件按配置访问其白名单内主机 | 出网白名单 + DNS 钉选/重校验 + 重定向逐跳校验；默认阻止回环/私网/链路本地/云元数据；跨源重定向剥离凭据头。内置禅道与 GitHub Issues 数据源插件运行在独立 worker；显式登记为 GET-only 的禅道插件在 worker 层强制 GET-only（非 GET 返回 `read_only_violation`）；登录换取 Token 仅由主进程按精确端点显式 `POST /tokens`。守卫覆盖插件 `ctx.fetch` 出网路径，不宣称是恶意插件代码的完整 Node 沙箱（当前仅内置受信任插件）；`allowPrivateNetwork` 默认关闭，开启后仅放行 RFC1918 私网（回环仍仅由 `allowLoopback` 独立控制，元数据/链路本地/保留/组播/CGNAT/ULA 永拒），不跳过 TLS 校验，携带 Token 的跨源重定向直接拒绝 |
 | 禅道账号登录（唯一非 GET） | 账号密码认证模式下测试连接、同步首次无 Token，或 Token 失效且开启自动刷新时由主进程自动登录（页面无独立登录按钮） | 仅一次 `POST {apiBase}/tokens`，请求体 `{account, password}` | 仅允许规范化后的精确 `/api.php/v1/tokens` 端点，拒绝重定向；每次登录失败不回显上游正文，同一调用最多强制重登一次以避免循环；密码仅在主进程内存中使用，使用后清除引用，不写入日志/错误/渲染状态，仅经 `safeStorage` 加密保存供后续自动登录；换得的 Token 同样经 `safeStorage` 加密保存；响应异常/上游错误只返回固定中文提示、不回显上游正文或凭据；HTTP 内网地址在 UI 显示明文传输警告 |
 | MCP 协作桥 | Agent 在会话内调用 CoTask 工具 | 仅当前会话/工作区任务与上下文包相关内容 | 仅本机回环，绑定 `Host` 校验防 DNS rebinding；会话令牌仅通过环境变量传给 Agent、RPC 仅接受 header、不落参数/日志；工具面不含统计与会话导入接口 |
-| 自动更新 | 打包应用按配置的更新源检查 | 版本检查请求 | 当前仅本地回环 feed（`127.0.0.1:8787`）用于冒烟；未接真实 staging |
+| 自动更新 | 打包应用用户点击「检查更新」/「下载更新」/「安装更新」时 | 向 GitHub Releases API（`api.github.com/repos/lucky-yc/co-task/releases`）检查版本并下载选定安装包；开启「接受Beta版本」时包含 Beta 预发布版本 | 仅请求 HTTPS GitHub 域名；安装包下载地址限定 `github.com/lucky-yc/co-task/releases/download/`；下载后按 GitHub 提供的 sha256 digest 校验完整性；不自动安装，需用户显式点击启动安装程序；开发环境不发起更新请求 |
 | 遥测/崩溃上报 | **不采集** | 无 | 当前无遥测、无崩溃自动上传；Beta 崩溃自由会话率因此未验证 |
 
 应用不加载远程页面：生产环境仅通过自定义 `cotask://app` 协议加载本地资源，严格 CSP，禁用 `file://` 与远程导航；渲染进程无 Node 能力（`sandbox`、`contextIsolation`、`nodeIntegration: false`，窄且冻结的 `window.api`）。

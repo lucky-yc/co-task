@@ -16,6 +16,7 @@ import {
   ChartColumn,
   Check,
   Database,
+  Download,
   Inbox,
   Info,
   MessagesSquare,
@@ -38,6 +39,8 @@ import {
   Badge,
   Button,
   EmptyState,
+  Meter,
+  Switch,
   THEME_MODES,
   THEME_MODE_META,
   cn,
@@ -46,7 +49,7 @@ import {
   type ResolvedTheme,
   type ThemeMode
 } from '@cotask/ui';
-import type { SystemStatus } from '@cotask/core';
+import type { SystemStatus, UpdateEvent } from '@cotask/core';
 import { AppStatusBar, resolveDbStatus } from '../components/AppStatusBar';
 import { ExternalAgentsSettings } from '../components/ExternalAgentsSettings';
 import { ModelServiceConfigPanel } from '../components/ModelServiceConfigPanel';
@@ -112,10 +115,10 @@ const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionDef> = [
   {
     id: 'about',
     group: '工作区',
-    title: '关于CoTask',
-    description: '版本 · 检查更新',
-    keywords: '关于 版本 版本号 更新 检查更新 升级 CoTask about',
-    icon: Info
+    title: '检查与更新',
+    description: '版本 · Beta 版本 · 在线更新',
+    keywords: '检查与更新 关于 关于CoTask 版本 版本号 更新 检查更新 检测 升级 测试版 beta 预发布 不稳定 GitHub Releases CoTask about update',
+    icon: RefreshCw
   }
 ];
 
@@ -779,7 +782,29 @@ type UpdateCheckState =
       status: 'available' | 'not-available' | 'error' | 'disabled';
       version: string | null;
       message: string | null;
+      releaseNotes: string | null;
+      releaseUrl: string | null;
+      publishedAt: string | null;
     };
+
+type UpdateDownloadState =
+  | { kind: 'idle' }
+  | { kind: 'starting'; version: string }
+  | {
+      kind: 'downloading';
+      version: string;
+      percent: number | null;
+      transferred: number | null;
+      total: number | null;
+    }
+  | { kind: 'downloaded'; version: string; message: string | null }
+  | { kind: 'error'; version: string | null; message: string | null };
+
+type UpdateInstallState =
+  | { kind: 'idle' }
+  | { kind: 'starting'; version: string | null }
+  | { kind: 'started'; version: string | null; message: string | null }
+  | { kind: 'error'; version: string | null; message: string | null };
 
 function describeUpdateState(
   state: UpdateCheckState,
@@ -818,13 +843,54 @@ function describeUpdateState(
   };
 }
 
+function formatByteSize(bytes: number | null): string {
+  if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function describeDownloadProgress(state: UpdateDownloadState): string | null {
+  if (state.kind === 'starting') return '正在准备下载…';
+  if (state.kind === 'downloading') {
+    if (state.percent !== null) {
+      const size =
+        state.transferred !== null && state.total !== null && state.total > 0
+          ? `（${formatByteSize(state.transferred)} / ${formatByteSize(state.total)}）`
+          : '';
+      return `正在下载 ${state.percent}%${size}`;
+    }
+    if (state.transferred !== null) {
+      return `正在下载 ${formatByteSize(state.transferred)}`;
+    }
+    return '正在下载更新…';
+  }
+  if (state.kind === 'downloaded') return '更新包已下载，可以安装';
+  return null;
+}
+
+function formatPublishedAt(value: string | null): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' }).format(date);
+}
+
 function AboutSection() {
   const system = typeof window !== 'undefined' ? window.api?.system : undefined;
   const [version, setVersion] = useState<string | null>(null);
   const [versionState, setVersionState] = useState<'loading' | 'ready' | 'error' | 'unavailable'>(
     system ? 'loading' : 'unavailable'
   );
+  const [allowPrerelease, setAllowPrerelease] = useState(false);
+  const [prefsState, setPrefsState] = useState<'loading' | 'ready' | 'error' | 'unavailable'>(
+    system ? 'loading' : 'unavailable'
+  );
+  const [prefsSaving, setPrefsSaving] = useState(false);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
   const [updateState, setUpdateState] = useState<UpdateCheckState>({ kind: 'idle' });
+  const [downloadState, setDownloadState] = useState<UpdateDownloadState>({ kind: 'idle' });
+  const [installState, setInstallState] = useState<UpdateInstallState>({ kind: 'idle' });
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -857,9 +923,98 @@ function AboutSection() {
     };
   }, [system]);
 
+  useEffect(() => {
+    if (!system) {
+      setPrefsState('unavailable');
+      return undefined;
+    }
+    let active = true;
+    setPrefsState('loading');
+    void system
+      .getUpdatePreferences()
+      .then((prefs) => {
+        if (!active) return;
+        setAllowPrerelease(prefs.allowPrerelease);
+        setPrefsState('ready');
+      })
+      .catch(() => {
+        if (!active) return;
+        setPrefsState('error');
+        setPrefsError('读取更新设置失败，请稍后重试');
+      });
+    return () => {
+      active = false;
+    };
+  }, [system]);
+
+  useEffect(() => {
+    if (!system) return undefined;
+    return system.onUpdateEvent((event: UpdateEvent) => {
+      if (!mountedRef.current) return;
+      if (event.type === 'download-progress') {
+        const eventVersion = event.version ?? '';
+        setDownloadState((previous) => {
+          if (
+            previous.kind === 'error' ||
+            (previous.kind !== 'idle' && previous.version !== eventVersion)
+          ) {
+            return previous;
+          }
+          return {
+            kind: 'downloading',
+            version: eventVersion,
+            percent: event.percent,
+            transferred: event.transferred,
+            total: event.total
+          };
+        });
+        return;
+      }
+      if (event.type === 'download-complete') {
+        setDownloadState({
+          kind: 'downloaded',
+          version: event.version ?? '',
+          message: null
+        });
+        setInstallState({ kind: 'idle' });
+        return;
+      }
+      if (event.type === 'download-error') {
+        setDownloadState({
+          kind: 'error',
+          version: event.version,
+          message: event.message ?? '下载更新失败，请稍后重试'
+        });
+      }
+    });
+  }, [system]);
+
+  const handleTogglePrerelease = async (next: boolean) => {
+    if (!system || prefsState !== 'ready' || prefsSaving) return;
+    setPrefsSaving(true);
+    setPrefsError(null);
+    try {
+      const saved = await system.setUpdatePreferences({ allowPrerelease: next });
+      if (!mountedRef.current) return;
+      setAllowPrerelease(saved.allowPrerelease);
+      setUpdateState({ kind: 'idle' });
+      setDownloadState({ kind: 'idle' });
+      setInstallState({ kind: 'idle' });
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setPrefsError(
+        `保存更新设置失败${error instanceof Error && error.message ? `：${error.message}` : '，请稍后重试'}`
+      );
+    } finally {
+      if (mountedRef.current) setPrefsSaving(false);
+    }
+  };
+
   const handleCheckUpdate = async () => {
     if (!system || updateState.kind === 'checking') return;
     setUpdateState({ kind: 'checking' });
+    setDownloadState({ kind: 'idle' });
+    setInstallState({ kind: 'idle' });
     try {
       const result = await system.checkUpdate();
       if (!mountedRef.current) return;
@@ -867,7 +1022,10 @@ function AboutSection() {
         kind: 'result',
         status: result.status,
         version: result.version,
-        message: result.message
+        message: result.message,
+        releaseNotes: result.releaseNotes,
+        releaseUrl: result.releaseUrl,
+        publishedAt: result.publishedAt
       });
     } catch (error) {
       if (!mountedRef.current) return;
@@ -875,7 +1033,80 @@ function AboutSection() {
         kind: 'result',
         status: 'error',
         version: null,
-        message: error instanceof Error ? error.message : '检查更新失败，请稍后重试'
+        message: error instanceof Error ? error.message : '检查更新失败，请稍后重试',
+        releaseNotes: null,
+        releaseUrl: null,
+        publishedAt: null
+      });
+    }
+  };
+
+  const handleDownloadUpdate = async () => {
+    if (!system || downloadBusy || installState.kind === 'starting') return;
+    const versionHint = updateState.kind === 'result' && updateState.version ? updateState.version : '';
+    setDownloadState({ kind: 'starting', version: versionHint });
+    setInstallState({ kind: 'idle' });
+    try {
+      const result = await system.downloadUpdate();
+      if (!mountedRef.current) return;
+      if (result.status === 'downloaded') {
+        setDownloadState({ kind: 'downloaded', version: result.version ?? versionHint, message: null });
+        return;
+      }
+      if (result.status === 'error') {
+        setDownloadState({
+          kind: 'error',
+          version: result.version,
+          message: result.message ?? '下载更新失败，请稍后重试'
+        });
+        return;
+      }
+      const resultVersion = result.version ?? versionHint;
+      setDownloadState((previous) => {
+        if (
+          (previous.kind === 'downloading' || previous.kind === 'downloaded') &&
+          previous.version === resultVersion
+        ) {
+          return previous;
+        }
+        return { kind: 'downloading', version: resultVersion, percent: null, transferred: null, total: null };
+      });
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setDownloadState({
+        kind: 'error',
+        version: null,
+        message: error instanceof Error ? error.message : '下载更新失败，请稍后重试'
+      });
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!system || installState.kind === 'starting') return;
+    const versionHint = downloadState.kind === 'downloaded' ? downloadState.version : null;
+    setInstallState({ kind: 'starting', version: versionHint });
+    try {
+      const result = await system.installUpdate();
+      if (!mountedRef.current) return;
+      if (result.status === 'started') {
+        setInstallState({
+          kind: 'started',
+          version: result.version ?? versionHint,
+          message: result.message
+        });
+      } else {
+        setInstallState({
+          kind: 'error',
+          version: result.version,
+          message: result.message ?? '无法启动安装程序，请稍后重试'
+        });
+      }
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setInstallState({
+        kind: 'error',
+        version: versionHint,
+        message: error instanceof Error ? error.message : '无法启动安装程序，请稍后重试'
       });
     }
   };
@@ -890,19 +1121,50 @@ function AboutSection() {
           : '0.0.1';
   const checking = updateState.kind === 'checking';
   const updateStatus = describeUpdateState(updateState, Boolean(system));
+  const downloadBusy = downloadState.kind === 'starting' || downloadState.kind === 'downloading';
+  const downloading = downloadState.kind === 'downloading';
+  const downloaded = downloadState.kind === 'downloaded';
+  const installing = installState.kind === 'starting';
+  const installStarted = installState.kind === 'started';
+  const updateLocked = downloadBusy || installing;
+  const availableResult =
+    updateState.kind === 'result' && updateState.status === 'available' ? updateState : null;
+  const prereleaseCandidate = availableResult?.version?.includes('-') ?? false;
+  const publishedLabel = availableResult ? formatPublishedAt(availableResult.publishedAt) : null;
+  const downloadProgressText = describeDownloadProgress(downloadState);
+  const downloadErrorText =
+    downloadState.kind === 'error'
+      ? downloadState.message ?? '下载更新失败，请稍后重试'
+      : null;
+  const installMessage =
+    installState.kind === 'started' || installState.kind === 'error'
+      ? installState.message ??
+        (installState.kind === 'started' ? '已启动安装程序，请按提示完成安装' : '无法启动安装程序，请稍后重试')
+      : null;
+  const installError = installState.kind === 'error';
+  const progressPercent = downloading ? downloadState.percent ?? 0 : 0;
 
   return (
     <div className="settings-view" data-testid="settings-panel-about">
       <header className="settings-view__head">
         <div className="settings-view__titles">
-          <h2 className="settings-view__title">关于CoTask</h2>
+          <h2 className="settings-view__title">检查与更新</h2>
+          <p className="settings-view__desc">
+            检查并安装 GitHub Releases 上的新版本；可按需接受 Beta 版本，提前验证新功能。
+          </p>
         </div>
       </header>
 
-      <section className="settings-card" aria-label="关于 CoTask">
+      <section className="settings-card" aria-label="版本与更新">
+        <div className="settings-card__head">
+          <div>
+            <h3>版本与更新</h3>
+            <p>更新源为 GitHub Releases（lucky-yc/co-task），检查到新版本后可下载并启动安装程序。</p>
+          </div>
+        </div>
         <dl className="settings-kv settings-about-kv">
           <div>
-            <dt>版本</dt>
+            <dt>当前版本</dt>
             <dd className="ui-mono" data-testid="settings-about-version">
               {versionLabel}
             </dd>
@@ -913,7 +1175,7 @@ function AboutSection() {
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={!system || checking}
+                disabled={!system || checking || updateLocked}
                 aria-busy={checking}
                 onClick={() => void handleCheckUpdate()}
                 data-testid="settings-about-check-update"
@@ -937,7 +1199,146 @@ function AboutSection() {
               ) : null}
             </dd>
           </div>
+          <div className="settings-about-beta-row">
+            <dt className="settings-about-beta__text">
+              <span>接受Beta版本</span>
+              <span className="settings-about-beta__hint" data-testid="settings-about-beta-hint">
+                测试版用于提前验证新功能，可能包含缺陷、兼容性问题或数据异常。
+              </span>
+            </dt>
+            <dd className="settings-about-beta">
+              <Switch
+                checked={allowPrerelease}
+                disabled={!system || prefsState !== 'ready' || prefsSaving || updateLocked}
+                label="接受Beta版本"
+                onChange={(next) => void handleTogglePrerelease(next)}
+              />
+              {prefsError ? (
+                <div
+                  className="settings-about-beta__error"
+                  role="alert"
+                  data-testid="settings-about-prefs-error"
+                >
+                  {prefsError}
+                </div>
+              ) : null}
+            </dd>
+          </div>
+          <div>
+            <dt>更新源</dt>
+            <dd>
+              <span className="ui-mono">github.com/lucky-yc/co-task/releases</span>
+            </dd>
+          </div>
         </dl>
+
+        {availableResult ? (
+          <div className="settings-update-result" data-testid="settings-about-update-result">
+            <div className="settings-update-result__head">
+              <div className="settings-update-result__titles">
+                <div className="settings-update-result__title">
+                  <span>新版本 {availableResult.version}</span>
+                  {prereleaseCandidate ? <Badge tone="amber">测试版</Badge> : null}
+                </div>
+                {publishedLabel ? (
+                  <span className="settings-update-result__meta">发布于 {publishedLabel}</span>
+                ) : null}
+              </div>
+            </div>
+            {availableResult.releaseNotes ? (
+              <div className="settings-update-result__notes">
+                <div className="settings-update-result__notes-label">更新说明</div>
+                <div
+                  className="settings-update-result__notes-body"
+                  data-testid="settings-about-release-notes"
+                >
+                  {availableResult.releaseNotes}
+                </div>
+              </div>
+            ) : (
+              <div className="settings-update-result__no-notes">该版本未提供更新说明。</div>
+            )}
+
+            <div className="settings-update-result__actions">
+              {downloaded ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={installing || installStarted}
+                  aria-busy={installing}
+                  onClick={() => void handleInstallUpdate()}
+                  data-testid="settings-about-install-update"
+                >
+                  <Download size={14} aria-hidden="true" />
+                  {installing ? '正在启动…' : installStarted ? '安装程序已启动' : '安装更新'}
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={downloadBusy || installing}
+                  aria-busy={downloadBusy}
+                  onClick={() => void handleDownloadUpdate()}
+                  data-testid="settings-about-download-update"
+                >
+                  <Download size={14} aria-hidden="true" />
+                  {downloadState.kind === 'starting'
+                    ? '准备下载…'
+                    : downloading
+                      ? '下载中…'
+                      : downloadState.kind === 'error'
+                        ? '重试下载'
+                        : '下载更新'}
+                </Button>
+              )}
+              {downloadProgressText ? (
+                <div
+                  className="settings-update-progress"
+                  data-testid="settings-about-download-progress"
+                >
+                  {downloadBusy ? (
+                    <Meter
+                      value={progressPercent}
+                      label="更新包下载进度"
+                      className="settings-update-progress__meter"
+                    />
+                  ) : null}
+                  <span
+                    className={cn(
+                      'settings-update-progress__text',
+                      downloaded && 'settings-update-progress__text--success'
+                    )}
+                    role="status"
+                    aria-live="polite"
+                  >
+                    {downloadProgressText}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+
+            {downloadErrorText ? (
+              <div className="settings-update-result__status settings-update-result__status--error" role="alert">
+                {downloadErrorText}
+              </div>
+            ) : null}
+            {installMessage ? (
+              <div
+                className={cn(
+                  'settings-update-result__status',
+                  installError
+                    ? 'settings-update-result__status--error'
+                    : 'settings-update-result__status--success'
+                )}
+                role="status"
+                aria-live="polite"
+                data-testid="settings-about-install-status"
+              >
+                {installMessage}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </section>
     </div>
   );

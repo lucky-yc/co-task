@@ -63,6 +63,10 @@ import type {
   TaskListFilter,
   TaskTransitionInput,
   TaskEditInput,
+  UpdateDownloadOutput,
+  UpdateEvent,
+  UpdateInstallOutput,
+  UpdatePreferences,
   UsageQueryInput,
   UsageSettingsDto,
   UsageSummaryOutput,
@@ -118,7 +122,12 @@ declare global {
   interface CotaskSystemBridge {
     getStatus(): Promise<SystemStatus>;
     getAppInfo(): Promise<AppInfo>;
+    getUpdatePreferences(): Promise<UpdatePreferences>;
+    setUpdatePreferences(input: UpdatePreferences): Promise<UpdatePreferences>;
     checkUpdate(): Promise<CheckUpdateOutput>;
+    downloadUpdate(): Promise<UpdateDownloadOutput>;
+    installUpdate(): Promise<UpdateInstallOutput>;
+    onUpdateEvent(listener: (event: UpdateEvent) => void): () => void;
     onNavigate(listener: (path: string) => void): () => void;
   }
 

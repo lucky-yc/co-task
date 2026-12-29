@@ -63,6 +63,10 @@ import type {
   TaskListFilter,
   TaskTransitionInput,
   TaskEditInput,
+  UpdateDownloadOutput,
+  UpdateEvent,
+  UpdateInstallOutput,
+  UpdatePreferences,
   UsageQueryInput,
   UsageSettingsDto,
   UsageSummaryOutput,
@@ -126,7 +130,12 @@ const CHANNELS = {
   onboardingComplete: 'onboarding:complete',
   systemGetStatus: 'system:get-status',
   systemGetAppInfo: 'system:get-app-info',
+  systemGetUpdatePreferences: 'system:get-update-preferences',
+  systemSetUpdatePreferences: 'system:set-update-preferences',
   systemCheckUpdate: 'system:check-update',
+  systemDownloadUpdate: 'system:download-update',
+  systemInstallUpdate: 'system:install-update',
+  systemUpdateEvent: 'system:update-event',
   tasksList: 'tasks:list',
   tasksGet: 'tasks:get',
   tasksCreate: 'tasks:create',
@@ -248,8 +257,18 @@ const onboarding = Object.freeze({
 const system = Object.freeze({
   getStatus: (): Promise<SystemStatus> => invoke<SystemStatus>(CHANNELS.systemGetStatus, undefined),
   getAppInfo: (): Promise<AppInfo> => invoke<AppInfo>(CHANNELS.systemGetAppInfo, undefined),
+  getUpdatePreferences: (): Promise<UpdatePreferences> =>
+    invoke<UpdatePreferences>(CHANNELS.systemGetUpdatePreferences, undefined),
+  setUpdatePreferences: (input: UpdatePreferences): Promise<UpdatePreferences> =>
+    invoke<UpdatePreferences>(CHANNELS.systemSetUpdatePreferences, input),
   checkUpdate: (): Promise<CheckUpdateOutput> =>
     invoke<CheckUpdateOutput>(CHANNELS.systemCheckUpdate, undefined),
+  downloadUpdate: (): Promise<UpdateDownloadOutput> =>
+    invoke<UpdateDownloadOutput>(CHANNELS.systemDownloadUpdate, undefined),
+  installUpdate: (): Promise<UpdateInstallOutput> =>
+    invoke<UpdateInstallOutput>(CHANNELS.systemInstallUpdate, undefined),
+  onUpdateEvent: (listener: (event: UpdateEvent) => void): (() => void) =>
+    subscribe<UpdateEvent>(CHANNELS.systemUpdateEvent, listener),
   onNavigate: (listener: (path: string) => void): (() => void) =>
     subscribe<string>(CHANNELS.appNavigate, (path) => {
       if (typeof path === 'string' && path.startsWith('/')) {

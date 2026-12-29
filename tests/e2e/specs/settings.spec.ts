@@ -19,6 +19,9 @@ interface RendererSurface {
     appearance: {
       get(): Promise<{ mode: string; accent: string }>;
     };
+    system: {
+      getUpdatePreferences(): Promise<{ allowPrerelease: boolean }>;
+    };
   };
 }
 
@@ -393,17 +396,78 @@ test.describe('CoTask 设置页独立工作区', () => {
       await page.getByTestId('settings-nav-about').click();
       const aboutPanel = page.getByTestId('settings-panel-about');
       await expect(aboutPanel).toBeVisible();
-      await expect(aboutPanel.getByRole('heading', { level: 2, name: '关于CoTask', exact: true })).toBeVisible();
+      await expect(
+        aboutPanel.getByRole('heading', { level: 2, name: '检查与更新', exact: true })
+      ).toBeVisible();
       await expect(page.getByTestId('settings-about-version')).toHaveText('0.0.1');
+
+      const betaSwitch = page.getByRole('switch', { name: '接受Beta版本' });
+      await expect(betaSwitch).toBeEnabled();
+      await expect(betaSwitch).toHaveAttribute('aria-checked', 'false');
+      const betaHint = page.getByTestId('settings-about-beta-hint');
+      await expect(betaHint).toHaveText(
+        '测试版用于提前验证新功能，可能包含缺陷、兼容性问题或数据异常。'
+      );
+      await betaSwitch.click();
+      await expect(betaSwitch).toHaveAttribute('aria-checked', 'true');
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            (globalThis as unknown as RendererSurface).api.system.getUpdatePreferences()
+          )
+        )
+        .toEqual({ allowPrerelease: true });
+
       const checkUpdate = page.getByTestId('settings-about-check-update');
       await expect(checkUpdate).toBeEnabled();
       await checkUpdate.click();
       await expect(page.getByTestId('settings-about-update-status')).toContainText(
         '未启用更新检查：开发环境未启用自动更新检查'
       );
-      await expect(aboutPanel.locator('.settings-card')).not.toContainText('个人工作区');
+      await expect(aboutPanel).toContainText('github.com/lucky-yc/co-task/releases');
+      await expect(aboutPanel).not.toContainText('更新通道');
+      await expect(aboutPanel).not.toContainText('个人工作区');
     } finally {
       await app.close().catch(() => {});
+      cleanupDataDir(dataDir);
+    }
+  });
+
+  test('测试版更新设置写入主进程数据库并在重启后保留', async () => {
+    const dataDir = createIsolatedDataDir('cotask-e2e-settings-update-prefs');
+    let app: ElectronApplication | null = null;
+    try {
+      const first = await launchElectron(dataDir);
+      app = first.app;
+      await expect(first.page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
+      await openSettingsFromNav(first.page);
+      await first.page.getByTestId('settings-nav-about').click();
+      const firstSwitch = first.page.getByRole('switch', { name: '接受Beta版本' });
+      await expect(firstSwitch).toBeEnabled();
+      await expect(firstSwitch).toHaveAttribute('aria-checked', 'false');
+      await firstSwitch.click();
+      await expect(firstSwitch).toHaveAttribute('aria-checked', 'true');
+
+      await first.app.close();
+      app = null;
+
+      const second = await launchElectron(dataDir);
+      app = second.app;
+      await expect(second.page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
+      await openSettingsFromNav(second.page);
+      await second.page.getByTestId('settings-nav-about').click();
+      const secondSwitch = second.page.getByRole('switch', { name: '接受Beta版本' });
+      await expect(secondSwitch).toBeEnabled();
+      await expect(secondSwitch).toHaveAttribute('aria-checked', 'true');
+      await expect
+        .poll(() =>
+          second.page.evaluate(() =>
+            (globalThis as unknown as RendererSurface).api.system.getUpdatePreferences()
+          )
+        )
+        .toEqual({ allowPrerelease: true });
+    } finally {
+      if (app) await app.close().catch(() => {});
       cleanupDataDir(dataDir);
     }
   });
