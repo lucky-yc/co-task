@@ -18,10 +18,11 @@ import {
   type AppearancePatch,
   type OnboardingState,
   type SystemStatus,
-  type UpdatePreferences
+  type UpdatePreferences,
+  type WindowCloseResponse
 } from '@cotask/core';
 import { resolveAppIconPath } from './app-icon';
-import { createSettingsRepo, openAppDatabase, type AppDatabase } from './db';
+import { createSettingsRepo, openAppDatabase, type AppDatabase, type SettingsRepo } from './db';
 import {
   broadcastAppearance,
   broadcastExternalAgentLoginEvent,
@@ -47,6 +48,11 @@ import { createTrayService, type TrayService } from './services/tray';
 import type { TrayMenuAction, TrayMenuState } from './services/tray-menu';
 import { createUpdateService } from './services/updates/update-service';
 import { createWidgetRuntime, type WidgetRuntime } from './services/widget-runtime';
+import {
+  readWindowCloseBehavior,
+  rememberWindowCloseBehavior,
+  resolveWindowCloseIntent
+} from './services/window-close';
 import { createMainWindow } from './windows/main-window';
 import type { WidgetOpenTarget } from './windows/widget-window';
 
@@ -86,6 +92,8 @@ let trayService: TrayService | null = null;
 let appShortcuts: AppShortcutService | null = null;
 let quitGuard: QuitGuard | null = null;
 let mainWindow: BrowserWindow | null = null;
+let closeBehaviorStore: SettingsRepo | null = null;
+let closePromptPending = false;
 let quitDisposing = false;
 let appQuitting = false;
 
@@ -115,6 +123,79 @@ function showMainWindow(): BrowserWindow {
   win.show();
   win.focus();
   return win;
+}
+
+function hasTrayService(): boolean {
+  return Boolean(trayService && !trayService.isDestroyed());
+}
+
+function minimizeMainWindowToTray(): void {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  if (!win) return;
+  if (!hasTrayService()) {
+    startDesktopIntegrations();
+  }
+  if (hasTrayService()) {
+    win.hide();
+    return;
+  }
+  if (!win.isMinimized()) win.minimize();
+}
+
+function sendWindowCloseRequest(win: BrowserWindow): void {
+  if (win.isDestroyed() || win.webContents.isDestroyed()) {
+    closePromptPending = false;
+    appQuitting = true;
+    app.quit();
+    return;
+  }
+  closePromptPending = true;
+  win.webContents.send(IPC_CHANNELS.windowCloseRequest);
+}
+
+function handleMainWindowClose(win: BrowserWindow, event: Electron.Event): void {
+  if (process.platform === 'darwin' || appQuitting || !quitGuard) return;
+  const behavior = closeBehaviorStore ? readWindowCloseBehavior(closeBehaviorStore) : null;
+  const intent = resolveWindowCloseIntent(behavior, hasTrayService());
+  if (intent === 'quit') {
+    event.preventDefault();
+    appQuitting = true;
+    app.quit();
+    return;
+  }
+  if (intent === 'minimize-to-tray') {
+    event.preventDefault();
+    minimizeMainWindowToTray();
+    return;
+  }
+  event.preventDefault();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  sendWindowCloseRequest(win);
+}
+
+function handleWindowCloseResponse(response: WindowCloseResponse): void {
+  if (response.action === 'cancel') {
+    closePromptPending = false;
+    return;
+  }
+  closePromptPending = false;
+  if (response.remember && closeBehaviorStore) {
+    try {
+      rememberWindowCloseBehavior(closeBehaviorStore, response.action);
+    } catch (error) {
+      console.warn(
+        `[cotask] failed to save window close behavior: ${error instanceof Error ? error.name : 'unknown error'}`
+      );
+    }
+  }
+  if (response.action === 'minimize-to-tray') {
+    minimizeMainWindowToTray();
+    return;
+  }
+  appQuitting = true;
+  app.quit();
 }
 
 function navigateMain(path: string): void {
@@ -286,6 +367,7 @@ async function startDesktopServices(): Promise<void> {
   });
   appDb = database;
   const settingsRepo = createSettingsRepo(database);
+  closeBehaviorStore = settingsRepo;
   const appearance = createAppearanceService({
     store: settingsRepo,
     themeSource: {
@@ -363,6 +445,10 @@ async function startDesktopServices(): Promise<void> {
     [IPC_CHANNELS.systemCheckUpdate]: () => updateService.checkForUpdates(),
     [IPC_CHANNELS.systemDownloadUpdate]: () => updateService.downloadUpdate(),
     [IPC_CHANNELS.systemInstallUpdate]: () => updateService.installUpdate(),
+    [IPC_CHANNELS.windowCloseRespond]: (input): WindowCloseResponse => {
+      handleWindowCloseResponse(input);
+      return input;
+    },
     ...(runtime ? runtime.handlers : {})
   };
   registerIpcHandlers({
@@ -381,10 +467,12 @@ function openMainWindow(): BrowserWindow {
   const win = createMainWindow({ isDev, rendererUrl, preloadPath, iconPath: appIconPath });
   mainWindow = win;
   win.on('close', (event) => {
-    if (process.platform === 'darwin' || appQuitting || !quitGuard) return;
-    if (quitGuard.isQuitAllowed() || !quitGuard.hasRunningAgents()) return;
-    event.preventDefault();
-    void quitGuard.requestQuit();
+    handleMainWindowClose(win, event);
+  });
+  win.webContents.on('did-finish-load', () => {
+    if (closePromptPending && mainWindow === win) {
+      sendWindowCloseRequest(win);
+    }
   });
   win.on('closed', () => {
     if (mainWindow === win) {

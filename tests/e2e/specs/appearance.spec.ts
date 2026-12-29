@@ -25,6 +25,7 @@ interface RendererSurface {
     };
     system: { getStatus(): Promise<{ status: string; readonly: boolean; message: string | null }> };
     widget: Record<string, unknown>;
+    windowClose: { onRequest: unknown; respond: unknown };
     usage: { getSummary(input: unknown): Promise<unknown> };
     sessions: { discover(input: unknown): Promise<unknown> };
   };
@@ -84,6 +85,8 @@ test.describe('CoTask M1 外观持久化与安全基线', () => {
           systemKeys: Object.keys(w.api.system).sort(),
           systemFrozen: Object.isFrozen(w.api.system),
           widgetFrozen: Object.isFrozen(w.api.widget),
+          windowCloseKeys: Object.keys(w.api.windowClose).sort(),
+          windowCloseFrozen: Object.isFrozen(w.api.windowClose),
           usageFrozen: Object.isFrozen(w.api.usage),
           onChangedType: typeof w.api.appearance.onChanged,
           platform: w.api.platform,
@@ -113,6 +116,7 @@ test.describe('CoTask M1 外观持久化与安全基线', () => {
         'usage',
         'versions',
         'widget',
+        'windowClose',
         'workspace'
       ]);
       expect(surface.hasIpcRenderer).toBe(false);
@@ -131,6 +135,8 @@ test.describe('CoTask M1 外观持久化与安全基线', () => {
       ]);
       expect(surface.systemFrozen).toBe(true);
       expect(surface.widgetFrozen).toBe(true);
+      expect(surface.windowCloseKeys).toEqual(['onRequest', 'respond']);
+      expect(surface.windowCloseFrozen).toBe(true);
       expect(surface.usageFrozen).toBe(true);
       expect(surface.onChangedType).toBe('function');
       expect(surface.platform).toBe(process.platform);

@@ -14,6 +14,13 @@ import {
 } from '../../src/main/services/notifications/notification-service';
 import { createQuitGuard } from '../../src/main/services/quit-guard';
 import { buildTrayMenuModel, type TrayMenuState } from '../../src/main/services/tray-menu';
+import {
+  readWindowCloseBehavior,
+  rememberWindowCloseBehavior,
+  resolveWindowCloseIntent,
+  WINDOW_CLOSE_BEHAVIOR_SETTINGS_KEY,
+  type WindowCloseStore
+} from '../../src/main/services/window-close';
 
 function record(overrides: Partial<NotificationRecord> = {}): NotificationRecord {
   return {
@@ -69,6 +76,40 @@ describe('tray menu model', () => {
       action: 'restore-click-through'
     });
     expect(hidden.filter((item) => item.type === 'separator')).toHaveLength(2);
+  });
+});
+
+describe('window close behavior', () => {
+  it('stores and reads a remembered non-cancel close action', () => {
+    const values = new Map<string, unknown>();
+    const store: WindowCloseStore = {
+      get: (key) => values.get(key),
+      set: (key, value) => {
+        values.set(key, value);
+      }
+    };
+    expect(readWindowCloseBehavior(store)).toBeNull();
+    rememberWindowCloseBehavior(store, 'minimize-to-tray', new Date('2026-12-29T00:00:00.000Z'));
+    expect(values.get(WINDOW_CLOSE_BEHAVIOR_SETTINGS_KEY)).toBe('minimize-to-tray');
+    expect(readWindowCloseBehavior(store)).toBe('minimize-to-tray');
+  });
+
+  it('ignores missing, unknown or tampered settings values', () => {
+    expect(readWindowCloseBehavior({ get: () => undefined, set: () => undefined })).toBeNull();
+    expect(readWindowCloseBehavior({ get: () => 'prompt', set: () => undefined })).toBeNull();
+    expect(readWindowCloseBehavior({ get: () => 'cancel', set: () => undefined })).toBeNull();
+    expect(
+      readWindowCloseBehavior({ get: () => ({ action: 'quit' }), set: () => undefined })
+    ).toBeNull();
+  });
+
+  it('resolves remembered intent and prompts again when the tray is unavailable', () => {
+    expect(resolveWindowCloseIntent(null, true)).toBe('prompt');
+    expect(resolveWindowCloseIntent(null, false)).toBe('prompt');
+    expect(resolveWindowCloseIntent('quit', true)).toBe('quit');
+    expect(resolveWindowCloseIntent('quit', false)).toBe('quit');
+    expect(resolveWindowCloseIntent('minimize-to-tray', true)).toBe('minimize-to-tray');
+    expect(resolveWindowCloseIntent('minimize-to-tray', false)).toBe('prompt');
   });
 });
 

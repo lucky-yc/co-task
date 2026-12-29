@@ -71,6 +71,7 @@ import type {
   UsageSettingsDto,
   UsageSummaryOutput,
   UsageUpdateSettingsInput,
+  WindowCloseResponse,
   WorkspaceChangedEvent
 } from '@cotask/core';
 
@@ -252,6 +253,11 @@ declare global {
     onChanged(listener: (event: WorkspaceChangedEvent) => void): () => void;
   }
 
+  interface CotaskWindowCloseBridge {
+    onRequest(listener: () => void): () => void;
+    respond(response: WindowCloseResponse): Promise<WindowCloseResponse>;
+  }
+
   interface CotaskApi {
     platform: string;
     versions: {
@@ -274,6 +280,7 @@ declare global {
     sources: CotaskSourcesBridge;
     inbox: CotaskInboxBridge;
     workspace: CotaskWorkspaceBridge;
+    windowClose: CotaskWindowCloseBridge;
   }
 
   interface Window {

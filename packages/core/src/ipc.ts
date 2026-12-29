@@ -126,6 +126,8 @@ export const IPC_CHANNELS = {
   systemDownloadUpdate: 'system:download-update',
   systemInstallUpdate: 'system:install-update',
   systemUpdateEvent: 'system:update-event',
+  windowCloseRequest: 'window:close-request',
+  windowCloseRespond: 'window:close-respond',
   tasksList: 'tasks:list',
   tasksGet: 'tasks:get',
   tasksCreate: 'tasks:create',
@@ -277,6 +279,18 @@ export const updateEventSchema = z
   .strict();
 export type UpdateEvent = z.infer<typeof updateEventSchema>;
 
+export const WINDOW_CLOSE_ACTIONS = ['cancel', 'minimize-to-tray', 'quit'] as const;
+export const windowCloseActionSchema = z.enum(WINDOW_CLOSE_ACTIONS);
+export type WindowCloseAction = z.infer<typeof windowCloseActionSchema>;
+
+export const windowCloseResponseSchema = z
+  .object({
+    action: windowCloseActionSchema,
+    remember: z.boolean()
+  })
+  .strict();
+export type WindowCloseResponse = z.infer<typeof windowCloseResponseSchema>;
+
 export const IPC_CONTRACTS = {
   [IPC_CHANNELS.appearanceGet]: { input: z.undefined(), output: appearanceStateSchema },
   [IPC_CHANNELS.appearanceSet]: { input: appearancePatchSchema, output: appearanceStateSchema },
@@ -303,6 +317,10 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.systemInstallUpdate]: {
     input: z.undefined(),
     output: updateInstallOutputSchema
+  },
+  [IPC_CHANNELS.windowCloseRespond]: {
+    input: windowCloseResponseSchema,
+    output: windowCloseResponseSchema
   },
   [IPC_CHANNELS.tasksList]: {
     input: listTasksInputSchema,
@@ -612,7 +630,8 @@ export const IPC_BROADCAST_SCHEMAS = {
   [IPC_CHANNELS.sessionEvent]: sessionEventEnvelopeSchema,
   [IPC_CHANNELS.workspaceChanged]: workspaceChangedEventSchema,
   [IPC_CHANNELS.externalAgentsLoginEvent]: externalAgentLoginStateSchema,
-  [IPC_CHANNELS.systemUpdateEvent]: updateEventSchema
+  [IPC_CHANNELS.systemUpdateEvent]: updateEventSchema,
+  [IPC_CHANNELS.windowCloseRequest]: z.null()
 } as const;
 
 export type IpcInvokeChannel = keyof typeof IPC_CONTRACTS;

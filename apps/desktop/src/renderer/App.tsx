@@ -8,6 +8,7 @@ import type { ToastMessage } from './store';
 import { WIDGET_PREVIEW_EVENT } from './lib/widgetPreview';
 import { AppStatusBar, useSystemStatus } from './components/AppStatusBar';
 import { WidgetPreviewDialog } from './components/WidgetPreviewDialog';
+import { WindowCloseDialog } from './components/WindowCloseDialog';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { SidebarNav } from './components/SidebarNav';
 import { OverviewPage } from './pages/OverviewPage';
@@ -270,18 +271,21 @@ function AppShell() {
 
 export function App() {
   return (
-    <Routes>
-      <Route element={<AppShell />}>
-        <Route index element={<Navigate to="/overview" replace />} />
-        <Route path="/overview" element={<OverviewPage />} />
-        <Route path="/tasks" element={<TasksPage />} />
-        <Route path="/inbox" element={<InboxPage />} />
-        <Route path="/agents" element={<AgentsPage />} />
-        <Route path="/agents/new" element={<AgentConfigPage />} />
-        <Route path="/agents/:agentId/edit" element={<AgentConfigPage />} />
-        <Route path="/sessions" element={<SessionsPage />} />
-        <Route path="*" element={<Navigate to="/overview" replace />} />
-      </Route>
-    </Routes>
+    <>
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route index element={<Navigate to="/overview" replace />} />
+          <Route path="/overview" element={<OverviewPage />} />
+          <Route path="/tasks" element={<TasksPage />} />
+          <Route path="/inbox" element={<InboxPage />} />
+          <Route path="/agents" element={<AgentsPage />} />
+          <Route path="/agents/new" element={<AgentConfigPage />} />
+          <Route path="/agents/:agentId/edit" element={<AgentConfigPage />} />
+          <Route path="/sessions" element={<SessionsPage />} />
+          <Route path="*" element={<Navigate to="/overview" replace />} />
+        </Route>
+      </Routes>
+      <WindowCloseDialog />
+    </>
   );
 }

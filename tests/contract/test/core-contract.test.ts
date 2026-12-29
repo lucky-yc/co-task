@@ -3,6 +3,7 @@ import {
   APP_ERROR_CODES,
   APP_NAME,
   DEFAULT_APPEARANCE,
+  IPC_BROADCAST_SCHEMAS,
   IPC_CHANNELS,
   IPC_CONTRACTS,
   SESSION_EVENT_ORIGINS,
@@ -145,5 +146,25 @@ describe('update contract baseline', () => {
     expect(
       checkUpdate.output.safeParse({ status: 'not-available', version: null, message: null }).success
     ).toBe(false);
+  });
+});
+
+describe('window close contract baseline', () => {
+  it('freezes close-request broadcast and close-respond actions', () => {
+    expect(IPC_CHANNELS).toMatchObject({
+      windowCloseRequest: 'window:close-request',
+      windowCloseRespond: 'window:close-respond'
+    });
+    expect(IPC_BROADCAST_SCHEMAS[IPC_CHANNELS.windowCloseRequest].safeParse(null).success).toBe(true);
+    expect(IPC_BROADCAST_SCHEMAS[IPC_CHANNELS.windowCloseRequest].safeParse({}).success).toBe(false);
+
+    const respond = IPC_CONTRACTS[IPC_CHANNELS.windowCloseRespond];
+    expect(respond.input.safeParse({ action: 'cancel', remember: false }).success).toBe(true);
+    expect(respond.input.safeParse({ action: 'minimize-to-tray', remember: true }).success).toBe(true);
+    expect(respond.input.safeParse({ action: 'quit', remember: true }).success).toBe(true);
+    expect(respond.input.safeParse({ action: 'quit' }).success).toBe(false);
+    expect(respond.input.safeParse({ action: 'quit', remember: 'yes' }).success).toBe(false);
+    expect(respond.input.safeParse({ action: 'terminate', remember: false }).success).toBe(false);
+    expect(respond.output.safeParse({ action: 'minimize-to-tray', remember: false }).success).toBe(true);
   });
 });
