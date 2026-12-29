@@ -110,6 +110,13 @@ const MOCK_MODELS = Object.freeze([
 ]);
 const MOCK_DEFAULT_MODEL = 'dfmodel';
 
+const MOCK_AGENT_COMMANDS = Object.freeze([
+  { name: 'goal', description: '为当前会话设定要达成的目标', input: { hint: '目标描述' } },
+  { name: 'review', description: '审查当前工作区的改动' },
+  { name: 'quest', description: '拆解复杂任务并分步推进' },
+  { name: 'skill-creator', description: '创建或改进可复用的技能' }
+]);
+
 function buildModelConfigOptions(currentModel) {
   return [
     {
@@ -811,6 +818,13 @@ export class MockAcpAgent {
       configValues
     });
     this.log(`session/new -> ${sessionId} (cwd=${cwd}, mcpServers=${mcpServers.length})`);
+    setImmediate(() => {
+      if (!this.sessions.has(sessionId)) return;
+      this.sendSessionUpdate(sessionId, {
+        sessionUpdate: 'available_commands_update',
+        availableCommands: MOCK_AGENT_COMMANDS.map((command) => ({ ...command }))
+      });
+    });
     return {
       sessionId,
       ...(sessionConfigOptionsMode() === 'qoder'

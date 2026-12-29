@@ -1,4 +1,5 @@
 import type {
+  AgentCommandsOutput,
   AgentCreateInput,
   AgentDto,
   AgentModelsOutput,
@@ -21,6 +22,10 @@ import type {
   ExternalAgentSetExecutablePathInput,
   ExternalAgentListOutput,
   ExternalAgentModelListOutput,
+  FilesListWorkspaceInput,
+  FilesListWorkspaceOutput,
+  FilesPickInput,
+  FilesPickOutput,
   ExternalAgentRuntimeSettingsInput,
   ExternalAgentRuntimeSettingsOutput,
   InboxConvertInput,
@@ -151,6 +156,7 @@ declare global {
     update(input: AgentUpdateInput): Promise<{ agent: AgentDto }>;
     probe(input: { agentId: string }): Promise<{ agent: AgentDto }>;
     models(input: { agentId: string }): Promise<AgentModelsOutput>;
+    commands(input: { agentId: string }): Promise<AgentCommandsOutput>;
   }
 
   interface CotaskExternalAgentsBridge {
@@ -261,6 +267,8 @@ declare global {
 
   interface CotaskFilesBridge {
     getPathForFile(file: File): string;
+    listWorkspace(input: FilesListWorkspaceInput): Promise<FilesListWorkspaceOutput>;
+    pick(input: FilesPickInput): Promise<FilesPickOutput>;
   }
 
   interface CotaskApi {

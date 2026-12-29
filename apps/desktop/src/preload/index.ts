@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type {
+  AgentCommandsOutput,
   AgentCreateInput,
   AppInfo,
   AgentDto,
@@ -21,6 +22,10 @@ import type {
   ExternalAgentSetExecutablePathInput,
   ExternalAgentListOutput,
   ExternalAgentModelListOutput,
+  FilesListWorkspaceInput,
+  FilesListWorkspaceOutput,
+  FilesPickInput,
+  FilesPickOutput,
   ExternalAgentRuntimeSettingsInput,
   ExternalAgentRuntimeSettingsOutput,
   InboxConvertInput,
@@ -150,6 +155,9 @@ const CHANNELS = {
   agentsUpdate: 'agents:update',
   agentsProbe: 'agents:probe',
   agentsModels: 'agents:models',
+  agentsCommands: 'agents:commands',
+  filesListWorkspace: 'files:list-workspace',
+  filesPick: 'files:pick',
   externalAgentsList: 'external-agents:list',
   externalAgentsDetect: 'external-agents:detect',
   externalAgentsCheckUpdates: 'external-agents:check-updates',
@@ -307,7 +315,9 @@ const agents = Object.freeze({
   probe: (input: { agentId: string }): Promise<{ agent: AgentDto }> =>
     invoke<{ agent: AgentDto }>(CHANNELS.agentsProbe, input),
   models: (input: { agentId: string }): Promise<AgentModelsOutput> =>
-    invoke<AgentModelsOutput>(CHANNELS.agentsModels, input)
+    invoke<AgentModelsOutput>(CHANNELS.agentsModels, input),
+  commands: (input: { agentId: string }): Promise<AgentCommandsOutput> =>
+    invoke<AgentCommandsOutput>(CHANNELS.agentsCommands, input)
 });
 
 const externalAgents = Object.freeze({
@@ -493,7 +503,11 @@ const files = Object.freeze({
     } catch {
       return '';
     }
-  }
+  },
+  listWorkspace: (input: FilesListWorkspaceInput): Promise<FilesListWorkspaceOutput> =>
+    invoke<FilesListWorkspaceOutput>(CHANNELS.filesListWorkspace, input),
+  pick: (input: FilesPickInput): Promise<FilesPickOutput> =>
+    invoke<FilesPickOutput>(CHANNELS.filesPick, input)
 });
 
 const widget = Object.freeze({

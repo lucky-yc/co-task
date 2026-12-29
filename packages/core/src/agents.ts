@@ -106,3 +106,32 @@ export const agentModelsOutputSchema = z
   })
   .strict();
 export type AgentModelsOutput = z.infer<typeof agentModelsOutputSchema>;
+
+export const AGENT_COMMANDS_MAX_COUNT = 200;
+export const AGENT_COMMAND_NAME_MAX_LENGTH = 128;
+export const AGENT_COMMAND_DESCRIPTION_MAX_LENGTH = 2048;
+export const AGENT_COMMAND_HINT_MAX_LENGTH = 512;
+
+/**
+ * A command or skill advertised by an ACP agent through
+ * `available_commands_update`. Names arrive without a leading slash.
+ */
+export const agentCommandSchema = z
+  .object({
+    name: z.string().trim().min(1).max(AGENT_COMMAND_NAME_MAX_LENGTH),
+    description: z.string().max(AGENT_COMMAND_DESCRIPTION_MAX_LENGTH).nullable(),
+    inputHint: z.string().max(AGENT_COMMAND_HINT_MAX_LENGTH).nullable()
+  })
+  .strict();
+export type AgentCommand = z.infer<typeof agentCommandSchema>;
+
+export const agentCommandsInputSchema = z.object({ agentId: nonEmptyString }).strict();
+export type AgentCommandsInput = z.infer<typeof agentCommandsInputSchema>;
+
+export const agentCommandsOutputSchema = z
+  .object({
+    agentId: nonEmptyString,
+    commands: z.array(agentCommandSchema).max(AGENT_COMMANDS_MAX_COUNT)
+  })
+  .strict();
+export type AgentCommandsOutput = z.infer<typeof agentCommandsOutputSchema>;

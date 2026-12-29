@@ -629,6 +629,44 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(taskOf(h)?.status).toBe('waiting_acceptance');
   }, 20000);
 
+  it('lists agent skills via a throwaway ACP probe and records session.commands_updated', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    await expect(h.manager.listAgentCommands('agent-missing')).rejects.toMatchObject({
+      code: 'NOT_FOUND'
+    });
+    await expect(h.manager.listAgentCommands(h.agentId)).resolves.toEqual({
+      agentId: h.agentId,
+      commands: [
+        { name: 'goal', description: '为当前会话设定要达成的目标', inputHint: '目标描述' },
+        { name: 'review', description: '审查当前工作区的改动', inputHint: null },
+        { name: 'quest', description: '拆解复杂任务并分步推进', inputHint: null },
+        { name: 'skill-creator', description: '创建或改进可复用的技能', inputHint: null }
+      ]
+    });
+
+    const session = await startSession(h);
+    const payload = await waitFor(
+      () =>
+        payloadsOf<{ commands: Array<{ name: string; description: string | null }> }>(
+          h,
+          session.id,
+          'session.commands_updated'
+        )[0],
+      'session.commands_updated'
+    );
+    expect(payload.commands.map((command) => command.name)).toEqual([
+      'goal',
+      'review',
+      'quest',
+      'skill-creator'
+    ]);
+    expect(payload.commands[0]).toEqual({
+      name: 'goal',
+      description: '为当前会话设定要达成的目标',
+      inputHint: '目标描述'
+    });
+  }, 20000);
+
   it('updates settings for closed sessions and rejects model switches during a turn', async () => {
     const h = await createHarness({ mode: 'full_access' });
     const imported = addImportedSession(h, { permissionMode: 'read_only', model: 'dfmodel' });

@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { AcpNormalizedUpdate } from '@cotask/acp-host';
-import { AcpEventMapper } from '../../src/main/services/collaboration/acp-event-mapper';
+import {
+  AGENT_COMMAND_DESCRIPTION_MAX_LENGTH,
+  AGENT_COMMAND_NAME_MAX_LENGTH,
+  AGENT_COMMANDS_MAX_COUNT,
+  type SessionEventInput
+} from '@cotask/core';
+import {
+  AcpEventMapper,
+  normalizeAvailableCommands
+} from '../../src/main/services/collaboration/acp-event-mapper';
 import { PermissionBroker } from '../../src/main/services/collaboration/permission-broker';
-import type { SessionEventInput } from '@cotask/core';
 
 describe('AcpEventMapper', () => {
   it('maps streaming, tool calls, plans and usage with redaction', () => {
@@ -275,6 +283,53 @@ describe('AcpEventMapper', () => {
         payload: { sessionUpdate: null, raw: 'not-json-object' }
       }
     ]);
+  });
+
+  it('normalizes available_commands_update into session.commands_updated events', () => {
+    const mapper = new AcpEventMapper('acp_live');
+    const events = mapper.mapUpdate({
+      sessionId: 'acp1',
+      kind: 'available_commands_update',
+      raw: {},
+      availableCommands: [
+        { name: '/Goal', description: '  设定目标  ', input: { hint: '目标描述' } },
+        { name: 'goal', description: '重复项应被忽略' },
+        { name: 'review', description: '' },
+        { name: '   ' },
+        { command: 'quest', inputHint: '步骤' }
+      ]
+    });
+    expect(events).toEqual([
+      {
+        origin: 'acp_live',
+        type: 'session.commands_updated',
+        payload: {
+          commands: [
+            { name: 'Goal', description: '设定目标', inputHint: '目标描述' },
+            { name: 'review', description: null, inputHint: null },
+            { name: 'quest', description: null, inputHint: '步骤' }
+          ]
+        }
+      }
+    ]);
+
+    expect(normalizeAvailableCommands('not-an-array')).toEqual([]);
+    expect(
+      normalizeAvailableCommands([null, 42, { description: '缺少名称' }, { name: '/  ' }])
+    ).toEqual([]);
+    const many = Array.from({ length: AGENT_COMMANDS_MAX_COUNT + 10 }, (_, index) => ({
+      name: `cmd-${index}`
+    }));
+    expect(normalizeAvailableCommands(many)).toHaveLength(AGENT_COMMANDS_MAX_COUNT);
+    expect(
+      normalizeAvailableCommands([
+        { name: 'x'.repeat(200), description: 'd'.repeat(4000), input: { hint: 'h'.repeat(500) } }
+      ])[0]
+    ).toMatchObject({
+      name: 'x'.repeat(AGENT_COMMAND_NAME_MAX_LENGTH),
+      description: 'd'.repeat(AGENT_COMMAND_DESCRIPTION_MAX_LENGTH),
+      inputHint: 'h'.repeat(500)
+    });
   });
 });
 
