@@ -25,6 +25,7 @@ const MAIN_WINDOW_ONLY_CHANNELS = new Set<string>([
   IPC_CHANNELS.agentsCommands,
   IPC_CHANNELS.filesListWorkspace,
   IPC_CHANNELS.filesPick,
+  IPC_CHANNELS.filesOpen,
   IPC_CHANNELS.sessionsUpdate,
   IPC_CHANNELS.sessionsDiscover,
   IPC_CHANNELS.sessionsImport,

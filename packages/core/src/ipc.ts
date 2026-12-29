@@ -12,6 +12,8 @@ import {
 import {
   filesListWorkspaceInputSchema,
   filesListWorkspaceOutputSchema,
+  filesOpenInputSchema,
+  filesOpenOutputSchema,
   filesPickInputSchema,
   filesPickOutputSchema
 } from './files.js';
@@ -150,6 +152,7 @@ export const IPC_CHANNELS = {
   agentsCommands: 'agents:commands',
   filesListWorkspace: 'files:list-workspace',
   filesPick: 'files:pick',
+  filesOpen: 'files:open',
   externalAgentsList: 'external-agents:list',
   externalAgentsDetect: 'external-agents:detect',
   externalAgentsCheckUpdates: 'external-agents:check-updates',
@@ -388,6 +391,10 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.filesPick]: {
     input: filesPickInputSchema,
     output: filesPickOutputSchema
+  },
+  [IPC_CHANNELS.filesOpen]: {
+    input: filesOpenInputSchema,
+    output: filesOpenOutputSchema
   },
   [IPC_CHANNELS.externalAgentsList]: {
     input: z.undefined(),

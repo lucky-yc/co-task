@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
+import { extname, isAbsolute, join, resolve } from 'node:path';
 import {
   app,
   BrowserWindow,
@@ -450,7 +450,38 @@ async function startDesktopServices(): Promise<void> {
       handleWindowCloseResponse(input);
       return input;
     },
+    [IPC_CHANNELS.filesOpen]: async (input) => {
+      const target = input.path.trim();
+      if (!isAbsolute(target) || target.includes('\0')) {
+        return { opened: false, error: '仅支持打开本机文件。' };
+      }
+      const blocked = new Set([
+        '.exe', '.bat', '.cmd', '.com', '.msi', '.scr', '.ps1', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.lnk', '.reg', '.dll', '.sh'
+      ]);
+      if (blocked.has(extname(target).toLowerCase())) {
+        return { opened: false, error: '出于安全考虑，不能直接打开可执行文件。' };
+      }
+      try {
+        const stats = statSync(target);
+        if (!stats.isFile()) {
+          return { opened: false, error: '请选择一个文件。' };
+        }
+      } catch {
+        return { opened: false, error: '文件不存在或已被移动。' };
+      }
+      const failure = await shell.openPath(target);
+      return failure ? { opened: false, error: '无法用系统默认应用打开该文件。' } : { opened: true };
+    },
     [IPC_CHANNELS.filesPick]: async (input) => {
+      if (process.env['COTASK_E2E'] === '1') {
+        const override = process.env['COTASK_E2E_FOLDER_PICK_PATH'];
+        if (input.mode === 'folder' && override) {
+          return { paths: [override] };
+        }
+        if (input.mode === 'folder') {
+          return { paths: [] };
+        }
+      }
       const properties: Array<'openFile' | 'openDirectory' | 'multiSelections'> =
         input.mode === 'folder'
           ? input.multiple

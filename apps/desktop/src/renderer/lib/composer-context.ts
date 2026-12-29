@@ -1,5 +1,9 @@
 import type { Session } from '../fixtures/types';
-import { groupSessionsByWorkspace, workspaceNameFromCwd } from './sessionWorkspace';
+import {
+  groupSessionsByWorkspace,
+  isAgentScratchWorkspaceCwd,
+  workspaceNameFromCwd
+} from './sessionWorkspace';
 
 export interface ComposerWorkspaceRef {
   cwd: string;
@@ -38,11 +42,15 @@ export function loadCustomWorkspaces(): CustomWorkspaceEntry[] {
   }
 }
 
-export function buildWorkspaceRefs(sessions: Session[], currentCwd: string | null | undefined): ComposerWorkspaceRef[] {
+export function buildWorkspaceRefs(
+  sessions: Session[],
+  currentCwd: string | null | undefined,
+  customWorkspaces: CustomWorkspaceEntry[] = loadCustomWorkspaces()
+): ComposerWorkspaceRef[] {
   const map = new Map<string, ComposerWorkspaceRef>();
   const upsert = (cwd: string, name: string, custom: boolean, sessionCount: number): void => {
     const trimmed = cwd.trim();
-    if (!trimmed) return;
+    if (!trimmed || isAgentScratchWorkspaceCwd(trimmed)) return;
     const key = trimmed.toLowerCase();
     const existing = map.get(key);
     if (existing) {
@@ -60,7 +68,7 @@ export function buildWorkspaceRefs(sessions: Session[], currentCwd: string | nul
       sessionCount
     });
   };
-  for (const custom of loadCustomWorkspaces()) {
+  for (const custom of customWorkspaces) {
     upsert(custom.cwd, custom.name, true, 0);
   }
   for (const group of groupSessionsByWorkspace(sessions, 'recent')) {

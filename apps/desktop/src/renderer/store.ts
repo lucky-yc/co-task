@@ -723,7 +723,8 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
           ...item,
           status: 'waiting_user',
           pendingQuestion: item.pendingQuestion ?? rejectionQuestion,
-          updatedLabel: '刚刚'
+          updatedLabel: '刚刚',
+          updatedAt: Date.now()
         }));
         if (session.taskId) {
           patchTask(session.taskId, (task) => ({
@@ -740,7 +741,8 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       patchSession(sessionId, (item) => ({
         ...item,
         status: hasPendingQuestion ? 'waiting_user' : 'running',
-        updatedLabel: '刚刚'
+        updatedLabel: '刚刚',
+        updatedAt: Date.now()
       }));
       if (session.taskId) {
         patchTask(session.taskId, (task) => ({
@@ -788,7 +790,8 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         ...item,
         status: 'running',
         pendingQuestion: undefined,
-        updatedLabel: '刚刚'
+        updatedLabel: '刚刚',
+        updatedAt: Date.now()
       }));
       if (session.taskId) {
         patchTask(session.taskId, (task) => ({
@@ -839,7 +842,8 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         ...item,
         ...(isFirstPrompt ? { title: deriveSessionTitle(titleSource) } : {}),
         status: 'running',
-        updatedLabel: '刚刚'
+        updatedLabel: '刚刚',
+        updatedAt: Date.now()
       }));
     },
 
@@ -908,6 +912,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
             ? `已附加 ${attachments.length} 个文件`
             : '新建会话，等待你的第一条消息。',
         updatedLabel: '刚刚',
+        updatedAt: Date.now(),
         usage: {
           contextUsed: 0,
           contextSize: agent?.usageReporting === 'usage_update' ? 128000 : undefined,
@@ -984,7 +989,12 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         }
         return;
       }
-      patchSession(sessionId, (session) => ({ ...session, title: trimmed, updatedLabel: '刚刚' }));
+      patchSession(sessionId, (session) => ({
+        ...session,
+        title: trimmed,
+        updatedLabel: '刚刚',
+        updatedAt: Date.now()
+      }));
       pushToast('会话名称已更新', 'success');
     },
 
@@ -1001,7 +1011,12 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         }
         return;
       }
-      patchSession(sessionId, (session) => ({ ...session, archived: true, updatedLabel: '刚刚' }));
+      patchSession(sessionId, (session) => ({
+        ...session,
+        archived: true,
+        updatedLabel: '刚刚',
+        updatedAt: Date.now()
+      }));
       pushToast('会话已归档', 'success');
     },
 
@@ -2051,11 +2066,17 @@ function scheduleRefresh(scopes: WorkspaceChangeScope[]): void {
 function handleSessionEvent(envelope: SessionEventEnvelope): void {
   const events = mergeLiveEvents(envelope.sessionId, [envelope]);
   usePrototypeStore.setState((state) => {
+    const activityAt = Date.now();
     const next: Partial<PrototypeState> = {
       timelines: {
         ...state.timelines,
         [envelope.sessionId]: mapSessionEvents(envelope.sessionId, events)
-      }
+      },
+      sessions: state.sessions.map((session) =>
+        session.id === envelope.sessionId
+          ? { ...session, updatedAt: activityAt, updatedLabel: '刚刚' }
+          : session
+      )
     };
     if (envelope.type === 'session.commands_updated') {
       const commands = extractSessionCommands(events);

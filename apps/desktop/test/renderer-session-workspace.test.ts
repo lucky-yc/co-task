@@ -3,6 +3,7 @@ import type { Session } from '../src/renderer/fixtures/types';
 import {
   groupSessionsByWorkspace,
   hasWorkspaceDirectory,
+  isAgentScratchWorkspaceCwd,
   sortSessions,
   workspaceNameFromCwd
 } from '../src/renderer/lib/sessionWorkspace';
@@ -30,7 +31,7 @@ describe('renderer: session workspace helpers', () => {
   });
 
   it('decodes encoded external agent workspace directories and maps provider labels', () => {
-    expect(workspaceNameFromCwd('C:\\cotask\\workspaces\\external%3aqoder-cn')).toBe('Qoder CN');
+    expect(workspaceNameFromCwd('C:\\cotask\\agents\\external%3aqoder-cn')).toBe('Qoder CN');
     expect(workspaceNameFromCwd('/data/workspaces/external%3aworkbuddy')).toBe('WorkBuddy');
     expect(workspaceNameFromCwd('/data/workspaces/external%3adoubao')).toBe('豆包');
     expect(workspaceNameFromCwd('/data/workspaces/%E4%B8%AD%E6%96%87')).toBe('中文');
@@ -66,5 +67,28 @@ describe('renderer: session workspace helpers', () => {
       'Zeta 任务'
     ]);
     expect(sortSessions(sessions, 'recent').map((item) => item.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('sorts sessions by updatedAt instead of the initial order', () => {
+    const base = session('a', '旧会话', 'D:\\Code\\co-task');
+    const sessions: Session[] = [
+      { ...base, id: 'a', updatedAt: 1000 },
+      { ...base, id: 'b', updatedAt: 3000 },
+      { ...base, id: 'c', updatedAt: 2000 },
+      { ...base, id: 'd', updatedLabel: '1 分钟前' }
+    ];
+    expect(sortSessions(sessions, 'recent').map((item) => item.id)).toEqual(['b', 'c', 'a', 'd']);
+  });
+
+  it('excludes agent scratch directories from workspace groups and flags them as scratch', () => {
+    expect(isAgentScratchWorkspaceCwd('C:\\cotask\\agents\\external%3aqoder-cn')).toBe(true);
+    expect(isAgentScratchWorkspaceCwd('/data/agents/agent_mock')).toBe(true);
+    expect(isAgentScratchWorkspaceCwd('D:\\Code\\co-task')).toBe(false);
+    const sessions = [
+      session('a', '外部对话', 'C:\\cotask\\agents\\external%3aworkbuddy'),
+      session('b', '真实项目', 'D:\\Code\\co-task')
+    ];
+    const groups = groupSessionsByWorkspace(sessions, 'recent');
+    expect(groups.map((group) => group.name)).toEqual(['co-task']);
   });
 });

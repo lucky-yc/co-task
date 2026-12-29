@@ -1,0 +1,335 @@
+/* Task/inbox workspace selector: name-only rows + inline new-workspace flow. */
+.ws-picker {
+  position: relative;
+  min-width: 0;
+  gap: 5px;
+}
+
+.ws-picker__trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.ws-picker__trigger:hover:not(:disabled) {
+  border-color: var(--control-border-strong);
+  background: var(--bg-hover);
+}
+
+.ws-picker__trigger:focus-visible,
+.ws-picker__trigger.is-open {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.ws-picker__trigger:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.ws-picker__trigger-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+}
+
+.ws-picker__trigger.is-open .ws-picker__trigger-icon {
+  color: var(--accent-ink);
+}
+
+.ws-picker__trigger-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-medium);
+}
+
+.ws-picker__trigger-label.is-placeholder {
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
+}
+
+.ws-picker__chevron {
+  flex: none;
+  color: var(--text-tertiary);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.ws-picker__trigger.is-open .ws-picker__chevron {
+  transform: rotate(180deg);
+}
+
+.ws-picker__panel {
+  position: absolute;
+  left: 0;
+  right: auto;
+  z-index: 48;
+  display: flex;
+  flex-direction: column;
+  width: max(100%, 300px);
+  max-width: min(360px, calc(100vw - 48px));
+  min-width: 280px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.ws-picker__panel--down {
+  top: calc(100% + 6px);
+}
+
+.ws-picker__panel--up {
+  bottom: calc(100% + 6px);
+}
+
+.ws-picker__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: 6px;
+  overflow-y: auto;
+}
+
+.ws-picker__option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.ws-picker__option:hover,
+.ws-picker__option:focus-visible {
+  outline: none;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.ws-picker__option.is-selected {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.ws-picker__option.is-selected:hover,
+.ws-picker__option.is-selected:focus-visible {
+  background: var(--accent-soft-hover);
+  color: var(--accent-ink);
+}
+
+.ws-picker__option-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+}
+
+.ws-picker__option.is-selected .ws-picker__option-icon {
+  color: var(--accent-ink);
+}
+
+.ws-picker__option-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-medium);
+}
+
+.ws-picker__option-hint {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.ws-picker__check {
+  flex: none;
+  color: var(--accent-ink);
+}
+
+.ws-picker__footer {
+  flex: none;
+  padding: 6px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-inset);
+}
+
+.ws-picker__create {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.ws-picker__create:hover,
+.ws-picker__create:focus-visible {
+  outline: none;
+  background: var(--bg-hover);
+  color: var(--accent-ink);
+}
+
+.ws-picker__create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 10px;
+  overflow-y: auto;
+}
+
+.ws-picker__create-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ws-picker__create-title {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.ws-picker__icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.ws-picker__icon-btn:hover,
+.ws-picker__icon-btn:focus-visible {
+  outline: none;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.ws-picker__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ws-picker__field-label {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.ws-picker__input {
+  height: 32px;
+  padding: 0 9px;
+  font-size: var(--text-xs);
+}
+
+.ws-picker__path-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ws-picker__path {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
+.ws-picker__path[readonly] {
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+}
+
+.ws-picker__path-row .ui-btn {
+  flex: none;
+  height: 32px;
+  padding: 0 9px;
+  font-size: var(--text-2xs);
+}
+
+.ws-picker__error {
+  margin: 0;
+}
+
+.ws-picker__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.ws-picker__actions .ui-btn {
+  height: 30px;
+  padding: 0 10px;
+  font-size: var(--text-xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-picker__trigger,
+  .ws-picker__chevron,
+  .ws-picker__option,
+  .ws-picker__create {
+    transition: none;
+  }
+}

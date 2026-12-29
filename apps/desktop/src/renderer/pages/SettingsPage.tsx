@@ -57,7 +57,7 @@ import { WidgetPreviewPanel } from '../components/WidgetPreviewDialog';
 import { usePrototypeStore } from '../store';
 import '../settings-extra.css';
 
-type SettingsGroup = '界面' | '智能体' | '工作区';
+type SettingsGroup = '界面' | '智能体' | '扩展' | '工作区';
 type SettingsSectionId = 'appearance' | 'widget' | 'external' | 'models' | 'workspace' | 'about';
 
 interface SettingsSectionDef {
@@ -69,7 +69,7 @@ interface SettingsSectionDef {
   icon: typeof Sun;
 }
 
-const SETTINGS_GROUPS: ReadonlyArray<SettingsGroup> = ['界面', '智能体', '工作区'];
+const SETTINGS_GROUPS: ReadonlyArray<SettingsGroup> = ['界面', '智能体', '扩展', '工作区'];
 
 const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionDef> = [
   {

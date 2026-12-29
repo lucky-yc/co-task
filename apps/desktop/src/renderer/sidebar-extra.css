@@ -155,3 +155,32 @@
   flex: none;
   margin-left: auto;
 }
+
+/* New workspace dialog: folder picker instead of free-form path entry */
+.sb-ws-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sb-ws-picker__path {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
+.sb-ws-picker__path[readonly] {
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+}
+
+.sb-ws-picker__button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.sb-ws-picker__error {
+  color: var(--status-red-ink);
+}

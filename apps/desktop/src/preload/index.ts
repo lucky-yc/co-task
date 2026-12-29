@@ -24,6 +24,8 @@ import type {
   ExternalAgentModelListOutput,
   FilesListWorkspaceInput,
   FilesListWorkspaceOutput,
+  FilesOpenInput,
+  FilesOpenOutput,
   FilesPickInput,
   FilesPickOutput,
   ExternalAgentRuntimeSettingsInput,
@@ -158,6 +160,7 @@ const CHANNELS = {
   agentsCommands: 'agents:commands',
   filesListWorkspace: 'files:list-workspace',
   filesPick: 'files:pick',
+  filesOpen: 'files:open',
   externalAgentsList: 'external-agents:list',
   externalAgentsDetect: 'external-agents:detect',
   externalAgentsCheckUpdates: 'external-agents:check-updates',
@@ -507,7 +510,9 @@ const files = Object.freeze({
   listWorkspace: (input: FilesListWorkspaceInput): Promise<FilesListWorkspaceOutput> =>
     invoke<FilesListWorkspaceOutput>(CHANNELS.filesListWorkspace, input),
   pick: (input: FilesPickInput): Promise<FilesPickOutput> =>
-    invoke<FilesPickOutput>(CHANNELS.filesPick, input)
+    invoke<FilesPickOutput>(CHANNELS.filesPick, input),
+  open: (input: FilesOpenInput): Promise<FilesOpenOutput> =>
+    invoke<FilesOpenOutput>(CHANNELS.filesOpen, input)
 });
 
 const widget = Object.freeze({

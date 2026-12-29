@@ -87,7 +87,7 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
     const dataDir = createIsolatedDataDir('cotask-e2e-home-sidebar');
     const demoWorkspace = path.join(dataDir, 'demo-ws');
     mkdirSync(demoWorkspace, { recursive: true });
-    const harness = await launchHarness(dataDir);
+    const harness = await launchHarness(dataDir, { COTASK_E2E: '1', COTASK_E2E_FOLDER_PICK_PATH: demoWorkspace });
     try {
       const { page, errors } = harness;
       const workspaceHead = page.getByTestId('sidebar-workspace-section');
@@ -126,7 +126,8 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await expect(dialog.getByRole('heading', { name: '新建工作区', exact: true })).toBeVisible();
       await dialog.getByLabel('工作区名称').fill('demo-ws');
       await expect(dialog.getByRole('button', { name: '创建工作区', exact: true })).toBeDisabled();
-      await dialog.getByLabel('工作区目录路径').fill(demoWorkspace);
+      await dialog.getByRole('button', { name: '选择文件夹', exact: true }).click();
+      await expect(dialog.getByLabel('工作区目录路径')).toHaveValue(demoWorkspace);
       await dialog.getByRole('button', { name: '创建工作区', exact: true }).click();
       await expect(dialog).toBeHidden();
       const workspaceTree = page.locator('#sidebar-workspace-tree');
@@ -225,7 +226,7 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
     const dataDir = createIsolatedDataDir('cotask-e2e-home-layout');
     const customWorkspace = path.join(dataDir, 'custom-ws');
     mkdirSync(customWorkspace, { recursive: true });
-    const harness = await launchHarness(dataDir);
+    const harness = await launchHarness(dataDir, { COTASK_E2E: '1', COTASK_E2E_FOLDER_PICK_PATH: customWorkspace });
     try {
       const { page, errors } = harness;
 
@@ -347,7 +348,8 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       const dialog = page.getByTestId('new-workspace-dialog');
       await expect(dialog).toBeVisible();
       await dialog.getByLabel('工作区名称').fill('custom-ws');
-      await dialog.getByLabel('工作区目录路径').fill(customWorkspace);
+      await dialog.getByRole('button', { name: '选择文件夹', exact: true }).click();
+      await expect(dialog.getByLabel('工作区目录路径')).toHaveValue(customWorkspace);
       await dialog.getByRole('button', { name: '创建工作区', exact: true }).click();
       await expect(dialog).toBeHidden();
 

@@ -52,3 +52,19 @@ export const filesPickOutputSchema = z
   })
   .strict();
 export type FilesPickOutput = z.infer<typeof filesPickOutputSchema>;
+
+
+export const filesOpenInputSchema = z
+  .object({
+    path: z.string().trim().min(1).max(4096)
+  })
+  .strict();
+export type FilesOpenInput = z.infer<typeof filesOpenInputSchema>;
+
+export const filesOpenOutputSchema = z
+  .object({
+    opened: z.boolean(),
+    error: z.string().max(500).nullable().optional()
+  })
+  .strict();
+export type FilesOpenOutput = z.infer<typeof filesOpenOutputSchema>;

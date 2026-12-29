@@ -20,6 +20,17 @@ function safeDecodeSegment(value: string): string {
   }
 }
 
+export function isAgentScratchWorkspaceCwd(cwd: string): boolean {
+  const trimmed = cwd.trim().replace(/[\\/]+$/, '');
+  if (!trimmed) return false;
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  if (parts.length < 2) return false;
+  const parent = (parts[parts.length - 2] ?? '').toLowerCase();
+  if (parent !== 'agents') return false;
+  const leaf = safeDecodeSegment(parts[parts.length - 1] ?? '');
+  return leaf === 'agent_mock' || leaf.startsWith('external:');
+}
+
 export function workspaceNameFromCwd(cwd: string): string {
   const trimmed = cwd.trim().replace(/[\\/]+$/, '');
   if (!trimmed) return '';
@@ -37,7 +48,28 @@ export function sessionWorkspaceName(session: Session): string {
 }
 
 export function hasWorkspaceDirectory(session: Session): boolean {
-  return session.cwd.trim().length > 0;
+  const cwd = session.cwd.trim();
+  return cwd.length > 0 && !isAgentScratchWorkspaceCwd(cwd);
+}
+
+function activityTime(session: Session): number {
+  return typeof session.updatedAt === 'number' && Number.isFinite(session.updatedAt) ? session.updatedAt : 0;
+}
+
+export function latestSessionActivity(sessions: Session[]): number {
+  let latest = 0;
+  for (const session of sessions) {
+    const value = activityTime(session);
+    if (value > latest) latest = value;
+  }
+  return latest;
+}
+
+export function sortSessions(sessions: Session[], sortMode: 'recent' | 'name'): Session[] {
+  if (sortMode === 'name') {
+    return [...sessions].sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'));
+  }
+  return [...sessions].sort((a, b) => activityTime(b) - activityTime(a));
 }
 
 export function groupSessionsByWorkspace(
@@ -54,14 +86,12 @@ export function groupSessionsByWorkspace(
   const groups = [...map.entries()].map(([cwd, list]) => ({
     cwd,
     name: workspaceNameFromCwd(cwd) || cwd,
-    sessions: sortMode === 'name' ? [...list].sort((a, b) => a.title.localeCompare(b.title, 'zh-CN')) : list
+    sessions: sortSessions(list, sortMode)
   }));
   if (sortMode === 'name') {
     groups.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  } else {
+    groups.sort((a, b) => latestSessionActivity(b.sessions) - latestSessionActivity(a.sessions));
   }
   return groups;
-}
-
-export function sortSessions(sessions: Session[], sortMode: 'recent' | 'name'): Session[] {
-  return sortMode === 'name' ? [...sessions].sort((a, b) => a.title.localeCompare(b.title, 'zh-CN')) : sessions;
 }

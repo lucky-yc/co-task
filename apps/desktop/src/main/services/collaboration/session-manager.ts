@@ -237,6 +237,7 @@ interface LiveSession {
   closing: boolean;
   sessionApprovedRoots: string[];
   terminalManagers: Map<string, AcpTerminalManager>;
+  terminalExited: Set<string>;
   pendingTitle: boolean;
   modelConfigId: string | null;
 }
@@ -623,6 +624,7 @@ export class SessionManager {
       void manager.releaseSession(live.acpSessionId ?? '').catch(() => undefined);
     }
     live.terminalManagers.clear();
+    live.terminalExited.clear();
     const host = live.host;
     live.host = null;
     if (host) {
@@ -1832,11 +1834,14 @@ export class SessionManager {
       this.registry.unregister(live.rpcToken);
       live.rpcToken = null;
     }
+    const terminalExitEvents = this.takeLiveTerminalExitEvents(live);
     for (const manager of live.terminalManagers.values()) {
       void manager.releaseSession(live.acpSessionId ?? '').catch(() => undefined);
     }
     live.terminalManagers.clear();
+    live.terminalExited.clear();
     this.appendEvents(live, [
+      ...terminalExitEvents,
       {
         origin: 'acp_live',
         type: 'turn.completed',
@@ -1934,6 +1939,7 @@ export class SessionManager {
       closing: false,
       sessionApprovedRoots: [],
       terminalManagers: new Map<string, AcpTerminalManager>(),
+      terminalExited: new Set<string>(),
       pendingTitle: false,
       modelConfigId: null
     };
@@ -2080,6 +2086,7 @@ export class SessionManager {
       void manager.releaseSession(live.acpSessionId ?? '').catch(() => undefined);
     }
     live.terminalManagers.clear();
+    live.terminalExited.clear();
   }
 
   private requireLive(sessionId: string): LiveSession {
@@ -2175,11 +2182,13 @@ export class SessionManager {
       const result = await host.prompt({ sessionId: acpSessionId, prompt });
       if (live.crashed || live.closing) return;
       const duration = Math.max(0, this.now().getTime() - live.turnStartMs);
+      const terminalExitEvents = await this.drainLiveTerminals(live);
+      if (live.crashed || live.closing) return;
       const { turnId, tokenSummary } = this.recordCompletedTurn(live, result.stopReason, duration);
-      this.appendEvents(
-        live,
-        live.mapper.completeTurn(result.stopReason, duration, { turnId, tokenSummary })
-      );
+      this.appendEvents(live, [
+        ...terminalExitEvents,
+        ...live.mapper.completeTurn(result.stopReason, duration, { turnId, tokenSummary })
+      ]);
       if (result.stopReason === 'cancelled') {
         this.setSession(live, { status: 'idle' });
       } else if (result.stopReason === 'refusal') {
@@ -2206,8 +2215,10 @@ export class SessionManager {
       }
       const message = `执行失败：${describeError(error)}`;
       this.broker.cancelSession(live.sessionId);
+      const terminalExitEvents = await this.drainLiveTerminals(live).catch(() => []);
       const { turnId, tokenSummary } = this.recordCompletedTurn(live, 'error', duration, 'failed');
       this.appendEvents(live, [
+        ...terminalExitEvents,
         ...live.mapper.completeTurn('error', duration, { turnId, tokenSummary }),
         { origin: 'acp_live', type: 'session.closed', payload: { reason: 'prompt_failed' } }
       ]);
@@ -2237,13 +2248,16 @@ export class SessionManager {
       this.registry.unregister(live.rpcToken);
       live.rpcToken = null;
     }
+    const terminalExitEvents = this.takeLiveTerminalExitEvents(live);
     for (const manager of live.terminalManagers.values()) {
       void manager.releaseSession(live.acpSessionId ?? '').catch(() => undefined);
     }
     live.terminalManagers.clear();
+    live.terminalExited.clear();
     const detail = signal ? `signal=${signal}` : `code=${code ?? 'null'}`;
     const message = `智能体进程意外退出（${detail}）`;
     this.appendEvents(live, [
+      ...terminalExitEvents,
       {
         origin: 'acp_live',
         type: 'turn.completed',
@@ -2492,6 +2506,71 @@ export class SessionManager {
       throw new AcpHostError('terminal_failed', `Unknown terminal: ${terminalId}`);
     }
     return manager;
+  }
+
+  private terminalExitPayload(
+    terminalId: string,
+    exitCode: number | null,
+    signal: string | null
+  ): SessionEventInput {
+    return {
+      origin: 'acp_live',
+      type: 'terminal.exited',
+      payload: {
+        terminalId,
+        exitCode,
+        signal
+      }
+    };
+  }
+
+  /** Emits terminal.exited for terminals that are still marked active, without awaiting process teardown. */
+  private takeLiveTerminalExitEvents(live: LiveSession): SessionEventInput[] {
+    const events: SessionEventInput[] = [];
+    for (const terminalId of live.terminalManagers.keys()) {
+      if (live.terminalExited.has(terminalId)) continue;
+      live.terminalExited.add(terminalId);
+      events.push(this.terminalExitPayload(terminalId, null, null));
+    }
+    return events;
+  }
+
+  /**
+   * Closes terminals an agent left behind when its turn ends: records their real exit status
+   * when already exited, otherwise terminates them and marks the result as ended without a code.
+   */
+  private async drainLiveTerminals(live: LiveSession): Promise<SessionEventInput[]> {
+    const acpSessionId = live.acpSessionId ?? '';
+    if (live.terminalManagers.size === 0) {
+      live.terminalExited.clear();
+      return [];
+    }
+    const events: SessionEventInput[] = [];
+    for (const [terminalId, manager] of live.terminalManagers.entries()) {
+      if (live.terminalExited.has(terminalId)) continue;
+      let exitCode: number | null = null;
+      let signal: string | null = null;
+      if (acpSessionId) {
+        try {
+          const output = await manager.output({ sessionId: acpSessionId, terminalId });
+          if (output.exitStatus) {
+            exitCode = output.exitStatus.exitCode ?? null;
+            signal = output.exitStatus.signal ?? null;
+          }
+        } catch {
+          // Terminal already released or unavailable; report it as ended.
+        }
+      }
+      live.terminalExited.add(terminalId);
+      events.push(this.terminalExitPayload(terminalId, exitCode, signal));
+    }
+    const managers = [...live.terminalManagers.values()];
+    live.terminalManagers.clear();
+    live.terminalExited.clear();
+    await Promise.allSettled(
+      managers.map((manager) => manager.releaseSession(acpSessionId).catch(() => undefined))
+    );
+    return events;
   }
 
   // -------------------------------------------------------------------------
@@ -2835,6 +2914,17 @@ export class SessionManager {
       response.output.length > MAX_EVENT_OUTPUT_CHARS
         ? response.output.slice(0, MAX_EVENT_OUTPUT_CHARS)
         : response.output;
+    const exitEvents =
+      response.exitStatus && !live.terminalExited.has(request.terminalId)
+        ? (live.terminalExited.add(request.terminalId),
+          [
+            this.terminalExitPayload(
+              request.terminalId,
+              response.exitStatus.exitCode ?? null,
+              response.exitStatus.signal ?? null
+            )
+          ])
+        : [];
     this.appendEvents(live, [
       {
         origin: 'acp_live',
@@ -2844,7 +2934,8 @@ export class SessionManager {
           output,
           truncated: response.truncated || output.length < response.output.length
         }
-      }
+      },
+      ...exitEvents
     ]);
     return response;
   }
@@ -2856,17 +2947,12 @@ export class SessionManager {
     this.assertAcpSession(live, request.sessionId);
     const manager = this.terminalManagerFor(live, request.terminalId);
     const response = await manager.waitForExit(request);
-    this.appendEvents(live, [
-      {
-        origin: 'acp_live',
-        type: 'terminal.exited',
-        payload: {
-          terminalId: request.terminalId,
-          exitCode: response.exitCode ?? null,
-          signal: response.signal ?? null
-        }
-      }
-    ]);
+    if (!live.terminalExited.has(request.terminalId)) {
+      live.terminalExited.add(request.terminalId);
+      this.appendEvents(live, [
+        this.terminalExitPayload(request.terminalId, response.exitCode ?? null, response.signal ?? null)
+      ]);
+    }
     return response;
   }
 
@@ -2874,6 +2960,23 @@ export class SessionManager {
     this.assertAcpSession(live, request.sessionId);
     const manager = this.terminalManagerFor(live, request.terminalId);
     await manager.kill(request);
+    if (!live.terminalExited.has(request.terminalId)) {
+      let exitStatus: { exitCode?: number | null; signal?: string | null } | null = null;
+      try {
+        const output = await manager.output(request);
+        exitStatus = output.exitStatus ?? null;
+      } catch {
+        // Status unavailable; still close the running card.
+      }
+      live.terminalExited.add(request.terminalId);
+      this.appendEvents(live, [
+        this.terminalExitPayload(
+          request.terminalId,
+          exitStatus?.exitCode ?? null,
+          exitStatus?.signal ?? null
+        )
+      ]);
+    }
   }
 
   private async handleReleaseTerminal(
@@ -2882,10 +2985,30 @@ export class SessionManager {
   ): Promise<void> {
     this.assertAcpSession(live, request.sessionId);
     const manager = this.terminalManagerFor(live, request.terminalId);
+    let exitEvent: SessionEventInput | null = null;
+    if (!live.terminalExited.has(request.terminalId)) {
+      let exitStatus: { exitCode?: number | null; signal?: string | null } | null = null;
+      try {
+        const output = await manager.output(request);
+        exitStatus = output.exitStatus ?? null;
+      } catch {
+        // Status unavailable; still close the running card.
+      }
+      live.terminalExited.add(request.terminalId);
+      exitEvent = this.terminalExitPayload(
+        request.terminalId,
+        exitStatus?.exitCode ?? null,
+        exitStatus?.signal ?? null
+      );
+    }
     try {
       await manager.release(request);
     } finally {
       live.terminalManagers.delete(request.terminalId);
+      live.terminalExited.delete(request.terminalId);
+      if (exitEvent) {
+        this.appendEvents(live, [exitEvent]);
+      }
     }
   }
 }

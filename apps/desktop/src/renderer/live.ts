@@ -329,6 +329,7 @@ export function mapSessionDto(dto: SessionDto, now = Date.now()): Session {
     model,
     summary,
     updatedLabel: formatRelativeLabel(dto.updatedAt, now),
+    updatedAt: Date.parse(dto.updatedAt) || now,
     ...(importedAtLabel ? { importedAtLabel } : {}),
     ...(lastReplayAtLabel ? { lastReplayAtLabel } : {}),
     ...(sourceUpdatedAtLabel ? { sourceUpdatedAtLabel } : {}),
@@ -689,6 +690,56 @@ function mapToolName(kind: string | null | undefined, name: string | null | unde
   return 'other';
 }
 
+function collectArtifactPaths(
+  locations: unknown[] | null | undefined,
+  rawInput: unknown
+): string[] {
+  const paths: string[] = [];
+  const push = (value: unknown) => {
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed && !paths.includes(trimmed)) paths.push(trimmed);
+    }
+  };
+  if (Array.isArray(locations)) {
+    for (const entry of locations) {
+      if (typeof entry === 'string') push(entry);
+      else if (entry && typeof entry === 'object') {
+        const record = entry as Record<string, unknown>;
+        push(record['path']);
+        push(record['file_path']);
+      }
+    }
+  }
+  const input =
+    typeof rawInput === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(rawInput) as unknown;
+          } catch {
+            return undefined;
+          }
+        })()
+      : rawInput;
+  if (input && typeof input === 'object') {
+    const record = input as Record<string, unknown>;
+    for (const key of ['path', 'file_path', 'filePath', 'file', 'target']) {
+      push(record[key]);
+    }
+  }
+  return paths;
+}
+
+function closeDanglingToolCalls(map: Map<string, TimelineItem>): void {
+  const note = '未返回结果（回合已结束）';
+  for (const item of map.values()) {
+    if (item.kind !== 'tool_call' || item.status !== 'running') continue;
+    item.status = 'failed';
+    item.summary = note;
+    item.output = item.output && item.output.trim() ? `${item.output}\n${note}` : note;
+  }
+}
+
 function mapToolCallStatus(value: string | null | undefined): ToolStatus | undefined {
   switch (value) {
     case 'pending':
@@ -897,6 +948,16 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
           const summary = resultText.trim()
             ? firstLine(resultText)
             : existing?.summary ?? (rawInputText ? firstLine(rawInputText) : '');
+          const artifactPaths =
+            tool === 'write_file' && status === 'completed'
+              ? collectArtifactPaths(p.locations, p.rawInput)
+              : [];
+          const mergedArtifacts =
+            artifactPaths.length > 0
+              ? artifactPaths
+              : existing?.artifactPaths && existing.artifactPaths.length > 0
+                ? existing.artifactPaths
+                : undefined;
           return {
             kind: 'tool_call',
             id,
@@ -905,7 +966,8 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
             status,
             summary,
             params,
-            output
+            output,
+            ...(mergedArtifacts ? { artifactPaths: mergedArtifacts } : {})
           };
         });
         break;
@@ -988,7 +1050,8 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
           params: JSON.stringify({ path: p.path, bytes: p.bytes }),
           output: allowed
             ? `已写入 ${p.path}（${p.bytes} 字节）`
-            : `拒绝原因：${p.reason ?? '不允许写入该路径'}`
+            : `拒绝原因：${p.reason ?? '不允许写入该路径'}`,
+          ...(allowed ? { artifactPaths: [p.path] } : {})
         });
         break;
       }
@@ -1045,10 +1108,16 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         const p = payloadOf(event, 'terminal.exited');
         if (!p) break;
         turnHadAssistantContent = true;
-        const exitLabel = p.exitCode !== null ? String(p.exitCode) : p.signal ?? '无退出码';
-        const status: ToolStatus = p.exitCode === 0 ? 'completed' : 'failed';
-        const summary = `退出码：${exitLabel}${p.signal ? `（${p.signal}）` : ''}`;
-        const line = `退出码：${exitLabel}${p.signal ? `（${p.signal}）` : ''}`;
+        const noExitInfo = p.exitCode === null && !p.signal;
+        const exitLabel = p.exitCode !== null ? String(p.exitCode) : p.signal ?? '';
+        const status: ToolStatus =
+          p.exitCode === 0 || noExitInfo ? 'completed' : 'failed';
+        const summary = noExitInfo
+          ? '命令已结束'
+          : `退出码：${exitLabel}${p.signal && p.exitCode !== null ? `（${p.signal}）` : ''}`;
+        const line = noExitInfo
+          ? '命令已结束（未返回退出码）'
+          : `退出码：${exitLabel}${p.signal && p.exitCode !== null ? `（${p.signal}）` : ''}`;
         upsertToolCall(map, p.terminalId, (existing) => ({
           kind: 'tool_call',
           id: p.terminalId,
@@ -1085,6 +1154,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
       case 'session.closed': {
         const p = payloadOf(event, 'session.closed');
         if (!p) break;
+        closeDanglingToolCalls(map);
         const reason = p.reason ?? '';
         const text =
           reason === 'agent_crashed'
@@ -1104,6 +1174,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
       case 'turn.completed': {
         const p = payloadOf(event, 'turn.completed');
         if (!p) break;
+        closeDanglingToolCalls(map);
         const id = `turn:${p.turnId ?? event.eventId}`;
         const tokenSummary = p.tokenSummary ?? null;
         const timeLabel = formatTimestampLabel(event.createdAt);

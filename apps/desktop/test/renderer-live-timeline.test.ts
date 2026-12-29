@@ -252,4 +252,58 @@ describe('renderer: mapSessionEvents', () => {
       ])
     ).toEqual([]);
   });
+
+  it('completes terminals without exit info and closes dangling tools when the turn ends', () => {
+    const timeline = mapSessionEvents('s_live', [
+      event(1, 'terminal.created', {
+        terminalId: 't1',
+        command: 'git',
+        args: ['status'],
+        cwd: 'D:\\Code\\CoTask',
+        status: 'allowed'
+      }),
+      event(2, 'terminal.created', {
+        terminalId: 't2',
+        command: 'pnpm',
+        args: ['build'],
+        status: 'allowed'
+      }),
+      event(3, 'terminal.output', { terminalId: 't1', output: 'clean\n' }),
+      event(4, 'terminal.exited', { terminalId: 't1', exitCode: null, signal: null }),
+      event(5, 'turn.completed', { turnId: 'turn-1', stopReason: 'end_turn', durationMs: 500 })
+    ]);
+    const terminals = timeline.filter((item) => item.kind === 'tool_call' && item.tool === 'terminal_exec');
+    const t1 = terminals.find((item) => item.id === 't1');
+    const t2 = terminals.find((item) => item.id === 't2');
+    expect(t1).toMatchObject({ status: 'completed', summary: '命令已结束' });
+    expect(t1?.output).toContain('命令已结束（未返回退出码）');
+    expect(t2).toMatchObject({ status: 'failed', summary: '未返回结果（回合已结束）' });
+    expect(t2?.output).toContain('未返回结果（回合已结束）');
+  });
+
+  it('records artifact paths from granted fs.write events and keeps them for output listing', () => {
+    const timeline = mapSessionEvents('s_live', [
+      event(1, 'fs.write', {
+        requestId: 'req-1',
+        path: 'D:\\Code\\CoTask\\docs\\report.md',
+        bytes: 128,
+        status: 'allowed'
+      }),
+      event(2, 'fs.write', {
+        requestId: 'req-2',
+        path: 'D:\\Code\\CoTask\\secret.txt',
+        bytes: 4,
+        status: 'denied',
+        reason: '不允许写入'
+      })
+    ]);
+    const calls = timeline.filter((item) => item.kind === 'tool_call');
+    expect(calls[0]).toMatchObject({
+      tool: 'fs_write',
+      status: 'completed',
+      artifactPaths: ['D:\\Code\\CoTask\\docs\\report.md']
+    });
+    expect(calls[1]).toMatchObject({ status: 'failed' });
+    expect(calls[1]).not.toHaveProperty('artifactPaths');
+  });
 });

@@ -136,6 +136,8 @@ export interface Session {
   model?: string;
   summary: string;
   updatedLabel: string;
+  /** Epoch milliseconds of the latest conversation activity; drives recent-first sorting. */
+  updatedAt?: number;
   importedAtLabel?: string;
   lastReplayAtLabel?: string;
   sourceUpdatedAtLabel?: string;
@@ -205,6 +207,7 @@ export type TimelineItem =
       output?: string;
       diff?: string[];
       replay?: boolean;
+      artifactPaths?: string[];
     }
   | { kind: 'plan'; id: string; title: string; steps: Array<{ text: string; done: boolean }> }
   | {

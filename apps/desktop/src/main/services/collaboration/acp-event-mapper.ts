@@ -80,6 +80,7 @@ export function normalizeAvailableCommands(rawList: unknown): AgentCommand[] {
 export class AcpEventMapper {
   private readonly messageIds = new Set<string>();
   private readonly thoughtIds = new Set<string>();
+  private readonly activeToolCallIds = new Set<string>();
   private fallbackMessageId = uniqueFallbackId('agent-message');
   private fallbackThoughtId = uniqueFallbackId('agent-thought');
   private fallbackUserId = uniqueFallbackId('user-message');
@@ -156,6 +157,12 @@ export class AcpEventMapper {
         this.rotateFallbackIds();
         this.lastFallbackChannel = null;
         this.turnHadAssistantContent = true;
+        const status = typeof update.status === 'string' ? update.status.toLowerCase() : '';
+        if (status === 'completed' || status === 'failed' || status === 'cancelled') {
+          this.activeToolCallIds.delete(update.toolCallId);
+        } else {
+          this.activeToolCallIds.add(update.toolCallId);
+        }
         return [
           {
             origin: this.origin,
@@ -268,6 +275,17 @@ export class AcpEventMapper {
     for (const messageId of this.thoughtIds) {
       events.push({ origin: this.origin, type: 'thought.completed', payload: { messageId } });
     }
+    for (const toolCallId of this.activeToolCallIds) {
+      events.push({
+        origin: this.origin,
+        type: 'tool_call.upsert',
+        payload: {
+          toolCallId,
+          status: 'failed',
+          rawOutput: '工具调用未返回结果（回合已结束）'
+        }
+      });
+    }
     events.push({
       origin: this.origin,
       type: 'turn.completed',
@@ -280,6 +298,7 @@ export class AcpEventMapper {
     });
     this.messageIds.clear();
     this.thoughtIds.clear();
+    this.activeToolCallIds.clear();
     this.rotateFallbackIds();
     this.lastFallbackChannel = null;
     this.turnHadAssistantContent = false;

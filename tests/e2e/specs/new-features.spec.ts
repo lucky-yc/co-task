@@ -125,7 +125,10 @@ test.describe('本次迭代新增与优化功能', () => {
     const dataDir = createIsolatedDataDir('cotask-e2e-new-task');
     const workspacePath = path.join(dataDir, 'task-ws');
     mkdirSync(workspacePath, { recursive: true });
-    const { app, page } = await launchElectron(dataDir);
+    const { app, page } = await launchElectron(dataDir, {
+      COTASK_E2E: '1',
+      COTASK_E2E_FOLDER_PICK_PATH: workspacePath
+    });
     try {
       await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
       await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '任务', exact: true }).click();
@@ -143,8 +146,13 @@ test.describe('本次迭代新增与优化功能', () => {
       await expect(modelSelect).toBeEnabled();
       await expect(modelSelect.locator('option[value="qmodel_latest"]')).toHaveCount(1);
       await modelSelect.selectOption('qmodel_latest');
-      await dialog.getByLabel('工作区').selectOption('__custom__');
-      await dialog.getByLabel('工作区路径').fill(workspacePath);
+      await dialog.getByLabel('工作区').click();
+      await dialog.getByRole('button', { name: '新建工作区', exact: true }).click();
+      await dialog.getByLabel('工作区名称').fill('task-ws');
+      await dialog.getByRole('button', { name: '选择文件夹', exact: true }).click();
+      await expect(dialog.getByLabel('工作区目录路径')).toHaveValue(workspacePath);
+      await dialog.getByRole('button', { name: '创建工作区', exact: true }).click();
+      await expect(dialog.getByLabel('工作区')).toContainText('task-ws');
       await dialog.getByRole('button', { name: '创建任务', exact: true }).click();
       await expect(dialog).toBeHidden();
 
@@ -244,7 +252,10 @@ test.describe('本次迭代新增与优化功能', () => {
     writeFileSync(path.join(workspacePath, 'assets', 'archive.bin'), Buffer.from([0, 1, 2, 3]));
     writeFileSync(path.join(workspacePath, 'notes.txt'), '工作区备注\n', 'utf8');
     writeFileSync(path.join(workspacePath, 'node_modules', 'pkg', 'index.js'), '', 'utf8');
-    const { app, page } = await launchElectron(dataDir);
+    const { app, page } = await launchElectron(dataDir, {
+      COTASK_E2E: '1',
+      COTASK_E2E_FOLDER_PICK_PATH: workspacePath
+    });
     try {
       await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
       await page.locator('.sb-recent__head').getByRole('button', { name: '新建会话', exact: true }).click();
@@ -262,16 +273,19 @@ test.describe('本次迭代新增与优化功能', () => {
       await expect(palette).toBeVisible();
       await expect(palette.getByRole('tablist', { name: '引用分类' })).toBeVisible();
       await expect(agentsTab).toContainText('智能体');
-      await expect(agentsTab.locator('.composer__palette-tab-count')).toHaveText('1');
+      await expect(agentsTab.locator('.composer__palette-tab-count')).toHaveText('3');
       await expect(filesTab.locator('.composer__palette-tab-count')).toHaveText('2');
       await expect(workspacesTab.locator('.composer__palette-tab-count')).toHaveText('0');
       await expect(tasksTab.locator('.composer__palette-tab-count')).toHaveText('0');
       const agentList = view.getByRole('listbox', { name: '智能体引用' });
       await expect(agentList).toBeVisible();
-      await expect(agentList.getByRole('option')).toHaveCount(1);
-      await expect(agentList.getByRole('option').first()).toContainText('本地 Mock ACP 智能体');
-      await expect(agentList.getByRole('option').first()).toContainText('内置 Mock ACP 智能体');
-      await expect(agentList.getByRole('option').first()).not.toContainText('Qoder CN');
+      await expect(agentList.getByRole('option')).toHaveCount(3);
+      await expect(agentList.getByRole('option').first()).toContainText('周报整理');
+      await expect(agentList.getByRole('option').first()).toContainText('预设');
+      await expect(agentList).not.toContainText('本地 Mock ACP 智能体');
+      await expect(agentList).not.toContainText('内置 Mock ACP 智能体');
+      await expect(agentList).toContainText('需求拆解');
+      await expect(agentList).toContainText('代码审阅');
       await expect(palette.locator('.composer__palette-hint').filter({ hasText: '切换分类' })).toBeVisible();
 
       await input.press('ArrowRight');
@@ -307,7 +321,7 @@ test.describe('本次迭代新增与优化功能', () => {
       await input.fill('@');
       await expect(view.getByRole('listbox', { name: '智能体引用' })).toBeVisible();
       await input.press('Tab');
-      await expect(input).toHaveValue('@本地 Mock ACP 智能体 ');
+      await expect(input).toHaveValue('@周报整理 ');
       await expect(palette).toHaveCount(0);
 
       await input.fill('整理发布清单');
@@ -321,8 +335,8 @@ test.describe('本次迭代新增与优化功能', () => {
       await sessionInput.fill('/');
       const slashList = page.getByRole('listbox', { name: '命令与技能' });
       await expect(slashList).toBeVisible();
-      await expect(slashList.getByRole('group', { name: '软件技能' }).getByRole('option')).toHaveCount(4);
-      await expect(slashList.getByRole('group', { name: '软件技能' })).toContainText('代码审查');
+      await expect(slashList.getByRole('group', { name: '软件技能' })).toHaveCount(0);
+      await expect(slashList.getByRole('group', { name: 'MCP 服务' })).toHaveCount(0);
       const agentSkillGroup = slashList.getByRole('group', { name: '智能体技能' });
       await expect(agentSkillGroup.getByRole('option')).toHaveCount(4, { timeout: 15_000 });
       await expect(agentSkillGroup.locator('.composer__palette-group-meta')).toContainText(
@@ -332,12 +346,11 @@ test.describe('本次迭代新增与优化功能', () => {
         await expect(agentSkillGroup.getByRole('option').filter({ hasText: skill })).toBeVisible();
       }
       await expect(agentSkillGroup).toContainText('为当前会话设定要达成的目标');
-      await expect(slashList.getByRole('group', { name: 'MCP 服务' }).getByRole('option')).toHaveCount(3);
       await expect(slashList.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
       await sessionInput.press('ArrowDown');
       await expect(slashList.getByRole('option').nth(1)).toHaveAttribute('aria-selected', 'true');
       await sessionInput.press('Tab');
-      await expect(sessionInput).toHaveValue('/测试生成 ');
+      await expect(sessionInput).toHaveValue('/review ');
       await expect(page.getByTestId('composer-palette')).toHaveCount(0);
 
       await sessionInput.fill('/quest');
@@ -359,7 +372,8 @@ test.describe('本次迭代新增与优化功能', () => {
       const workspaceDialog = page.getByTestId('new-workspace-dialog');
       await expect(workspaceDialog).toBeVisible();
       await workspaceDialog.getByLabel('工作区名称').fill('前端工作区');
-      await workspaceDialog.getByLabel('工作区目录路径').fill(workspacePath);
+      await workspaceDialog.getByRole('button', { name: '选择文件夹', exact: true }).click();
+      await expect(workspaceDialog.getByLabel('工作区目录路径')).toHaveValue(workspacePath);
       await workspaceDialog.getByRole('button', { name: '创建工作区', exact: true }).click();
       await expect(workspaceDialog).toBeHidden();
       const workspaceRow = page.locator('.sb-dir').filter({ hasText: '前端工作区' });

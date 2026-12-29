@@ -354,6 +354,15 @@ export const TASKS: Task[] = [
 
 /* ------------------------------ Sessions ------------------------------ */
 
+const SESSION_FIXTURE_NOW = Date.now();
+const fixtureMinutesAgo = (minutes: number): number => SESSION_FIXTURE_NOW - minutes * 60_000;
+const fixtureYesterdayAt = (hours: number, minutes: number): number => {
+  const date = new Date(SESSION_FIXTURE_NOW);
+  date.setDate(date.getDate() - 1);
+  date.setHours(hours, minutes, 0, 0);
+  return date.getTime();
+};
+
 export const SESSIONS: Session[] = [
   {
     id: 's_weekly',
@@ -367,6 +376,7 @@ export const SESSIONS: Session[] = [
     model: 'qwen-plus',
     summary: '已生成周报草稿并提交验收。',
     updatedLabel: '12 分钟前',
+    updatedAt: fixtureMinutesAgo(12),
     usage: {
       contextUsed: 18400,
       contextSize: 200000,
@@ -385,6 +395,7 @@ export const SESSIONS: Session[] = [
     cwd: 'D:\\CoTask\\workspaces\\research',
     summary: '等待授权运行核对脚本，并确认折扣超阈值客户的处理方式。',
     updatedLabel: '3 分钟前',
+    updatedAt: fixtureMinutesAgo(3),
     usage: {
       contextUsed: 34120,
       contextSize: 128000,
@@ -406,6 +417,7 @@ export const SESSIONS: Session[] = [
     cwd: 'D:\\CoTask\\workspaces\\research',
     summary: '正在聚类 14 条紧急反馈。',
     updatedLabel: '刚刚',
+    updatedAt: SESSION_FIXTURE_NOW,
     usage: {
       contextUsed: 21600,
       contextSize: 128000,
@@ -424,6 +436,7 @@ export const SESSIONS: Session[] = [
     model: 'codex-mini',
     summary: '补丁已写入工作区，等待授权运行导出回归脚本。',
     updatedLabel: '8 分钟前',
+    updatedAt: fixtureMinutesAgo(8),
     usage: {
       contextUsed: 52400,
       contextSize: 128000,
@@ -445,6 +458,7 @@ export const SESSIONS: Session[] = [
     cwd: 'D:\\CoTask\\workspaces\\research',
     summary: '已通过 session/load 回放导入的厂商会话副本。',
     updatedLabel: '昨天 18:20',
+    updatedAt: fixtureYesterdayAt(18, 20),
     importedAtLabel: '今天 09:05 导入',
     usage: {
       contextUsed: 28900,
@@ -463,6 +477,7 @@ export const SESSIONS: Session[] = [
     model: 'qwen-plus',
     summary: '已整理 3 条结论与 2 条待办。',
     updatedLabel: '昨天 15:10',
+    updatedAt: fixtureYesterdayAt(15, 10),
     usage: {
       contextUsed: 9200,
       contextSize: 200000,

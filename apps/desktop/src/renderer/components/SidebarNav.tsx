@@ -33,7 +33,15 @@ import { Button, cn } from '@cotask/ui';
 import type { Agent, Session } from '../fixtures/types';
 import { selectSidebarCounts, usePrototypeStore } from '../store';
 import { countPresetAgents, usePresetAgents } from '../lib/presetAgents';
-import { groupSessionsByWorkspace, hasWorkspaceDirectory, sortSessions } from '../lib/sessionWorkspace';
+import {
+  groupSessionsByWorkspace,
+  hasWorkspaceDirectory,
+  latestSessionActivity,
+  sortSessions,
+  workspaceNameFromCwd
+} from '../lib/sessionWorkspace';
+import { publishCustomWorkspaces, subscribeCustomWorkspaces } from '../lib/customWorkspaces';
+import { pickFolder } from '../lib/folderPicker';
 import { ModalContent } from './ModalContent';
 import { AgentLogo } from './AgentLogo';
 import '../sidebar-extra.css';
@@ -130,8 +138,7 @@ function groupByAgent(sessions: Session[], agents: Agent[], sortMode: SortMode, 
     map.set(session.agentId, list);
   }
   const groups = [...map.entries()].map(([agentId, list]) => {
-    const sorted =
-      sortMode === 'name' ? [...list].sort((a, b) => a.title.localeCompare(b.title, 'zh-CN')) : list;
+    const sorted = sortSessions(list, sortMode);
     return {
       key: `${prefix}:${agentId}`,
       cwd: prefix === 'ws-agent' ? (sorted[0]?.cwd ?? '') : '',
@@ -142,6 +149,8 @@ function groupByAgent(sessions: Session[], agents: Agent[], sortMode: SortMode, 
   });
   if (sortMode === 'name') {
     groups.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  } else {
+    groups.sort((a, b) => latestSessionActivity(b.sessions) - latestSessionActivity(a.sessions));
   }
   return groups;
 }
@@ -265,6 +274,8 @@ export function SidebarNav() {
   const [newWorkspaceOpen, setNewWorkspaceOpen] = useState(false);
   const [workspaceName, setWorkspaceName] = useState('');
   const [workspacePath, setWorkspacePath] = useState('');
+  const [workspacePicking, setWorkspacePicking] = useState(false);
+  const [workspacePickError, setWorkspacePickError] = useState('');
   const [renameTarget, setRenameTarget] = useState<Session | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [renameTouched, setRenameTouched] = useState(false);
@@ -279,6 +290,28 @@ export function SidebarNav() {
   useEffect(() => {
     savePrefs(prefs);
   }, [prefs]);
+
+  useEffect(
+    () =>
+      subscribeCustomWorkspaces((list) => {
+        setPrefs((prev) => {
+          if (
+            prev.customWorkspaces.length === list.length &&
+            prev.customWorkspaces.every(
+              (item, index) => item.cwd === list[index]?.cwd && item.name === list[index]?.name
+            )
+          ) {
+            return prev;
+          }
+          return { ...prev, customWorkspaces: list };
+        });
+      }),
+    []
+  );
+
+  useEffect(() => {
+    publishCustomWorkspaces(prefs.customWorkspaces);
+  }, [prefs.customWorkspaces]);
 
   useEffect(() => {
     if (!openSortMenu && !moreKey && !sessionMenuId) return;
@@ -446,6 +479,8 @@ export function SidebarNav() {
     }
     if (prefs.sortMode === 'name') {
       derived.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    } else {
+      derived.sort((a, b) => latestSessionActivity(b.sessions) - latestSessionActivity(a.sessions));
     }
     return derived;
   }, [prefs.customWorkspaces, prefs.groupMode, prefs.sortMode, store.agents, workspaceSessions]);
@@ -524,6 +559,23 @@ export function SidebarNav() {
     }
   };
 
+  const handlePickWorkspaceFolder = async () => {
+    if (workspacePicking) return;
+    setWorkspacePicking(true);
+    setWorkspacePickError('');
+    try {
+      const picked = await pickFolder('选择工作区文件夹');
+      if (picked) {
+        setWorkspacePath(picked);
+        setWorkspaceName((prev) => prev.trim() || workspaceNameFromCwd(picked));
+      }
+    } catch {
+      setWorkspacePickError('无法打开文件夹选择器，请稍后重试。');
+    } finally {
+      setWorkspacePicking(false);
+    }
+  };
+
   const handleCreateWorkspace = (event: FormEvent) => {
     event.preventDefault();
     const name = workspaceName.trim();
@@ -548,6 +600,7 @@ export function SidebarNav() {
     }));
     setWorkspaceName('');
     setWorkspacePath('');
+    setWorkspacePickError('');
     setNewWorkspaceOpen(false);
     store.pushToast(`已新建工作区「${name}」`, 'success');
   };
@@ -1063,7 +1116,9 @@ export function SidebarNav() {
         open={newWorkspaceOpen}
         onOpenChange={(next) => {
           setNewWorkspaceOpen(next);
-          if (next) {
+          if (!next) {
+            setWorkspacePickError('');
+          } else {
             window.setTimeout(() => nameInputRef.current?.focus(), 0);
           }
         }}
@@ -1099,17 +1154,36 @@ export function SidebarNav() {
                     required
                   />
                 </label>
-                <label className="field">
-                  <span className="field__label">目录路径</span>
-                  <input
-                    className="ui-input ui-mono"
-                    value={workspacePath}
-                    onChange={(event) => setWorkspacePath(event.target.value)}
-                    placeholder="例如：D:\Code\my-project"
-                    aria-label="工作区目录路径"
-                    required
-                  />
-                </label>
+                <div className="field">
+                  <span className="field__label">工作区文件夹</span>
+                  <div className="sb-ws-picker">
+                    <input
+                      className="ui-input ui-mono sb-ws-picker__path"
+                      value={workspacePath}
+                      readOnly
+                      placeholder="点击右侧按钮选择本机文件夹"
+                      aria-label="工作区目录路径"
+                      title={workspacePath || undefined}
+                    />
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="sb-ws-picker__button"
+                      disabled={workspacePicking}
+                      onClick={() => void handlePickWorkspaceFolder()}
+                    >
+                      <Folder size={14} aria-hidden="true" />
+                      选择文件夹
+                    </Button>
+                  </div>
+                  {workspacePickError ? (
+                    <p className="field__hint sb-ws-picker__error" role="alert">
+                      {workspacePickError}
+                    </p>
+                  ) : (
+                    <p className="field__hint">仅记录本机目录，不会移动或改写文件夹内容。</p>
+                  )}
+                </div>
               </div>
               <div className="ui-modal__footer sb-ws-form__actions">
                 <Button

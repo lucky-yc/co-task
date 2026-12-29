@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Session } from '../src/renderer/fixtures/types';
 import { buildWorkspaceRefs, loadCustomWorkspaces } from '../src/renderer/lib/composer-context';
+import { buildWorkspaceOptions } from '../src/renderer/lib/workspaceOptions';
 
 const originalLocalStorage = (globalThis as { localStorage?: unknown }).localStorage;
 
@@ -85,5 +86,26 @@ describe('renderer: composer workspace references', () => {
       { cwd: 'D:\\Code\\co-task', name: 'co-task', custom: false, sessionCount: 0 }
     ]);
     expect(buildWorkspaceRefs([], null)).toEqual([]);
+  });
+
+  it('filters agent scratch directories out of workspace references', () => {
+    setStoredPrefs({ customWorkspaces: [{ cwd: 'C:\\cotask\\agents\\external%3aqoder-cn', name: 'Qoder CN' }] });
+    const sessions = [
+      session('a', '外部智能体', 'C:\\cotask\\agents\\external%3aqoder-cn'),
+      session('b', '真实项目', 'D:\\Code\\co-task')
+    ];
+    expect(buildWorkspaceRefs(sessions, 'C:\\cotask\\agents\\agent_mock')).toEqual([
+      { cwd: 'D:\\Code\\co-task', name: 'co-task', custom: false, sessionCount: 1 }
+    ]);
+  });
+
+  it('lists only real workspaces in workspace options', () => {
+    setStoredPrefs({ customWorkspaces: [{ cwd: 'D:\\Code\\docs', name: '文档库' }] });
+    const sessions = [
+      session('a', '外部智能体', 'C:\\cotask\\agents\\external%3aworkbuddy'),
+      session('b', '任务一', 'D:\\Code\\co-task')
+    ];
+    const options = buildWorkspaceOptions(sessions);
+    expect(options.map((option) => option.name)).toEqual(['文档库', 'co-task']);
   });
 });

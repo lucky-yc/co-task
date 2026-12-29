@@ -24,6 +24,8 @@ import type {
   ExternalAgentModelListOutput,
   FilesListWorkspaceInput,
   FilesListWorkspaceOutput,
+  FilesOpenInput,
+  FilesOpenOutput,
   FilesPickInput,
   FilesPickOutput,
   ExternalAgentRuntimeSettingsInput,
@@ -269,6 +271,7 @@ declare global {
     getPathForFile(file: File): string;
     listWorkspace(input: FilesListWorkspaceInput): Promise<FilesListWorkspaceOutput>;
     pick(input: FilesPickInput): Promise<FilesPickOutput>;
+    open(input: FilesOpenInput): Promise<FilesOpenOutput>;
   }
 
   interface CotaskApi {

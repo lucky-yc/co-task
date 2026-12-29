@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { Check, Copy } from 'lucide-react';
 import { usePrototypeStore } from '../store';
 import { copyTextToClipboard } from '../lib/clipboard';
+import { mapInlineTokenChildren } from '../lib/inlineTokens';
 
 function nodeText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') {
@@ -83,10 +84,25 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
   );
 }
 
+function withTokens(Tag: 'p' | 'li' | 'strong' | 'em' | 'del' | 'h1' | 'h2' | 'h3' | 'h4' | 'blockquote') {
+  return function TokenNode({ children }: { children?: ReactNode }) {
+    return <Tag>{mapInlineTokenChildren(children)}</Tag>;
+  };
+}
+
 const MARKDOWN_REMARK_PLUGINS = [remarkGfm];
 const MARKDOWN_COMPONENTS: Components = {
   pre: MarkdownCodeBlock,
-  table: MarkdownTable
+  table: MarkdownTable,
+  p: withTokens('p'),
+  li: withTokens('li'),
+  strong: withTokens('strong'),
+  em: withTokens('em'),
+  del: withTokens('del'),
+  h1: withTokens('h1'),
+  h2: withTokens('h2'),
+  h3: withTokens('h3'),
+  h4: withTokens('h4')
 };
 
 export function MarkdownContent({ text }: { text: string }) {

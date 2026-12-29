@@ -45,7 +45,6 @@ import {
   ClipboardList,
   Clock,
   CloudDownload,
-  Code,
   Command,
   Copy,
   Eye,
@@ -59,7 +58,6 @@ import {
   GitBranch,
   Image as ImageIcon,
   Info,
-  ListChecks,
   Paperclip,
   PenLine,
   Plus,
@@ -69,7 +67,6 @@ import {
   Sparkles,
   Square,
   SquareKanban,
-  TestTube,
   Trash2,
   TriangleAlert,
   X,
@@ -107,6 +104,10 @@ import {
 } from '../lib/attachment-preview';
 import { buildWorkspaceRefs } from '../lib/composer-context';
 import { workspaceNameFromCwd } from '../lib/sessionWorkspace';
+import { collectOutputArtifacts } from '../lib/artifacts';
+import { renderInlineTokens } from '../lib/inlineTokens';
+import { usePresetAgents } from '../lib/presetAgents';
+import { useStoredCustomWorkspaces } from '../lib/workspaceOptions';
 import '../composer-extra.css';
 
 type PermissionItem = Extract<TimelineItem, { kind: 'permission_request' }>;
@@ -561,15 +562,17 @@ function ChainStep({ item, onOpenDraft }: { item: ChainItem; onOpenDraft: () => 
 
 function ChainGroup({
   segment,
+  active,
   onOpenDraft
 }: {
   segment: Extract<TimelineSegment, { type: 'chain' }>;
+  active: boolean;
   onOpenDraft: () => void;
 }) {
   const toolItems = segment.items.filter((item): item is ToolItem => item.kind === 'tool_call');
   const failedTools = toolItems.filter((item) => item.status === 'failed').length;
-  const thinking = segment.items.some((item) => item.kind === 'thought' && item.streaming);
-  const toolRunning = toolItems.some((item) => item.status === 'running');
+  const thinking = active && segment.items.some((item) => item.kind === 'thought' && item.streaming);
+  const toolRunning = active && toolItems.some((item) => item.status === 'running');
   const running = thinking || toolRunning;
   const [open, setOpen] = useState(thinking);
   const wasThinking = useRef(thinking);
@@ -829,7 +832,7 @@ function TimelineRow({
           ) : null}
           {hasBubble ? (
             <div className="tl-bubble tl-bubble--user" role="group" aria-label="我">
-              {item.text ? <div className="tl-bubble__text">{item.text}</div> : null}
+              {item.text ? <div className="tl-bubble__text">{renderInlineTokens(item.text, `user-${item.id}`)}</div> : null}
               {files.length > 0 ? (
                 <div className="tl-bubble__attachments" role="list" aria-label="附件">
                   {files.map((attachment, index) => (
@@ -1068,7 +1071,7 @@ interface SlashPaletteItem {
 }
 
 interface SlashPaletteGroup {
-  key: 'skills' | 'agent' | 'mcp';
+  key: 'agent';
   label: string;
   meta?: string;
   entries: Array<{ index: number; item: SlashPaletteItem }>;
@@ -1076,68 +1079,6 @@ interface SlashPaletteGroup {
 }
 
 type ComposerPickerKind = 'perm' | 'model';
-
-const COMPOSER_SKILL_ITEMS: ReadonlyArray<SlashPaletteItem> = [
-  {
-    id: 'skill-code-review',
-    name: '代码审查',
-    description: '检查改动中的缺陷、风险与可维护性问题',
-    keywords: ['review', '审查', '代码'],
-    icon: Code,
-    insertion: '/代码审查 '
-  },
-  {
-    id: 'skill-tests',
-    name: '测试生成',
-    description: '为当前改动补充针对性测试与验证步骤',
-    keywords: ['test', '测试', '用例'],
-    icon: TestTube,
-    insertion: '/测试生成 '
-  },
-  {
-    id: 'skill-docs',
-    name: '文档整理',
-    description: '整理说明文档、注释与变更记录',
-    keywords: ['doc', 'docs', '文档'],
-    icon: FileText,
-    insertion: '/文档整理 '
-  },
-  {
-    id: 'skill-triage',
-    name: '任务研判',
-    description: '分析任务目标、依赖与下一步执行计划',
-    keywords: ['task', 'triage', '任务', '研判'],
-    icon: ListChecks,
-    insertion: '/任务研判 '
-  }
-];
-
-const COMPOSER_MCP_ITEMS: ReadonlyArray<SlashPaletteItem> = [
-  {
-    id: 'mcp-cotask',
-    name: 'CoTask 任务服务',
-    description: '读取与更新本地任务、收件箱和会话',
-    keywords: ['cotask', '任务', 'mcp'],
-    icon: SquareKanban,
-    insertion: '/CoTask 任务服务 '
-  },
-  {
-    id: 'mcp-github',
-    name: 'GitHub Issues',
-    description: '查询与同步 GitHub 仓库 Issues',
-    keywords: ['github', 'issue', 'issues'],
-    icon: GitBranch,
-    insertion: '/GitHub Issues '
-  },
-  {
-    id: 'mcp-zentao',
-    name: '禅道',
-    description: '查询与同步禅道任务与缺陷',
-    keywords: ['zentao', '禅道', '缺陷'],
-    icon: ClipboardList,
-    insertion: '/禅道 '
-  }
-];
 
 const EMPTY_AGENT_COMMANDS: AgentCommand[] = [];
 
@@ -1671,6 +1612,7 @@ function SessionComposer({
   draftRef.current = draft;
 
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [insertedTokens, setInsertedTokens] = useState<string[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [openPicker, setOpenPicker] = useState<ComposerPickerKind | null>(null);
@@ -1734,9 +1676,15 @@ function SessionComposer({
     selectedModelLabel ?? (modelValue || (modelLoading ? '加载模型中…' : '默认模型'));
   const modelPickerDisabled = modelLoading && !modelValue;
 
-  const builtinAgents = useMemo(
-    () => agents.filter((agent) => !agent.id.startsWith('external:') && agent.enabled !== false),
+  const presets = usePresetAgents();
+  const customWorkspaces = useStoredCustomWorkspaces();
+  const availableAgents = useMemo(
+    () => agents.filter((agent) => agent.enabled !== false),
     [agents]
+  );
+  const activePresets = useMemo(
+    () => presets.filter((preset) => preset.archived !== true),
+    [presets]
   );
 
   const paletteKind = triggerPalette?.kind ?? null;
@@ -1745,17 +1693,25 @@ function SessionComposer({
   const mentionOpen = paletteKind === 'mention';
 
   const workspaceRefs = useMemo(
-    () => buildWorkspaceRefs(sessions, workspaceCwd ?? null),
-    [sessions, workspaceCwd]
+    () => buildWorkspaceRefs(sessions, workspaceCwd ?? null, customWorkspaces),
+    [sessions, workspaceCwd, customWorkspaces]
   );
 
   const mentionAgentOptions = useMemo((): MentionOption[] => {
     if (!mentionOpen) return [];
-    return builtinAgents
-      .filter((agent) =>
-        matchesPaletteQuery(paletteQuery, [agent.name, agent.glyph, agent.description, agent.id])
-      )
-      .map((agent) => ({
+    const seenNames = new Set<string>();
+    const options: MentionOption[] = [];
+    const isExternal = (id: string) => id.startsWith('external:');
+    const localAgents = availableAgents.filter(
+      (agent) => agent.id !== 'agent_mock' && !isExternal(agent.id)
+    );
+    const externalAgents = availableAgents.filter((agent) => isExternal(agent.id));
+    const pushAgent = (agent: (typeof availableAgents)[number]) => {
+      if (!matchesPaletteQuery(paletteQuery, [agent.name, agent.glyph, agent.description, agent.id])) return;
+      const nameKey = agent.name.trim().toLowerCase();
+      if (seenNames.has(nameKey)) return;
+      seenNames.add(nameKey);
+      options.push({
         key: `agent:${agent.id}`,
         label: agent.name,
         description: agent.description,
@@ -1764,8 +1720,29 @@ function SessionComposer({
         title: agent.description,
         searchText: `${agent.name} ${agent.description}`,
         action: { type: 'insert', text: `@${agent.name} ` }
-      }));
-  }, [builtinAgents, mentionOpen, paletteQuery]);
+      });
+    };
+    for (const agent of localAgents) pushAgent(agent);
+    for (const preset of activePresets) {
+      const description = preset.description || `${preset.externalAgentName} · 预设智能体`;
+      if (!matchesPaletteQuery(paletteQuery, [preset.name, description, preset.externalAgentName])) continue;
+      const nameKey = preset.name.trim().toLowerCase();
+      if (seenNames.has(nameKey)) continue;
+      seenNames.add(nameKey);
+      options.push({
+        key: `preset:${preset.id}`,
+        label: preset.name,
+        description,
+        leading: <Avatar glyph={preset.glyph} tone={preset.tone} size="sm" />,
+        trailing: <span className="composer__palette-tag">预设</span>,
+        title: description,
+        searchText: `${preset.name} ${description}`,
+        action: { type: 'insert', text: `@${preset.name} ` }
+      });
+    }
+    for (const agent of externalAgents) pushAgent(agent);
+    return options;
+  }, [availableAgents, activePresets, mentionOpen, paletteQuery]);
 
   const pinnedFileOptions = useMemo((): MentionOption[] => {
     if (!mentionOpen) return [];
@@ -1910,8 +1887,8 @@ function SessionComposer({
   const mentionEmptyText =
     mentionCategory === 'agents'
       ? paletteQueryRaw
-        ? `没有匹配「${paletteQueryRaw}」的内置智能体`
-        : '暂无可用内置智能体'
+        ? `没有匹配「${paletteQueryRaw}」的智能体`
+        : '暂无可用智能体'
       : mentionCategory === 'files'
         ? '暂无可选文件'
         : mentionCategory === 'workspaces'
@@ -1992,21 +1969,6 @@ function SessionComposer({
       matchesPaletteQuery(paletteQuery, [item.name, item.description, item.keywords.join(' ')]);
     const flat: SlashPaletteItem[] = [];
     const groups: SlashPaletteGroup[] = [];
-    const pushGroup = (
-      key: SlashPaletteGroup['key'],
-      label: string,
-      items: ReadonlyArray<SlashPaletteItem>
-    ) => {
-      const entries = items.filter(matches).map((item) => {
-        const entry = { index: flat.length, item };
-        flat.push(item);
-        return entry;
-      });
-      if (entries.length > 0) {
-        groups.push({ key, label, entries });
-      }
-    };
-    pushGroup('skills', '软件技能', COMPOSER_SKILL_ITEMS);
     if (agentId) {
       const agentItems = resolvedAgentCommands.map(slashItemFromCommand);
       let agentStatus: ReactNode = null;
@@ -2050,7 +2012,6 @@ function SessionComposer({
         });
       }
     }
-    pushGroup('mcp', 'MCP 服务', COMPOSER_MCP_ITEMS);
     return { groups, flat };
   }, [
     paletteKind,
@@ -2212,10 +2173,17 @@ function SessionComposer({
     setTriggerPalette(candidate);
   };
 
+  const rememberInsertedToken = (insertion: string) => {
+    const token = insertion.trim();
+    if (!token) return;
+    setInsertedTokens((current) => (current.includes(token) ? current : [...current, token]));
+  };
+
   const insertPaletteText = (state: TriggerPaletteState, insertion: string) => {
     const currentDraft = draftRef.current;
     const nextValue = `${currentDraft.slice(0, state.start)}${insertion}${currentDraft.slice(state.end)}`;
     pendingCaretRef.current = state.start + insertion.length;
+    rememberInsertedToken(insertion);
     suppressedRef.current = null;
     lastPaletteKeyRef.current = '';
     setTriggerPalette(null);
@@ -2245,6 +2213,7 @@ function SessionComposer({
       const currentDraft = draftRef.current;
       const nextValue = `${currentDraft.slice(0, state.start)}${insertion}${currentDraft.slice(state.end)}`;
       pendingCaretRef.current = state.start + insertion.length;
+      rememberInsertedToken(insertion);
       suppressedRef.current = null;
       lastPaletteKeyRef.current = '';
       onDraftChange(nextValue);
@@ -2745,16 +2714,14 @@ function SessionComposer({
                         >
                           {option.leading}
                           <span className="composer__palette-option-text">
-                            <span className="composer__palette-option-title">
-                              <span className="composer__palette-name">{option.label}</span>
-                              {option.trailing ?? null}
-                            </span>
+                            <span className="composer__palette-name">{option.label}</span>
                             <span
                               className="composer__palette-option-desc"
                               title={option.description}
                             >
                               {option.description}
                             </span>
+                            {option.trailing ?? null}
                           </span>
                         </div>
                       </Fragment>
@@ -2809,9 +2776,7 @@ function SessionComposer({
                             <ItemIcon size={14} />
                           </span>
                           <span className="composer__palette-option-text">
-                            <span className="composer__palette-option-title">
-                              <span className="composer__palette-name">{item.name}</span>
-                            </span>
+                            <span className="composer__palette-name">{item.name}</span>
                             <span
                               className="composer__palette-option-desc"
                               title={item.description}
@@ -2827,7 +2792,7 @@ function SessionComposer({
               </div>
             ) : (
               <div className="composer__palette-empty" role="status">
-                没有匹配的命令或服务
+                没有匹配的命令或技能
               </div>
             )}
           </div>
@@ -2867,32 +2832,43 @@ function SessionComposer({
           </div>
         </div>
       ) : null}
-      <textarea
-        ref={inputRef}
-        className="ui-textarea composer__input"
-        rows={2}
-        value={draft}
-        onChange={handleTextareaChange}
-        onKeyDown={handleTextareaKeyDown}
-        onPaste={handleTextareaPaste}
-        onSelect={handleTextareaSelect}
-        onBlur={() => {
-          if (triggerPalette) {
-            closeTriggerPalette();
+      <div className="composer__field">
+        <div className="composer__highlight" aria-hidden="true">
+          {renderInlineTokens(draft, 'composer', insertedTokens)}
+          {'\n'}
+        </div>
+        <textarea
+          ref={inputRef}
+          className="ui-textarea composer__input"
+          rows={2}
+          value={draft}
+          spellCheck={false}
+          onChange={handleTextareaChange}
+          onKeyDown={handleTextareaKeyDown}
+          onPaste={handleTextareaPaste}
+          onSelect={handleTextareaSelect}
+          onScroll={(event) => {
+            const highlight = event.currentTarget.parentElement?.querySelector<HTMLElement>('.composer__highlight');
+            if (highlight) highlight.style.transform = `translateY(-${event.currentTarget.scrollTop}px)`;
+          }}
+          onBlur={() => {
+            if (triggerPalette) {
+              closeTriggerPalette();
+            }
+          }}
+          placeholder="输入消息 · / 查命令，@ 添加上下文"
+          aria-label="发送消息"
+          aria-autocomplete="list"
+          aria-haspopup="listbox"
+          aria-expanded={triggerPalette ? true : undefined}
+          aria-controls={triggerPalette && paletteCount > 0 ? paletteListId : undefined}
+          aria-activedescendant={
+            triggerPalette && paletteCount > 0 && activePaletteIndex >= 0
+              ? `${paletteListId}-opt-${activePaletteIndex}`
+              : undefined
           }
-        }}
-        placeholder="输入消息 · / 查命令，@ 添加上下文"
-        aria-label="发送消息"
-        aria-autocomplete="list"
-        aria-haspopup="listbox"
-        aria-expanded={triggerPalette ? true : undefined}
-        aria-controls={triggerPalette && paletteCount > 0 ? paletteListId : undefined}
-        aria-activedescendant={
-          triggerPalette && paletteCount > 0 && activePaletteIndex >= 0
-            ? `${paletteListId}-opt-${activePaletteIndex}`
-            : undefined
-        }
-      />
+        />
+      </div>
       <div className="composer__toolbar">
         <div className="composer__tools">
           <input
@@ -2996,6 +2972,49 @@ function SessionComposer({
   );
 }
 
+function OutputArtifacts({ timeline }: { timeline: TimelineItem[] }) {
+  const pushToast = usePrototypeStore((state) => state.pushToast);
+  const artifacts = collectOutputArtifacts(timeline);
+  if (artifacts.length === 0) return null;
+  const openArtifact = async (path: string) => {
+    const bridge = typeof window !== 'undefined' ? window.api?.files : undefined;
+    if (!bridge?.open) {
+      pushToast('当前环境不支持打开本地文件', 'warning');
+      return;
+    }
+    try {
+      const result = await bridge.open({ path });
+      if (!result.opened) {
+        pushToast(result.error || '无法打开该文件', 'error');
+      }
+    } catch {
+      pushToast('无法打开该文件', 'error');
+    }
+  };
+  return (
+    <div className="tl-artifacts" data-testid="session-artifacts" role="group" aria-label="输出产物">
+      <div className="tl-artifacts__head">
+        <span className="tl-artifacts__title">输出产物</span>
+        <span className="tl-artifacts__count">{artifacts.length}</span>
+      </div>
+      <div className="tl-artifacts__list">
+        {artifacts.map((artifact) => (
+          <button
+            key={artifact.path}
+            type="button"
+            className="tl-artifact"
+            title={artifact.path}
+            onClick={() => void openArtifact(artifact.path)}
+          >
+            <FileText size={13} aria-hidden="true" />
+            <span className="tl-artifact__name">{artifact.name}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /* ------------------------------ Session center --------------------------- */
 
 const TIMELINE_BOTTOM_THRESHOLD = 32;
@@ -3040,9 +3059,19 @@ function SessionCenter({
   const timeline =
     session.status === 'running'
       ? rawTimeline
-      : rawTimeline.map((item) =>
-          item.kind === 'thought' && item.streaming ? { ...item, streaming: false } : item
-        );
+      : rawTimeline.map((item) => {
+          if (item.kind === 'thought' && item.streaming) return { ...item, streaming: false };
+          if (item.kind === 'tool_call' && item.status === 'running') {
+            const note = '未返回结果（回合已结束）';
+            return {
+              ...item,
+              status: 'failed' as const,
+              summary: note,
+              output: item.output && item.output.trim() ? `${item.output}\n${note}` : note
+            };
+          }
+          return item;
+        });
   const turnCopyTexts = buildTurnCopyTexts(timeline);
   const statusMeta = SESSION_STATUS_META[session.status];
   const usage = session.usage;
@@ -3511,6 +3540,7 @@ function SessionCenter({
                 <ChainGroup
                   key={`chain-${segment.key}`}
                   segment={segment}
+                  active={session.status === 'running'}
                   onOpenDraft={() => navigate('/overview')}
                 />
               );
@@ -3525,6 +3555,9 @@ function SessionCenter({
               </span>
               思考中...
             </div>
+          ) : null}
+          {session.status !== 'running' && !hasStreamingThought ? (
+            <OutputArtifacts timeline={timeline} />
           ) : null}
         </section>
         {showJumpToLatest ? (

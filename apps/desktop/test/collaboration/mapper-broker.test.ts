@@ -46,8 +46,14 @@ describe('AcpEventMapper', () => {
     const toolEvent = events[2]!;
     expect((toolEvent.payload as { rawInput: { token: string } }).rawInput.token).toBe('[REDACTED]');
     const completed = mapper.completeTurn('end_turn', 1200);
-    expect(completed.map((event) => event.type)).toEqual(['message.completed', 'thought.completed', 'turn.completed']);
-    expect(completed[2]!.payload).toEqual({ stopReason: 'end_turn', durationMs: 1200 });
+    expect(completed.map((event) => event.type)).toEqual([
+      'message.completed',
+      'thought.completed',
+      'tool_call.upsert',
+      'turn.completed'
+    ]);
+    expect(completed[2]!.payload).toMatchObject({ toolCallId: 'tc1', status: 'failed' });
+    expect(completed[3]!.payload).toEqual({ stopReason: 'end_turn', durationMs: 1200 });
     expect(mapper.completeTurn('end_turn', null).map((e) => e.type)).toEqual(['turn.completed']);
   });
 

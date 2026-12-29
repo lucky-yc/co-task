@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import '../task-extra.css';
 import { ModalContent } from './ModalContent';
@@ -14,38 +14,13 @@ import {
   CirclePlay
 } from 'lucide-react';
 import { Avatar, Badge, Button } from '@cotask/ui';
-import type { Agent, Priority, Session, Task } from '../fixtures/types';
+import type { Agent, Priority, Task } from '../fixtures/types';
 import { PROJECTS } from '../fixtures/data';
 import { PRIORITY_LABEL, formatPercent, taskStatusLabel, taskStatusTone } from '../lib/format';
 import { usePrototypeStore, type AgentModelsState, type TaskPatchInput } from '../store';
 import { AgentInline, PriorityMark } from './common';
-
-export const CUSTOM_WORKSPACE_VALUE = '__custom__';
-
-export function collectWorkspaceCwds(sessions: Session[]): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const session of sessions) {
-    const cwd = typeof session.cwd === 'string' ? session.cwd.trim() : '';
-    if (cwd !== '' && !seen.has(cwd)) {
-      seen.add(cwd);
-      result.push(cwd);
-    }
-  }
-  return result;
-}
-
-export function isAbsoluteWorkspacePath(value: string): boolean {
-  const trimmed = value.trim();
-  return /^[A-Za-z]:[\\/]/.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('\\\\');
-}
-
-function workspaceChoiceFor(workspaceCwd: string | undefined, cwds: string[]): string {
-  if (!workspaceCwd) {
-    return '';
-  }
-  return cwds.includes(workspaceCwd) ? workspaceCwd : CUSTOM_WORKSPACE_VALUE;
-}
+import { WorkspacePicker } from './WorkspacePicker';
+import { useWorkspaceOptions } from '../lib/workspaceOptions';
 
 export function modelOptionsFor(
   modelsState: AgentModelsState | undefined,
@@ -87,16 +62,10 @@ function TaskDetailContent({ task, onClose }: { task: Task; onClose: () => void 
   const session = task.sessionId ? store.sessions.find((item) => item.id === task.sessionId) : undefined;
   const showBlock = task.blockReason !== null || task.status === 'waiting_user';
 
-  const workspaceCwds = useMemo(() => collectWorkspaceCwds(store.sessions), [store.sessions]);
+  const workspaceOptions = useWorkspaceOptions(store.sessions, task.workspaceCwd);
   const [agentIdDraft, setAgentIdDraft] = useState(task.agentId ?? '');
   const [modelDraft, setModelDraft] = useState(task.model ?? '');
-  const [workspaceChoice, setWorkspaceChoice] = useState(() =>
-    workspaceChoiceFor(task.workspaceCwd, workspaceCwds)
-  );
-  const [customCwd, setCustomCwd] = useState(() =>
-    task.workspaceCwd && !workspaceCwds.includes(task.workspaceCwd) ? task.workspaceCwd : ''
-  );
-  const [workspaceError, setWorkspaceError] = useState('');
+  const [workspaceChoice, setWorkspaceChoice] = useState(task.workspaceCwd ?? '');
   const [starting, setStarting] = useState(false);
   const [savingCount, setSavingCount] = useState(0);
   const pendingSaveRef = useRef<Promise<void>>(Promise.resolve());
@@ -141,36 +110,10 @@ function TaskDetailContent({ task, onClose }: { task: Task; onClose: () => void 
 
   const handleWorkspaceSelect = (next: string) => {
     setWorkspaceChoice(next);
-    setWorkspaceError('');
-    if (next === CUSTOM_WORKSPACE_VALUE) {
-      return;
-    }
     const nextValue = next === '' ? null : next;
     if ((task.workspaceCwd ?? null) !== nextValue) {
       void persist({ workspaceCwd: nextValue });
     }
-  };
-
-  const saveCustomWorkspace = async (): Promise<boolean> => {
-    const trimmed = customCwd.trim();
-    const current = task.workspaceCwd ?? '';
-    if (trimmed === '') {
-      setWorkspaceError('');
-      if (current !== '') {
-        await persist({ workspaceCwd: null });
-      }
-      setWorkspaceChoice('');
-      return true;
-    }
-    if (!isAbsoluteWorkspacePath(trimmed)) {
-      setWorkspaceError('请输入绝对路径，例如 D:\\workspaces\\demo 或 /home/user/project');
-      return false;
-    }
-    setWorkspaceError('');
-    if (trimmed !== current) {
-      await persist({ workspaceCwd: trimmed });
-    }
-    return true;
   };
 
   const runStartTask = async () => {
@@ -183,12 +126,6 @@ function TaskDetailContent({ task, onClose }: { task: Task; onClose: () => void 
     }
     setStarting(true);
     try {
-      if (workspaceChoice === CUSTOM_WORKSPACE_VALUE) {
-        const saved = await saveCustomWorkspace();
-        if (!saved) {
-          return;
-        }
-      }
       await pendingSaveRef.current.catch(() => undefined);
       const sessionId = await store.startTask(task.id);
       if (!sessionId) {
@@ -377,74 +314,16 @@ function TaskDetailContent({ task, onClose }: { task: Task; onClose: () => void 
               <label className="field__label" htmlFor="task-detail-workspace">
                 工作区
               </label>
-              <select
+              <WorkspacePicker
                 id="task-detail-workspace"
-                className="ui-select"
                 value={workspaceChoice}
-                onChange={(event) => handleWorkspaceSelect(event.target.value)}
-                aria-label="工作区"
-                title={
-                  workspaceChoice !== CUSTOM_WORKSPACE_VALUE && workspaceChoice !== ''
-                    ? workspaceChoice
-                    : undefined
-                }
-              >
-                <option value="">不指定工作区（使用智能体默认工作区）</option>
-                {workspaceChoice !== '' &&
-                workspaceChoice !== CUSTOM_WORKSPACE_VALUE &&
-                !workspaceCwds.includes(workspaceChoice) ? (
-                  <option value={workspaceChoice}>{workspaceChoice}</option>
-                ) : null}
-                {workspaceCwds.map((cwd) => (
-                  <option key={cwd} value={cwd}>
-                    {cwd}
-                  </option>
-                ))}
-                <option value={CUSTOM_WORKSPACE_VALUE}>自定义路径…</option>
-              </select>
-              <span className="hint">不选则使用智能体默认工作区。</span>
+                options={workspaceOptions}
+                onChange={handleWorkspaceSelect}
+                onCreated={(option) => store.pushToast(`已新建工作区「${option.name}」`, 'success')}
+                ariaLabel="工作区"
+              />
+              <span className="hint">仅显示已添加的工作区；不选则使用智能体默认工作区。</span>
             </div>
-            {workspaceChoice === CUSTOM_WORKSPACE_VALUE ? (
-              <div className="field task-detail__settings-wide">
-                <label className="field__label" htmlFor="task-detail-workspace-custom">
-                  工作区路径
-                </label>
-                <div className="task-detail__cwd-row">
-                  <input
-                    id="task-detail-workspace-custom"
-                    className="ui-input"
-                    value={customCwd}
-                    onChange={(event) => {
-                      setCustomCwd(event.target.value);
-                      setWorkspaceError('');
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault();
-                        void saveCustomWorkspace();
-                      }
-                    }}
-                    placeholder={'绝对路径，例如 D:\\workspaces\\demo'}
-                    aria-label="工作区路径"
-                    aria-invalid={Boolean(workspaceError)}
-                    aria-describedby={workspaceError ? 'task-detail-workspace-error' : undefined}
-                  />
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void saveCustomWorkspace()}
-                    disabled={saving}
-                  >
-                    保存工作区
-                  </Button>
-                </div>
-                {workspaceError ? (
-                  <span className="field__error" id="task-detail-workspace-error" role="alert">
-                    {workspaceError}
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
           </div>
         </section>
 
@@ -596,15 +475,13 @@ export function CreateTaskDialog({
 }) {
   const store = usePrototypeStore();
   const loadAgentModels = store.loadAgentModels;
-  const workspaceCwds = useMemo(() => collectWorkspaceCwds(store.sessions), [store.sessions]);
+  const workspaceOptions = useWorkspaceOptions(store.sessions);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<Priority>('medium');
   const [agentId, setAgentId] = useState('');
   const [model, setModel] = useState('');
   const [workspaceChoice, setWorkspaceChoice] = useState('');
-  const [customCwd, setCustomCwd] = useState('');
-  const [workspaceError, setWorkspaceError] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -624,22 +501,12 @@ export function CreateTaskDialog({
     setAgentId('');
     setModel('');
     setWorkspaceChoice('');
-    setCustomCwd('');
-    setWorkspaceError('');
     setError('');
   };
 
   const handleAgentChange = (next: string) => {
     setAgentId(next);
     setModel('');
-  };
-
-  const handleWorkspaceChange = (next: string) => {
-    setWorkspaceChoice(next);
-    setWorkspaceError('');
-    if (next !== CUSTOM_WORKSPACE_VALUE) {
-      setCustomCwd('');
-    }
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -649,17 +516,7 @@ export function CreateTaskDialog({
       setError('请填写任务标题');
       return;
     }
-    let workspaceCwd: string | undefined;
-    if (workspaceChoice === CUSTOM_WORKSPACE_VALUE) {
-      const trimmedCwd = customCwd.trim();
-      if (trimmedCwd !== '' && !isAbsoluteWorkspacePath(trimmedCwd)) {
-        setWorkspaceError('请输入绝对路径，例如 D:\\workspaces\\demo 或 /home/user/project');
-        return;
-      }
-      workspaceCwd = trimmedCwd || undefined;
-    } else if (workspaceChoice !== '') {
-      workspaceCwd = workspaceChoice;
-    }
+    const workspaceCwd = workspaceChoice || undefined;
     if (submitting) {
       return;
     }
@@ -823,47 +680,18 @@ export function CreateTaskDialog({
                   <label className="field__label" htmlFor="create-task-workspace">
                     工作区
                   </label>
-                  <select
+                  <WorkspacePicker
                     id="create-task-workspace"
-                    className="ui-select"
                     value={workspaceChoice}
-                    onChange={(event) => handleWorkspaceChange(event.target.value)}
-                    aria-label="工作区"
-                    title={workspaceChoice !== CUSTOM_WORKSPACE_VALUE && workspaceChoice !== '' ? workspaceChoice : undefined}
-                  >
-                    <option value="">不指定工作区（使用智能体默认工作区）</option>
-                    {workspaceCwds.map((cwd) => (
-                      <option key={cwd} value={cwd}>
-                        {cwd}
-                      </option>
-                    ))}
-                    <option value={CUSTOM_WORKSPACE_VALUE}>自定义路径…</option>
-                  </select>
+                    options={workspaceOptions}
+                    onChange={setWorkspaceChoice}
+                    onCreated={(option) => store.pushToast(`已新建工作区「${option.name}」`, 'success')}
+                    ariaLabel="工作区"
+                  />
+                  <span className="hint">仅显示已添加的工作区；不选则使用智能体默认工作区。</span>
                 </div>
               </div>
 
-              {workspaceChoice === CUSTOM_WORKSPACE_VALUE ? (
-                <label className="field">
-                  <span className="field__label">工作区路径</span>
-                  <input
-                    className="ui-input"
-                    value={customCwd}
-                    onChange={(event) => {
-                      setCustomCwd(event.target.value);
-                      setWorkspaceError('');
-                    }}
-                    placeholder={'绝对路径，例如 D:\\workspaces\\demo'}
-                    aria-label="工作区路径"
-                    aria-invalid={Boolean(workspaceError)}
-                    aria-describedby={workspaceError ? 'create-task-workspace-error' : undefined}
-                  />
-                  {workspaceError ? (
-                    <span className="field__error" id="create-task-workspace-error" role="alert">
-                      {workspaceError}
-                    </span>
-                  ) : null}
-                </label>
-              ) : null}
             </div>
 
             <div className="ui-modal__footer">
