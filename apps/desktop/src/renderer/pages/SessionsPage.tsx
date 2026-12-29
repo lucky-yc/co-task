@@ -2324,7 +2324,7 @@ function SessionCenter({
               </span>
               <div className="banner__body">
                 <div className="banner__title">会话异常</div>
-                <div className="banner__text">{session.summary || '会话运行出现异常，可尝试恢复会话。'}</div>
+                <div className="banner__text">{session.summary || '会话运行出现异常，直接发送消息将自动重启 CLI 继续。'}</div>
               </div>
               {session.origin === 'acp_imported' ? null : (
                 <div className="banner__actions">

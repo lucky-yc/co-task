@@ -1123,7 +1123,7 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(taskOf(h)?.status).toBe('waiting_acceptance');
   }, 20000);
 
-  it('recovers a crashed session with a fresh ACP session and continues the task', async () => {
+  it('auto-recovers a crashed session when sending a message and continues the task', async () => {
     const h = await createHarness({ mode: 'full_access' });
     const session = await startSession(h);
     await h.manager.sendMessage(session.id, '/crash');
@@ -1145,7 +1145,28 @@ describe('SessionManager with the mock ACP agent', () => {
       expect.objectContaining({ kind: 'error', sessionId: session.id, taskId: h.taskId })
     );
     expect(h.manager.hasRunningAgents()).toBe(false);
-    await expect(h.manager.sendMessage(session.id, 'ping')).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    const sent = await h.manager.sendMessage(session.id, 'ping');
+    expect(sent).toMatchObject({ id: session.id, status: 'active', summary: null });
+    await waitFor(
+      () => h.store.getSession(session.id)?.status === 'idle',
+      'recovered session idle after turn'
+    );
+    expect(h.manager.hasLiveSession(session.id)).toBe(true);
+    expect(h.registry.size()).toBe(1);
+    expect(h.store.getAgent(h.agentId)?.health).toBe('connected');
+    expect(payloadsOf(h, session.id, 'session.resumed')).toHaveLength(1);
+    const turn = await waitForTurn(h, session.id, 1);
+    expect(turn.payload).toMatchObject({ stopReason: 'end_turn' });
+    expect(deltaText(h, session.id)).toContain('pong');
+    expect(taskOf(h)?.status).toBe('waiting_acceptance');
+  }, 20000);
+
+  it('allows only one concurrent manual recoverSession call for a crashed session', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    const session = await startSession(h);
+    await h.manager.sendMessage(session.id, '/crash');
+    await waitFor(() => h.store.getSession(session.id)?.status === 'error', 'session error status');
 
     const attempts = await Promise.allSettled([
       h.manager.recoverSession(session.id),
@@ -1166,12 +1187,54 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(h.registry.size()).toBe(1);
     expect(h.store.getAgent(h.agentId)?.health).toBe('connected');
     expect(payloadsOf(h, session.id, 'session.resumed')).toHaveLength(1);
+  }, 20000);
 
-    await h.manager.sendMessage(session.id, 'ping');
-    const turn = await waitForTurn(h, session.id, 1);
+  it('replaces the old live host when auto-recovering a prompt-failed session on send', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    const session = await startSession(h);
+    h.store.updateSession(session.id, { status: 'error', summary: '执行失败：Authentication required' });
+
+    const sent = await h.manager.sendMessage(session.id, 'ping');
+    expect(sent).toMatchObject({ id: session.id, status: 'active' });
+    const turn = await waitForTurn(h, session.id, 0);
     expect(turn.payload).toMatchObject({ stopReason: 'end_turn' });
     expect(deltaText(h, session.id)).toContain('pong');
-    expect(taskOf(h)?.status).toBe('waiting_acceptance');
+    expect(payloadsOf(h, session.id, 'session.resumed')).toHaveLength(1);
+    expect(h.manager.hasLiveSession(session.id)).toBe(true);
+    expect(h.registry.size()).toBe(1);
+  }, 20000);
+
+  it('auto-starts the CLI when sending to a session left disconnected without a live host', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    const session = await startSession(h);
+    expect(h.manager.releaseLiveSession(session.id)).toBe(true);
+    h.store.updateSession(session.id, { status: 'error', summary: '应用重启后会话已断开' });
+    h.store.appendEvents(session.id, [
+      { origin: 'local', type: 'session.closed', payload: { reason: 'app_restart' } }
+    ]);
+
+    const sent = await h.manager.sendMessage(session.id, 'ping');
+    expect(sent).toMatchObject({ id: session.id, status: 'active' });
+    const turn = await waitForTurn(h, session.id, 0);
+    expect(turn.payload).toMatchObject({ stopReason: 'end_turn' });
+    expect(deltaText(h, session.id)).toContain('pong');
+    expect(payloadsOf(h, session.id, 'session.resumed')).toHaveLength(1);
+    expect(h.manager.hasLiveSession(session.id)).toBe(true);
+    expect(h.registry.size()).toBe(1);
+  }, 20000);
+
+  it('auto-continues an imported session when sending a message while disconnected', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    const imported = addImportedSession(h, { id: 'sess-send-imported' });
+
+    const sent = await h.manager.sendMessage(imported.id, 'ping');
+    expect(sent).toMatchObject({ id: imported.id, status: 'active' });
+    const turn = await waitForTurn(h, imported.id, 0);
+    expect(turn.payload).toMatchObject({ stopReason: 'end_turn' });
+    expect(deltaText(h, imported.id)).toContain('pong');
+    expect(payloadsOf(h, imported.id, 'session.resumed')).toHaveLength(1);
+    expect(h.store.getSession(imported.id)).toMatchObject({ status: 'idle', resumeMode: 'resume' });
+    expect(h.manager.hasLiveSession(imported.id)).toBe(true);
   }, 20000);
 
   it('releases a single live session host and unregisters its resources', async () => {
@@ -1400,7 +1463,7 @@ describe('SessionManager with the mock ACP agent', () => {
     expect((doubaoFailure as Error).message).not.toContain('qodercn login');
   }, 20000);
 
-  it('injects domestic WorkBuddy env and Doubao ACP login env when spawning external agent sessions', async () => {
+  it('injects domestic WorkBuddy env without adding DOUBAO_CLI_ACP_LOGIN when spawning external agent sessions', async () => {
     const h = await createHarness({ externalAgentPreflight: () => ({ ok: true }) });
     const wbEnvOut = path.join(h.tempRoot, 'wb-spawn-env.json');
     const dbEnvOut = path.join(h.tempRoot, 'db-spawn-env.json');
@@ -1497,7 +1560,7 @@ describe('SessionManager with the mock ACP agent', () => {
     });
     const dbEnv = JSON.parse(readFileSync(dbEnvOut, 'utf8')) as Record<string, string | null>;
     expect(dbEnv).toMatchObject({
-      DOUBAO_CLI_ACP_LOGIN: '1',
+      DOUBAO_CLI_ACP_LOGIN: null,
       ELECTRON_RUN_AS_NODE: '1'
     });
   }, 25000);
@@ -2196,6 +2259,12 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(h.manager.hasRunningAgents()).toBe(false);
     expect(h.store.getSession(outside.id)?.status).toBe('closed');
     expect(captures).toHaveLength(0);
+    await expect(h.manager.sendMessage(outside.id, 'ping')).rejects.toMatchObject({
+      code: 'CONFLICT',
+      details: { hint: 'continue', requiresAuthorization: true }
+    });
+    expect(h.manager.hasRunningAgents()).toBe(false);
+    expect(h.store.getSession(outside.id)?.status).toBe('closed');
 
     const allowed = await h.manager.continueSession(outside.id, true);
     expect(allowed).toMatchObject({

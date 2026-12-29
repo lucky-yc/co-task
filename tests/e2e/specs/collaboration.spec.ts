@@ -333,7 +333,7 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
     }
   });
 
-  test('取消慢速回合 → 崩溃恢复 → 继续对话并提交验收', async () => {
+  test('取消慢速回合 → 崩溃后发送消息自动恢复 → 继续对话并提交验收', async () => {
     test.setTimeout(120_000);
     const dataDir = createIsolatedDataDir('cotask-e2e-collab');
     const harness = await launchHarness(dataDir);
@@ -369,14 +369,11 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       const errorBanner = page.getByTestId('session-error');
       await expect(errorBanner).toBeVisible({ timeout: 20_000 });
       await expect(errorBanner).toContainText('意外退出');
-      const recoverButton = page.getByTestId('recover-session');
-      await expect(recoverButton).toBeVisible();
-      await recoverButton.click();
+      await expect(page.getByTestId('recover-session')).toBeVisible();
+      await sendMessage(page, 'ping');
       await expect(errorBanner).toBeHidden({ timeout: 20_000 });
       await expect(page.getByTestId('session-status')).toContainText('空闲');
       await expect(page.locator('.tl-system').filter({ hasText: '会话已恢复。' })).toBeVisible();
-
-      await sendMessage(page, 'ping');
       await expect(agentBubble(page, 'pong')).toBeVisible({ timeout: 20_000 });
       await expect(turnFooter(page, 'end_turn').last()).toBeVisible();
       await page.locator('.task-chip').filter({ hasText: title }).click();

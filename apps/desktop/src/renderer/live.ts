@@ -1040,10 +1040,10 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         const reason = p.reason ?? '';
         const text =
           reason === 'agent_crashed'
-            ? '智能体会话意外断开，可点击「恢复会话」继续。'
+            ? '智能体会话意外断开，发送消息时将自动重启 CLI 继续。'
             : reason === 'app_restart'
-              ? '应用重启后会话已断开。'
-              : '会话已关闭。';
+              ? '应用重启后会话已断开，发送消息时将自动重启 CLI 继续。'
+              : '会话已关闭，发送消息时将自动重启 CLI 继续。';
         const id = `system:${event.eventId}`;
         map.set(id, { kind: 'system_note', id, text, tone: 'warning' });
         break;

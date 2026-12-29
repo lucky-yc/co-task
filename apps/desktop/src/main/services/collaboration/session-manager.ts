@@ -499,6 +499,7 @@ export class SessionManager {
   private readonly startingTasks = new Set<string>();
   private readonly recovering = new Set<string>();
   private readonly broker: PermissionBroker;
+  private shutDown = false;
 
   constructor(options: SessionManagerOptions) {
     this.store = options.store;
@@ -744,14 +745,68 @@ export class SessionManager {
   }
 
   async sendMessage(sessionId: string, text: string): Promise<SessionDto> {
-    const live = this.requireLive(sessionId);
-    if (live.crashed) {
-      throw new AppError('CONFLICT', '会话已断开，请先恢复会话');
-    }
+    const existing = this.requireSession(sessionId);
     if (text.trim().length === 0) {
       throw new AppError('VALIDATION_FAILED', '消息不能为空');
     }
+    if (this.shutDown) {
+      throw new AppError('NOT_FOUND', '会话不存在或尚未启动');
+    }
+    if (existing.status === 'starting' || (existing.taskId && this.startingTasks.has(existing.taskId))) {
+      throw new AppError('CONFLICT', '会话正在启动中，请稍候');
+    }
+    if (this.recovering.has(sessionId)) {
+      throw new AppError('CONFLICT', '会话正在恢复中，请稍候');
+    }
+    const currentLive = this.live.get(sessionId);
+    if (currentLive?.busy) {
+      throw new AppError('CONFLICT', '当前会话正在执行中');
+    }
+    const connected =
+      currentLive !== undefined &&
+      !currentLive.crashed &&
+      !currentLive.closing &&
+      currentLive.host !== null &&
+      currentLive.acpSessionId !== null &&
+      existing.status !== 'error';
+    const live = connected
+      ? currentLive
+      : await this.reconnectSessionForSend(existing, currentLive);
+    if (!live) {
+      throw new AppError('CONFLICT', '会话尚未就绪');
+    }
     return this.beginTurn(live, text) ?? this.requireSession(sessionId);
+  }
+
+  private async reconnectSessionForSend(
+    existing: SessionDto,
+    currentLive: LiveSession | undefined
+  ): Promise<LiveSession> {
+    if (existing.origin === 'acp_imported') {
+      const result = await this.continueSession(existing.id);
+      if (result.requiresAuthorization) {
+        throw new AppError(
+          'CONFLICT',
+          '会话工作目录位于已配置工作区根之外，请先点击“继续会话”并完成授权后再发送消息',
+          { details: { hint: 'continue', requiresAuthorization: true, cwd: result.cwd } }
+        );
+      }
+    } else {
+      if (this.recovering.has(existing.id)) {
+        throw new AppError('CONFLICT', '会话正在恢复中，请稍候');
+      }
+      this.recovering.add(existing.id);
+      try {
+        await this.doRecoverSession(existing, currentLive);
+      } finally {
+        this.recovering.delete(existing.id);
+      }
+    }
+    const live = this.live.get(existing.id);
+    if (!live || live.crashed || live.closing || !live.host || !live.acpSessionId) {
+      throw new AppError('CONFLICT', '会话尚未就绪');
+    }
+    return live;
   }
 
   async cancelSession(sessionId: string): Promise<SessionDto> {
@@ -793,7 +848,13 @@ export class SessionManager {
       throw new AppError('CONFLICT', '导入会话请使用“继续会话”', { details: { hint: 'continue' } });
     }
     const currentLive = this.live.get(sessionId);
-    if (currentLive && !currentLive.crashed && currentLive.host) {
+    if (
+      currentLive &&
+      !currentLive.crashed &&
+      !currentLive.closing &&
+      currentLive.host &&
+      existing.status !== 'error'
+    ) {
       return existing;
     }
     if (this.recovering.has(sessionId)) {
@@ -811,9 +872,6 @@ export class SessionManager {
     existing: SessionDto,
     currentLive: LiveSession | undefined
   ): Promise<SessionDto> {
-    if (existing.status !== 'error') {
-      throw new AppError('CONFLICT', '只有异常的会话可以恢复');
-    }
     if (!existing.agentId) {
       throw new AppError('CONFLICT', '会话缺少关联智能体，无法恢复');
     }
@@ -923,7 +981,14 @@ export class SessionManager {
   async continueSession(sessionId: string, authorizeCwd = false): Promise<SessionContinueOutput> {
     const existing = this.requireSession(sessionId);
     const currentLive = this.live.get(sessionId);
-    if (currentLive && !currentLive.crashed && currentLive.host && currentLive.acpSessionId) {
+    if (
+      currentLive &&
+      !currentLive.crashed &&
+      !currentLive.closing &&
+      currentLive.host &&
+      currentLive.acpSessionId &&
+      existing.status !== 'error'
+    ) {
       return {
         session: existing,
         ready: true,
@@ -1662,6 +1727,7 @@ export class SessionManager {
   }
 
   async shutdown(): Promise<void> {
+    this.shutDown = true;
     const lives = [...this.live.values()];
     for (const live of lives) {
       live.closing = true;
