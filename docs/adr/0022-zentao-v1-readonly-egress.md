@@ -61,3 +61,20 @@
 ### 验证口径
 - 单测/mock/E2E 覆盖修复后的默认“我的任务”路径、Token 模式无账号时 `GET /user` 解析、GET-only 约束与错误映射。
 - 2026-12-28 使用有效测试凭据在真实实例 `http://192.168.2.211/zentao/api.php/v1` 复测通过：账号密码模式与 Token 模式（无 `account`，经 `GET /user`）的测试连接均通过，只读同步均 `pages: 1`、`itemCount: 2`、`duplicates: 0`、`hasMore: false` 且规范化有效；未执行桌面 UI 逐项点击（由 mock E2E 覆盖），详见 `docs/evidence/m8/real/zentao.md` §6。
+
+## 补充决策（2026-12-29）：收件箱仅同步未开始和进行中的任务
+
+### 需求与口径
+- 收件箱禅道数据源点击「立即同步」（含测试连接的轻量探测）时，只拉取禅道中状态为**未开始（`wait`）**与**进行中（`doing`）**的任务；`done`（已完成）、`closed`（已关闭）、`pause`（已暂停）、`cancel`（已取消）以及自定义/未知状态不进入收件箱。
+- 分页与 `hasMore` 基于筛选后的结果：优先由禅道服务端过滤，使响应 `total` 只统计 `wait`/`doing` 任务；客户端再做状态兜底过滤。
+
+### 决策
+- 插件升级 `0.3.2`：`executionId` 留空的“我的任务”请求改为 `GET {apiBase}/tasks?search=1&assignedTo={account}&status=wait,doing&page=&limit=`；填写执行 ID 时请求 `GET {apiBase}/executions/{executionId}/tasks?status=wait,doing&page=&limit=`。manifest 描述与 `executionId` 说明同步声明仅同步 `wait`/`doing`。
+- 上游源码只读核对（禅道 23.0，tag `zentaopms_23.0_20261214` 的 `api/v1/entries/tasks.php` 与 `framework/base/helper.class.php`）：`search=1` 分支把 `status` 参数转为逗号分隔的 `statusList` 并经 `isValidTaskStatus()` 校验；执行任务分支经 `execution->getTasks` → `fetchExecutionTasks` 构造 `in()` 条件并调用 `helper::dbIN()`，两处均支持 `status=wait,doing` 多状态过滤。
+- 客户端兜底：`pull` 对每个任务先做结构与日期校验，再只保留状态文本（字符串或 `{ code, name }`，`code` 优先）为 `wait`/`doing`/`未开始`/`进行中` 的项，其余跳过；若远端忽略过滤，`total`/分页仍以响应为准，可能遍历无有效项的页。
+- mock 服务两端点新增可选 `status` 逗号分隔列表（合法状态 `wait/doing/done/pause/cancel/closed`，忽略大小写与空白，非法或空值返回 `400 {"error":"invalid_status"}`），状态过滤在分页与 `total` 之前；默认无 `status` 时保持原行为。
+- 安全边界不变：禅道业务与测试连接仍只允许 `GET`；唯一非 `GET` 仍为显式登录的精确 `POST {apiBase}/tokens`；不新增写接口、不跳过 TLS；凭据与 Token 不进入日志、数据库、证据或工作区文件。UI 文案不变以避免禅道浅/深色视觉基线漂移。
+
+### 验证口径
+- 插件单测、mock 服务单测、桌面 source 同步回归、插件宿主烟雾脚本与 mock E2E 覆盖请求携带 `status=wait,doing`、服务端过滤后 `total`/分页、客户端跳过其他状态与非法 `status` 校验。
+- **未执行真实实例复测**：本轮未持有有效真实禅道凭据，不伪造真实同步结果；真实部署对 `status=wait,doing` 的实际响应仍待有凭据时只读复核，详见 `docs/evidence/m8/real/zentao.md` §7。

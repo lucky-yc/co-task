@@ -127,6 +127,36 @@ describe('ZenTao v1 GET /zentao/api.php/v1/tasks (assignedTo)', () => {
     expect(missingAssignedTo.status).toBe(400);
     expect(missingAssignedTo.body).toEqual({ error: 'invalid_query' });
   });
+
+  it('filters my tasks by comma-separated status and rejects invalid status values', async () => {
+    const { url } = await startServices();
+    const headers = { Token: 'zt-valid-token' };
+
+    const waiting = await request(`${API(url)}/tasks?search=1&assignedTo=mock-user&status=wait`, { headers });
+    expect(waiting.status).toBe(200);
+    expect(waiting.body.total).toBe(2);
+    expect(waiting.body.tasks.map((task) => task.id)).toEqual([101, 107]);
+
+    const active = await request(`${API(url)}/tasks?search=1&assignedTo=mock-user&status=wait,%20doing&page=1&limit=20`, {
+      headers
+    });
+    expect(active.status).toBe(200);
+    expect(active.body.total).toBe(3);
+    expect(active.body.tasks.map((task) => task.id)).toEqual([101, 102, 107]);
+
+    const paged = await request(`${API(url)}/tasks?search=1&assignedTo=mock-user&status=wait,doing&page=2&limit=2`, {
+      headers
+    });
+    expect(paged.status).toBe(200);
+    expect(paged.body.total).toBe(3);
+    expect(paged.body.tasks.map((task) => task.id)).toEqual([107]);
+
+    for (const status of ['bogus', 'wait,bogus', '']) {
+      const invalid = await request(`${API(url)}/tasks?search=1&assignedTo=mock-user&status=${status}`, { headers });
+      expect(invalid.status).toBe(400);
+      expect(invalid.body).toEqual({ error: 'invalid_status' });
+    }
+  });
 });
 
 describe('ZenTao v1 GET /zentao/api.php/v1/executions/:id/tasks', () => {
@@ -205,6 +235,30 @@ describe('ZenTao v1 GET /zentao/api.php/v1/executions/:id/tasks', () => {
     expect(beyond.status).toBe(200);
     expect(beyond.body.tasks).toEqual([]);
     expect(beyond.body.total).toBe(7);
+  });
+
+  it('filters execution tasks by comma-separated status and rejects invalid status values', async () => {
+    const { url } = await startServices();
+    const headers = { Token: 'zt-valid-token' };
+
+    const active = await request(`${TASKS_URL(url)}?status=wait,doing&page=1&limit=20`, { headers });
+    expect(active.status).toBe(200);
+    expect(active.body.total).toBe(5);
+    expect(active.body.tasks.map((task) => task.id)).toEqual([101, 102, 103, 106, 107]);
+
+    const paged = await request(`${TASKS_URL(url)}?status=wait,doing&page=2&limit=2`, { headers });
+    expect(paged.status).toBe(200);
+    expect(paged.body.total).toBe(5);
+    expect(paged.body.tasks.map((task) => task.id)).toEqual([103, 106]);
+
+    const done = await request(`${TASKS_URL(url)}?status=done`, { headers });
+    expect(done.status).toBe(200);
+    expect(done.body.total).toBe(1);
+    expect(done.body.tasks.map((task) => task.id)).toEqual([104]);
+
+    const invalid = await request(`${TASKS_URL(url)}?status=wait,invalid`, { headers });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body).toEqual({ error: 'invalid_status' });
   });
 
   it('returns 401 for missing or invalid tokens', async () => {

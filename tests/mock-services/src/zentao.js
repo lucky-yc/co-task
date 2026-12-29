@@ -6,6 +6,17 @@ export const ZENTAO_SCHEMA_ERROR_TOKEN = 'schema-error-token';
 export const ZENTAO_MOCK_ACCOUNT = 'mock-user';
 export const ZENTAO_MOCK_PASSWORD = 'mock-pass';
 
+const ZENTAO_TASK_STATUSES = new Set(['wait', 'doing', 'done', 'pause', 'cancel', 'closed']);
+
+function parseStatusFilter(raw) {
+  if (raw === null) return { ok: true, statuses: null };
+  const statuses = raw.split(',').map((part) => part.trim().toLowerCase());
+  if (statuses.length === 0 || statuses.some((status) => !ZENTAO_TASK_STATUSES.has(status))) {
+    return { ok: false, statuses: null };
+  }
+  return { ok: true, statuses: new Set(statuses) };
+}
+
 /**
  * POST /zentao/api.php/v1/tokens
  * Body: { account, password } -> { token }
@@ -61,8 +72,8 @@ export function handleZentaoUser(req, res) {
 }
 
 /**
- * GET /zentao/api.php/v1/tasks?search=1&assignedTo=<account>&page&limit (my tasks)
- * GET /zentao/api.php/v1/executions/{executionId}/tasks?page&limit
+ * GET /zentao/api.php/v1/tasks?search=1&assignedTo=<account>&status=<list>&page&limit (my tasks)
+ * GET /zentao/api.php/v1/executions/{executionId}/tasks?status=<list>&page&limit
  * Header: Token: <zt-valid-token | rate-limit-token | schema-error-token>
  */
 export function handleZentaoTasks(req, res, url, state, executionId) {
@@ -82,6 +93,10 @@ export function handleZentaoTasks(req, res, url, state, executionId) {
       return sendJson(res, 400, { error: 'invalid_query' });
     }
   }
+  const statusFilter = parseStatusFilter(url.searchParams.get('status'));
+  if (!statusFilter.ok) {
+    return sendJson(res, 400, { error: 'invalid_status' });
+  }
 
   const token = headerValue(req, 'token');
 
@@ -97,10 +112,13 @@ export function handleZentaoTasks(req, res, url, state, executionId) {
 
   const page = Math.max(1, parseIntParam(url.searchParams.get('page'), 1));
   const limit = clamp(parseIntParam(url.searchParams.get('limit'), 20), 1, 100);
-  const scoped =
+  const scoped = (
     executionId === undefined
       ? state.zentao.filter((task) => task.assignedTo?.account === assignedTo)
-      : state.zentao;
+      : state.zentao
+  ).filter(
+    (task) => statusFilter.statuses === null || statusFilter.statuses.has(String(task.status).toLowerCase())
+  );
   const total = scoped.length;
   const start = (page - 1) * limit;
   const tasks = scoped.slice(start, start + limit).map((task) => structuredClone(task));

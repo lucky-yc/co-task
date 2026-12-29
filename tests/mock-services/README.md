@@ -79,8 +79,9 @@ await service.close(); // 关闭监听并销毁 keep-alive 连接
 | `schema-error-token` | `200` 结构破坏：`/tasks` 返回 `{ "tasks": "not-an-array" }`，`/user` 返回 `{ "profile": {} }` |
 | 缺失 / 其它任意值 | `401`，`{ "error": "unauthorized" }` |
 
-- 我的任务：`GET /zentao/api.php/v1/tasks?search=1&assignedTo=<account>&page&limit`；必须带 `search=1` 与非空 `assignedTo`，否则 `400 { "error": "invalid_query" }`；按 `assignedTo.account` 过滤。默认数据中 `mock-user` 拥有任务 `101/102/107`（共 3 条）；`dev2` 拥有 `103/104`，`dev3` 拥有 `106`，任务 `105` 的 `assignedTo` 为 `null`。
-- 执行任务：`GET /zentao/api.php/v1/executions/{executionId}/tasks?page&limit`；返回全部 7 条（`id` 101–107），`executionId` 非纯数字返回 404。
+- 我的任务：`GET /zentao/api.php/v1/tasks?search=1&assignedTo=<account>&status=<list>&page&limit`；必须带 `search=1` 与非空 `assignedTo`，否则 `400 { "error": "invalid_query" }`；按 `assignedTo.account` 过滤。默认数据中 `mock-user` 拥有任务 `101/102/107`（共 3 条）；`dev2` 拥有 `103/104`，`dev3` 拥有 `106`，任务 `105` 的 `assignedTo` 为 `null`。
+- 执行任务：`GET /zentao/api.php/v1/executions/{executionId}/tasks?status=<list>&page&limit`；无 `status` 时返回全部 7 条（`id` 101–107），`executionId` 非纯数字返回 404。
+- 任务状态过滤（两端点通用）：可选 `status` 查询参数为逗号分隔的合法状态列表（`wait`/`doing`/`done`/`pause`/`cancel`/`closed`，忽略大小写与空白）；省略 `status` 等价于不过滤；空值、未知状态（如 `all`、`wait,oops`、`wait,`）返回 `400 { "error": "invalid_status" }`。状态过滤发生在 `page`/`limit` 分页与 `total` 统计之前：如执行任务 `status=wait,doing` 共 5 条（`101/102/103/106/107`），`page=2&limit=2` 返回 `[103,106]`；我的任务 `assignedTo=mock-user&status=wait,doing` 共 3 条（`101/102/107`），`status=wait` 共 2 条（`101/107`）。禅道插件固定传 `status=wait,doing`。
 - 响应统一为 `{ "page": 1, "total": <n>, "limit": 20, "tasks": [...] }`，`page` 默认 1（最小值 1），`limit` 默认 20、范围 [1, 100]。任务对象含 `assignedTo: { account, realname } | null`、`assignedToRealName`、ISO UTC 的 `lastEditedDate` 等字段。
 - `limit=3` 时执行任务分页为 3 页：`[101,102,103]`、`[104,105,106]`、`[107]`；超出范围的 `page` 返回 `tasks: []` 且 `total` 如实反映总数。
 - `since` 查询参数被接受并忽略（任务 102 被 mutate 更新后 `lastEditedDate` 变化，插件按 `lastEditedDate` 做增量即可）。

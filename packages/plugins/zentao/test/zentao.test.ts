@@ -261,10 +261,10 @@ function makeContext(config: Record<string, unknown>): PluginContext {
 const hostOptions = { allowLoopbackForTests: true } as const;
 
 describe('zentao v1 plugin contract', () => {
-  it('exposes a valid read-only v0.3.1 manifest with optional executionId, password/token secrets and $config.baseUrl egress', () => {
+  it('exposes a valid read-only v0.3.2 manifest with optional executionId, password/token secrets and $config.baseUrl egress', () => {
     expect(PLUGIN_ID).toBe('zentao');
     expect(manifest.id).toBe('zentao');
-    expect(manifest.version).toBe('0.3.1');
+    expect(manifest.version).toBe('0.3.2');
     expect(DataSourceManifestSchema.safeParse(manifest).success).toBe(true);
     expect(manifest.readOnly).toBe(true);
     expect(manifest.permissions.network).toEqual(['$config.baseUrl']);
@@ -277,6 +277,8 @@ describe('zentao v1 plugin contract', () => {
     expect(properties.autoRefreshToken).toMatchObject({ type: 'boolean', default: true });
     expect(properties.executionId).toMatchObject({ type: 'string' });
     expect(properties.executionId?.description).toContain('逗号');
+    expect(properties.executionId?.description).toContain('wait');
+    expect(properties.executionId?.description).toContain('doing');
   });
 
   it('normalizes baseUrl to {siteRoot}/api.php/v1 and rejects unsafe forms', () => {
@@ -315,6 +317,7 @@ describe('zentao v1 plugin contract', () => {
     const syncQuery = new URLSearchParams(captured[0]?.query ?? '');
     expect(syncQuery.get('search')).toBe('1');
     expect(syncQuery.get('assignedTo')).toBe('zhangsan');
+    expect(syncQuery.get('status')).toBe('wait,doing');
     expect(syncQuery.get('page')).toBe('1');
     expect(syncQuery.get('limit')).toBe('20');
 
@@ -325,6 +328,7 @@ describe('zentao v1 plugin contract', () => {
     const probeQuery = new URLSearchParams(captured[0]?.query ?? '');
     expect(probeQuery.get('search')).toBe('1');
     expect(probeQuery.get('assignedTo')).toBe('zhangsan');
+    expect(probeQuery.get('status')).toBe('wait,doing');
     expect(probeQuery.get('limit')).toBe('1');
   });
 
@@ -341,6 +345,7 @@ describe('zentao v1 plugin contract', () => {
     const query = new URLSearchParams(captured[1]?.query ?? '');
     expect(query.get('search')).toBe('1');
     expect(query.get('assignedTo')).toBe('zhangsan');
+    expect(query.get('status')).toBe('wait,doing');
 
     captured.length = 0;
     await expect(
@@ -465,6 +470,7 @@ describe('zentao v1 plugin contract', () => {
 
     expect(captured.every((entry) => entry.method === 'GET')).toBe(true);
     expect(captured.every((entry) => entry.path === TASKS_PREFIX)).toBe(true);
+    expect(captured.every((entry) => new URLSearchParams(entry.query).get('status') === 'wait,doing')).toBe(true);
     expect(captured.map((entry) => entry.token)).toEqual(['zt-valid-token', 'zt-valid-token', 'zt-valid-token']);
     expect(result.pages).toBe(3);
     expect(result.hasMore).toBe(false);
@@ -502,6 +508,39 @@ describe('zentao v1 plugin contract', () => {
     const fingerprints = result.items.map((item) => item.fingerprint);
     expect(new Set(fingerprints).size).toBe(3);
     expect(fingerprints.every((fp) => /^[0-9a-f]{64}$/.test(fp))).toBe(true);
+  });
+
+  it('requests only wait/doing tasks and skips other statuses client-side', async () => {
+    const seen: string[] = [];
+    const tasks = [
+      { id: 1, name: '未开始', status: 'wait', lastEditedDate: '2026-12-20 10:00:00' },
+      { id: 2, name: '进行中', status: 'doing', lastEditedDate: '2026-12-20 10:00:00' },
+      { id: 3, name: '对象状态', status: { code: 'doing', name: '进行中' }, lastEditedDate: '2026-12-20 10:00:00' },
+      { id: 4, name: '已暂停', status: 'pause', lastEditedDate: '2026-12-20 10:00:00' },
+      { id: 5, name: '已取消', status: 'cancel', lastEditedDate: '2026-12-20 10:00:00' },
+      { id: 6, name: '未知状态', status: 'custom', lastEditedDate: '2026-12-20 10:00:00' }
+    ];
+    const ctx: PluginContext = {
+      config: makeConfig('zt-valid-token'),
+      fetch: (async (input: Parameters<typeof fetch>[0]) => {
+        seen.push(String(input));
+        return new Response(JSON.stringify({ page: 1, total: tasks.length, limit: 20, tasks }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        });
+      }) as typeof fetch,
+      now: () => new Date(),
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      signal: new AbortController().signal
+    };
+    const result = await plugin.pull(ctx, { mode: 'full' });
+    expect(seen).toHaveLength(1);
+    expect(new URL(seen[0] ?? '').searchParams.get('status')).toBe('wait,doing');
+    expect(result.items.map((item) => item.externalId)).toEqual([
+      'zentao:task:1',
+      'zentao:task:2',
+      'zentao:task:3'
+    ]);
   });
 
   it('is deterministic across runs', async () => {

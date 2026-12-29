@@ -165,7 +165,7 @@ async function run(): Promise<void> {
       const ids = zentao.result?.items.map((item) => item.externalId) ?? [];
       record(
         'zentao-full-paginated',
-        zentao.ok && zentao.result?.pages === 3 && zentao.result?.items.length === 5 && new Set(ids).size === 5 && zentao.result?.hasMore === false,
+        zentao.ok && zentao.result?.pages === 2 && zentao.result?.items.length === 5 && new Set(ids).size === 5 && zentao.result?.hasMore === false,
         { pages: zentao.result?.pages, count: ids.length, ids, error: zentao.error }
       );
 

@@ -1,6 +1,6 @@
 # @cotask/plugin-zentao
 
-Read-only ZenTao (禅道) REST API v1 task data source plugin (`0.3.1`). The plugin adapter only performs GET requests; optional account/password login is handled by the desktop main process with one explicit `POST {apiBase}/tokens` call and is not part of the adapter.
+Read-only ZenTao (禅道) REST API v1 task data source plugin (`0.3.2`). The plugin adapter only performs GET requests; optional account/password login is handled by the desktop main process with one explicit `POST {apiBase}/tokens` call and is not part of the adapter.
 
 Exports: `PLUGIN_ID` (`"zentao"`), `manifest` (`DataSourceManifest`), `plugin` (`DataSourcePlugin`, implementing `testConnection` + `pull`), `normalizeZentaoApiBaseUrl`.
 
@@ -16,7 +16,7 @@ Manifest declares `permissions.network: ['$config.baseUrl']` and `permissions.se
 | `password` | `string` (`secret: true`) | password mode | — | Stored encrypted by desktop `safeStorage`; used only to exchange for a Token |
 | `autoRefreshToken` | `boolean` | no | `true` | When enabled, the desktop main process automatically re-logs in with the saved account/password after `auth_expired` |
 | `token` | `string` (`secret: true`) | token mode | — | Sent as `Token: <token>`; in password mode this is obtained by login and stored encrypted |
-| `executionId` | `string` | no | — | Optional execution ID list separated by `,` or `，`; each ID must be numeric; empty means fetch tasks assigned to the current account |
+| `executionId` | `string` | no | — | Optional execution ID list separated by `,` or `，`; each ID must be numeric; empty means fetch tasks assigned to the current account. Only `wait`/`doing` tasks are synced |
 | `pageSize` | `number` | no | `20` | 1..100; `options.pageSize` overrides |
 
 The desktop data source does not expose field mapping for ZenTao; `updateFieldMapping` rejects it with `禅道数据源不支持字段映射配置`.
@@ -25,8 +25,13 @@ The desktop data source does not expose field mapping for ZenTao; `updateFieldMa
 
 Every adapter request is `GET` with headers `Token: {token}` and `Accept: application/json`:
 
-- Empty `executionId`: if `account` is absent (typical when only an API Token is configured), first `GET {apiBase}/user` and read `profile.account`; then `GET {apiBase}/tasks?search=1&assignedTo={encodeURIComponent(account)}&page={page}&limit={limit}` for tasks assigned to that account.
-- One or more `executionId` values: `GET {apiBase}/executions/{executionId}/tasks?page={page}&limit={limit}` for each execution in order.
+- Empty `executionId`: if `account` is absent (typical when only an API Token is configured), first `GET {apiBase}/user` and read `profile.account`; then `GET {apiBase}/tasks?search=1&assignedTo={encodeURIComponent(account)}&status=wait,doing&page={page}&limit={limit}` for tasks assigned to that account.
+- One or more `executionId` values: `GET {apiBase}/executions/{executionId}/tasks?status=wait,doing&page={page}&limit={limit}` for each execution in order.
+
+Status filter:
+
+- Both task endpoints always request `status=wait,doing` (unstarted and in-progress) so ZenTao filters before pagination and `total` reflects only synced tasks. Server-side comma-separated `status` lists were verified against ZenTao 23.0 source (`api/v1/entries/tasks.php` search branch maps `status` to a comma-separated status list; execution tasks pass the list to `in()`/`helper::dbIN()`).
+- As a safety net (e.g. a deployment ignoring the filter), `pull` validates and normalizes each returned task and drops any status other than `wait`/`doing` (object `{ code, name }` uses `code`, then `name`; `未开始`/`进行中` are also accepted). Dropped rows do not affect `total`/pagination advertised by the server; `hasMore` still follows the response pager.
 
 `search=1&assignedTo=<account>` is used instead of the legacy `type=assignedTo` shortcut because ZenTao 23.0 routes the latter through `my/task` with an argument-order TypeError under `strict_types=1`, producing a 2xx empty response body (`schema_mismatch: ZenTao 我的任务: empty response body`). The search branch is present in ZenTao 18.5, 18.12, 20.0, 21.7.9 and 23.0 and returns the standard `{page,total,limit,tasks}` envelope with `assignedTo` as a user object or `null` and `lastEditedDate` as UTC ISO time; the adapter accepts both.
 
@@ -55,6 +60,10 @@ Pagination and cursor:
 | `fingerprint` | `fingerprintOf([idString, name, statusText, status, assignee ?? null, updatedAt])` |
 | `raw` | parsed task object with `itemType: "task"` |
 
+### Status assumption
+
+Only tasks whose status text (object status uses `code`, then `name`) is `wait`, `doing`, `未开始`, or `进行中` are emitted into the inbox. Other ZenTao statuses (`done`, `closed`, `pause`, `cancel`, custom/unknown) are skipped client-side as well; `pause` therefore is not synced even though it maps to `open` in the normalization table.
+
 ### Date assumption
 
 ZenTao `lastEditedDate` without a timezone (e.g. `"2026-12-20 10:30:00"`, space or `T` separator) is assumed to be wall-clock time in **+08:00 (Asia/Shanghai)** and converted to UTC (`2026-12-20T02:30:00.000Z`). Zoned ISO-8601 strings and `YYYY-MM-DD` dates are parsed as-is. **Missing or unparseable dates map to `schema_mismatch`** (chosen to surface bad data instead of silently fabricating an epoch timestamp).
@@ -78,7 +87,7 @@ ZenTao's task endpoints have no server-side `since` filter, so `mode: 'increment
 
 ## Assumptions / uncertainties for real ZenTao
 
-- Endpoints follow ZenTao REST API v1 (`/api.php/v1/tasks?search=1&assignedTo={account}`, `/api.php/v1/user` and `/api.php/v1/executions/{id}/tasks`); real deployments/versions may differ in auth headers, response paging fields, execution permissions, or task field names. The `GET /user` response shape (`{ profile: { account } }`) and `search=1&assignedTo` path were verified against a real ZenTao 23.0 instance on 2026-12-28 (read-only, both password and token modes).
+- Endpoints follow ZenTao REST API v1 (`/api.php/v1/tasks?search=1&assignedTo={account}&status=wait,doing`, `/api.php/v1/user` and `/api.php/v1/executions/{id}/tasks?status=wait,doing`); real deployments/versions may differ in auth headers, response paging fields, execution permissions, or task field names. The `GET /user` response shape (`{ profile: { account } }`) and `search=1&assignedTo` path were verified against a real ZenTao 23.0 instance on 2026-12-28 (read-only, both password and token modes); the `status=wait,doing` filter was verified against ZenTao 23.0 source but has not yet been re-tested against a live instance.
 - `total`/`limit` are accepted as numbers or numeric strings; real pager fields may differ.
 - `lastEditedDate` timezone: real instances configured with another timezone will need a configurable offset.
 - Status vocabularies vary by ZenTao version and customization; unknown values fall back to `unknown`.
