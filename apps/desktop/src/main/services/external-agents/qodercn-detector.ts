@@ -68,6 +68,8 @@ export type CommandRunner = (
 ) => Promise<CommandProbeResult>;
 
 const DETECT_TIMEOUT_MS = 3000;
+const QODERCN_VERSION_TIMEOUT_MS = 10_000;
+const QODERCN_STATUS_TIMEOUT_MS = 15_000;
 const VERSION_OUTPUT_CAP = 4096;
 const STATUS_OUTPUT_CAP = 4096;
 const SHIM_READ_CAP = 64 * 1024;
@@ -568,11 +570,8 @@ export function externalAgentProbeEnv(
   providerId: ExternalAgentProviderId,
   launcher: ExternalAgentLauncher
 ): Record<string, string> {
-  const base = launcherSpawnEnv(launcher);
-  // DOUBAO_CLI_ACP_LOGIN switches the CLI into ACP login mode, where --version/auth/logout all exit 3.
-  if (providerId === 'doubao') return base;
   return {
-    ...base,
+    ...launcherSpawnEnv(launcher),
     ...externalAgentProviderEnv(providerId)
   };
 }
@@ -603,7 +602,7 @@ export async function probeQoderCnLoginStatus(
     options.launcher.command,
     [...options.launcher.args, 'status', '-o', 'json'],
     {
-      timeoutMs: options.timeoutMs ?? DETECT_TIMEOUT_MS,
+      timeoutMs: options.timeoutMs ?? QODERCN_STATUS_TIMEOUT_MS,
       maxBytes: STATUS_OUTPUT_CAP,
       env: launcherSpawnEnv(options.launcher),
       baseEnv: env,
@@ -883,8 +882,10 @@ export async function detectExternalAgent(
   }
 
   const probeEnv = externalAgentProbeEnv(provider.id, launcher);
+  const versionTimeoutMs =
+    provider.id === 'qoder-cn' ? QODERCN_VERSION_TIMEOUT_MS : DETECT_TIMEOUT_MS;
   const versionResult = await runner(launcher.command, [...launcher.args, '--version'], {
-    timeoutMs: DETECT_TIMEOUT_MS,
+    timeoutMs: versionTimeoutMs,
     maxBytes: VERSION_OUTPUT_CAP,
     env: probeEnv,
     baseEnv: env,

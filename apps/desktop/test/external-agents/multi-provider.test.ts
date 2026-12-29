@@ -224,9 +224,10 @@ describe('multi-provider registry', () => {
       CODEBUDDY_INTERNET_ENVIROMENT: 'internal',
       CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: 'internal',
       CODEBUDDY_ACP_SERVER_BIN: '',
-      CODEBUDDY_IS_SANDBOX: ''
+      CODEBUDDY_IS_SANDBOX: '',
+      ACC_PRODUCT_CONFIG_V3: JSON.stringify({ endpoint: 'https://www.workbuddy.cn' })
     });
-    expect(externalAgentProviderEnv('doubao')).toEqual({ DOUBAO_CLI_ACP_LOGIN: '1' });
+    expect(externalAgentProviderEnv('doubao')).toEqual({});
 
     expect(findExternalAgentProviderByAgentId('external:qoder-cn')?.id).toBe('qoder-cn');
     expect(findExternalAgentProviderByAgentId('external:workbuddy')?.id).toBe('workbuddy');
@@ -406,7 +407,8 @@ describe('workbuddy login URL whitelist, permissions and hints', () => {
       CODEBUDDY_INTERNET_ENVIROMENT: 'internal',
       CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: 'internal',
       CODEBUDDY_ACP_SERVER_BIN: '',
-      CODEBUDDY_IS_SANDBOX: ''
+      CODEBUDDY_IS_SANDBOX: '',
+      ACC_PRODUCT_CONFIG_V3: JSON.stringify({ endpoint: 'https://www.workbuddy.cn' })
     });
     const doubaoAcp = buildProviderAcpSpawnSpec('doubao', {
       kind: 'native',
@@ -417,7 +419,7 @@ describe('workbuddy login URL whitelist, permissions and hints', () => {
     expect(doubaoAcp).toEqual({
       command: 'C:\\tools\\doubao.exe',
       args: ['--acp'],
-      env: { DOUBAO_CLI_ACP_LOGIN: '1' }
+      env: {}
     });
     for (const args of [workbuddy.args, doubaoAcp.args]) {
       for (const forbidden of [
@@ -596,7 +598,8 @@ describe('workbuddy and doubao detector probes', () => {
       CODEBUDDY_INTERNET_ENVIROMENT: 'internal',
       CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: 'internal',
       CODEBUDDY_ACP_SERVER_BIN: '',
-      CODEBUDDY_IS_SANDBOX: ''
+      CODEBUDDY_IS_SANDBOX: '',
+      ACC_PRODUCT_CONFIG_V3: JSON.stringify({ endpoint: 'https://www.workbuddy.cn' })
     });
 
     rmSync(path.join(authDir, 'Tencent-Cloud.coding-copilot.info'), { force: true });

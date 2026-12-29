@@ -19,7 +19,7 @@ CoTask 已通过 ACP v1 接入 Qoder CN，并具备外部智能体检测、更�
 - `apps/desktop/src/main/services/external-agents/registry.ts` 为三个提供方定义名称、说明、npm 包名/入口、npm shim 名、原生二进制名、配置目录、环境变量覆盖名、版本校验模式、安装指引、更新命令提示、登录/退出模式与登录/退出命令。WorkBuddy 使用国内文档链接 `https://cnb.cool/codebuddy/codebuddy-code` 与 `https://cnb.cool/codebuddy/codebuddy-code/-/blob/main/docs`；Doubao 使用 npm 包页面 `https://www.npmjs.com/package/@bytedance/doubao-cli`；安装命令 `npm install -g @bytedance/doubao-cli --foreground-scripts`。
 - 新增 `externalAgentProviderEnv(providerId)`：
   - `workbuddy`：`CODEBUDDY_INTERNET_ENVIRONMENT=internal`、`CODEBUDDY_INTERNET_ENVIROMENT=internal`（兼容历史拼写）、`CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT=internal`，并显式置空 `CODEBUDDY_ACP_SERVER_BIN`（不信任外部覆盖该二进制路径）与 `CODEBUDDY_IS_SANDBOX`（避免宿主环境透传为 `1`）；
-  - `doubao`：`DOUBAO_CLI_ACP_LOGIN=1`；
+  - `doubao`：`{}`（不设置 `DOUBAO_CLI_ACP_LOGIN`：真实 CLI 2.42.1 实测该变量会把 `--acp` 切到终端扫码登录模式并以退出码 3 报 `auth_unavailable`，即使是已登录账号）；
   - `qoder-cn`：`{}`。
 - 该提供方环境并入所有相关进程：`buildProviderCommandSpec` / `buildProviderAcpSpawnSpec`（ACP 启动与 WorkBuddy 登录）、检测与登录状态/退出探测、`SessionManager.spawnHostFor` / `probeAgent` / `listAgentModels`、`SessionSyncService.spawnHost`。用户环境中的敏感变量仍按既有环境净化规则过滤。
 
@@ -41,10 +41,10 @@ CoTask 已通过 ACP v1 接入 Qoder CN，并具备外部智能体检测、更�
 
 ### 4. Doubao CLI
 - **启动器与检测**：严格解析 `@bytedance/doubao-cli` npm shim 与包内 `scripts/run.cjs`（校验 realpath 与包名），支持 `DOUBAO_CLI_BIN` 与手动路径覆盖；版本探测使用固定 `--version`，输出仅解析 semver。
-- **登录态检测**（`probeDoubaoLoginStatus`）：运行 `[...launcher.args, 'auth', 'status']`，仅依据退出码判定——`0` 为已登录、`4` 为 `login_required`（未登录）、超时/其他退出码为未知；**不解析、不记录、不暴露 stdout/stderr 原始输出**（输出上限 4KB，仅丢弃）。探测使用受控 cwd、净化环境、`DOUBAO_CLI_ACP_LOGIN=1`、无 shell。
+- **登录态检测**（`probeDoubaoLoginStatus`）：运行 `[...launcher.args, 'auth', 'status']`，仅依据退出码判定——`0` 为已登录、`4` 为 `login_required`（未登录）、超时/其他退出码为未知；**不解析、不记录、不暴露 stdout/stderr 原始输出**（输出上限 4KB，仅丢弃）。探测使用受控 cwd、净化环境、无 shell（不设置 `DOUBAO_CLI_ACP_LOGIN`）。
 - **登录模式**：`loginMode=terminal`，CoTask 不启动 `doubao login`、不提供登录链接（`normalizeAllowedExternalAgentLoginUrl('doubao', ...)` 恒为 `null`）；`startLogin` 返回固定 `CONFLICT` 中文提示“请在终端运行 doubao login 完成登录”；设置页显示禁用态“终端登录”按钮与终端命令提示，用户手动完成登录后点击「检测登录状态」刷新。`loginCommand='doubao login'`、`logoutCommand='doubao logout'`。
 - **退出登录**：`logoutDoubaoAccount` 运行固定 argv `[...launcher.args, 'logout']`（5s 超时、输出丢弃），仅退出码 `0` 视为成功；失败返回固定中文错误且不回显 CLI 输出。成功后重新探测登录状态并如实提示仍已登录/无法确认。
-- **ACP 启动**：固定追加 `--acp`，附带 `DOUBAO_CLI_ACP_LOGIN=1`；绝不调用 `update`、`--service-stop` 或任何安装/权限绕过参数。
+- **ACP 启动**：固定追加 `--acp`，不设置 `DOUBAO_CLI_ACP_LOGIN`；绝不调用 `update`、`--service-stop` 或任何安装/权限绕过参数。
 
 ### 5. 更新提示与认证提示
 - 更新检查保持只读 npm `latest` GET（5s 超时、2KB 上限、拒绝重定向），按提供方使用各自固定 registry URL：`@qodercn-ai/qoderclicn`、`@tencent-ai/codebuddy-code`、`@bytedance/doubao-cli`；仅 npm 通道联网比较，原生/手动/未知通道返回 `unknown`；只展示手动升级命令，绝不自动执行 `qodercn update` / `codebuddy update` / `doubao update`。
@@ -82,3 +82,6 @@ CoTask 已通过 ACP v1 接入 Qoder CN，并具备外部智能体检测、更�
 - **待核实风险（不阻塞，已披露）**：真实 CodeBuddy CLI 的 `authenticate('internal')` 返回时机/方法 id、真实包内 harness/wrapper 结构、真实国内账号与真实 ACP 会话仍需真机补验，未在本次自动化中宣称通过。
 - **修复后复验（2026-12-28）**：`pnpm verify` 通过（typecheck/lint/对比度 79 enforced/4 waived/0 failure；Vitest 100 文件 823 项；契约 2 文件 8 项；递归构建）；`pnpm test:security` 13 文件 87 项通过；`pnpm test:db` `passed:true`；mock ACP Agent 7 文件 60 项通过；`m8-external-agents.spec.ts` E2E 11/11；`m8-visual.spec.ts --project=visual` 5/5；详见 `docs/plan/status.md` 的 ADR-0028 验证记录与 `docs/plan/m8-verification-matrix.md` §3。
 - **主线合并与复跑（2026-12-28）**：已在 `main` worktree（`CoTask-wt-zentao`）以 `--no-ff` 合并 `feat/external-agents-workbuddy-doubao`（`d4c6852`）生成 `87ccad8`，仅本地尚未 push；合并冲突保留禅道“我的任务”空响应修复与 ADR-0028 双方内容。主线复跑发现并修复既有测试过期/竞态：`AgentsPage.tsx` 标签键盘切换改按当前按钮推导目标标签，`settings.spec.ts` 内置数据源数量 3→2，`visual.spec.ts` toast 关闭改页面内同步点击并修正严格索引类型，`m8-visual.spec.ts` 增加 Qoder 就绪重试；刷新 3 张确定性子像素漂移视觉基线并人工核对布局无回归。主线复跑：`pnpm verify` 通过（Vitest 100 文件 827 项、契约 2 文件 8 项、对比度 79/4/0、递归构建）、安全 13 文件 87 项、DB `passed:true`、mock ACP Agent 7 文件 60 项、`m8-external-agents.spec.ts` 11/11、`m8-visual.spec.ts` 5/5、全量 E2E 58/58（6.3m）、全量视觉 16/16 连续多轮通过；一次“运行设置弹窗”模型下拉瞬态失败未复现，已披露。真实国内账号/真实 ACP/macOS/Linux 未验证，不移动 `milestone-*`、不宣称 `v1.0.0-rc.1` 或可发布；详见 `docs/plan/status.md` 主线合并复跑记录。
+
+## 修订记录
+- **2026-12-29 豆包 ACP 握手环境修复**：真机复现豆包 CLI 2.42.1 已登录时 `DOUBAO_CLI_ACP_LOGIN=1 doubao --acp` 仍以退出码 3 报 `auth_unavailable: 当前输出无法交互显示二维码...`，导致 CoTask 读取模型列表失败且会话不可用（`0` 或空字符串同样触发 `invalid_arguments` 退出 2）。确认登录态探测与 `--acp` 会话均不应携带该变量，已从 `externalAgentProviderEnv('doubao')` 移除并同步所有注入路径（模型列表、会话、探测、同步、统一探测环境）；真机验证无该变量时 `--acp` 可完成 `initialize` + `session/new` 并返回 20 个模型与模型/思考强度/权限配置项。单测与 E2E 夹具已模拟真实 CLI 对该变量的拒绝行为，并新增豆包 `listModels` 回归断言。

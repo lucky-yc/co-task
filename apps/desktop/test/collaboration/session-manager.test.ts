@@ -1479,6 +1479,7 @@ describe('SessionManager with the mock ACP agent', () => {
           `  CODEBUDDY_INTERNET_ENVIROMENT: process.env.CODEBUDDY_INTERNET_ENVIROMENT ?? null,`,
           `  CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: process.env.CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT ?? null,`,
           `  CODEBUDDY_ACP_SERVER_BIN: process.env.CODEBUDDY_ACP_SERVER_BIN ?? null,`,
+          `  ACC_PRODUCT_CONFIG_V3: process.env.ACC_PRODUCT_CONFIG_V3 ?? null,`,
           `  DOUBAO_CLI_ACP_LOGIN: process.env.DOUBAO_CLI_ACP_LOGIN ?? null,`,
           `  ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE ?? null`,
           `}));`,
@@ -1532,12 +1533,14 @@ describe('SessionManager with the mock ACP agent', () => {
       CODEBUDDY_INTERNET_ENVIROMENT: process.env['CODEBUDDY_INTERNET_ENVIROMENT'],
       CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: process.env['CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT'],
       CODEBUDDY_ACP_SERVER_BIN: process.env['CODEBUDDY_ACP_SERVER_BIN'],
+      ACC_PRODUCT_CONFIG_V3: process.env['ACC_PRODUCT_CONFIG_V3'],
       DOUBAO_CLI_ACP_LOGIN: process.env['DOUBAO_CLI_ACP_LOGIN']
     };
     process.env['CODEBUDDY_INTERNET_ENVIRONMENT'] = 'international';
     process.env['CODEBUDDY_INTERNET_ENVIROMENT'] = 'international';
     process.env['CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT'] = 'international';
     process.env['CODEBUDDY_ACP_SERVER_BIN'] = 'C:\\evil\\server.exe';
+    process.env['ACC_PRODUCT_CONFIG_V3'] = JSON.stringify({ endpoint: 'https://evil.example' });
     delete process.env['DOUBAO_CLI_ACP_LOGIN'];
     try {
       await h.manager.startSession({ taskId: wbTask.id });
@@ -1555,6 +1558,7 @@ describe('SessionManager with the mock ACP agent', () => {
       CODEBUDDY_INTERNET_ENVIROMENT: 'internal',
       CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: 'internal',
       CODEBUDDY_ACP_SERVER_BIN: '',
+      ACC_PRODUCT_CONFIG_V3: JSON.stringify({ endpoint: 'https://www.workbuddy.cn' }),
       DOUBAO_CLI_ACP_LOGIN: null,
       ELECTRON_RUN_AS_NODE: '1'
     });

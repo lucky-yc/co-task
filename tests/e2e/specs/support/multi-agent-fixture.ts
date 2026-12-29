@@ -34,6 +34,7 @@ const WORKBUDDY_ENV_KEYS = [
   'CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT',
   'CODEBUDDY_ACP_SERVER_BIN',
   'CODEBUDDY_IS_SANDBOX',
+  'ACC_PRODUCT_CONFIG_V3',
   'CODEBUDDY_AUTH_FILE_PATH',
   'ELECTRON_RUN_AS_NODE'
 ];
@@ -289,6 +290,10 @@ export function createDoubaoFixture(
       `  process.exit(0);`,
       `}`,
       `if (args.includes('--acp')) {`,
+      `  if (process.env.DOUBAO_CLI_ACP_LOGIN !== undefined) {`,
+      `    process.stderr.write('auth_unavailable: interactive QR login is unavailable in ACP mode\\n');`,
+      `    process.exit(3);`,
+      `  }`,
       `  const child = spawn(process.execPath, [mockAgentPath, '--profile', 'full'], {`,
       `    stdio: 'inherit',`,
       `    env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: '1' })`,

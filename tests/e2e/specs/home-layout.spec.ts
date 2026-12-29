@@ -62,7 +62,7 @@ function isolatedExternalAgentEnv(root: string): Record<string, string> {
     CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: '',
     CODEBUDDY_ACP_SERVER_BIN: '',
     CODEBUDDY_IS_SANDBOX: '',
-    DOUBAO_CLI_ACP_LOGIN: '',
+    ACC_PRODUCT_CONFIG_V3: '',
     COTASK_LOG_LEVEL: 'silent'
   };
 }

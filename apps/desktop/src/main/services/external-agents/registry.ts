@@ -136,12 +136,15 @@ export function externalAgentProviderEnv(
       CODEBUDDY_INTERNET_ENVIROMENT: 'internal',
       CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: 'internal',
       CODEBUDDY_ACP_SERVER_BIN: '',
-      CODEBUDDY_IS_SANDBOX: ''
+      CODEBUDDY_IS_SANDBOX: '',
+      // WorkBuddy CLI defaults its internal endpoint to copilot.tencent.com, whose login
+      // redirects to www.codebuddy.cn and leaves stored tokens pinned to a different site
+      // than the refresh/chat endpoint, causing "Authentication required" in sessions.
+      ACC_PRODUCT_CONFIG_V3: JSON.stringify({ endpoint: 'https://www.workbuddy.cn' })
     };
   }
-  if (providerId === 'doubao') {
-    return { DOUBAO_CLI_ACP_LOGIN: '1' };
-  }
+  // DOUBAO_CLI_ACP_LOGIN switches Doubao CLI into terminal QR login mode, which makes
+  // `--acp` exit 3 with auth_unavailable even for signed-in accounts.
   return {};
 }
 

@@ -71,6 +71,7 @@ const LOGGED_ENV_KEYS = [
   'CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT',
   'CODEBUDDY_ACP_SERVER_BIN',
   'CODEBUDDY_IS_SANDBOX',
+  'ACC_PRODUCT_CONFIG_V3',
   'ELECTRON_RUN_AS_NODE',
   'MY_TEST_TOKEN',
   'DOUBAO_CLI_ACP_LOGIN'
@@ -290,6 +291,10 @@ function makeDoubaoFixture(root: string): DoubaoFixture {
       `  process.exit(0);`,
       `}`,
       `if (args.includes('--acp')) {`,
+      `  if (process.env.DOUBAO_CLI_ACP_LOGIN !== undefined) {`,
+      `    process.stderr.write('auth_unavailable: interactive QR login is unavailable in ACP mode\\n');`,
+      `    process.exit(3);`,
+      `  }`,
       `  const { spawn } = require('node:child_process');`,
       `  const child = spawn(process.execPath, [${JSON.stringify(mockAgentPath)}, '--profile', 'full'], { stdio: 'inherit', env: process.env });`,
       `  child.on('exit', (code) => process.exit(code ?? 0));`,
@@ -341,6 +346,9 @@ function assertDomesticWorkBuddyEnv(env: Record<string, string | null>): void {
   expect(env['CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT']).toBe('internal');
   expect(env['CODEBUDDY_ACP_SERVER_BIN']).toBe('');
   expect(env['CODEBUDDY_IS_SANDBOX']).toBe('');
+  expect(JSON.parse(env['ACC_PRODUCT_CONFIG_V3'] ?? '{}')).toEqual({
+    endpoint: 'https://www.workbuddy.cn'
+  });
   expect(env['ELECTRON_RUN_AS_NODE']).toBe('1');
   expect(env['MY_TEST_TOKEN']).toBeNull();
 }
@@ -825,6 +833,16 @@ describe('ExternalAgentService multi-provider flows', () => {
       lastError: null
     });
     expect(JSON.stringify(loggedIn)).not.toContain('account-secret-fixture');
+    const models = await svc.listModels('doubao');
+    expect(models.models.map((model) => model.value)).toEqual([
+      'auto',
+      'qmodel_latest',
+      'dfmodel',
+      'mmodel_latest'
+    ]);
+    const acpCalls = fixture.invocationRecords().filter((call) => call.args.includes('--acp'));
+    expect(acpCalls).toHaveLength(1);
+    expect(acpCalls[0]?.env['DOUBAO_CLI_ACP_LOGIN']).toBeNull();
     const already = await svc.startLogin('doubao');
     expect(already.login).toEqual({
       providerId: 'doubao',

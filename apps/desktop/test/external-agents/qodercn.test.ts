@@ -161,12 +161,12 @@ describe('qoder-cn detector', () => {
     ]);
     const expectedCwd = path.join(fixture.prefix, '__empty__', 'appdata', 'CoTask', 'cache', 'external-agents');
     expect(calls[0]?.options).toMatchObject({
-      timeoutMs: 3000,
+      timeoutMs: 10_000,
       maxBytes: 4096,
       env: { ELECTRON_RUN_AS_NODE: '1' },
       cwd: expectedCwd
     });
-    expect(calls[1]?.options?.cwd).toBe(expectedCwd);
+    expect(calls[1]?.options).toMatchObject({ timeoutMs: 15_000, cwd: expectedCwd });
     expect(existsSync(expectedCwd)).toBe(true);
     expect(JSON.stringify(detection)).not.toContain('fixture-account');
     expect(JSON.stringify(detection)).not.toContain('fixture@example.test');

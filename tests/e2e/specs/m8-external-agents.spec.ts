@@ -59,7 +59,7 @@ function baseEnv(root: string, fixturePrefix: string | null, extra: Record<strin
     CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: '',
     CODEBUDDY_ACP_SERVER_BIN: '',
     CODEBUDDY_IS_SANDBOX: '',
-    DOUBAO_CLI_ACP_LOGIN: '',
+    ACC_PRODUCT_CONFIG_V3: '',
     MOCK_ACP_AUTH: '',
     MOCK_ACP_AUTH_INITIAL: '',
     MOCK_ACP_AUTH_STATE_FILE: '',
@@ -725,6 +725,9 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
       expect(invocation.env['CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT']).toBe('internal');
       expect(invocation.env['CODEBUDDY_ACP_SERVER_BIN']).toBe('');
       expect(invocation.env['CODEBUDDY_IS_SANDBOX']).toBe('');
+      expect(JSON.parse(invocation.env['ACC_PRODUCT_CONFIG_V3'] ?? '{}')).toEqual({
+        endpoint: 'https://www.workbuddy.cn'
+      });
       expect(invocation.env['ELECTRON_RUN_AS_NODE']).toBe('1');
       for (const forbidden of [
         '--yolo',
@@ -799,7 +802,7 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     ).toBe(true);
   });
 
-  test('Doubao 终端登录与退出：状态探测不回显原始输出，仅 ACP 握手携带登录环境', async () => {
+  test('Doubao 终端登录与退出：状态探测不回显原始输出，ACP 握手不携带 DOUBAO_CLI_ACP_LOGIN', async () => {
     test.setTimeout(120_000);
     fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-doubao-'));
     const fixture = createDoubaoFixture(fixtureRoot, { loggedIn: false });
@@ -807,8 +810,7 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     const launched = await launchElectron(
       dataDir,
       baseEnv(fixtureRoot, null, {
-        DOUBAO_CLI_BIN: fixture.entryPath,
-        DOUBAO_CLI_ACP_LOGIN: '0'
+        DOUBAO_CLI_BIN: fixture.entryPath
       })
     );
     app = launched.app;
@@ -867,7 +869,7 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     await expect(card).not.toContainText('raw-secret-doubao-account@example.test');
     await expect(card).not.toContainText('raw-secret-doubao-stderr');
 
-    // 验证 ACP 握手会以 DOUBAO_CLI_ACP_LOGIN=1 启动 doubao --acp
+    // ACP 握手不得携带 DOUBAO_CLI_ACP_LOGIN，否则真实 CLI 会进入终端扫码登录模式并以退出码 3 失败
     await openAgentDetails(card);
     await card.getByRole('button', { name: '验证 ACP', exact: true }).click();
     await expect(card).toContainText('ACP 握手成功 ·', { timeout: 20_000 });
@@ -875,7 +877,7 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
       entry.args.includes('--acp')
     );
     expect(acpInvocations.length).toBeGreaterThanOrEqual(1);
-    expect(acpInvocations.at(-1)?.env['DOUBAO_CLI_ACP_LOGIN']).toBe('1');
+    expect(acpInvocations.at(-1)?.env['DOUBAO_CLI_ACP_LOGIN']).toBeUndefined();
     expect(acpInvocations.at(-1)?.env['ELECTRON_RUN_AS_NODE']).toBe('1');
 
     await card.getByTestId('external-agent-logout-doubao').click();
@@ -899,8 +901,7 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
       expect.arrayContaining([['--version'], ['auth', 'status'], ['logout']])
     );
     for (const invocation of invocations) {
-      const isAcp = invocation.args.includes('--acp');
-      expect(invocation.env['DOUBAO_CLI_ACP_LOGIN']).toBe(isAcp ? '1' : '0');
+      expect(invocation.env['DOUBAO_CLI_ACP_LOGIN']).toBeUndefined();
       expect(invocation.env['ELECTRON_RUN_AS_NODE']).toBe('1');
       for (const forbidden of [
         'login',

@@ -76,7 +76,7 @@ function controlledEnv(root: string, fixturePrefix: string | null): Record<strin
     CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT: '',
     CODEBUDDY_ACP_SERVER_BIN: '',
     CODEBUDDY_IS_SANDBOX: '',
-    DOUBAO_CLI_ACP_LOGIN: '',
+    ACC_PRODUCT_CONFIG_V3: '',
     MOCK_ACP_AUTH: '',
     MOCK_ACP_AUTH_INITIAL: '',
     MOCK_ACP_AUTH_STATE_FILE: '',
