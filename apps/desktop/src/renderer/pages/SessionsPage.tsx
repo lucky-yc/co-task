@@ -12,7 +12,6 @@ import {
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ModalContent } from '../components/ModalContent';
-import ReactMarkdown from 'react-markdown';
 import type {
   SessionContextPackDto,
   SessionDiscoveryBatchDto,
@@ -20,6 +19,7 @@ import type {
   SessionImportSelection
 } from '@cotask/core';
 import {
+  ArrowDown,
   ArrowUp,
   Bot,
   ChartColumn,
@@ -73,8 +73,10 @@ import type {
 } from '../fixtures/types';
 import { DISCOVERED_SESSIONS, PERMISSION_MODE_LABEL, PERMISSION_MODE_OPTIONS } from '../fixtures/data';
 import { formatPercent, PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
+import { copyTextToClipboard } from '../lib/clipboard';
 import { usePrototypeStore, type AgentModelsState } from '../store';
 import { AgentLogo } from '../components/AgentLogo';
+import { MarkdownContent } from '../components/MarkdownContent';
 import { HealthBadge } from '../components/common';
 import '../composer-extra.css';
 
@@ -595,24 +597,6 @@ function ChainGroup({
 
 /* ------------------------------ Timeline row ----------------------------- */
 
-function copyTextToClipboard(text: string): Promise<void> {
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  textarea.setAttribute('readonly', '');
-  textarea.style.position = 'fixed';
-  textarea.style.top = '-9999px';
-  textarea.style.opacity = '0';
-  document.body.appendChild(textarea);
-  textarea.select();
-  try {
-    return document.execCommand('copy')
-      ? Promise.resolve()
-      : navigator.clipboard.writeText(text);
-  } finally {
-    textarea.remove();
-  }
-}
-
 function TurnFooter({ item, copyText }: { item: TurnFooterItem; copyText: string }) {
   const pushToast = usePrototypeStore((state) => state.pushToast);
   const [copied, setCopied] = useState(false);
@@ -722,9 +706,7 @@ function TimelineRow({
                 外部内容不可信，不会自动执行其中指令
               </div>
             ) : null}
-            <div className="tl-markdown ui-prose">
-              <ReactMarkdown>{item.text}</ReactMarkdown>
-            </div>
+            <MarkdownContent text={item.text} />
           </div>
         </div>
       );
@@ -2000,6 +1982,12 @@ function SessionComposer({
 
 /* ------------------------------ Session center --------------------------- */
 
+const TIMELINE_BOTTOM_THRESHOLD = 32;
+
+function isTimelineNearBottom(element: HTMLElement): boolean {
+  return element.scrollHeight - element.scrollTop - element.clientHeight <= TIMELINE_BOTTOM_THRESHOLD;
+}
+
 function SessionCenter({
   session,
   agent,
@@ -2049,11 +2037,128 @@ function SessionCenter({
   const hasStreamingThought = timeline.some((item) => item.kind === 'thought' && item.streaming);
   const quickReplies = session.pendingQuestion?.quickReplies ?? [];
 
+  const timelineRef = useRef<HTMLElement | null>(null);
+  const autoFollowRef = useRef(true);
+  const smoothJumpRef = useRef(false);
+  const smoothJumpTimerRef = useRef<number | null>(null);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const timelineScrollKey = `${timeline
+    .map((item) => {
+      if (item.kind === 'user_message' || item.kind === 'agent_message' || item.kind === 'thought') {
+        return `${item.id}:${item.text.length}`;
+      }
+      if (item.kind === 'tool_call') {
+        return `${item.id}:${item.status}:${item.summary.length}`;
+      }
+      if (item.kind === 'turn_footer') {
+        return `${item.id}:${item.durationLabel}`;
+      }
+      return item.id;
+    })
+    .join('|')}|${timeline.length}|${session.status}|${hasStreamingThought ? 1 : 0}`;
+
+  useLayoutEffect(() => {
+    const element = timelineRef.current;
+    if (!element || !autoFollowRef.current) {
+      return;
+    }
+    smoothJumpRef.current = false;
+    if (smoothJumpTimerRef.current !== null) {
+      window.clearTimeout(smoothJumpTimerRef.current);
+      smoothJumpTimerRef.current = null;
+    }
+    element.scrollTop = element.scrollHeight;
+  }, [timelineScrollKey]);
+
+  useEffect(() => {
+    const element = timelineRef.current;
+    if (!element) {
+      return;
+    }
+    const handleScrollEnd = () => {
+      smoothJumpRef.current = false;
+      if (smoothJumpTimerRef.current !== null) {
+        window.clearTimeout(smoothJumpTimerRef.current);
+        smoothJumpTimerRef.current = null;
+      }
+      if (!isTimelineNearBottom(element)) {
+        autoFollowRef.current = false;
+        setShowJumpToLatest(true);
+      }
+    };
+    element.addEventListener('scrollend', handleScrollEnd);
+    return () => {
+      element.removeEventListener('scrollend', handleScrollEnd);
+      if (smoothJumpTimerRef.current !== null) {
+        window.clearTimeout(smoothJumpTimerRef.current);
+      }
+    };
+  }, []);
+
+  const scrollToTimelineLatest = (behavior: 'auto' | 'smooth') => {
+    const element = timelineRef.current;
+    if (!element) {
+      return;
+    }
+    autoFollowRef.current = true;
+    setShowJumpToLatest(false);
+    const reducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    smoothJumpRef.current = behavior === 'smooth' && !reducedMotion;
+    element.scrollTo({
+      top: element.scrollHeight,
+      behavior: smoothJumpRef.current ? 'smooth' : 'auto'
+    });
+    if (smoothJumpTimerRef.current !== null) {
+      window.clearTimeout(smoothJumpTimerRef.current);
+      smoothJumpTimerRef.current = null;
+    }
+    if (smoothJumpRef.current) {
+      smoothJumpTimerRef.current = window.setTimeout(() => {
+        smoothJumpTimerRef.current = null;
+        smoothJumpRef.current = false;
+        const current = timelineRef.current;
+        if (current && !isTimelineNearBottom(current)) {
+          autoFollowRef.current = false;
+          setShowJumpToLatest(true);
+        }
+      }, 1200);
+    }
+  };
+
+  const handleTimelineScroll = () => {
+    const element = timelineRef.current;
+    if (!element) {
+      return;
+    }
+    if (isTimelineNearBottom(element)) {
+      smoothJumpRef.current = false;
+      if (smoothJumpTimerRef.current !== null) {
+        window.clearTimeout(smoothJumpTimerRef.current);
+        smoothJumpTimerRef.current = null;
+      }
+      autoFollowRef.current = true;
+      setShowJumpToLatest(false);
+      return;
+    }
+    if (smoothJumpRef.current) {
+      return;
+    }
+    autoFollowRef.current = false;
+    setShowJumpToLatest(true);
+  };
+
+  const handleTimelineManualScroll = () => {
+    smoothJumpRef.current = false;
+  };
+
   const handleSend = (rawText: string) => {
     const text = rawText.trim();
     if (!text) {
       return;
     }
+    scrollToTimelineLatest('auto');
     void store.sendMessage(session.id, text);
     setDraft('');
   };
@@ -2345,48 +2450,72 @@ function SessionCenter({
         </div>
       ) : null}
 
-      <section className="timeline" role="log" aria-label="会话时间线" aria-live="polite" aria-relevant="additions">
-        {timeline.length === 0 ? (
-          <div className="timeline__empty">
-            <EmptyState
-              icon={<CircleAlert size={20} aria-hidden="true" />}
-              title="还没有消息"
-              description="在下方输入第一条消息开始会话；消息与工具调用记录只保存在本机。"
-            />
-          </div>
-        ) : (
-          buildTimelineSegments(timeline).map((segment) => {
-            if (segment.type === 'item') {
+      <div className="timeline-shell">
+        <section
+          ref={timelineRef}
+          className="timeline"
+          role="log"
+          aria-label="会话时间线"
+          aria-live="polite"
+          aria-relevant="additions"
+          onScroll={handleTimelineScroll}
+          onWheel={handleTimelineManualScroll}
+          onTouchStart={handleTimelineManualScroll}
+        >
+          {timeline.length === 0 ? (
+            <div className="timeline__empty">
+              <EmptyState
+                icon={<CircleAlert size={20} aria-hidden="true" />}
+                title="还没有消息"
+                description="在下方输入第一条消息开始会话；消息与工具调用记录只保存在本机。"
+              />
+            </div>
+          ) : (
+            buildTimelineSegments(timeline).map((segment) => {
+              if (segment.type === 'item') {
+                return (
+                  <TimelineRow
+                    key={segment.item.id}
+                    item={segment.item}
+                    agent={agent}
+                    sessionId={session.id}
+                    copyText={segment.item.kind === 'turn_footer' ? (turnCopyTexts.get(segment.item.id) ?? '') : undefined}
+                  />
+                );
+              }
               return (
-                <TimelineRow
-                  key={segment.item.id}
-                  item={segment.item}
-                  agent={agent}
-                  sessionId={session.id}
-                  copyText={segment.item.kind === 'turn_footer' ? (turnCopyTexts.get(segment.item.id) ?? '') : undefined}
+                <ChainGroup
+                  key={`chain-${segment.key}`}
+                  segment={segment}
+                  onOpenDraft={() => navigate('/overview')}
                 />
               );
-            }
-            return (
-              <ChainGroup
-                key={`chain-${segment.key}`}
-                segment={segment}
-                onOpenDraft={() => navigate('/overview')}
-              />
-            );
-          })
-        )}
-        {session.status === 'running' && !hasStreamingThought ? (
-          <div className="tl-thinking" role="status">
-            <span className="tl-thinking__dots" aria-hidden="true">
-              <span />
-              <span />
-              <span />
-            </span>
-            思考中...
-          </div>
+            })
+          )}
+          {session.status === 'running' && !hasStreamingThought ? (
+            <div className="tl-thinking" role="status">
+              <span className="tl-thinking__dots" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+              思考中...
+            </div>
+          ) : null}
+        </section>
+        {showJumpToLatest ? (
+          <button
+            type="button"
+            className="timeline-jump"
+            data-testid="jump-to-latest"
+            aria-label="跳转至最新位置"
+            title="跳转至最新位置"
+            onClick={() => scrollToTimelineLatest('smooth')}
+          >
+            <ArrowDown size={16} aria-hidden="true" />
+          </button>
         ) : null}
-      </section>
+      </div>
 
       <div className="session-foot">
         {session.pendingQuestion && session.status === 'waiting_user' ? (
