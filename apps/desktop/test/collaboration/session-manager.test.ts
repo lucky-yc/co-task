@@ -426,7 +426,8 @@ describe('MCP bridge server config', () => {
       command: 'C:/CoTask/CoTask.exe',
       bridgeCliPath: BRIDGE_CLI_PATH,
       rpcUrl: 'http://127.0.0.1:43210/rpc',
-      token
+      token,
+      systemEnv: {}
     });
     expect(config).toEqual({
       name: 'cotask',
@@ -447,7 +448,8 @@ describe('MCP bridge server config', () => {
       bridgeCliPath: 'C:/CoTask/resources/mcp-bridge/cli.mjs',
       bridgeNodePath: 'C:/CoTask/resources/mcp-bridge/node.exe',
       rpcUrl: 'http://127.0.0.1:43210/rpc',
-      token
+      token,
+      systemEnv: {}
     });
     expect(config).toEqual({
       name: 'cotask',
@@ -460,6 +462,28 @@ describe('MCP bridge server config', () => {
     });
     expect(config.env.map((entry) => entry.name)).not.toContain('ELECTRON_RUN_AS_NODE');
     expect(config.args.join(' ')).not.toContain(token);
+  });
+
+  it('passes whitelisted inherited system environment for hosts that do not inherit env', () => {
+    const config = buildCotaskMcpServerConfig({
+      command: 'C:/CoTask/CoTask.exe',
+      bridgeCliPath: 'C:/CoTask/resources/mcp-bridge/cli.mjs',
+      bridgeNodePath: 'C:/CoTask/resources/mcp-bridge/node.exe',
+      rpcUrl: 'http://127.0.0.1:43210/rpc',
+      token,
+      systemEnv: {
+        SystemRoot: 'C:\\Windows',
+        TEMP: 'C:\\Users\\demo\\AppData\\Local\\Temp',
+        SECRET_API_KEY: 'must-not-leak',
+        EMPTY: ''
+      }
+    });
+    expect(config.env).toEqual([
+      { name: 'COTASK_RPC_URL', value: 'http://127.0.0.1:43210/rpc' },
+      { name: 'COTASK_SESSION_TOKEN', value: token },
+      { name: 'SystemRoot', value: 'C:\\Windows' },
+      { name: 'TEMP', value: 'C:\\Users\\demo\\AppData\\Local\\Temp' }
+    ]);
   });
 });
 
