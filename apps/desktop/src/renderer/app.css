@@ -9442,3 +9442,215 @@ ol {
     transform: none;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Window close dialog                                                 */
+/* ------------------------------------------------------------------ */
+.close-dialog {
+  position: fixed;
+  z-index: 61;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(424px, calc(100vw - 32px));
+  padding: 22px 24px 20px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  animation: close-dialog-in var(--dur-base) var(--ease-out);
+}
+
+.close-dialog__title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.close-dialog__body {
+  margin: 8px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.close-dialog__remember {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  margin-top: 16px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.close-dialog__remember:hover {
+  color: var(--text-primary);
+}
+
+.close-dialog__checkbox {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+
+.close-dialog__box {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--control-border);
+  border-radius: 4px;
+  background: var(--bg-inset);
+  color: var(--accent-contrast);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.close-dialog__box svg {
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.close-dialog__remember:hover .close-dialog__box {
+  border-color: var(--control-border-strong);
+}
+
+.close-dialog__checkbox:checked + .close-dialog__box {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.close-dialog__checkbox:checked + .close-dialog__box svg {
+  opacity: 1;
+}
+
+.close-dialog__checkbox:focus-visible + .close-dialog__box {
+  outline: var(--focus-width, 2px) solid var(--accent);
+  outline-offset: 2px;
+}
+
+.close-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.close-dialog__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.close-dialog__btn:active {
+  transform: translateY(0.5px);
+}
+
+.close-dialog__btn--cancel {
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+.close-dialog__btn--cancel:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.close-dialog__btn--quit {
+  background: var(--status-red-soft);
+  border-color: color-mix(in srgb, var(--status-red) 34%, var(--border));
+  color: var(--status-red-ink);
+}
+
+.close-dialog__btn--quit:hover {
+  background: color-mix(in srgb, var(--status-red-soft) 82%, var(--status-red));
+  border-color: color-mix(in srgb, var(--status-red) 52%, var(--border));
+}
+
+.close-dialog__btn--quit:focus-visible {
+  outline-color: var(--status-red);
+}
+
+.close-dialog__btn--minimize {
+  background: var(--status-green-soft);
+  border-color: color-mix(in srgb, var(--status-green) 34%, var(--border));
+  color: var(--status-green-ink);
+}
+
+.close-dialog__btn--minimize:hover {
+  background: color-mix(in srgb, var(--status-green-soft) 82%, var(--status-green));
+  border-color: color-mix(in srgb, var(--status-green) 52%, var(--border));
+}
+
+.close-dialog__btn--minimize:focus-visible {
+  outline-color: var(--status-green);
+}
+
+@keyframes close-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@media (max-width: 420px) {
+  .close-dialog {
+    padding: 18px 18px 16px;
+  }
+
+  .close-dialog__actions {
+    margin-top: 18px;
+  }
+
+  .close-dialog__btn {
+    flex: 1 1 auto;
+  }
+}

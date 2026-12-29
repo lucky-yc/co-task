@@ -213,7 +213,7 @@ describe('security: imported vendor content is treated as untrusted and sanitize
     }
   });
 
-  it('renders untrusted timeline content through default ReactMarkdown without raw HTML plugins', () => {
+  it('renders untrusted timeline content through ReactMarkdown with GFM but without raw HTML plugins', () => {
     const rendererRoot = fileURLToPath(new URL('../../../apps/desktop/src/renderer', import.meta.url));
     const files: string[] = [];
     const walk = (dir: string): void => {
@@ -226,14 +226,20 @@ describe('security: imported vendor content is treated as untrusted and sanitize
     walk(rendererRoot);
     expect(files.length).toBeGreaterThan(0);
     let sessionsSource: string | null = null;
+    let markdownSource: string | null = null;
     for (const file of files) {
       const source = readFileSync(file, 'utf8');
       expect(source, file).not.toContain('dangerouslySetInnerHTML');
       expect(source, file).not.toMatch(/rehype-raw|rehypeRaw|\brehypePlugins\b/);
       if (file.endsWith('SessionsPage.tsx')) sessionsSource = source;
+      if (file.endsWith('MarkdownContent.tsx')) markdownSource = source;
     }
     expect(sessionsSource).not.toBeNull();
-    expect(sessionsSource).toContain('<ReactMarkdown>{item.text}</ReactMarkdown>');
+    expect(sessionsSource).toContain('<MarkdownContent text={item.text} />');
+    expect(markdownSource).not.toBeNull();
+    expect(markdownSource).toContain('<ReactMarkdown');
+    expect(markdownSource).toContain('remarkGfm');
+    expect(markdownSource).toContain('{text}');
   });
 
   it('drops vendor-supplied fields and caps discovery batches without prototype pollution', () => {

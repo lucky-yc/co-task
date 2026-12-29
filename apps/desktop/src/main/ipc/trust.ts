@@ -19,6 +19,7 @@ const MAIN_WINDOW_ONLY_CHANNELS = new Set<string>([
   IPC_CHANNELS.systemCheckUpdate,
   IPC_CHANNELS.systemDownloadUpdate,
   IPC_CHANNELS.systemInstallUpdate,
+  IPC_CHANNELS.windowCloseRespond,
   IPC_CHANNELS.agentsCreate,
   IPC_CHANNELS.agentsModels,
   IPC_CHANNELS.sessionsUpdate,

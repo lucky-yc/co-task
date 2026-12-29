@@ -39,6 +39,9 @@ export {
   updateEventSchema,
   updateInstallOutputSchema,
   updatePreferencesSchema,
+  WINDOW_CLOSE_ACTIONS,
+  windowCloseActionSchema,
+  windowCloseResponseSchema,
   type AppInfo,
   type CheckUpdateOutput,
   type DbStatus,
@@ -51,7 +54,9 @@ export {
   type UpdateDownloadOutput,
   type UpdateEvent,
   type UpdateInstallOutput,
-  type UpdatePreferences
+  type UpdatePreferences,
+  type WindowCloseAction,
+  type WindowCloseResponse
 } from './ipc.js';
 
 export { isUuidV7, isoNow, uuidv7, UUIDV7_PATTERN } from './ids.js';

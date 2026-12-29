@@ -71,6 +71,7 @@ import type {
   UsageSettingsDto,
   UsageSummaryOutput,
   UsageUpdateSettingsInput,
+  WindowCloseResponse,
   WorkspaceChangedEvent
 } from '@cotask/core';
 
@@ -136,6 +137,8 @@ const CHANNELS = {
   systemDownloadUpdate: 'system:download-update',
   systemInstallUpdate: 'system:install-update',
   systemUpdateEvent: 'system:update-event',
+  windowCloseRequest: 'window:close-request',
+  windowCloseRespond: 'window:close-respond',
   tasksList: 'tasks:list',
   tasksGet: 'tasks:get',
   tasksCreate: 'tasks:create',
@@ -476,6 +479,13 @@ const workspace = Object.freeze({
     subscribe<WorkspaceChangedEvent>(CHANNELS.workspaceChanged, listener)
 });
 
+const windowClose = Object.freeze({
+  onRequest: (listener: () => void): (() => void) =>
+    subscribe<null>(CHANNELS.windowCloseRequest, () => listener()),
+  respond: (response: WindowCloseResponse): Promise<WindowCloseResponse> =>
+    invoke<WindowCloseResponse>(CHANNELS.windowCloseRespond, response)
+});
+
 const widget = Object.freeze({
   getState: (): Promise<WidgetBridgeState> => ipcRenderer.invoke('widget:get-state') as Promise<WidgetBridgeState>,
   setFolded: (folded: boolean): void => {
@@ -533,7 +543,8 @@ const api = Object.freeze({
   usage,
   sources,
   inbox,
-  workspace
+  workspace,
+  windowClose
 });
 
 contextBridge.exposeInMainWorld('api', api);

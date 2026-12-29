@@ -76,6 +76,7 @@ describe('security: IPC sender trust', () => {
       IPC_CHANNELS.systemCheckUpdate,
       IPC_CHANNELS.systemDownloadUpdate,
       IPC_CHANNELS.systemInstallUpdate,
+      IPC_CHANNELS.windowCloseRespond,
       IPC_CHANNELS.agentsCreate,
       IPC_CHANNELS.sessionsDiscover,
       IPC_CHANNELS.sessionsImport,
@@ -247,7 +248,8 @@ describe('security: IPC sender trust', () => {
       IPC_CHANNELS.systemGetStatus,
       IPC_CHANNELS.systemCheckUpdate,
       IPC_CHANNELS.systemDownloadUpdate,
-      IPC_CHANNELS.systemInstallUpdate
+      IPC_CHANNELS.systemInstallUpdate,
+      IPC_CHANNELS.windowCloseRespond
     ];
     for (const channel of widgetDenied) {
       expect(isWidgetAllowedChannel(channel), channel).toBe(false);

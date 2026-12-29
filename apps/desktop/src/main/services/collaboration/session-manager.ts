@@ -440,6 +440,43 @@ export interface CotaskMcpServerConfigInput {
   bridgeNodePath?: string;
   rpcUrl: string;
   token: string;
+  systemEnv?: NodeJS.ProcessEnv;
+}
+
+const MCP_SYSTEM_ENV_KEYS = new Set([
+  'systemroot',
+  'windir',
+  'systemdrive',
+  'comspec',
+  'pathext',
+  'path',
+  'temp',
+  'tmp',
+  'tmpdir',
+  'userprofile',
+  'homedrive',
+  'homepath',
+  'appdata',
+  'localappdata',
+  'programdata',
+  'home',
+  'user',
+  'username',
+  'logname',
+  'lang',
+  'lc_all'
+]);
+
+function inheritedMcpSystemEnv(
+  env: NodeJS.ProcessEnv
+): Array<{ name: string; value: string }> {
+  const entries: Array<{ name: string; value: string }> = [];
+  for (const [name, value] of Object.entries(env)) {
+    if (typeof value !== 'string' || value.length === 0) continue;
+    if (!MCP_SYSTEM_ENV_KEYS.has(name.toLowerCase())) continue;
+    entries.push({ name, value });
+  }
+  return entries;
 }
 
 export function buildCotaskMcpServerConfig(input: CotaskMcpServerConfigInput): {
@@ -450,7 +487,8 @@ export function buildCotaskMcpServerConfig(input: CotaskMcpServerConfigInput): {
 } {
   const baseEnv = [
     { name: 'COTASK_RPC_URL', value: input.rpcUrl },
-    { name: 'COTASK_SESSION_TOKEN', value: input.token }
+    { name: 'COTASK_SESSION_TOKEN', value: input.token },
+    ...inheritedMcpSystemEnv(input.systemEnv ?? process.env)
   ];
   if (input.bridgeNodePath) {
     return {
