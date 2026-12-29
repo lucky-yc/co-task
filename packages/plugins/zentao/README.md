@@ -1,6 +1,6 @@
 # @cotask/plugin-zentao
 
-Read-only ZenTao (禅道) REST API v1 task data source plugin (`0.3.2`). The plugin adapter only performs GET requests; optional account/password login is handled by the desktop main process with one explicit `POST {apiBase}/tokens` call and is not part of the adapter.
+Read-only ZenTao (禅道) REST API v1 task data source plugin (`0.3.3`). The plugin adapter only performs GET requests; optional account/password login is handled by the desktop main process with one explicit `POST {apiBase}/tokens` call and is not part of the adapter.
 
 Exports: `PLUGIN_ID` (`"zentao"`), `manifest` (`DataSourceManifest`), `plugin` (`DataSourcePlugin`, implementing `testConnection` + `pull`), `normalizeZentaoApiBaseUrl`.
 
@@ -56,7 +56,7 @@ Pagination and cursor:
 | `title` | `name` |
 | `status` | `status` (string or `{ code, name }`, code preferred): closed set `closed/done/cancel/cancelled/canceled/rejected/已完成/已关闭/已取消/关闭` → `closed`; open set `open/wait/doing/pause/paused/active/unstarted/进行中/未开始/待处理/待办/未完成` → `open`; else `unknown` |
 | `assignee` | `assignedToRealName`, else `assignedTo.realname`, else `assignedTo.account` (empty strings ignored) |
-| `updatedAt` | `lastEditedDate` → ISO-8601 UTC |
+| `updatedAt` | `lastEditedDate` → ISO-8601 UTC; when `lastEditedDate` is `null`/missing/empty (tasks never edited), falls back to `openedDate`, then `assignedDate`, then `startedDate` |
 | `fingerprint` | `fingerprintOf([idString, name, statusText, status, assignee ?? null, updatedAt])` |
 | `raw` | parsed task object with `itemType: "task"` |
 
@@ -66,7 +66,7 @@ Only tasks whose status text (object status uses `code`, then `name`) is `wait`,
 
 ### Date assumption
 
-ZenTao `lastEditedDate` without a timezone (e.g. `"2026-12-20 10:30:00"`, space or `T` separator) is assumed to be wall-clock time in **+08:00 (Asia/Shanghai)** and converted to UTC (`2026-12-20T02:30:00.000Z`). Zoned ISO-8601 strings and `YYYY-MM-DD` dates are parsed as-is. **Missing or unparseable dates map to `schema_mismatch`** (chosen to surface bad data instead of silently fabricating an epoch timestamp).
+ZenTao `lastEditedDate` without a timezone (e.g. `"2026-12-20 10:30:00"`, space or `T` separator) is assumed to be wall-clock time in **+08:00 (Asia/Shanghai)** and converted to UTC (`2026-12-20T02:30:00.000Z`). Zoned ISO-8601 strings and `YYYY-MM-DD` dates are parsed as-is. **`lastEditedDate` is `null` or absent for tasks never edited after creation; the adapter then falls back to `openedDate`, `assignedDate`, `startedDate` (first non-empty parseable value).** An explicit non-empty but unparseable `lastEditedDate`, or no usable date in any fallback field, maps to `schema_mismatch` (chosen to surface bad data instead of silently fabricating an epoch timestamp).
 
 ## Incremental mode
 

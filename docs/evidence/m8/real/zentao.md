@@ -74,3 +74,10 @@
   - 执行任务分支：`GET /executions/{executionId}/tasks` 经 `execution->getTasks` → `fetchExecutionTasks` 以 `in()` 条件构造状态过滤并调用 `helper::dbIN()`，同样支持 `status=wait,doing` 多状态过滤。
 - 修复：插件 `0.3.2` 在两个任务端点固定附加 `status=wait,doing`，并在客户端兜底跳过非 `wait`/`doing` 任务（含对象形式 `{ code, name }`）；mock 服务支持并校验 `status` 列表，过滤在分页/`total` 之前；安全边界（GET-only、精确 `POST /tokens`、egress 白名单、凭据不落盘）保持不变。
 - **验证状态（诚实声明）**：本轮未持有有效真实禅道凭据，**未在真实实例复测** `status=wait,doing` 的实际响应、`total` 与分页；不记录或推断真实实例结果。已由 `packages/plugins/zentao/test/zentao.test.ts`、`tests/mock-services/test/zentao.test.mjs`、`apps/desktop/test/inbox/sources-service.test.ts`、插件宿主烟雾与 `tests/e2e/specs/m8-zentao.spec.ts` 覆盖；真实实例行为待有凭据时只读复核。
+
+## 8. 2026-12-29 `lastEditedDate: null` 兼容修复（未做真实实例复测）
+
+- 用户报错：同步任务失败，`外部返回格式不符合预期（ZenTao task[0] shape mismatch: lastEditedDate: Invalid input: expected string, received null）[schema_mismatch]`。
+- 根因：禅道对创建后从未编辑的任务返回 `lastEditedDate: null`；插件 `0.3.2` 的任务 schema 仅接受字符串，导致整页任务校验失败。
+- 修复：插件 `0.3.3` 允许 `lastEditedDate` 为 `null`/缺失/空串，并按 `openedDate` → `assignedDate` → `startedDate` 顺序回退首个可解析时间作为 `updatedAt`（无时区按 `+08:00` 转 UTC）；显式非法字符串或无任何可用日期仍报 `schema_mismatch`。只读 GET-only、`status=wait,doing` 与分页逻辑不变。
+- 验证状态：本轮未持有真实禅道凭据，**未在真实实例复测**；由 `packages/plugins/zentao/test/zentao.test.ts` 覆盖（含 `null` 回退与全部缺失报错用例），并运行相关桌面插件/数据源回归通过。

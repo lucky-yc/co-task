@@ -78,3 +78,16 @@
 ### 验证口径
 - 插件单测、mock 服务单测、桌面 source 同步回归、插件宿主烟雾脚本与 mock E2E 覆盖请求携带 `status=wait,doing`、服务端过滤后 `total`/分页、客户端跳过其他状态与非法 `status` 校验。
 - **未执行真实实例复测**：本轮未持有有效真实禅道凭据，不伪造真实同步结果；真实部署对 `status=wait,doing` 的实际响应仍待有凭据时只读复核，详见 `docs/evidence/m8/real/zentao.md` §7。
+
+## 补充决策（2026-12-29）：兼容 `lastEditedDate: null`
+
+### 根因
+- 真实任务同步报 `schema_mismatch`：`ZenTao task[0] shape mismatch: lastEditedDate: Invalid input: expected string, received null`。禅道对创建后从未编辑过的任务返回 `lastEditedDate: null`，适配器原 schema 仅接受字符串导致整页同步失败。
+
+### 决策
+- 插件升级 `0.3.3`：`lastEditedDate` 允许 `null`/缺失/空串；此时 `updatedAt` 依次回退读取 `openedDate`、`assignedDate`、`startedDate` 中首个非空且可解析的时间（无时区仍按 `+08:00` 转 UTC）。
+- 显式非空但无法解析的 `lastEditedDate` 仍映射 `schema_mismatch`；所有回退字段均无可用时间时同样映射 `schema_mismatch`，不伪造纪元时间；备用字段类型放宽为可选未知值以避免误伤。
+- 请求、只读边界、状态过滤、分页与游标逻辑不变。
+
+### 验证口径
+- 插件单测新增 `lastEditedDate: null` 回退 `openedDate`/`assignedDate` 与全部缺失仍 `schema_mismatch` 的用例，并通过相关桌面插件/数据源回归；未在真实实例重新复测，详见 `docs/evidence/m8/real/zentao.md` §8。

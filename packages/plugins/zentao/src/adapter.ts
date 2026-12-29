@@ -27,7 +27,7 @@ const SYNC_STATUSES = new Set(['wait', 'doing', '未开始', '进行中']);
 export const manifest: DataSourceManifest = {
   id: PLUGIN_ID,
   name: '禅道',
-  version: '0.3.2',
+  version: '0.3.3',
   apiVersion: 1,
   entry: 'dist/index.js',
   description: '禅道 REST API v1 只读任务数据源（仅拉取未开始和进行中的任务，默认我负责的任务或按执行 ID 列表读取，仅 GET）',
@@ -137,7 +137,10 @@ const zentaoTaskSchema = z
     assignedTo: zentaoAssigneeSchema.nullable().optional(),
     assignedToRealName: z.string().nullable().optional(),
     desc: z.union([z.string(), z.null()]).optional(),
-    lastEditedDate: z.string()
+    lastEditedDate: z.string().nullable().optional(),
+    openedDate: z.unknown().optional(),
+    assignedDate: z.unknown().optional(),
+    startedDate: z.unknown().optional()
   })
   .passthrough();
 type ZentaoTask = z.infer<typeof zentaoTaskSchema>;
@@ -361,12 +364,26 @@ function resolveAssignee(task: ZentaoTask): string | undefined {
   return account !== '' ? account : undefined;
 }
 
+function resolveTaskUpdatedAt(task: ZentaoTask): string | undefined {
+  const lastEdited = task.lastEditedDate;
+  if (typeof lastEdited === 'string' && lastEdited.trim() !== '') {
+    return parseZentaoDate(lastEdited);
+  }
+  // ZenTao returns lastEditedDate: null for tasks never edited after creation.
+  for (const candidate of [task.openedDate, task.assignedDate, task.startedDate]) {
+    if (typeof candidate !== 'string' || candidate.trim() === '') continue;
+    const parsed = parseZentaoDate(candidate);
+    if (parsed !== undefined) return parsed;
+  }
+  return undefined;
+}
+
 function normalizeTask(task: ZentaoTask, index: number): InboxItem {
   const id = String(task.id).trim();
   if (id === '') {
     throw new PluginError('schema_mismatch', `ZenTao task[${index}] has an empty id`);
   }
-  const updatedAt = parseZentaoDate(task.lastEditedDate);
+  const updatedAt = resolveTaskUpdatedAt(task);
   if (updatedAt === undefined) {
     throw new PluginError(
       'schema_mismatch',

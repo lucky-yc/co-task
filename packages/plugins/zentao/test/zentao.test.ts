@@ -206,6 +206,44 @@ beforeAll(async () => {
       );
       return;
     }
+    if (token === 'missing-date-token') {
+      write(
+        sendJson(200, {
+          page: 1,
+          total: 1,
+          limit: 20,
+          tasks: [{ id: 203, name: '无日期', status: 'wait', lastEditedDate: null, openedDate: null }]
+        })
+      );
+      return;
+    }
+    if (token === 'null-date-token') {
+      write(
+        sendJson(200, {
+          page: 1,
+          total: 2,
+          limit: 20,
+          tasks: [
+            {
+              id: 401,
+              name: '未编辑任务',
+              status: 'wait',
+              lastEditedDate: null,
+              openedDate: '2026-12-24 08:00:00'
+            },
+            {
+              id: 402,
+              name: '回退指派时间',
+              status: 'doing',
+              lastEditedDate: null,
+              openedDate: null,
+              assignedDate: '2026-12-24T09:00:00.000Z'
+            }
+          ]
+        })
+      );
+      return;
+    }
     if (token !== 'zt-valid-token') {
       write(sendJson(401, { error: 'invalid token' }));
       return;
@@ -261,10 +299,10 @@ function makeContext(config: Record<string, unknown>): PluginContext {
 const hostOptions = { allowLoopbackForTests: true } as const;
 
 describe('zentao v1 plugin contract', () => {
-  it('exposes a valid read-only v0.3.2 manifest with optional executionId, password/token secrets and $config.baseUrl egress', () => {
+  it('exposes a valid read-only v0.3.3 manifest with optional executionId, password/token secrets and $config.baseUrl egress', () => {
     expect(PLUGIN_ID).toBe('zentao');
     expect(manifest.id).toBe('zentao');
-    expect(manifest.version).toBe('0.3.2');
+    expect(manifest.version).toBe('0.3.3');
     expect(DataSourceManifestSchema.safeParse(manifest).success).toBe(true);
     expect(manifest.readOnly).toBe(true);
     expect(manifest.permissions.network).toEqual(['$config.baseUrl']);
@@ -582,8 +620,20 @@ describe('zentao v1 plugin contract', () => {
     expect(incremental.hasMore).toBe(false);
   });
 
+  it('falls back to opened/assigned/started dates when lastEditedDate is null', async () => {
+    const result = await runPluginSync(plugin, {
+      config: makeConfig('null-date-token'),
+      mode: 'full',
+      hostOptions
+    });
+    expect(result.items.map((item) => [item.externalId, item.updatedAt])).toEqual([
+      ['zentao:task:401', '2026-12-24T00:00:00.000Z'],
+      ['zentao:task:402', '2026-12-24T09:00:00.000Z']
+    ]);
+  });
+
   it('maps malformed JSON, wrong shape and bad dates to schema_mismatch', async () => {
-    for (const token of ['schema-error-token', 'shape-error-token', 'invalid-date-token']) {
+    for (const token of ['schema-error-token', 'shape-error-token', 'invalid-date-token', 'missing-date-token']) {
       await expect(
         runPluginSync(plugin, { config: makeConfig(token), mode: 'full', hostOptions })
       ).rejects.toMatchObject({ name: 'PluginError', code: 'schema_mismatch' });
