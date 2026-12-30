@@ -1126,6 +1126,27 @@ export function SidebarNav() {
           );
         })}
 
+        <div className="sb-search">
+          <Search size={14} aria-hidden="true" className="sb-search__icon" />
+          <input
+            className="ui-input sb-search__input"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索会话"
+            aria-label="搜索会话"
+          />
+          {query ? (
+            <button
+              type="button"
+              className="sb-search__clear"
+              aria-label="清除会话搜索"
+              onClick={() => setQuery('')}
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+
         <div
           className="sidebar__section-label sidebar-workspace-head"
           data-testid="sidebar-workspace-section"
@@ -1195,73 +1216,6 @@ export function SidebarNav() {
       </div>
 
       <div className="sidebar__sessions">
-        <div className="sb-search">
-          <Search size={14} aria-hidden="true" className="sb-search__icon" />
-          <input
-            className="ui-input sb-search__input"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索会话"
-            aria-label="搜索会话"
-          />
-          {query ? (
-            <button
-              type="button"
-              className="sb-search__clear"
-              aria-label="清除会话搜索"
-              onClick={() => setQuery('')}
-            >
-              <X size={12} aria-hidden="true" />
-            </button>
-          ) : null}
-        </div>
-
-        {batchMode ? (
-          <div className="sb-batch-bar" role="region" aria-label="批量操作">
-            <div className="sb-batch-bar__head">
-              <span className="sb-batch-bar__count" role="status">
-                已选 {selectedCount} 项
-              </span>
-              <button
-                type="button"
-                className="link-btn sb-batch-bar__link"
-                onClick={toggleSelectAll}
-              >
-                {allFilteredSelected ? '取消全选' : '全选'}
-              </button>
-              <button
-                type="button"
-                className="link-btn sb-batch-bar__link sb-batch-bar__link--muted"
-                onClick={exitBatchMode}
-              >
-                退出
-              </button>
-            </div>
-            <div className="sb-batch-bar__actions">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={selectedCount === 0 || batchBusy}
-                onClick={() => void handleBatchArchive()}
-              >
-                <Archive size={13} aria-hidden="true" />
-                批量归档
-              </Button>
-              <Button
-                type="button"
-                variant="outline-danger"
-                size="sm"
-                disabled={selectedCount === 0 || batchBusy}
-                onClick={() => setBatchDeleteOpen(true)}
-              >
-                <Trash2 size={13} aria-hidden="true" />
-                批量删除
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
         <div id="sidebar-workspace-tree" className="sb-tree" hidden={!prefs.workspaceOpen}>
           {workspaceGroups.length === 0 ? (
             <div className="sb-empty-tasks sb-empty-tasks--section">
@@ -1377,6 +1331,52 @@ export function SidebarNav() {
             )}
           </div>
         </section>
+
+        {batchMode ? (
+          <div className="sb-batch-bar" role="region" aria-label="批量操作">
+            <div className="sb-batch-bar__head">
+              <span className="sb-batch-bar__count" role="status">
+                已选 {selectedCount} 项
+              </span>
+              <button
+                type="button"
+                className="link-btn sb-batch-bar__link"
+                onClick={toggleSelectAll}
+              >
+                {allFilteredSelected ? '取消全选' : '全选'}
+              </button>
+              <button
+                type="button"
+                className="link-btn sb-batch-bar__link sb-batch-bar__link--muted"
+                onClick={exitBatchMode}
+              >
+                退出
+              </button>
+            </div>
+            <div className="sb-batch-bar__actions">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={selectedCount === 0 || batchBusy}
+                onClick={() => void handleBatchArchive()}
+              >
+                <Archive size={13} aria-hidden="true" />
+                批量归档
+              </Button>
+              <Button
+                type="button"
+                variant="outline-danger"
+                size="sm"
+                disabled={selectedCount === 0 || batchBusy}
+                onClick={() => setBatchDeleteOpen(true)}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                批量删除
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div className="sidebar__foot">

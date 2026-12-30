@@ -8005,6 +8005,10 @@ ol {
   align-items: center;
 }
 
+.sidebar__nav-list .sb-search {
+  margin: 6px 0 2px;
+}
+
 .sb-search__icon {
   position: absolute;
   left: 9px;
