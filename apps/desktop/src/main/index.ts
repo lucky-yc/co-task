@@ -281,7 +281,8 @@ function handleTrayAction(action: TrayMenuAction): void {
       navigateMain('/tasks?new=1');
       break;
     case 'quit':
-      void quitGuard?.requestQuit();
+      appQuitting = true;
+      app.quit();
       break;
   }
 }
