@@ -26,6 +26,7 @@ import {
   externalAgentModelListOutputSchema,
   externalAgentOpenLoginUrlOutputSchema,
   externalAgentOutputSchema,
+  externalAgentQuotaListOutputSchema,
   externalAgentRuntimeSettingsInputSchema,
   externalAgentRuntimeSettingsOutputSchema,
   externalAgentSetEnabledInputSchema,
@@ -161,6 +162,7 @@ export const IPC_CHANNELS = {
   externalAgentsResetExecutablePath: 'external-agents:reset-executable-path',
   externalAgentsVerify: 'external-agents:verify',
   externalAgentsListModels: 'external-agents:list-models',
+  externalAgentsGetQuotas: 'external-agents:get-quotas',
   externalAgentsGetRuntimeSettings: 'external-agents:get-runtime-settings',
   externalAgentsSetRuntimeSettings: 'external-agents:set-runtime-settings',
   externalAgentsCheckLogin: 'external-agents:check-login',
@@ -427,6 +429,10 @@ export const IPC_CONTRACTS = {
   [IPC_CHANNELS.externalAgentsListModels]: {
     input: externalAgentInputSchema,
     output: externalAgentModelListOutputSchema
+  },
+  [IPC_CHANNELS.externalAgentsGetQuotas]: {
+    input: z.undefined(),
+    output: externalAgentQuotaListOutputSchema
   },
   [IPC_CHANNELS.externalAgentsGetRuntimeSettings]: {
     input: externalAgentInputSchema,

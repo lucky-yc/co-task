@@ -11,6 +11,8 @@ import {
   type ExternalAgentLoginState,
   type ExternalAgentModelOption,
   type ExternalAgentProviderId,
+  type ExternalAgentQuotaDto,
+  type ExternalAgentQuotaListOutput,
   type ExternalAgentRuntimeSettings,
   type ExternalAgentStatus,
   type ExternalAgentUpdateStatus,
@@ -51,6 +53,13 @@ import { logoutWorkBuddyAccount } from './workbuddy-acp';
 import { spawnProviderAcpAgent } from './workbuddy-refresh-guard';
 import { extractModelOptions } from './model-options';
 import {
+  probeDoubaoQuota,
+  probeQoderCnQuota,
+  probeWorkBuddyQuota,
+  unavailableQuota,
+  type ExternalAgentQuotaProbeResult
+} from './quota';
+import {
   externalAgentsAgentId,
   getExternalAgentProvider,
   listExternalAgentProviders,
@@ -73,11 +82,15 @@ export interface ExternalAgentServiceOptions {
   detect?: typeof detectExternalAgent;
   runCommand?: CommandRunner;
   loginTimeoutMs?: number;
+  quotaCacheTtlMs?: number;
+  /** Loopback override for local E2E fixtures; `null` disables vendor quota network calls. */
+  workBuddyQuotaBaseUrl?: string | null;
   emitLoginEvent?: (state: ExternalAgentLoginState) => void;
   log?: (message: string) => void;
 }
 
 const DETECT_COOLDOWN_MS = 5000;
+const QUOTA_CACHE_TTL_MS = 60 * 1000;
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 const LOGIN_OUTPUT_CAP = 32 * 1024;
 const LOGIN_FAILED_MESSAGE = '登录失败，请稍后重试或在终端运行 qodercn login。';
@@ -292,6 +305,8 @@ export class ExternalAgentService {
   private readonly detectImpl: typeof detectExternalAgent;
   private readonly runCommand?: CommandRunner;
   private readonly loginTimeoutMs: number;
+  private readonly quotaCacheTtlMs: number;
+  private readonly workBuddyQuotaBaseUrl?: string | null;
   private readonly emitLoginEvent?: (state: ExternalAgentLoginState) => void;
   private readonly log: (message: string) => void;
   private readonly settingsRepo: ReturnType<typeof createSettingsRepo>;
@@ -301,6 +316,14 @@ export class ExternalAgentService {
   private readonly loginEpochs = new Map<ExternalAgentProviderId, number>();
   private readonly detectInFlight = new Map<string, DetectInFlightEntry>();
   private readonly updateInFlight = new Map<string, Promise<ExternalAgentDto>>();
+  private readonly quotaCache = new Map<
+    ExternalAgentProviderId,
+    { expiresAt: number; quota: ExternalAgentQuotaDto }
+  >();
+  private readonly quotaInFlight = new Map<
+    ExternalAgentProviderId,
+    Promise<ExternalAgentQuotaDto>
+  >();
   private readonly modelListInFlight = new Map<
     string,
     Promise<{ models: ExternalAgentModelOption[] }>
@@ -325,6 +348,8 @@ export class ExternalAgentService {
     this.detectImpl = options.detect ?? detectExternalAgent;
     this.runCommand = options.runCommand;
     this.loginTimeoutMs = options.loginTimeoutMs ?? LOGIN_TIMEOUT_MS;
+    this.quotaCacheTtlMs = options.quotaCacheTtlMs ?? QUOTA_CACHE_TTL_MS;
+    this.workBuddyQuotaBaseUrl = options.workBuddyQuotaBaseUrl;
     this.emitLoginEvent = options.emitLoginEvent;
     this.log = options.log ?? ((message) => console.warn(`[cotask] ${message}`));
     this.settingsRepo = createSettingsRepo(this.appDb);
@@ -543,6 +568,7 @@ export class ExternalAgentService {
   }
 
   private emitChanged(): void {
+    this.quotaCache.clear();
     try {
       this.broadcastScopes(['agents']);
     } catch (error) {
@@ -557,6 +583,108 @@ export class ExternalAgentService {
       return this.toDto(provider, record);
     });
     return { agents };
+  }
+
+  async getQuotas(): Promise<ExternalAgentQuotaListOutput> {
+    const nowIso = this.now().toISOString();
+    const providers = listExternalAgentProviders().filter((provider) => {
+      const record = this.recordOrNull(provider.id) ?? defaultRecord(provider.id, nowIso);
+      return record.enabled && isInstalledStatus(record.status);
+    });
+    const quotas = await Promise.all(
+      providers.map((provider) => this.getProviderQuota(provider))
+    );
+    return { quotas };
+  }
+
+  private quotaDefaultUnit(providerId: ExternalAgentProviderId): string {
+    return providerId === 'qoder-cn' ? 'Credits' : '积分';
+  }
+
+  private getProviderQuota(
+    provider: ExternalAgentProviderDefinition
+  ): Promise<ExternalAgentQuotaDto> {
+    const nowMs = this.now().getTime();
+    const cached = this.quotaCache.get(provider.id);
+    if (cached && cached.expiresAt > nowMs) {
+      return Promise.resolve(cached.quota);
+    }
+    const inFlight = this.quotaInFlight.get(provider.id);
+    if (inFlight) return inFlight;
+    const record =
+      this.recordOrNull(provider.id) ?? defaultRecord(provider.id, this.now().toISOString());
+    const task = this.runQuotaProbe(provider, record)
+      .then((quota) => {
+        this.quotaCache.set(provider.id, {
+          expiresAt: this.now().getTime() + this.quotaCacheTtlMs,
+          quota
+        });
+        return quota;
+      })
+      .finally(() => {
+        if (this.quotaInFlight.get(provider.id) === task) {
+          this.quotaInFlight.delete(provider.id);
+        }
+      });
+    this.quotaInFlight.set(provider.id, task);
+    return task;
+  }
+
+  private async runQuotaProbe(
+    provider: ExternalAgentProviderDefinition,
+    record: ExternalAgentRecord
+  ): Promise<ExternalAgentQuotaDto> {
+    const defaultUnit = this.quotaDefaultUnit(provider.id);
+    const toDto = (result: ExternalAgentQuotaProbeResult): ExternalAgentQuotaDto => ({
+      providerId: provider.id,
+      unit: result.unit,
+      total: result.total,
+      remaining: result.remaining,
+      remainingPercent: result.remainingPercent,
+      status: result.status,
+      reason: result.reason,
+      updatedAt: this.now().toISOString()
+    });
+    if (provider.id !== 'doubao') {
+      if (record.status === 'needs_login' || record.loggedIn === false) {
+        return toDto(unavailableQuota(defaultUnit, `请先登录 ${provider.name}`));
+      }
+    }
+    const launcher = parseLauncher(record.launcherJson);
+    if (!launcher) {
+      return toDto(unavailableQuota(defaultUnit, `未检测到可用的 ${provider.name} CLI`));
+    }
+    try {
+      let result: ExternalAgentQuotaProbeResult;
+      if (provider.id === 'qoder-cn') {
+        result = await probeQoderCnQuota({
+          launcher,
+          ...(this.env ? { env: this.env } : {}),
+          ...(this.platform ? { platform: this.platform } : {}),
+          cwd: this.cacheDir
+            ? path.join(this.cacheDir, 'quota')
+            : path.join(tmpdir(), 'cotask-external-agent-quota')
+        });
+      } else if (provider.id === 'workbuddy') {
+        if (this.workBuddyQuotaBaseUrl === null) {
+          result = unavailableQuota('积分', '测试环境未配置额度服务');
+        } else {
+          result = await probeWorkBuddyQuota({
+            ...(this.env ? { env: this.env } : {}),
+            ...(this.platform ? { platform: this.platform } : {}),
+            ...(this.fetchImpl ? { fetchImpl: this.fetchImpl } : {}),
+            ...(typeof this.workBuddyQuotaBaseUrl === 'string'
+              ? { baseUrl: this.workBuddyQuotaBaseUrl }
+              : {})
+          });
+        }
+      } else {
+        result = await probeDoubaoQuota();
+      }
+      return toDto(result);
+    } catch {
+      return toDto(unavailableQuota(defaultUnit, `暂时无法获取 ${provider.name} 额度`));
+    }
   }
 
   private async settleDetect(providerId: ExternalAgentProviderId): Promise<void> {

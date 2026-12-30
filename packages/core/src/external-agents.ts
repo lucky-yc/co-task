@@ -212,3 +212,27 @@ export type ExternalAgentRuntimeSettingsOutput = z.infer<
 
 export const externalAgentRuntimeSettingsInputSchema = externalAgentRuntimeSettingsSchema;
 export type ExternalAgentRuntimeSettingsInput = ExternalAgentRuntimeSettings;
+
+export const EXTERNAL_AGENT_QUOTA_STATUSES = ['available', 'unavailable'] as const;
+export type ExternalAgentQuotaStatus = (typeof EXTERNAL_AGENT_QUOTA_STATUSES)[number];
+
+export const EXTERNAL_AGENT_QUOTA_UNIT_MAX_LENGTH = 32;
+
+export const externalAgentQuotaDtoSchema = z
+  .object({
+    providerId: externalAgentProviderIdSchema,
+    unit: z.string().trim().min(1).max(EXTERNAL_AGENT_QUOTA_UNIT_MAX_LENGTH),
+    total: z.number().finite().nonnegative().nullable(),
+    remaining: z.number().finite().nonnegative().nullable(),
+    remainingPercent: z.number().finite().min(0).max(100).nullable(),
+    status: z.enum(EXTERNAL_AGENT_QUOTA_STATUSES),
+    reason: z.string().max(200).nullable(),
+    updatedAt: z.string().min(1)
+  })
+  .strict();
+export type ExternalAgentQuotaDto = z.infer<typeof externalAgentQuotaDtoSchema>;
+
+export const externalAgentQuotaListOutputSchema = z
+  .object({ quotas: z.array(externalAgentQuotaDtoSchema) })
+  .strict();
+export type ExternalAgentQuotaListOutput = z.infer<typeof externalAgentQuotaListOutputSchema>;

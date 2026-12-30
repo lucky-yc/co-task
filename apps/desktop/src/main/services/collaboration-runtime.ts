@@ -96,6 +96,28 @@ function resolveE2eUpdateUrlOverrides(
   return urls;
 }
 
+function resolveE2eWorkBuddyQuotaBaseUrl(
+  env: NodeJS.ProcessEnv
+): string | null | undefined {
+  if (env['COTASK_E2E'] !== '1') return undefined;
+  const raw = env['COTASK_WORKBUDDY_QUOTA_URL']?.trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (
+      parsed.protocol !== 'http:' ||
+      parsed.username !== '' ||
+      parsed.password !== '' ||
+      !['127.0.0.1', 'localhost', '[::1]', '::1'].includes(parsed.hostname)
+    ) {
+      return null;
+    }
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
 export interface CollaborationRuntimeOptions {
   appDb: AppDatabase;
   dataDir: string;
@@ -372,6 +394,7 @@ export async function createCollaborationRuntime(
     inboxService.startScheduler();
   }
   const externalAgentUpdateUrls = resolveE2eUpdateUrlOverrides(process.env);
+  const workBuddyQuotaBaseUrl = resolveE2eWorkBuddyQuotaBaseUrl(process.env);
   const externalAgentService = new ExternalAgentService({
     appDb,
     workspaceId,
@@ -384,6 +407,7 @@ export async function createCollaborationRuntime(
     ...(Object.keys(externalAgentUpdateUrls).length > 0
       ? { latestVersionUrls: externalAgentUpdateUrls }
       : {}),
+    ...(workBuddyQuotaBaseUrl !== undefined ? { workBuddyQuotaBaseUrl } : {}),
     ...(process.env['COTASK_LOG_LEVEL'] === 'silent' ? {} : { log })
   });
   externalAgentRuntimeLookup = (providerId) =>
@@ -644,6 +668,7 @@ export async function createCollaborationRuntime(
     }),
     [IPC_CHANNELS.externalAgentsListModels]: (input) =>
       externalAgentService.listModels(input.providerId),
+    [IPC_CHANNELS.externalAgentsGetQuotas]: () => externalAgentService.getQuotas(),
     [IPC_CHANNELS.externalAgentsGetRuntimeSettings]: (input) => ({
       settings: externalAgentService.getRuntimeSettings(input.providerId)
     }),

@@ -13,6 +13,7 @@ import {
   externalAgentDtoSchema,
   externalAgentLoginStateSchema,
   externalAgentProviderIdSchema,
+  externalAgentQuotaDtoSchema,
   externalAgentRuntimeSettingsSchema,
   isIpcInvokeChannel,
   parseSessionEventInput,
@@ -504,5 +505,49 @@ describe('core: extended session events reducer', () => {
     expect(request?.title).toBe('写入 b.txt');
     expect(request?.status).toBe('allow_once');
     expect(request?.rawInput).toBeNull();
+  });
+});
+
+describe('core: external agent quota contracts', () => {
+  it('exposes the quota channel and validates quota snapshots strictly', () => {
+    expect(IPC_CHANNELS.externalAgentsGetQuotas).toBe('external-agents:get-quotas');
+    expect(isIpcInvokeChannel(IPC_CHANNELS.externalAgentsGetQuotas)).toBe(true);
+    expect(IPC_CONTRACTS[IPC_CHANNELS.externalAgentsGetQuotas].input.safeParse(undefined).success).toBe(
+      true
+    );
+    expect(IPC_CONTRACTS[IPC_CHANNELS.externalAgentsGetQuotas].input.safeParse({}).success).toBe(
+      false
+    );
+    const quota = {
+      providerId: 'qoder-cn',
+      unit: 'Credits',
+      total: 950,
+      remaining: 475.5,
+      remainingPercent: 50.05,
+      status: 'available',
+      reason: null,
+      updatedAt: '2026-12-30T05:00:00.000Z'
+    };
+    expect(externalAgentQuotaDtoSchema.parse(quota)).toEqual(quota);
+    expect(
+      externalAgentQuotaDtoSchema.parse({
+        ...quota,
+        providerId: 'doubao',
+        unit: '积分',
+        total: null,
+        remaining: null,
+        remainingPercent: null,
+        status: 'unavailable',
+        reason: '豆包 CLI 暂未提供额度查询接口'
+      }).status
+    ).toBe('unavailable');
+    expect(
+      externalAgentQuotaDtoSchema.safeParse({ ...quota, remainingPercent: 101 }).success
+    ).toBe(false);
+    expect(externalAgentQuotaDtoSchema.safeParse({ ...quota, total: -1 }).success).toBe(false);
+    expect(externalAgentQuotaDtoSchema.safeParse({ ...quota, extra: true }).success).toBe(false);
+    expect(
+      externalAgentQuotaDtoSchema.safeParse({ ...quota, status: 'unknown' }).success
+    ).toBe(false);
   });
 });

@@ -22,6 +22,7 @@ import type {
   ExternalAgentSetExecutablePathInput,
   ExternalAgentListOutput,
   ExternalAgentModelListOutput,
+  ExternalAgentQuotaListOutput,
   FilesListWorkspaceInput,
   FilesListWorkspaceOutput,
   FilesOpenInput,
@@ -170,6 +171,7 @@ declare global {
     resetExecutablePath(input: ExternalAgentInput): Promise<ExternalAgentOutput>;
     verify(input: ExternalAgentInput): Promise<ExternalAgentOutput>;
     listModels(input: ExternalAgentInput): Promise<ExternalAgentModelListOutput>;
+    getQuotas(): Promise<ExternalAgentQuotaListOutput>;
     getRuntimeSettings(input: ExternalAgentInput): Promise<ExternalAgentRuntimeSettingsOutput>;
     setRuntimeSettings(input: ExternalAgentRuntimeSettingsInput): Promise<ExternalAgentRuntimeSettingsOutput>;
     checkLogin(input: ExternalAgentInput): Promise<ExternalAgentOutput>;

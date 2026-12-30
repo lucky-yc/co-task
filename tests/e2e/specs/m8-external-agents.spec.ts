@@ -1147,4 +1147,66 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     await expect(meta.locator('.tl-agent-meta__effort')).toHaveText('最高');
     await expect(meta.locator('.tl-agent-meta__time')).toHaveText(/\d+月\d+日 \d{2}:\d{2}/);
   });
+
+  test('首页底部展示已启用外部智能体额度卡片，停用后隐藏', async () => {
+    test.setTimeout(120_000);
+    fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-footer-quota-'));
+    const fixture = createQoderFixture(fixtureRoot);
+    dataDir = createIsolatedDataDir('cotask-e2e-m8-footer-quota-data');
+    const launched = await launchElectron(dataDir, baseEnv(fixtureRoot, fixture.prefix));
+    app = launched.app;
+    const page = launched.page;
+    await openExternalSettings(page);
+    const card = page.getByTestId('external-agent-card-qoder-cn');
+    await expect(card.getByTestId('external-status-qoder-cn')).toHaveText('已就绪', {
+      timeout: 15_000
+    });
+
+    const settingsFoot = page.getByTestId('settings-statusbar');
+    await expect(settingsFoot).not.toContainText('本地工作区 · 无云端同步');
+    const settingsChip = page.getByTestId('settings-agent-quota-qoder-cn');
+    await expect(settingsChip).toBeVisible({ timeout: 15_000 });
+    await expect(settingsChip).toContainText('75%');
+
+    await page.getByTestId('settings-back').click();
+    await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
+    const homeFoot = page.getByTestId('app-statusbar');
+    await expect(homeFoot).not.toContainText('本地工作区 · 无云端同步');
+    const chip = page.getByTestId('app-agent-quota-qoder-cn');
+    await expect(chip).toBeVisible({ timeout: 15_000 });
+    await expect(chip).toContainText('Qoder CN');
+    await expect(chip).toContainText('75%');
+    await expect(chip.locator('.agent-logo')).toBeVisible();
+
+    await chip.hover();
+    const quotaCard = page.getByTestId('agent-quota-card-qoder-cn');
+    await expect(quotaCard).toBeVisible();
+    await expect(quotaCard).toContainText('Qoder CN');
+    await expect(quotaCard).toContainText('Credits');
+    await expect(quotaCard).toContainText('总积分');
+    await expect(quotaCard).toContainText('1,000 Credits');
+    await expect(quotaCard).toContainText('剩余积分');
+    await expect(quotaCard).toContainText('750 Credits');
+    await expect(quotaCard).toContainText('75%');
+    await expect(quotaCard.locator('.agent-logo')).toBeVisible();
+    await page.mouse.move(10, 10);
+    await expect(quotaCard).toHaveCount(0);
+
+    await page
+      .getByRole('navigation', { name: '主导航' })
+      .getByRole('link', { name: '设置', exact: true })
+      .click();
+    await page.getByTestId('settings-nav-external').click();
+    const toggle = page.getByRole('switch', { name: '启用 Qoder CN' });
+    await expect(toggle).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByTestId('settings-agent-quota-qoder-cn')).toHaveCount(0);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('settings-agent-quota-qoder-cn')).toBeVisible({
+      timeout: 15_000
+    });
+    await expect(page.locator('body')).not.toContainText('fixture-secret-user-id');
+  });
 });
