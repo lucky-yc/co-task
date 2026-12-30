@@ -95,7 +95,7 @@ test.describe('CoTask 设置页独立工作区', () => {
       const statusbar = page.getByTestId('settings-statusbar');
       await expect(statusbar).toBeVisible();
       await expect(statusbar).toContainText('数据库正常');
-      await expect(statusbar).toContainText('本地工作区 · 无云端同步');
+      await expect(statusbar).not.toContainText('本地工作区 · 无云端同步');
       const resolvedTheme = await page.locator('html').getAttribute('data-theme');
       expect(resolvedTheme === 'light' || resolvedTheme === 'dark').toBe(true);
       const themeLabel = resolvedTheme === 'dark' ? '深色' : '浅色';
@@ -146,7 +146,7 @@ test.describe('CoTask 设置页独立工作区', () => {
       const homeStatusbar = page.getByTestId('app-statusbar');
       await expect(homeStatusbar).toBeVisible();
       await expect(page.getByTestId('app-db-indicator')).toContainText('数据库正常');
-      await expect(homeStatusbar).toContainText('本地工作区 · 无云端同步');
+      await expect(homeStatusbar).not.toContainText('本地工作区 · 无云端同步');
       const homeAppearance = page.getByTestId('app-appearance-indicator');
       await expect(homeAppearance).toContainText(`${themeLabel} · 松绿`);
       await expect(homeAppearance.locator('.app-statusbar__swatch')).toHaveAttribute(

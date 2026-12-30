@@ -22,6 +22,7 @@ import type {
   ExternalAgentSetExecutablePathInput,
   ExternalAgentListOutput,
   ExternalAgentModelListOutput,
+  ExternalAgentQuotaListOutput,
   FilesListWorkspaceInput,
   FilesListWorkspaceOutput,
   FilesOpenInput,
@@ -169,6 +170,7 @@ const CHANNELS = {
   externalAgentsResetExecutablePath: 'external-agents:reset-executable-path',
   externalAgentsVerify: 'external-agents:verify',
   externalAgentsListModels: 'external-agents:list-models',
+  externalAgentsGetQuotas: 'external-agents:get-quotas',
   externalAgentsGetRuntimeSettings: 'external-agents:get-runtime-settings',
   externalAgentsSetRuntimeSettings: 'external-agents:set-runtime-settings',
   externalAgentsCheckLogin: 'external-agents:check-login',
@@ -340,6 +342,8 @@ const externalAgents = Object.freeze({
     invoke<ExternalAgentOutput>(CHANNELS.externalAgentsVerify, input),
   listModels: (input: ExternalAgentInput): Promise<ExternalAgentModelListOutput> =>
     invoke<ExternalAgentModelListOutput>(CHANNELS.externalAgentsListModels, input),
+  getQuotas: (): Promise<ExternalAgentQuotaListOutput> =>
+    invoke<ExternalAgentQuotaListOutput>(CHANNELS.externalAgentsGetQuotas, undefined),
   getRuntimeSettings: (input: ExternalAgentInput): Promise<ExternalAgentRuntimeSettingsOutput> =>
     invoke<ExternalAgentRuntimeSettingsOutput>(CHANNELS.externalAgentsGetRuntimeSettings, input),
   setRuntimeSettings: (
