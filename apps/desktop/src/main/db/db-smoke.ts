@@ -42,9 +42,11 @@ import {
   getSessionProjections,
   listBackups,
   listSessionEvents,
+  listSessionParticipants,
   openAppDatabase,
   rebuildAllProjections,
-  rebuildSessionProjections
+  rebuildSessionProjections,
+  saveSessionParticipant
 } from './index';
 
 interface SmokeCheck {
@@ -106,6 +108,7 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
       'task_events',
       'sessions',
       'session_events',
+      'session_participants',
       'transcript_items',
       'permission_requests',
       'session_usage',
@@ -417,6 +420,25 @@ export function runDbSmoke(outPath: string, migrationsFolderArg?: string): void 
       'session-created-and-readable',
       isUuidV7(session.id) && getSession(appDb, session.id)?.title === '初始标题' && session.id !== otherSession.id,
       { sessionId: session.id }
+    );
+
+    const participantAgentId = listAgentDtos(appDb, workspace.id)[0]?.id;
+    const savedParticipant = participantAgentId
+      ? saveSessionParticipant(appDb, session.id, participantAgentId, 'mock-acp-1', fixedNow())
+      : null;
+    const updatedParticipant = participantAgentId
+      ? saveSessionParticipant(appDb, session.id, participantAgentId, 'mock-acp-2', fixedNow())
+      : null;
+    const participantRows = listSessionParticipants(appDb, session.id);
+    addCheck(
+      'session-participants-upsert-and-list',
+      savedParticipant?.acpSessionId === 'mock-acp-1' &&
+        updatedParticipant?.acpSessionId === 'mock-acp-2' &&
+        updatedParticipant.createdAt === savedParticipant.createdAt &&
+        participantRows.length === 1 &&
+        participantRows[0]?.agentId === participantAgentId &&
+        participantRows[0]?.acpSessionId === 'mock-acp-2',
+      { participantRows }
     );
 
     const events: SessionEventInput[] = [

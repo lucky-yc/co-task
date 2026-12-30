@@ -519,6 +519,7 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
     {
       kind: 'agent_message',
       id: 'ev_weekly_a1',
+      createdAt: '2026-12-27T15:42:00',
       text: [
         '本周共完成 **11 项**任务，正在推进 4 项，整体进度符合预期。',
         '',
@@ -559,6 +560,7 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
     {
       kind: 'agent_message',
       id: 'ev_weekly_a2',
+      createdAt: '2026-12-27T15:42:00',
       text: '周报草稿已提交验收，请在任务详情中确认；另外「为「客户续约」补充回访待办」需要你在总览里确认后才会创建。'
     },
     {
@@ -606,6 +608,7 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
     {
       kind: 'agent_message',
       id: 'ev_contracts_a1',
+      createdAt: '2026-12-26T10:18:00',
       text: [
         '已比对 18 家 Q4 到期客户，发现 **2 家**折扣超过 15% 审批阈值：',
         '- 云杉科技：18%（对接人 陈经理）',
@@ -651,6 +654,7 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
     {
       kind: 'agent_message',
       id: 'ev_feedback_a1',
+      createdAt: '2026-12-27T09:30:00',
       text: '正在汇总「导出乱码」相关反馈并核对重复项…',
       streaming: true
     }
@@ -694,6 +698,7 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
     {
       kind: 'agent_message',
       id: 'ev_csv_a1',
+      createdAt: '2026-12-27T11:05:00',
       text: '已定位问题：`buildCsv` 直接输出字符串，未加 UTF-8 BOM。修复补丁已写入工作区，接下来需要运行导出回归脚本确认 Excel 打开正常。'
     },
     {
@@ -720,6 +725,7 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
     {
       kind: 'agent_message',
       id: 'ev_comp_a1',
+      createdAt: '2026-12-26T18:20:00',
       text: '已查看三款工具的模板说明，普遍采用「本周完成 / 下周计划 / 风险与求助」三段式，并支持按项目折叠。'
     },
     {
@@ -736,6 +742,7 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
     {
       kind: 'agent_message',
       id: 'ev_comp_a2',
+      createdAt: '2026-12-26T18:20:00',
       text: '结论：模板结构趋同，差异主要在风险项的呈现方式；建议我们的周报固定「风险与阻塞」小节并支持按项目分组。'
     },
     {
@@ -752,6 +759,7 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
     {
       kind: 'agent_message',
       id: 'ev_minutes_a1',
+      createdAt: '2026-12-26T15:10:00',
       text: '已整理 3 条结论与 2 条待办：折叠胶囊高度改为 44px；低不透明度时增加细描边；待办条目最多展示 8 条。'
     },
     {

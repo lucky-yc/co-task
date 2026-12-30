@@ -337,6 +337,61 @@ describe('AcpEventMapper', () => {
       inputHint: 'h'.repeat(500)
     });
   });
+
+  it('attributes agent-origin events without attributing user messages', () => {
+    const mapper = new AcpEventMapper('acp_live', {
+      agentId: 'external:workbuddy',
+      agentName: 'WorkBuddy'
+    });
+    const updates: AcpNormalizedUpdate[] = [
+      { sessionId: 'acp1', kind: 'agent_message_chunk', raw: {}, text: '回答', messageId: 'm1', content: null },
+      { sessionId: 'acp1', kind: 'agent_thought_chunk', raw: {}, text: '思考', messageId: 't1', content: null },
+      { sessionId: 'acp1', kind: 'user_message_chunk', raw: {}, text: '用户回显', messageId: 'u1', content: null },
+      {
+        sessionId: 'acp1',
+        kind: 'tool_call',
+        raw: {},
+        toolCallId: 'tc1',
+        title: '读文件',
+        name: 'read',
+        toolKind: 'read',
+        status: 'in_progress',
+        content: null,
+        locations: null,
+        rawInput: null,
+        rawOutput: null
+      },
+      { sessionId: 'acp1', kind: 'plan', raw: {}, entries: [{ content: '步骤', priority: 'high', status: 'pending' }] },
+      { sessionId: 'acp1', kind: 'available_commands_update', raw: {}, availableCommands: [{ name: 'review' }] },
+      { sessionId: 'acp1', kind: 'usage_update', raw: {}, used: 1, size: 2, cost: null, snapshot: true }
+    ];
+    const mapped = updates.flatMap((update) => mapper.mapUpdate(update));
+    const attributed = { agentId: 'external:workbuddy', agentName: 'WorkBuddy' };
+    expect(mapped.map((event) => event.type)).toEqual([
+      'message.delta',
+      'thought.delta',
+      'message.delta',
+      'tool_call.upsert',
+      'plan.updated',
+      'session.commands_updated',
+      'usage.updated'
+    ]);
+    for (const event of mapped) {
+      const payload = event.payload as Record<string, unknown>;
+      if (payload['role'] === 'user') {
+        expect(payload['agentId']).toBeUndefined();
+        expect(payload['agentName']).toBeUndefined();
+      } else {
+        expect(payload).toMatchObject(attributed);
+      }
+    }
+    const completed = mapper.completeTurn('end_turn', 10, { turnId: 'turn-1' });
+    for (const event of completed) {
+      expect(event.payload).toMatchObject(attributed);
+    }
+    const userMessage = mapper.userMessage('原始用户输入');
+    expect(userMessage.payload).not.toMatchObject(attributed);
+  });
 });
 
 describe('PermissionBroker', () => {

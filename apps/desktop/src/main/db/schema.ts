@@ -160,6 +160,25 @@ export const sessionEvents = sqliteTable(
   ]
 );
 
+export const sessionParticipants = sqliteTable(
+  'session_participants',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    acpSessionId: text('acp_session_id'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull()
+  },
+  (table) => [
+    primaryKey({ columns: [table.sessionId, table.agentId] }),
+    index('session_participants_session_idx').on(table.sessionId)
+  ]
+);
+
 export const transcriptItems = sqliteTable(
   'transcript_items',
   {

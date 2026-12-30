@@ -1105,4 +1105,36 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     await reloadedDialog.getByRole('button', { name: '关闭弹窗', exact: true }).click();
     await expect(reloadedDialog).toBeHidden();
   });
+
+  test('外部智能体会话输出头部显示图标、名称、当前模型、思考强度与时间', async () => {
+    test.setTimeout(120_000);
+    fixtureRoot = mkdtempSync(path.join(tmpdir(), 'cotask-e2e-m8-qoder-header-'));
+    const fixture = createQoderFixture(fixtureRoot);
+    dataDir = createIsolatedDataDir('cotask-e2e-m8-qoder-header-data');
+    const launched = await launchElectron(dataDir, baseEnv(fixtureRoot, fixture.prefix));
+    app = launched.app;
+    const page = launched.page;
+    await openExternalSettings(page);
+    const qoderEntry = page.getByTestId('external-agent-card-qoder-cn');
+    await expect(qoderEntry.getByTestId('external-status-qoder-cn')).toHaveText('已就绪', {
+      timeout: 15_000
+    });
+    await page.getByTestId('settings-back').click();
+    await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
+    await page.locator('.sb-recent__head').getByRole('button', { name: '新建会话', exact: true }).click();
+    await expect(page.getByTestId('new-session-view')).toBeVisible();
+    const qoderCard = page.getByRole('button', { name: 'Qoder CN', exact: true });
+    await expect(qoderCard).toBeVisible({ timeout: 15_000 });
+    await qoderCard.click();
+    await page.getByLabel('发送消息').fill('ping');
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+    const bubble = page.locator('.tl-bubble--agent').filter({ hasText: 'pong' });
+    await expect(bubble).toBeVisible({ timeout: 20_000 });
+    const meta = bubble.locator('.tl-agent-meta');
+    await expect(meta.locator('[data-agent-logo]')).toHaveAttribute('data-agent-logo', 'qoder');
+    await expect(meta.locator('.tl-agent-meta__name')).toHaveText('Qoder CN');
+    await expect(meta.locator('.tl-agent-meta__model')).toHaveText('Auto (default)');
+    await expect(meta.locator('.tl-agent-meta__effort')).toHaveText('高');
+    await expect(meta.locator('.tl-agent-meta__time')).toHaveText(/\d+月\d+日 \d{2}:\d{2}/);
+  });
 });

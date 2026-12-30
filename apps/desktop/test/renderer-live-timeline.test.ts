@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SESSION_EVENT_SCHEMA_VERSION, type SessionEventEnvelope } from '@cotask/core';
 import { extractSessionCommands, mapSessionEvents } from '../src/renderer/live';
+import { formatMonthDayTimeLabel } from '../src/renderer/lib/format';
 
 function event(
   seq: number,
@@ -305,5 +306,105 @@ describe('renderer: mapSessionEvents', () => {
     });
     expect(calls[1]).toMatchObject({ status: 'failed' });
     expect(calls[1]).not.toHaveProperty('artifactPaths');
+  });
+
+  it('formats agent output timestamps as month-day time labels', () => {
+    expect(formatMonthDayTimeLabel(new Date(2026, 11, 29, 15, 19))).toBe('12月29日 15:19');
+    expect(formatMonthDayTimeLabel(new Date(2026, 0, 5, 8, 3))).toBe('1月5日 08:03');
+    expect(formatMonthDayTimeLabel('not-a-date')).toBe('');
+  });
+
+  it('keeps attributed messages, thoughts and tools separate across agents and updates delegation cards', () => {
+    const qoder = { agentId: 'external:qoder-cn', agentName: 'Qoder CN' };
+    const workbuddy = { agentId: 'external:workbuddy', agentName: 'WorkBuddy' };
+    const timeline = mapSessionEvents('s_live', [
+      event(1, 'message.completed', {
+        role: 'user',
+        messageId: 'u1',
+        text: '@WorkBuddy 整理需求文档'
+      }),
+      event(2, 'message.delta', {
+        role: 'agent',
+        messageId: 'shared-id',
+        delta: '我将委派：\n@WorkBuddy 整理需求文档',
+        ...qoder
+      }),
+      event(3, 'message.completed', { role: 'agent', messageId: 'shared-id', ...qoder }),
+      event(4, 'delegation.requested', {
+        delegationId: 'dg-1',
+        fromAgentId: qoder.agentId,
+        fromAgentName: qoder.agentName,
+        toAgentId: workbuddy.agentId,
+        toAgentName: workbuddy.agentName,
+        task: '整理需求文档'
+      }),
+      event(5, 'thought.delta', { messageId: 'same-thought', delta: '分析需求', ...workbuddy }),
+      event(6, 'tool_call.upsert', {
+        toolCallId: 'same-tool',
+        title: '记录 mock 请求',
+        status: 'completed',
+        ...workbuddy
+      }),
+      event(7, 'tool_call.upsert', {
+        toolCallId: 'same-tool',
+        title: '读取文件',
+        status: 'completed',
+        ...qoder
+      }),
+      event(8, 'message.delta', {
+        role: 'agent',
+        messageId: 'shared-id',
+        delta: 'mock agent 收到消息：整理完成',
+        ...workbuddy
+      }),
+      event(9, 'message.completed', { role: 'agent', messageId: 'shared-id', ...workbuddy }),
+      event(10, 'delegation.completed', {
+        delegationId: 'dg-1',
+        status: 'completed',
+        summary: '已整理需求文档摘要'
+      }),
+      event(11, 'turn.completed', { turnId: 'turn-wb', stopReason: 'end_turn', durationMs: 800, ...workbuddy })
+    ]);
+
+    const messages = timeline.filter(
+      (item): item is Extract<(typeof timeline)[number], { kind: 'agent_message' }> =>
+        item.kind === 'agent_message'
+    );
+    expect(messages).toHaveLength(2);
+    expect(messages.map((item) => [item.agentId, item.agentName, item.text, item.streaming])).toEqual([
+      [qoder.agentId, qoder.agentName, '我将委派：\n@WorkBuddy 整理需求文档', false],
+      [workbuddy.agentId, workbuddy.agentName, 'mock agent 收到消息：整理完成', false]
+    ]);
+    expect(messages[0]?.id).not.toBe(messages[1]?.id);
+    expect(messages[0]?.createdAt).toBe('2026-12-28T01:00:02.000Z');
+    expect(messages[1]?.createdAt).toBe('2026-12-28T01:00:08.000Z');
+
+    const thoughts = timeline.filter((item) => item.kind === 'thought');
+    expect(thoughts).toHaveLength(1);
+    expect(thoughts[0]).toMatchObject({ agentId: workbuddy.agentId, agentName: workbuddy.agentName });
+
+    const tools = timeline.filter((item) => item.kind === 'tool_call');
+    expect(tools).toHaveLength(2);
+    expect(tools.map((item) => [item.id, item.title])).toEqual([
+      [`${workbuddy.agentId}:same-tool`, '记录 mock 请求'],
+      [`${qoder.agentId}:same-tool`, '读取文件']
+    ]);
+    expect(tools[0]).toMatchObject({ agentId: workbuddy.agentId, agentName: workbuddy.agentName });
+
+    const cards = timeline.filter((item) => item.kind === 'delegation');
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      delegationId: 'dg-1',
+      fromAgentId: qoder.agentId,
+      fromAgentName: qoder.agentName,
+      toAgentId: workbuddy.agentId,
+      toAgentName: workbuddy.agentName,
+      task: '整理需求文档',
+      status: 'completed',
+      summary: '已整理需求文档摘要'
+    });
+    expect(timeline.some((item) => item.kind === 'user_message' && item.text.includes('@WorkBuddy'))).toBe(
+      true
+    );
   });
 });

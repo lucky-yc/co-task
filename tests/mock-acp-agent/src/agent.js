@@ -57,6 +57,13 @@ const ERROR_INTERNAL = -32603;
 const ERROR_SESSION_NOT_FOUND = -32002;
 const ERROR_UNSUPPORTED_PROTOCOL_VERSION = -32022;
 
+const CURRENT_REQUEST_HEADER = '【当前请求】\n';
+
+function currentRequestText(text) {
+  const index = text.lastIndexOf(CURRENT_REQUEST_HEADER);
+  return index >= 0 ? text.slice(index + CURRENT_REQUEST_HEADER.length) : text;
+}
+
 class RpcError extends Error {
   constructor(code, message, data) {
     super(message);
@@ -1034,9 +1041,25 @@ export class MockAcpAgent {
       .map((block) => block.text)
       .join('\n');
     const attachmentNotice = summarizePromptAttachments(params.prompt);
-    const trimmed = text.trim();
+    const requestText = currentRequestText(text);
+    const promptLogPath = process.env.MOCK_ACP_PROMPT_LOG;
+    if (promptLogPath) {
+      try {
+        appendFileSync(
+          promptLogPath,
+          `${JSON.stringify({ sessionId, prompt: text, requestText })}\n`,
+          'utf8'
+        );
+      } catch {
+        // Prompt logging is a test-only aid; never fail the turn on write errors.
+      }
+    }
+    const trimmed = requestText.trim();
+    const delegateTrigger = /^MOCK_DELEGATE\s+(?:"(@?[^"]+)"|(@?\S+))\s+([\s\S]+)$/m.exec(requestText);
+    const crashMarker = /^\s*MOCK_CRASH\s*$/m.test(requestText);
+    const refuseMarker = /^\s*MOCK_REFUSE\s*$/m.test(requestText);
     const ping = /^ping$/i.test(trimmed);
-    const crash = /^\/crash$/i.test(trimmed);
+    const crash = /^\/crash$/i.test(trimmed) || crashMarker;
     const mcpTrigger = /^mcp:([a-z_]+)(?:\s+([\s\S]*))?$/i.exec(trimmed);
     const outside = /^\/outside$/i.test(trimmed);
     const stubborn = /^\/stubborn$/i.test(trimmed);
@@ -1050,7 +1073,9 @@ export class MockAcpAgent {
       !stubborn &&
       !elicit &&
       !taskAnalysis &&
-      /slow/i.test(text);
+      !delegateTrigger &&
+      !refuseMarker &&
+      /slow/i.test(requestText);
 
     const turn = {
       id: (this.turnCounter += 1),
@@ -1074,8 +1099,17 @@ export class MockAcpAgent {
 
     try {
       let stopReason;
-      if (crash) {
+      if (delegateTrigger) {
+        stopReason = await this.runDelegationTurn(
+          turn,
+          session,
+          delegateTrigger[1] ?? delegateTrigger[2],
+          delegateTrigger[3].trim()
+        );
+      } else if (crash) {
         stopReason = await this.runCrashTurn(turn, session);
+      } else if (refuseMarker) {
+        stopReason = await this.runRefuseTurn(turn, session);
       } else if (ping) {
         stopReason = await this.runPingTurn(turn, session);
       } else if (mcpTrigger) {
@@ -1087,11 +1121,11 @@ export class MockAcpAgent {
       } else if (stubborn) {
         stopReason = await this.runStubbornTurn(turn, session);
       } else if (taskAnalysis) {
-        stopReason = await this.runTaskAnalysisTurn(turn, session, text);
+        stopReason = await this.runTaskAnalysisTurn(turn, session, requestText);
       } else if (slow) {
-        stopReason = await this.runSlowTurn(turn, session, text);
+        stopReason = await this.runSlowTurn(turn, session, requestText);
       } else {
-        stopReason = await this.runNormalTurn(turn, session, text, attachmentNotice);
+        stopReason = await this.runNormalTurn(turn, session, requestText, attachmentNotice);
       }
       this.log(`session/prompt ${sessionId} (turn=${turn.id}) -> ${stopReason}`);
       return { stopReason };
@@ -1108,6 +1142,33 @@ export class MockAcpAgent {
       this.turns.delete(turn.id);
       resolveDone();
     }
+  }
+
+  async runDelegationTurn(turn, session, target, task) {
+    if (turn.cancelled) return 'cancelled';
+    const cleanTarget = String(target ?? '').replace(/^@+/, '');
+    const cleanTask = String(task ?? '').trim();
+    this.sendSessionUpdate(session.sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: `mock-turn-${turn.id}-delegate`,
+      content: {
+        type: 'text',
+        text: `我将委派给 @${cleanTarget}：\n@${cleanTarget} ${cleanTask}`
+      }
+    });
+    this.emitMockTokenUsage(turn, session);
+    return 'end_turn';
+  }
+
+  async runRefuseTurn(turn, session) {
+    if (turn.cancelled) return 'cancelled';
+    this.sendSessionUpdate(session.sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: `mock-turn-${turn.id}-refuse`,
+      content: { type: 'text', text: 'mock agent 拒绝了该请求' }
+    });
+    this.emitMockTokenUsage(turn, session);
+    return 'refusal';
   }
 
   async runPingTurn(turn, session) {

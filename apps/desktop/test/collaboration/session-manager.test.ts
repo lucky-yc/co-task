@@ -408,6 +408,78 @@ function readConfigLog(logPath: string): Array<{
     .map((line) => JSON.parse(line) as { sessionId: string; configId: string; value: string });
 }
 
+function addExternalMockAgent(
+  h: Harness,
+  agentId: string,
+  name: string,
+  options: { enabled?: boolean; command?: string; args?: string[] } = {}
+): void {
+  h.store.proactive.addAgent(
+    makeAgent({
+      id: agentId,
+      name,
+      workspaceId: WORKSPACE_ID,
+      enabled: options.enabled ?? true,
+      command: options.command ?? process.execPath,
+      args: options.args ?? [MOCK_AGENT_PATH],
+      permission: {
+        mode: 'full_access',
+        canCreateTasks: false,
+        allowedRoots: [],
+        proactiveDailyLimit: 50
+      }
+    })
+  );
+}
+
+async function startExternalSession(
+  h: Harness,
+  agentId: string,
+  title: string
+): Promise<{ session: SessionDto; task: TaskDto }> {
+  const task = h.store.proactive.createTask(
+    { workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, title, assigneeAgentId: agentId },
+    { type: 'user' }
+  );
+  const session = await h.manager.startSession({ taskId: task.id });
+  h.store.proactive.addSession({
+    id: session.id,
+    workspaceId: WORKSPACE_ID,
+    agentId,
+    taskId: task.id,
+    projectId: PROJECT_ID
+  });
+  return { session, task };
+}
+
+async function waitForSessionSettled(
+  h: Harness,
+  sessionId: string,
+  minimumTurns: number,
+  label: string
+): Promise<void> {
+  await waitFor(() => {
+    const session = h.store.getSession(sessionId);
+    const turns = h.events.filter(
+      (event) => event.sessionId === sessionId && event.type === 'turn.completed'
+    ).length;
+    return session?.status === 'idle' && turns >= minimumTurns ? session : null;
+  }, label, 20000);
+}
+
+interface LoggedPrompt {
+  sessionId: string;
+  prompt: string;
+  requestText: string;
+}
+
+function readPromptLog(logPath: string): LoggedPrompt[] {
+  if (!existsSync(logPath)) return [];
+  const raw = readFileSync(logPath, 'utf8').trim();
+  if (!raw) return [];
+  return raw.split('\n').map((line) => JSON.parse(line) as LoggedPrompt);
+}
+
 function externalRuntimeSettings(
   overrides: Partial<ExternalAgentRuntimeSettings> = {}
 ): ExternalAgentRuntimeSettings {
@@ -2567,4 +2639,575 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(h.store.sessions.size).toBe(before);
     expect(taskOf(h, pendingTask.id)?.status).toBe('todo');
   }, 30000);
+});
+
+describe('external agent collaboration', () => {
+  interface DelegationRequestPayload {
+    delegationId: string;
+    fromAgentId: string;
+    fromAgentName: string;
+    toAgentId: string;
+    toAgentName: string;
+    task: string;
+  }
+
+  interface DelegationCompletedPayload {
+    delegationId: string;
+    fromAgentId?: string;
+    fromAgentName?: string;
+    toAgentId?: string;
+    toAgentName?: string;
+    status: 'completed' | 'failed' | 'cancelled';
+    summary?: string | null;
+  }
+
+  it('delegates from Qoder CN to WorkBuddy, shares session context and returns the result', async () => {
+    const h = await createHarness({ externalAgentPreflight: () => ({ ok: true }) });
+    const promptLog = path.join(h.tempRoot, 'prompts.jsonl');
+    addExternalMockAgent(h, 'external:qoder-cn', 'Qoder CN');
+    addExternalMockAgent(h, 'external:workbuddy', 'WorkBuddy');
+    addExternalMockAgent(h, 'external:doubao', '豆包');
+    await withMockEnv({ MOCK_ACP_PROMPT_LOG: promptLog }, async () => {
+      const { session } = await startExternalSession(h, 'external:qoder-cn', '协作整理需求');
+      await h.manager.sendMessage(session.id, 'MOCK_DELEGATE @WorkBuddy 整理需求文档');
+      await waitForSessionSettled(h, session.id, 3, 'first delegation turn');
+
+      expect(payloadsOf<DelegationRequestPayload>(h, session.id, 'delegation.requested')).toEqual([
+        expect.objectContaining({
+          fromAgentId: 'external:qoder-cn',
+          fromAgentName: 'Qoder CN',
+          toAgentId: 'external:workbuddy',
+          toAgentName: 'WorkBuddy',
+          task: '整理需求文档'
+        })
+      ]);
+      const firstCompleted = payloadsOf<DelegationCompletedPayload>(
+        h,
+        session.id,
+        'delegation.completed'
+      );
+      expect(firstCompleted).toEqual([
+        expect.objectContaining({
+          status: 'completed',
+          fromAgentId: 'external:qoder-cn',
+          toAgentId: 'external:workbuddy'
+        })
+      ]);
+      expect(firstCompleted[0]?.summary).toContain('整理需求文档');
+      expect(firstCompleted[0]?.summary).toContain('mock-agent 已完成模拟处理');
+
+      const deltas = payloadsOf<{
+        role?: string;
+        delta: string;
+        agentId?: string;
+        agentName?: string;
+      }>(h, session.id, 'message.delta');
+      const agentDeltas = deltas.filter((delta) => delta.role === 'agent');
+      expect(agentDeltas.every((delta) => delta.agentId !== undefined)).toBe(true);
+      const qoderText = agentDeltas
+        .filter((delta) => delta.agentId === 'external:qoder-cn')
+        .map((delta) => delta.delta)
+        .join('');
+      const workbuddyText = agentDeltas
+        .filter((delta) => delta.agentId === 'external:workbuddy')
+        .map((delta) => delta.delta)
+        .join('');
+      expect(qoderText).toContain('我将委派给 @WorkBuddy：\n@WorkBuddy 整理需求文档');
+      expect(qoderText).toContain('【委派结果】');
+      expect(qoderText).toContain('1. @WorkBuddy（已完成）：');
+      expect(workbuddyText).toContain('mock agent 收到消息：【来自 @Qoder CN 的委派任务】\n整理需求文档');
+
+      const participant = h.store.participants
+        .get(session.id)
+        ?.get('external:workbuddy');
+      expect(participant?.acpSessionId).toMatch(/^mock-session-\d+$/);
+      expect(h.registry.size()).toBe(2);
+      expect(taskOf(h, session.taskId ?? undefined)?.status).toBe('waiting_acceptance');
+      expect(h.notices).toContainEqual(
+        expect.objectContaining({ kind: 'acceptance', sessionId: session.id })
+      );
+
+      const prompts = readPromptLog(promptLog);
+      const qoderPrompts = prompts.filter((entry) =>
+        entry.prompt.includes('当前执行者：@Qoder CN')
+      );
+      const workbuddyPrompts = prompts.filter((entry) =>
+        entry.prompt.includes('当前执行者：@WorkBuddy')
+      );
+      expect(qoderPrompts).toHaveLength(2);
+      expect(qoderPrompts[0]?.requestText).toBe('MOCK_DELEGATE @WorkBuddy 整理需求文档');
+      expect(qoderPrompts[0]?.prompt).toContain('【CoTask 共享会话上下文】');
+      expect(qoderPrompts[0]?.prompt).toContain('协作智能体：@测试智能体、@WorkBuddy、@豆包');
+      expect(qoderPrompts[1]?.requestText).toContain('【委派结果】');
+      expect(qoderPrompts[1]?.requestText).toContain(
+        '1. @WorkBuddy（已完成）：mock agent 收到消息：【来自 @Qoder CN 的委派任务】'
+      );
+      expect(workbuddyPrompts).toHaveLength(1);
+      expect(workbuddyPrompts[0]?.requestText).toContain(
+        '【来自 @Qoder CN 的委派任务】\n整理需求文档'
+      );
+      expect(workbuddyPrompts[0]?.prompt).toContain('【CoTask 共享会话上下文】');
+      expect(workbuddyPrompts[0]?.prompt).toContain('会话：协作整理需求');
+      expect(workbuddyPrompts[0]?.prompt).toContain('任务：协作整理需求');
+      expect(workbuddyPrompts[0]?.prompt).toContain(
+        '用户：MOCK_DELEGATE @WorkBuddy 整理需求文档'
+      );
+      expect(workbuddyPrompts[0]?.prompt).toContain(
+        '@Qoder CN：我将委派给 @WorkBuddy：\n@WorkBuddy 整理需求文档'
+      );
+      expect(workbuddyPrompts[0]?.sessionId).toBe(participant?.acpSessionId);
+
+      await h.manager.sendMessage(session.id, 'MOCK_DELEGATE @WorkBuddy 补充文档');
+      await waitForSessionSettled(h, session.id, 6, 'second delegation turn');
+      expect(payloadsOf(h, session.id, 'delegation.requested')).toHaveLength(2);
+      const completedAfter = payloadsOf<DelegationCompletedPayload>(
+        h,
+        session.id,
+        'delegation.completed'
+      );
+      expect(completedAfter).toHaveLength(2);
+      expect(completedAfter.every((entry) => entry.status === 'completed')).toBe(true);
+      expect(h.registry.size()).toBe(2);
+      const promptsAfter = readPromptLog(promptLog);
+      const workbuddyPromptsAfter = promptsAfter.filter((entry) =>
+        entry.prompt.includes('当前执行者：@WorkBuddy')
+      );
+      expect(workbuddyPromptsAfter).toHaveLength(2);
+      expect(workbuddyPromptsAfter[1]?.sessionId).toBe(workbuddyPromptsAfter[0]?.sessionId);
+      expect(workbuddyPromptsAfter[1]?.prompt).toContain('@WorkBuddy：mock agent 收到消息：');
+      expect(workbuddyPromptsAfter[1]?.requestText).toContain(
+        '【来自 @Qoder CN 的委派任务】\n补充文档'
+      );
+      expect(h.store.participants.get(session.id)?.size).toBe(1);
+    });
+  }, 45000);
+
+  it('chains delegation across three external agents and feeds nested summaries back', async () => {
+    const h = await createHarness({ externalAgentPreflight: () => ({ ok: true }) });
+    const promptLog = path.join(h.tempRoot, 'prompts.jsonl');
+    addExternalMockAgent(h, 'external:qoder-cn', 'Qoder CN');
+    addExternalMockAgent(h, 'external:workbuddy', 'WorkBuddy');
+    addExternalMockAgent(h, 'external:doubao', '豆包');
+    await withMockEnv({ MOCK_ACP_PROMPT_LOG: promptLog }, async () => {
+      const { session } = await startExternalSession(h, 'external:qoder-cn', '串联委派');
+      await h.manager.sendMessage(
+        session.id,
+        'MOCK_DELEGATE @WorkBuddy MOCK_DELEGATE @豆包 汇总风险'
+      );
+      await waitForSessionSettled(h, session.id, 5, 'chained delegation turn');
+
+      const requested = payloadsOf<DelegationRequestPayload>(
+        h,
+        session.id,
+        'delegation.requested'
+      );
+      expect(requested).toEqual([
+        expect.objectContaining({
+          fromAgentId: 'external:qoder-cn',
+          fromAgentName: 'Qoder CN',
+          toAgentId: 'external:workbuddy',
+          toAgentName: 'WorkBuddy',
+          task: 'MOCK_DELEGATE @豆包 汇总风险'
+        }),
+        expect.objectContaining({
+          fromAgentId: 'external:workbuddy',
+          fromAgentName: 'WorkBuddy',
+          toAgentId: 'external:doubao',
+          toAgentName: '豆包',
+          task: '汇总风险'
+        })
+      ]);
+      const completed = payloadsOf<DelegationCompletedPayload>(
+        h,
+        session.id,
+        'delegation.completed'
+      );
+      expect(completed).toHaveLength(2);
+      expect(completed.map((entry) => entry.status)).toEqual(['completed', 'completed']);
+      expect(completed.map((entry) => entry.toAgentId)).toEqual([
+        'external:doubao',
+        'external:workbuddy'
+      ]);
+      expect(completed[0]?.summary).toContain('汇总风险');
+      expect(completed[1]?.summary).toContain('@豆包（已完成）');
+
+      const participants = h.store.participants.get(session.id);
+      expect([...(participants?.keys() ?? [])].sort()).toEqual([
+        'external:doubao',
+        'external:workbuddy'
+      ]);
+      expect(h.registry.size()).toBe(3);
+      expect(h.store.getAgent('external:doubao')?.health).toBe('connected');
+
+      const prompts = readPromptLog(promptLog);
+      const qoderPrompts = prompts.filter((entry) =>
+        entry.prompt.includes('当前执行者：@Qoder CN')
+      );
+      const workbuddyPrompts = prompts.filter((entry) =>
+        entry.prompt.includes('当前执行者：@WorkBuddy')
+      );
+      const doubaoPrompts = prompts.filter((entry) =>
+        entry.prompt.includes('当前执行者：@豆包')
+      );
+      expect(qoderPrompts).toHaveLength(2);
+      expect(qoderPrompts[1]?.requestText).toContain(
+        '1. @WorkBuddy（已完成）：mock agent 收到消息：【委派结果】'
+      );
+      expect(qoderPrompts[1]?.requestText).toContain('@豆包（已完成）');
+      expect(workbuddyPrompts).toHaveLength(2);
+      expect(workbuddyPrompts[0]?.requestText).toContain(
+        '【来自 @Qoder CN 的委派任务】\nMOCK_DELEGATE @豆包 汇总风险'
+      );
+      expect(workbuddyPrompts[1]?.requestText).toContain(
+        '【委派结果】\n1. @豆包（已完成）：mock agent 收到消息：'
+      );
+      expect(doubaoPrompts).toHaveLength(1);
+      expect(doubaoPrompts[0]?.requestText).toContain(
+        '【来自 @WorkBuddy 的委派任务】\n汇总风险'
+      );
+      expect(doubaoPrompts[0]?.prompt).toContain('协作智能体：@测试智能体、@Qoder CN、@WorkBuddy');
+      expect(doubaoPrompts[0]?.prompt).toContain('@Qoder CN：我将委派给 @WorkBuddy：');
+      expect(doubaoPrompts[0]?.prompt).toContain('@WorkBuddy：我将委派给 @豆包：');
+
+      const doubaoDeltas = payloadsOf<{ delta: string; agentId?: string }>(
+        h,
+        session.id,
+        'message.delta'
+      )
+        .filter((delta) => delta.agentId === 'external:doubao')
+        .map((delta) => delta.delta)
+        .join('');
+      expect(doubaoDeltas).toContain('mock agent 收到消息：【来自 @WorkBuddy 的委派任务】');
+      expect(
+        payloadsOf<{ agentId?: string }>(h, session.id, 'turn.completed').every(
+          (payload) => payload.agentId !== undefined
+        )
+      ).toBe(true);
+    });
+  }, 45000);
+
+  it('routes a leading @mention to another external agent and lets it delegate back to the primary', async () => {
+    const h = await createHarness({ externalAgentPreflight: () => ({ ok: true }) });
+    const promptLog = path.join(h.tempRoot, 'prompts.jsonl');
+    addExternalMockAgent(h, 'external:qoder-cn', 'Qoder CN');
+    addExternalMockAgent(h, 'external:workbuddy', 'WorkBuddy');
+    await withMockEnv({ MOCK_ACP_PROMPT_LOG: promptLog }, async () => {
+      const { session } = await startExternalSession(h, 'external:qoder-cn', '反向委派');
+      await h.manager.sendMessage(
+        session.id,
+        '@WorkBuddy MOCK_DELEGATE "@Qoder CN" 审查方案'
+      );
+      await waitForSessionSettled(h, session.id, 3, 'leading mention delegation turn');
+
+      const userEvent = payloadsOf<{ role: string; text: string }>(
+        h,
+        session.id,
+        'message.completed'
+      ).find((payload) => payload.role === 'user');
+      expect(userEvent?.text).toBe('@WorkBuddy MOCK_DELEGATE "@Qoder CN" 审查方案');
+
+      expect(payloadsOf<DelegationRequestPayload>(h, session.id, 'delegation.requested')).toEqual([
+        expect.objectContaining({
+          fromAgentId: 'external:workbuddy',
+          fromAgentName: 'WorkBuddy',
+          toAgentId: 'external:qoder-cn',
+          toAgentName: 'Qoder CN',
+          task: '审查方案'
+        })
+      ]);
+      expect(
+        payloadsOf<DelegationCompletedPayload>(h, session.id, 'delegation.completed')
+      ).toEqual([expect.objectContaining({ status: 'completed' })]);
+      const participant = h.store.participants
+        .get(session.id)
+        ?.get('external:workbuddy');
+      expect(participant?.acpSessionId).toMatch(/^mock-session-\d+$/);
+      expect(h.registry.size()).toBe(2);
+      expect(h.store.getSession(session.id)?.status).toBe('idle');
+      expect(taskOf(h, session.taskId ?? undefined)?.status).toBe('waiting_acceptance');
+
+      const prompts = readPromptLog(promptLog);
+      const workbuddyPrompts = prompts.filter((entry) =>
+        entry.prompt.includes('当前执行者：@WorkBuddy')
+      );
+      const qoderPrompts = prompts.filter((entry) =>
+        entry.prompt.includes('当前执行者：@Qoder CN')
+      );
+      expect(workbuddyPrompts).toHaveLength(2);
+      expect(qoderPrompts).toHaveLength(1);
+      expect(workbuddyPrompts[0]?.requestText).toBe(
+        'MOCK_DELEGATE "@Qoder CN" 审查方案'
+      );
+      expect(workbuddyPrompts[0]?.prompt).toContain(
+        '【当前请求】\nMOCK_DELEGATE "@Qoder CN" 审查方案'
+      );
+      expect(workbuddyPrompts[0]?.prompt).toContain('（暂无历史记录）');
+      expect(qoderPrompts[0]?.requestText).toContain(
+        '【来自 @WorkBuddy 的委派任务】\n审查方案'
+      );
+      expect(qoderPrompts[0]?.prompt).toContain('@WorkBuddy：我将委派给 @Qoder CN：');
+      expect(workbuddyPrompts[1]?.requestText).toContain(
+        '【委派结果】\n1. @Qoder CN（已完成）：mock agent 收到消息：'
+      );
+
+      const qoderDeltas = payloadsOf<{ delta: string; agentId?: string }>(
+        h,
+        session.id,
+        'message.delta'
+      )
+        .filter((delta) => delta.agentId === 'external:qoder-cn')
+        .map((delta) => delta.delta)
+        .join('');
+      expect(qoderDeltas).toContain('mock agent 收到消息：【来自 @WorkBuddy 的委派任务】');
+      const workbuddyDeltas = payloadsOf<{ delta: string; agentId?: string }>(
+        h,
+        session.id,
+        'message.delta'
+      )
+        .filter((delta) => delta.agentId === 'external:workbuddy')
+        .map((delta) => delta.delta)
+        .join('');
+      expect(workbuddyDeltas).toContain('【委派结果】');
+      expect(workbuddyDeltas).toContain('1. @Qoder CN（已完成）');
+    });
+  }, 45000);
+
+  it('ignores self, ancestor-cycle and disabled-agent delegation directives', async () => {
+    const h = await createHarness({ externalAgentPreflight: () => ({ ok: true }) });
+    const promptLog = path.join(h.tempRoot, 'prompts.jsonl');
+    addExternalMockAgent(h, 'external:qoder-cn', 'Qoder CN');
+    addExternalMockAgent(h, 'external:workbuddy', 'WorkBuddy');
+    addExternalMockAgent(h, 'external:doubao', '豆包', { enabled: false });
+    await withMockEnv({ MOCK_ACP_PROMPT_LOG: promptLog }, async () => {
+      const { session } = await startExternalSession(h, 'external:qoder-cn', '委派守卫');
+      await h.manager.sendMessage(
+        session.id,
+        'MOCK_DELEGATE @WorkBuddy MOCK_DELEGATE @Qoder 反向指令'
+      );
+      await waitForSessionSettled(h, session.id, 3, 'cycle guard turn');
+      expect(payloadsOf<DelegationRequestPayload>(h, session.id, 'delegation.requested')).toEqual([
+        expect.objectContaining({
+          fromAgentId: 'external:qoder-cn',
+          toAgentId: 'external:workbuddy',
+          task: 'MOCK_DELEGATE @Qoder 反向指令'
+        })
+      ]);
+      expect(
+        payloadsOf<DelegationCompletedPayload>(
+          h,
+          session.id,
+          'delegation.completed'
+        )
+      ).toEqual([
+        expect.objectContaining({
+          status: 'completed',
+          summary: expect.stringContaining('@Qoder 反向指令')
+        })
+      ]);
+
+      await h.manager.sendMessage(session.id, 'MOCK_DELEGATE @Qoder 自己处理');
+      await waitForSessionSettled(h, session.id, 4, 'self delegation turn');
+      expect(payloadsOf(h, session.id, 'delegation.requested')).toHaveLength(1);
+
+      await h.manager.sendMessage(session.id, 'MOCK_DELEGATE @豆包 忽略停用');
+      await waitForSessionSettled(h, session.id, 5, 'disabled delegation turn');
+      expect(payloadsOf(h, session.id, 'delegation.requested')).toHaveLength(1);
+      expect(h.store.participants.get(session.id)?.has('external:doubao')).toBe(false);
+      expect(h.registry.size()).toBe(2);
+      expect(h.store.getSession(session.id)?.status).toBe('idle');
+      expect(taskOf(h, session.taskId ?? undefined)?.status).toBe('waiting_acceptance');
+
+      const prompts = readPromptLog(promptLog);
+      const qoderPrompts = prompts.filter((entry) =>
+        entry.prompt.includes('当前执行者：@Qoder CN')
+      );
+      const workbuddyPrompts = prompts.filter((entry) =>
+        entry.prompt.includes('当前执行者：@WorkBuddy')
+      );
+      const doubaoPrompts = prompts.filter((entry) =>
+        entry.prompt.includes('当前执行者：@豆包')
+      );
+      expect(qoderPrompts).toHaveLength(4);
+      expect(workbuddyPrompts).toHaveLength(1);
+      expect(doubaoPrompts).toHaveLength(0);
+      expect(qoderPrompts[1]?.requestText).toContain('@WorkBuddy（已完成）');
+    });
+  }, 45000);
+
+  it('returns failed results for a crashed or refusing delegate without failing the session', async () => {
+    const h = await createHarness({ externalAgentPreflight: () => ({ ok: true }) });
+    const promptLog = path.join(h.tempRoot, 'prompts.jsonl');
+    addExternalMockAgent(h, 'external:qoder-cn', 'Qoder CN');
+    addExternalMockAgent(h, 'external:workbuddy', 'WorkBuddy');
+    addExternalMockAgent(h, 'external:doubao', '豆包');
+    await withMockEnv({ MOCK_ACP_PROMPT_LOG: promptLog }, async () => {
+      const { session } = await startExternalSession(h, 'external:qoder-cn', '委派失败处理');
+      await h.manager.sendMessage(session.id, 'MOCK_DELEGATE @WorkBuddy MOCK_CRASH');
+      await waitForSessionSettled(h, session.id, 3, 'delegate crash turn');
+      await h.manager.sendMessage(session.id, 'MOCK_DELEGATE @豆包 MOCK_REFUSE');
+      await waitForSessionSettled(h, session.id, 6, 'delegate refusal turn');
+
+      expect(payloadsOf<DelegationRequestPayload>(h, session.id, 'delegation.requested')).toEqual([
+        expect.objectContaining({
+          toAgentId: 'external:workbuddy',
+          task: 'MOCK_CRASH'
+        }),
+        expect.objectContaining({
+          toAgentId: 'external:doubao',
+          task: 'MOCK_REFUSE'
+        })
+      ]);
+      const completed = payloadsOf<DelegationCompletedPayload>(
+        h,
+        session.id,
+        'delegation.completed'
+      );
+      expect(completed).toHaveLength(2);
+      expect(completed[0]).toMatchObject({ status: 'failed' });
+      expect(completed[0]?.summary).toContain('意外退出');
+      expect(completed[1]).toMatchObject({ status: 'failed' });
+      expect(completed[1]?.summary).toContain('拒绝');
+
+      const turns = payloadsOf<{
+        stopReason?: string;
+        agentId?: string;
+      }>(h, session.id, 'turn.completed');
+      expect(
+        turns.some(
+          (turn) =>
+            turn.agentId === 'external:workbuddy' && turn.stopReason === 'crashed'
+        )
+      ).toBe(true);
+      expect(
+        turns.some(
+          (turn) => turn.agentId === 'external:doubao' && turn.stopReason === 'refusal'
+        )
+      ).toBe(true);
+      expect(turns.some((turn) => turn.stopReason === 'end_turn')).toBe(true);
+      expect(h.store.getSession(session.id)?.status).toBe('idle');
+      expect(taskOf(h, session.taskId ?? undefined)?.status).toBe('waiting_acceptance');
+      expect(
+        h.notices.filter((notice) => notice.sessionId === session.id && notice.kind === 'error')
+      ).toEqual([]);
+      expect(h.store.getAgent('external:workbuddy')?.health).toBe('error');
+      expect(h.store.getAgent('external:doubao')?.health).toBe('connected');
+      expect(h.registry.size()).toBe(2);
+      expect(h.store.participants.get(session.id)?.has('external:workbuddy')).toBe(true);
+      expect(h.store.participants.get(session.id)?.has('external:doubao')).toBe(true);
+
+      const prompts = readPromptLog(promptLog);
+      const qoderPrompts = prompts.filter((entry) =>
+        entry.prompt.includes('当前执行者：@Qoder CN')
+      );
+      expect(qoderPrompts).toHaveLength(4);
+      expect(qoderPrompts[1]?.requestText).toContain('1. @WorkBuddy（失败）：');
+      expect(qoderPrompts[1]?.requestText).toContain('意外退出');
+      expect(qoderPrompts[3]?.requestText).toContain('1. @豆包（失败）：');
+      expect(qoderPrompts[3]?.requestText).toContain('拒绝');
+    });
+  }, 45000);
+
+  it('reports delegation startup failures while keeping the primary session productive', async () => {
+    let failingPreflightAgentId: string | null = 'external:doubao';
+    const h = await createHarness({
+      externalAgentPreflight: (agent) =>
+        agent.id === failingPreflightAgentId
+          ? {
+              ok: false,
+              code: 'CONFLICT',
+              message: '外部智能体未登录，请前往「设置 → 外部智能体」点击登录后重试'
+            }
+          : { ok: true }
+    });
+    const promptLog = path.join(h.tempRoot, 'prompts.jsonl');
+    addExternalMockAgent(h, 'external:qoder-cn', 'Qoder CN');
+    addExternalMockAgent(h, 'external:doubao', '豆包');
+    addExternalMockAgent(h, 'external:workbuddy', 'WorkBuddy', {
+      command: path.join(h.tempRoot, 'missing-workbuddy-cli.exe'),
+      args: []
+    });
+    await withMockEnv({ MOCK_ACP_PROMPT_LOG: promptLog }, async () => {
+      const { session } = await startExternalSession(h, 'external:qoder-cn', '委派启动失败');
+      await h.manager.sendMessage(session.id, 'MOCK_DELEGATE @豆包 预检失败任务');
+      await waitForSessionSettled(h, session.id, 2, 'preflight failure turn');
+      expect(h.store.getAgent('external:doubao')?.health).toBe('error');
+      expect(h.store.participants.get(session.id)?.has('external:doubao') ?? false).toBe(false);
+
+      failingPreflightAgentId = null;
+      await h.manager.sendMessage(session.id, 'MOCK_DELEGATE @WorkBuddy 启动失败任务');
+      await waitForSessionSettled(h, session.id, 4, 'spawn failure turn');
+      expect(h.store.getAgent('external:workbuddy')?.health).toBe('error');
+      expect(h.store.participants.get(session.id)?.has('external:workbuddy') ?? false).toBe(false);
+
+      const completed = payloadsOf<DelegationCompletedPayload>(
+        h,
+        session.id,
+        'delegation.completed'
+      );
+      expect(completed).toHaveLength(2);
+      expect(completed[0]).toMatchObject({ status: 'failed', toAgentId: 'external:doubao' });
+      expect(completed[0]?.summary).toContain('委派启动失败：');
+      expect(completed[0]?.summary).toContain('点击登录');
+      expect(completed[1]).toMatchObject({ status: 'failed', toAgentId: 'external:workbuddy' });
+      expect(completed[1]?.summary).toMatch(/^委派启动失败：/);
+      expect(h.store.getAgent('external:qoder-cn')?.health).toBe('connected');
+      expect(h.registry.size()).toBe(1);
+      expect(h.store.getSession(session.id)?.status).toBe('idle');
+      expect(taskOf(h, session.taskId ?? undefined)?.status).toBe('waiting_acceptance');
+
+      const qoderPrompts = readPromptLog(promptLog).filter((entry) =>
+        entry.prompt.includes('当前执行者：@Qoder CN')
+      );
+      expect(qoderPrompts).toHaveLength(4);
+      expect(qoderPrompts[1]?.requestText).toContain('@豆包（失败）：委派启动失败：');
+      expect(qoderPrompts[3]?.requestText).toContain('@WorkBuddy（失败）：委派启动失败：');
+    });
+  }, 45000);
+
+  it('cancels a slow delegated turn gracefully and keeps the session usable', async () => {
+    const h = await createHarness({ externalAgentPreflight: () => ({ ok: true }) });
+    addExternalMockAgent(h, 'external:qoder-cn', 'Qoder CN');
+    addExternalMockAgent(h, 'external:workbuddy', 'WorkBuddy');
+    const { session } = await startExternalSession(h, 'external:qoder-cn', '取消委派');
+    await h.manager.sendMessage(session.id, 'MOCK_DELEGATE @WorkBuddy slow 整理');
+    await waitFor(
+      () =>
+        h.events.some(
+          (event) =>
+            event.sessionId === session.id &&
+            event.type === 'thought.delta' &&
+            (event.payload as { agentId?: string }).agentId === 'external:workbuddy'
+        ),
+      'delegate slow thought',
+      15000
+    );
+    const cancelled = await h.manager.cancelSession(session.id);
+    expect(cancelled.status).toBe('idle');
+    const completed = payloadsOf<DelegationCompletedPayload>(
+      h,
+      session.id,
+      'delegation.completed'
+    );
+    expect(completed).toEqual([expect.objectContaining({ status: 'cancelled' })]);
+    const turns = payloadsOf<{ stopReason?: string; agentId?: string }>(
+      h,
+      session.id,
+      'turn.completed'
+    );
+    expect(turns).toContainEqual(
+      expect.objectContaining({
+        agentId: 'external:workbuddy',
+        stopReason: 'cancelled'
+      })
+    );
+    expect(h.store.getSession(session.id)?.status).toBe('idle');
+    expect(taskOf(h, session.taskId ?? undefined)?.status).toBe('in_progress');
+    expect(h.store.getAgent('external:workbuddy')?.health).toBe('connected');
+    expect(h.registry.size()).toBe(2);
+
+    await h.manager.sendMessage(session.id, 'ping');
+    await waitForSessionSettled(h, session.id, 3, 'follow-up ping after cancel');
+    expect(h.store.getSession(session.id)?.status).toBe('idle');
+    expect(taskOf(h, session.taskId ?? undefined)?.status).toBe('waiting_acceptance');
+  }, 45000);
 });

@@ -1,4 +1,4 @@
-import { isValidElement, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, isValidElement, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Check, Copy } from 'lucide-react';
@@ -84,9 +84,13 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
   );
 }
 
+const EMPTY_KNOWN_TOKENS: readonly string[] = [];
+const KnownTokensContext = createContext<readonly string[]>(EMPTY_KNOWN_TOKENS);
+
 function withTokens(Tag: 'p' | 'li' | 'strong' | 'em' | 'del' | 'h1' | 'h2' | 'h3' | 'h4' | 'blockquote') {
   return function TokenNode({ children }: { children?: ReactNode }) {
-    return <Tag>{mapInlineTokenChildren(children)}</Tag>;
+    const knownTokens = useContext(KnownTokensContext);
+    return <Tag>{mapInlineTokenChildren(children, 'mdtoken', knownTokens)}</Tag>;
   };
 }
 
@@ -105,12 +109,20 @@ const MARKDOWN_COMPONENTS: Components = {
   h4: withTokens('h4')
 };
 
-export function MarkdownContent({ text }: { text: string }) {
+export function MarkdownContent({
+  text,
+  knownTokens = EMPTY_KNOWN_TOKENS
+}: {
+  text: string;
+  knownTokens?: readonly string[];
+}) {
   return (
-    <div className="tl-markdown ui-prose">
-      <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
-        {text}
-      </ReactMarkdown>
-    </div>
+    <KnownTokensContext.Provider value={knownTokens}>
+      <div className="tl-markdown ui-prose">
+        <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
+          {text}
+        </ReactMarkdown>
+      </div>
+    </KnownTokensContext.Provider>
   );
 }

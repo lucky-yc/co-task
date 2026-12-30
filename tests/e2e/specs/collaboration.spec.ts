@@ -128,7 +128,11 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await createTaskAndStartSession(page, title);
 
       await sendMessage(page, 'ping');
-      await expect(agentBubble(page, 'pong')).toBeVisible({ timeout: 20_000 });
+      const pongBubble = agentBubble(page, 'pong');
+      await expect(pongBubble).toBeVisible({ timeout: 20_000 });
+      const agentMeta = pongBubble.locator('.tl-agent-meta');
+      await expect(agentMeta).toContainText(MOCK_AGENT_NAME);
+      await expect(agentMeta.locator('.tl-agent-meta__time')).toHaveText(/\d+月\d+日 \d{2}:\d{2}/);
       await expect(turnFooter(page, 'end_turn').last()).toBeVisible();
       await expect(page.getByTestId('session-status')).toContainText('空闲');
 
@@ -366,13 +370,13 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await expect(page.getByTestId('session-status')).toContainText('空闲');
 
       await sendMessage(page, '/crash');
-      const errorBanner = page.getByTestId('session-error');
-      await expect(errorBanner).toBeVisible({ timeout: 20_000 });
-      await expect(errorBanner).toContainText('意外退出');
-      await expect(page.getByTestId('recover-session')).toBeVisible();
+      await expect(page.getByTestId('session-status')).toContainText('异常', { timeout: 20_000 });
+      await expect(page.getByTestId('session-error')).toHaveCount(0);
+      await expect(page.locator('.toast').filter({ hasText: '意外退出' })).toBeVisible({
+        timeout: 20_000
+      });
       await sendMessage(page, 'ping');
-      await expect(errorBanner).toBeHidden({ timeout: 20_000 });
-      await expect(page.getByTestId('session-status')).toContainText('空闲');
+      await expect(page.getByTestId('session-status')).toContainText('空闲', { timeout: 20_000 });
       await expect(page.locator('.tl-system').filter({ hasText: '会话已恢复。' })).toBeVisible();
       await expect(agentBubble(page, 'pong')).toBeVisible({ timeout: 20_000 });
       await expect(turnFooter(page, 'end_turn').last()).toBeVisible();

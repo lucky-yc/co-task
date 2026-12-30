@@ -25,7 +25,6 @@ import {
   getSessionSyncSupport,
   isPathInside,
   normalizeSessionUpdate,
-  spawnAcpAgent,
   type AcpAgentCapabilitySnapshot,
   type AcpClientHandlers,
   type AcpHostSession
@@ -78,6 +77,7 @@ import {
   externalAgentProviderEnv,
   findExternalAgentProviderByAgentId
 } from '../external-agents/registry';
+import { spawnProviderAcpAgent } from '../external-agents/workbuddy-refresh-guard';
 import { AcpEventMapper } from './acp-event-mapper';
 import { commitReplayImport, type ReplayCommitEvent } from './import-commit';
 import { persistableCapabilities, type SessionReplayCapture } from './session-manager';
@@ -1299,7 +1299,7 @@ export class SessionSyncService {
       killTerminal: denyTerminal,
       releaseTerminal: denyTerminal
     };
-    return spawnAcpAgent({
+    return spawnProviderAcpAgent(provider?.id ?? null, {
       command: agent.command,
       args: agent.args,
       cwd: workspaceRoot,
