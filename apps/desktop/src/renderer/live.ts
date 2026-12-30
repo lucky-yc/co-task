@@ -1270,22 +1270,10 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         const p = payloadOf(event, 'session.closed');
         if (!p) break;
         closeDanglingToolCalls(map);
-        const reason = p.reason ?? '';
-        const text =
-          reason === 'agent_crashed'
-            ? '智能体会话意外断开，发送消息时将自动重启 CLI 继续。'
-            : reason === 'app_restart'
-              ? '应用重启后会话已断开，发送消息时将自动重启 CLI 继续。'
-              : '会话已关闭，发送消息时将自动重启 CLI 继续。';
-        const id = `system:${event.eventId}`;
-        map.set(id, { kind: 'system_note', id, text, tone: 'warning' });
         break;
       }
-      case 'session.resumed': {
-        const id = `system:${event.eventId}`;
-        map.set(id, { kind: 'system_note', id, text: '会话已恢复。', tone: 'info' });
+      case 'session.resumed':
         break;
-      }
       case 'turn.completed': {
         const p = payloadOf(event, 'turn.completed');
         if (!p) break;

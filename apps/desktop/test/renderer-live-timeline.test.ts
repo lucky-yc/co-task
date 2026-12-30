@@ -407,4 +407,22 @@ describe('renderer: mapSessionEvents', () => {
       true
     );
   });
+
+  it('omits session close and resume system notes while still closing dangling tool calls', () => {
+    const timeline = mapSessionEvents('s_live', [
+      event(1, 'message.completed', { role: 'user', messageId: 'user-1', text: 'ping' }),
+      event(2, 'tool_call.upsert', {
+        toolCallId: 'tool-1',
+        title: '记录 mock 请求',
+        status: 'in_progress'
+      }),
+      event(3, 'session.closed', { reason: 'app_restart' }, 'local'),
+      event(4, 'session.closed', { reason: 'agent_crashed' }),
+      event(5, 'session.resumed', {}),
+      event(6, 'message.completed', { role: 'agent', messageId: 'agent-1', text: 'pong' })
+    ]);
+    expect(timeline.some((item) => item.kind === 'system_note')).toBe(false);
+    expect(timeline.map((item) => item.kind)).toEqual(['user_message', 'tool_call', 'agent_message']);
+    expect(timeline[1]).toMatchObject({ kind: 'tool_call', status: 'failed' });
+  });
 });

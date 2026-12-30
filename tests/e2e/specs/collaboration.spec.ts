@@ -387,7 +387,8 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       });
       await sendMessage(page, 'ping');
       await expect(page.getByTestId('session-status')).toContainText('空闲', { timeout: 20_000 });
-      await expect(page.locator('.tl-system').filter({ hasText: '会话已恢复。' })).toBeVisible();
+      await expect(page.locator('.tl-system').filter({ hasText: '会话已恢复。' })).toHaveCount(0);
+      await expect(page.locator('.tl-system').filter({ hasText: '断开' })).toHaveCount(0);
       await expect(agentBubble(page, 'pong')).toBeVisible({ timeout: 20_000 });
       await expect(turnFooter(page, 'end_turn').last()).toBeVisible();
       await page.locator('.task-chip').filter({ hasText: title }).click();
