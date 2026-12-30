@@ -104,8 +104,8 @@ test.describe('CoTask M0 原型端到端走查', () => {
     await page.getByRole('button', { name: '打开看板', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: '任务', exact: true })).toBeVisible();
     await expect(page.getByTestId('task-board')).toBeVisible();
-    await expect(page.locator('.board-col')).toHaveCount(5);
-    await expect(page.locator('.board-col[data-status="canceled"]')).toBeVisible();
+    await expect(page.locator('.board-col')).toHaveCount(4);
+    await expect(page.locator('.board-col[data-status="canceled"]')).toHaveCount(0);
 
     // 看板 → 新建任务
     await page.getByRole('button', { name: '新建任务', exact: true }).click();

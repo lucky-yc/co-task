@@ -163,7 +163,10 @@ export function TasksPage() {
       .sort((a, b) => a.sortOrder - b.sortOrder);
   }, [store.tasks, statusFilter, dueFilter, projectFilter, agentFilter, sourceFilter, query]);
 
-  const columns = statusFilter ? TASK_STATUS_META.filter((item) => item.status === statusFilter) : TASK_STATUS_META;
+  const boardColumns = statusFilter
+    ? TASK_STATUS_META.filter((item) => item.status === statusFilter)
+    : TASK_STATUS_META;
+  const columns = boardColumns.filter((item) => item.status !== 'canceled');
   const hasActiveFilters =
     Boolean(query.trim()) ||
     Boolean(projectFilter) ||
@@ -184,11 +187,11 @@ export function TasksPage() {
   };
 
   return (
-    <div className="page">
+    <div className={cn('page', view === 'board' && 'page--board')}>
       <PageHeader
         eyebrow="待办中心"
         title="任务"
-        description="看板与状态机一致：未执行 → 执行中（含「等你回复」阻塞子状态）→ 待验收 → 已完成；已取消单独留档。"
+        description="看板与状态机一致：未执行 → 执行中（含「等你回复」阻塞子状态）→ 待验收 → 已完成；已取消任务可在列表视图中查看。"
         actions={
           <>
             <Segmented

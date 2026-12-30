@@ -238,8 +238,11 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await cardA.getByRole('button', { name: '撤销创建', exact: true }).click();
       await expect(cardA).toHaveAttribute('data-status', 'undone');
       await openNav(page, '任务', '任务');
-      await expect(taskCardInColumn(page, 'canceled', 'Agent 建议任务 A')).toBeVisible({ timeout: 15_000 });
-      await expect(page.locator('.task-card').filter({ hasText: 'Agent 建议任务 A' })).toHaveCount(1);
+      await page.getByRole('group', { name: '任务视图' }).getByRole('button', { name: '列表', exact: true }).click();
+      const canceledRowA = page.locator('.task-table tbody tr').filter({ hasText: 'Agent 建议任务 A' });
+      await expect(canceledRowA).toBeVisible({ timeout: 15_000 });
+      await expect(canceledRowA).toContainText('已取消');
+      await expect(page.locator('.task-table tbody tr').filter({ hasText: 'Agent 建议任务 A' })).toHaveCount(1);
 
       await openSessionFromList(page, sessionTitle);
       await sendMessage(page, 'mcp:task_create {"title":"Agent 忽略任务 C"}');
@@ -332,9 +335,10 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await cardB.getByRole('button', { name: '撤销创建', exact: true }).click();
       await expect(cardB).toHaveAttribute('data-status', 'undone');
       await openNav(page, '任务', '任务');
-      const canceledTask = taskCardInColumn(page, 'canceled', 'Agent 自动任务 B');
-      await expect(canceledTask).toBeVisible({ timeout: 15_000 });
-      await expect(canceledTask).toContainText('已取消');
+      await page.getByRole('group', { name: '任务视图' }).getByRole('button', { name: '列表', exact: true }).click();
+      const canceledRowB = page.locator('.task-table tbody tr').filter({ hasText: 'Agent 自动任务 B' });
+      await expect(canceledRowB).toBeVisible({ timeout: 15_000 });
+      await expect(canceledRowB).toContainText('已取消');
       expect(errors).toEqual([]);
     } finally {
       await closeHarness(harness, dataDir);
