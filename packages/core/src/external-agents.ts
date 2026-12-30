@@ -156,6 +156,7 @@ export type ExternalAgentSetExecutablePathInput = z.infer<
 
 export const EXTERNAL_AGENT_EFFORT_IDS = ['high', 'max', 'low', 'none'] as const;
 export type ExternalAgentEffort = (typeof EXTERNAL_AGENT_EFFORT_IDS)[number];
+export const externalAgentEffortSchema = z.enum(EXTERNAL_AGENT_EFFORT_IDS);
 
 export const EXTERNAL_AGENT_MODEL_VALUE_MAX_LENGTH = 128;
 function hasControlCharacters(value: string): boolean {
@@ -195,7 +196,7 @@ export const externalAgentRuntimeSettingsSchema = z
   .object({
     providerId: externalAgentProviderIdSchema,
     defaultModel: externalAgentModelValueSchema.nullable(),
-    effort: z.enum(EXTERNAL_AGENT_EFFORT_IDS),
+    effort: externalAgentEffortSchema,
     startupTimeoutSeconds: z.number().int().min(1).max(600).nullable()
   })
   .strict();

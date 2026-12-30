@@ -408,6 +408,23 @@ export async function createCollaborationRuntime(
     return session;
   };
 
+  const deleteSessionsForTask = (taskId: string): void => {
+    let linked: SessionDto[];
+    try {
+      linked = collabStore.listSessions(workspaceId).filter((session) => session.taskId === taskId);
+    } catch (error) {
+      log(`list linked sessions failed: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    for (const session of linked) {
+      try {
+        sessionManager.deleteSession(session.id);
+      } catch (error) {
+        log(`delete linked session failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  };
+
   const listProjects = (): ProjectDto[] => listProjectDtos(appDb, workspaceId);
 
   const settingsRepo = createSettingsRepo(appDb);
@@ -539,6 +556,9 @@ export async function createCollaborationRuntime(
           data: result.eventData
         }
       );
+      if (result.status === 'done' && task.status !== 'done') {
+        deleteSessionsForTask(task.id);
+      }
       broadcast(['tasks']);
       return { task: updated };
     },
@@ -664,6 +684,7 @@ export async function createCollaborationRuntime(
       session: await sessionManager.updateSessionSettings(input.sessionId, {
         ...(input.permissionMode !== undefined ? { permissionMode: input.permissionMode } : {}),
         ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(input.effort !== undefined ? { effort: input.effort } : {}),
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.archived !== undefined ? { archived: input.archived } : {})
       })
@@ -743,6 +764,9 @@ export async function createCollaborationRuntime(
     [IPC_CHANNELS.proactiveList]: () => ({ records: proactive.listRecords(workspaceId) }),
     [IPC_CHANNELS.proactiveConfirm]: (input) => {
       const result: { record: McpAuditRecord; task: TaskDto | null } = proactive.confirm(input.auditId, workspaceId);
+      if (result.task?.status === 'done') {
+        deleteSessionsForTask(result.task.id);
+      }
       broadcast(['proactive', 'tasks']);
       return result;
     },

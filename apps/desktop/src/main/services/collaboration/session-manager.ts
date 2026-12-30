@@ -13,6 +13,7 @@ import {
   type AgentHealthStatus,
   type AgentModelOption,
   type AgentPermissionMode,
+  type ExternalAgentEffort,
   type ExternalAgentRuntimeSettings,
   type PermissionDecision,
   type PermissionOption,
@@ -314,6 +315,7 @@ interface LiveSession {
   terminalExited: Set<string>;
   pendingTitle: boolean;
   modelConfigId: string | null;
+  thoughtLevelConfigId: string | null;
   agentName: string | null;
   delegates: Map<string, LiveSession>;
   promptActive: boolean;
@@ -485,6 +487,15 @@ function resolveModelConfigId(configOptions: Array<Record<string, unknown>> | nu
     if (option['category'] === 'model' || id === 'model') return id;
   }
   return null;
+}
+
+function resolveThoughtLevelConfigId(
+  configOptions: Array<Record<string, unknown>> | null
+): string | null {
+  const option = findSelectConfigOption(configOptions, 'thought_level');
+  return option && typeof option['id'] === 'string' && option['id'].length > 0
+    ? option['id']
+    : null;
 }
 
 export function extractSessionModelOptions(
@@ -746,6 +757,7 @@ export class SessionManager {
     cwd?: string | null;
     permissionMode?: AgentPermissionMode;
     model?: string;
+    effort?: ExternalAgentEffort;
   }): Promise<SessionDto> {
     const task = this.store.getTask(input.taskId, this.workspaceId);
     if (!task) {
@@ -766,7 +778,8 @@ export class SessionManager {
         input.cwd,
         input.permissionMode,
         input.model,
-        input.attachments
+        input.attachments,
+        input.effort
       );
     } finally {
       this.startingTasks.delete(task.id);
@@ -780,7 +793,8 @@ export class SessionManager {
     cwdInput?: string | null,
     permissionModeInput?: AgentPermissionMode,
     modelInput?: string,
-    attachmentsInput?: readonly SessionAttachmentInput[]
+    attachmentsInput?: readonly SessionAttachmentInput[],
+    effortInput?: ExternalAgentEffort
   ): Promise<SessionDto> {
     const attachments = attachmentsInput ?? [];
     const agent = this.resolveAgent(agentIdInput, task);
@@ -818,7 +832,13 @@ export class SessionManager {
       cwd: persistedCwd,
       status: 'starting',
       permissionMode: permissionModeInput ?? agent.permission.mode,
-      modelModeJson: modelInput ? { model: modelInput } : null
+      modelModeJson:
+        modelInput || effortInput
+          ? {
+              ...(modelInput ? { model: modelInput } : {}),
+              ...(effortInput ? { effort: effortInput } : {})
+            }
+          : null
     });
     try {
       this.store.updateTask(task.id, this.workspaceId, { sessionId: session.id });
@@ -861,12 +881,23 @@ export class SessionManager {
       );
       live.acpSessionId = created.sessionId;
       live.modelConfigId = resolveModelConfigId(created.configOptions);
+      live.thoughtLevelConfigId = resolveThoughtLevelConfigId(created.configOptions);
       if (modelInput) {
         await host.setConfigOption({
           sessionId: created.sessionId,
           configId: live.modelConfigId ?? 'model',
           value: modelInput
         });
+      }
+      if (effortInput) {
+        await this.applySessionEffortOption(
+          host,
+          live,
+          created.sessionId,
+          agent.id,
+          effortInput,
+          'start'
+        );
       }
       this.live.set(session.id, live);
       this.setSession(live, { status: 'idle', acpSessionId: created.sessionId, summary: null });
@@ -1099,6 +1130,7 @@ export class SessionManager {
         configOptions = created.configOptions;
       }
       live.modelConfigId = resolveModelConfigId(configOptions);
+      live.thoughtLevelConfigId = resolveThoughtLevelConfigId(configOptions);
       if (acpSessionId) {
         await this.applyExternalRuntimeSettings(host, agent.id, acpSessionId, configOptions);
       }
@@ -1112,6 +1144,9 @@ export class SessionManager {
         } catch (error) {
           this.onLog?.(`apply session model failed after recover: ${describeError(error)}`);
         }
+      }
+      if (existing.effort && acpSessionId) {
+        await this.applySessionEffortOption(host, live, acpSessionId, agent.id, existing.effort, 'recover');
       }
       live.acpSessionId = acpSessionId;
       this.live.set(existing.id, live);
@@ -1293,16 +1328,21 @@ export class SessionManager {
         throw new AppError('CONFLICT', '会话已被移除，无法继续');
       }
       await this.applyExternalRuntimeSettings(host, agent.id, acpSessionId, configOptions);
+      live.modelConfigId = resolveModelConfigId(configOptions);
+      live.thoughtLevelConfigId = resolveThoughtLevelConfigId(configOptions);
       if (existing.model) {
         try {
           await host.setConfigOption({
             sessionId: acpSessionId,
-            configId: 'model',
+            configId: live.modelConfigId ?? 'model',
             value: existing.model
           });
         } catch (error) {
           this.onLog?.(`apply session model failed after continue: ${describeError(error)}`);
         }
+      }
+      if (existing.effort) {
+        await this.applySessionEffortOption(host, live, acpSessionId, agent.id, existing.effort, 'continue');
       }
       this.attachHost(live, host);
       this.live.set(existing.id, live);
@@ -1619,6 +1659,28 @@ export class SessionManager {
     }
   }
 
+  private async applySessionEffortOption(
+    host: AcpHostSession,
+    live: LiveSession,
+    sessionId: string,
+    agentId: string,
+    effort: ExternalAgentEffort,
+    phase: string
+  ): Promise<void> {
+    if (!live.thoughtLevelConfigId) return;
+    const runtimeEffort = this.runtimeSettingsFor(agentId)?.effort;
+    if (runtimeEffort === effort) return;
+    try {
+      await host.setConfigOption({
+        sessionId,
+        configId: live.thoughtLevelConfigId,
+        value: effort
+      });
+    } catch (error) {
+      this.onLog?.(`apply session effort failed after ${phase}: ${describeError(error)}`);
+    }
+  }
+
   private async applyExternalRuntimeSettings(
     host: AcpHostSession,
     agentId: string,
@@ -1810,11 +1872,19 @@ export class SessionManager {
 
   async updateSessionSettings(
     sessionId: string,
-    patch: { permissionMode?: AgentPermissionMode; model?: string; title?: string; archived?: boolean }
+    patch: {
+      permissionMode?: AgentPermissionMode;
+      model?: string;
+      effort?: ExternalAgentEffort;
+      title?: string;
+      archived?: boolean;
+    }
   ): Promise<SessionDto> {
     const existing = this.requireSession(sessionId);
     const live = this.live.get(sessionId);
-    if (patch.model !== undefined && patch.model !== existing.model) {
+    const modelChanged = patch.model !== undefined && patch.model !== existing.model;
+    const effortChanged = patch.effort !== undefined && patch.effort !== existing.effort;
+    if (patch.model !== undefined && modelChanged) {
       if (live?.busy) {
         throw new AppError('CONFLICT', '当前会话正在执行中，暂不能切换模型');
       }
@@ -1834,9 +1904,38 @@ export class SessionManager {
         }
       }
     }
+    if (patch.effort !== undefined && effortChanged) {
+      if (live?.busy) {
+        throw new AppError('CONFLICT', '当前会话正在执行中，暂不能切换思考强度');
+      }
+      if (live && live.host && live.acpSessionId && !live.crashed && live.thoughtLevelConfigId) {
+        try {
+          await live.host.setConfigOption({
+            sessionId: live.acpSessionId,
+            configId: live.thoughtLevelConfigId,
+            value: patch.effort
+          });
+        } catch (error) {
+          throw new AppError(
+            'INTERNAL',
+            `切换思考强度失败：${this.withAgentAuthHint(existing.agentId ?? '', describeError(error))}`,
+            { cause: error }
+          );
+        }
+      }
+    }
+    const nextModel = patch.model !== undefined ? patch.model : existing.model;
+    const nextEffort = patch.effort !== undefined ? patch.effort : existing.effort;
     this.store.updateSession(sessionId, {
       ...(patch.permissionMode !== undefined ? { permissionMode: patch.permissionMode } : {}),
-      ...(patch.model !== undefined ? { modelModeJson: { model: patch.model } } : {}),
+      ...(patch.model !== undefined || patch.effort !== undefined
+        ? {
+            modelModeJson: {
+              ...(nextModel ? { model: nextModel } : {}),
+              ...(nextEffort ? { effort: nextEffort } : {})
+            }
+          }
+        : {}),
       ...(patch.title !== undefined ? { title: patch.title } : {}),
       ...(patch.archived !== undefined ? { archived: patch.archived } : {})
     });
@@ -2036,6 +2135,7 @@ export class SessionManager {
       terminalExited: new Set<string>(),
       pendingTitle: false,
       modelConfigId: null,
+      thoughtLevelConfigId: null,
       agentName: this.lookupAgentName(input.agentId),
       delegates: new Map<string, LiveSession>(),
       promptActive: false,
@@ -2384,6 +2484,7 @@ export class SessionManager {
       }
       ctx.acpSessionId = acpSessionId;
       ctx.modelConfigId = resolveModelConfigId(configOptions);
+      ctx.thoughtLevelConfigId = resolveThoughtLevelConfigId(configOptions);
       await this.applyExternalRuntimeSettings(host, agent.id, acpSessionId, configOptions);
       primary.delegates.set(agent.id, ctx);
       this.saveParticipantAcpSession(primary.sessionId, agent.id, acpSessionId);

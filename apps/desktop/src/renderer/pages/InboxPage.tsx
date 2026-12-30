@@ -5,7 +5,6 @@ import { ModalContent } from '../components/ModalContent';
 import {
   CircleAlert,
   CircleCheck,
-  Clock,
   EyeOff,
   Pause,
   Play,
@@ -20,22 +19,14 @@ import { Badge, Button, EmptyState, cn } from '@cotask/ui';
 import { INBOX_FIELD_MAPPING_FIELDS, type InboxFieldMappingField } from '@cotask/core';
 import type { InboxItem, InboxItemStatus, InboxSource, InboxSourceId, Priority } from '../fixtures/types';
 import { PROJECTS } from '../fixtures/data';
-import { PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
+import { PRIORITY_LABEL } from '../lib/format';
 import { usePrototypeStore } from '../store';
-import { PageHeader, PriorityMark, SOURCE_META, SourceTag } from '../components/common';
+import { PageHeader, SOURCE_META, SourceTag } from '../components/common';
 import { modelHintFor, modelOptionsFor } from '../components/TaskDialogs';
 import { WorkspacePicker } from '../components/WorkspacePicker';
 import { useWorkspaceOptions } from '../lib/workspaceOptions';
 
 type InboxStatusFilter = 'all' | InboxItemStatus;
-
-const TYPE_LABEL: Record<InboxItem['type'], string> = {
-  bug: '缺陷',
-  story: '需求',
-  issue: 'Issue',
-  pr: '合并请求',
-  task: '任务'
-};
 
 const SOURCE_CONFIG: Record<InboxSourceId, string[]> = {
   zentao: ['认证：默认账号密码登录，API Token 可选', '接口：REST API v1 · 默认拉取我负责的任务（仅 GET）', '凭据：未配置'],
@@ -852,7 +843,7 @@ export function InboxPage() {
       if (statusFilter !== 'all' && item.status !== statusFilter) {
         return false;
       }
-      if (q && !`${item.title} ${item.body} ${item.externalId} ${item.labels.join(' ')}`.toLowerCase().includes(q)) {
+      if (q && !`${item.title} ${item.externalId} ${SOURCE_META[item.sourceId].name}`.toLowerCase().includes(q)) {
         return false;
       }
       return true;
@@ -862,9 +853,6 @@ export function InboxPage() {
   const convertItem = convertItemId ? store.inboxItems.find((item) => item.id === convertItemId) : undefined;
   const analyzeItem = analyzeItemId ? store.inboxItems.find((item) => item.id === analyzeItemId) : undefined;
   const problems = store.sources.filter((source) => source.status === 'error' || source.status === 'paused');
-
-  const statusTone = (status: InboxItemStatus): BadgeToneName =>
-    status === 'unread' ? 'accent' : status === 'converted' ? 'green' : 'neutral';
 
   return (
     <div className="page">
@@ -1006,7 +994,7 @@ export function InboxPage() {
             className="ui-input ui-input--search toolbar__search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索事项标题、正文或标签"
+            placeholder="搜索事项标题、编号或来源"
             aria-label="搜索收件箱"
           />
         </div>
@@ -1046,84 +1034,49 @@ export function InboxPage() {
           {visibleItems.map((item) => {
             return (
               <li key={item.id} className={cn('inbox-item', item.status === 'ignored' && 'is-ignored')} data-testid={`inbox-item-${item.id}`} data-status={item.status}>
-                <div className="inbox-item__head">
-                  <div className="inbox-item__tags">
-                    <SourceTag sourceId={item.sourceId} />
-                    <Badge tone="neutral">{TYPE_LABEL[item.type]}</Badge>
-                    <span className="inbox-item__id ui-mono">#{item.externalId}</span>
-                  </div>
-                  <div className="inbox-item__status">
-                    <Badge tone={statusTone(item.status)} dot>
-                      {item.status === 'unread' ? '未处理' : item.status === 'converted' ? '已转任务' : '已忽略'}
-                    </Badge>
-                    <span className="inbox-item__time">
-                      <Clock size={12} aria-hidden="true" />
-                      {item.receivedLabel}
-                    </span>
-                  </div>
+                <div className="inbox-item__main">
+                  <SourceTag sourceId={item.sourceId} />
+                  <h2 className="inbox-item__title" title={item.title}>
+                    {item.title}
+                  </h2>
                 </div>
 
-                <h2 className="inbox-item__title">{item.title}</h2>
-                <p className="inbox-item__body">{item.body}</p>
-
-                <div className="inbox-item__meta">
-                  <PriorityMark priority={item.priority} />
-                  <Badge tone="outline">外部状态 · {item.externalStatus}</Badge>
-                  {item.assignees.length > 0 ? (
-                    <span className="inbox-item__assignee">指派：{item.assignees.join('、')}</span>
-                  ) : null}
-                  {item.labels.map((label) => (
-                    <span key={label} className="tag">
-                      {label}
-                    </span>
-                  ))}
-                  <span className="inbox-item__url ui-mono" title="外部链接仅作展示，原型不打开网络地址">
-                    {item.urlLabel}
-                  </span>
-                </div>
-
-                <div className="inbox-item__foot">
-                  <span className="inbox-item__untrusted">
-                    <EyeOff size={12} aria-hidden="true" />
-                    外部内容按不可信处理
-                  </span>
-                  <div className="inbox-item__actions">
-                    {item.status === 'unread' ? (
-                      <>
-                        <Button variant="primary" size="sm" onClick={() => setConvertItemId(item.id)}>
-                          转为任务
-                          <ArrowRight size={14} aria-hidden="true" />
-                        </Button>
-                        <Button variant="secondary" size="sm" onClick={() => setAnalyzeItemId(item.id)}>
-                          <Sparkles size={14} aria-hidden="true" />
-                          交给智能体分析
-                        </Button>
-                        <Button variant="ghost" size="sm" onClick={() => store.ignoreInboxItem(item.id)}>
-                          忽略
-                        </Button>
-                      </>
-                    ) : null}
-                    {item.status === 'converted' ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          if (item.convertedTaskId) {
-                            navigate(`/tasks?task=${item.convertedTaskId}`);
-                          }
-                        }}
-                      >
-                        查看关联任务
+                <div className="inbox-item__actions">
+                  {item.status === 'unread' ? (
+                    <>
+                      <Button variant="primary" size="sm" onClick={() => setConvertItemId(item.id)}>
+                        转为任务
                         <ArrowRight size={14} aria-hidden="true" />
                       </Button>
-                    ) : null}
-                    {item.status === 'ignored' ? (
-                      <Button variant="ghost" size="sm" onClick={() => store.restoreInboxItem(item.id)}>
-                        <RotateCcw size={14} aria-hidden="true" />
-                        恢复
+                      <Button variant="secondary" size="sm" onClick={() => setAnalyzeItemId(item.id)}>
+                        <Sparkles size={14} aria-hidden="true" />
+                        交给智能体分析
                       </Button>
-                    ) : null}
-                  </div>
+                      <Button variant="ghost" size="sm" onClick={() => store.ignoreInboxItem(item.id)}>
+                        忽略
+                      </Button>
+                    </>
+                  ) : null}
+                  {item.status === 'converted' ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        if (item.convertedTaskId) {
+                          navigate(`/tasks?task=${item.convertedTaskId}`);
+                        }
+                      }}
+                    >
+                      查看关联任务
+                      <ArrowRight size={14} aria-hidden="true" />
+                    </Button>
+                  ) : null}
+                  {item.status === 'ignored' ? (
+                    <Button variant="ghost" size="sm" onClick={() => store.restoreInboxItem(item.id)}>
+                      <RotateCcw size={14} aria-hidden="true" />
+                      恢复
+                    </Button>
+                  ) : null}
                 </div>
               </li>
             );

@@ -19,6 +19,15 @@ import type {
 import type { ProactiveTaskEvent } from '../../src/main/services/collaboration/proactive';
 import { FakeProactiveStore } from './fake-store';
 
+function parseSessionEffort(
+  raw: Record<string, unknown> | null | undefined
+): SessionDto['effort'] {
+  const effort = raw?.['effort'];
+  return effort === 'high' || effort === 'max' || effort === 'low' || effort === 'none'
+    ? effort
+    : null;
+}
+
 export class FakeRuntimeStore implements SessionManagerStore {
   readonly proactive: FakeProactiveStore;
   readonly sessions = new Map<string, SessionDto>();
@@ -108,6 +117,7 @@ export class FakeRuntimeStore implements SessionManagerStore {
         typeof input.modelModeJson?.['model'] === 'string'
           ? input.modelModeJson['model']
           : null,
+      effort: parseSessionEffort(input.modelModeJson),
       summary: null,
       createdAt: iso,
       updatedAt: iso,
@@ -170,7 +180,8 @@ export class FakeRuntimeStore implements SessionManagerStore {
             model:
               typeof patch.modelModeJson?.['model'] === 'string'
                 ? patch.modelModeJson['model']
-                : null
+                : null,
+            effort: parseSessionEffort(patch.modelModeJson)
           }
         : {}),
       ...(patch.title !== undefined ? { title: patch.title } : {}),

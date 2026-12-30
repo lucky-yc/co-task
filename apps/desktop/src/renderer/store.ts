@@ -4,6 +4,7 @@ import {
   describeDraftDate,
   isPlaceholderSessionTitle,
   type AgentCommand,
+  type ExternalAgentEffort,
   type ExternalAgentRuntimeSettings,
   type SessionAttachmentInput,
   type SessionDto,
@@ -96,6 +97,7 @@ export interface StartSessionOptions {
   cwd?: string | null;
   permissionMode?: PermissionMode;
   model?: string;
+  effort?: ExternalAgentEffort;
 }
 
 export interface AgentModelOption {
@@ -219,7 +221,7 @@ export interface PrototypeState {
   recoverSession: (sessionId: string) => Promise<void>;
   updateSessionSettings: (
     sessionId: string,
-    patch: { permissionMode?: PermissionMode; model?: string }
+    patch: { permissionMode?: PermissionMode; model?: string; effort?: ExternalAgentEffort }
   ) => Promise<void>;
   renameSession: (sessionId: string, title: string) => Promise<void>;
   archiveSession: (sessionId: string) => Promise<void>;
@@ -345,6 +347,28 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     set((state) => ({
       tasks: state.tasks.map((task) => (task.id === taskId ? updater(task) : task))
     }));
+  };
+
+  const removeSessionsForTask = (taskId: string): void => {
+    set((state) => {
+      const doomedIds = new Set(
+        state.sessions.filter((session) => session.taskId === taskId).map((session) => session.id)
+      );
+      if (doomedIds.size === 0) {
+        return {};
+      }
+      const nextTimelines = { ...state.timelines };
+      for (const id of doomedIds) {
+        delete nextTimelines[id];
+      }
+      return {
+        sessions: state.sessions.filter((session) => !doomedIds.has(session.id)),
+        timelines: nextTimelines,
+        tasks: state.tasks.map((task) =>
+          task.sessionId && doomedIds.has(task.sessionId) ? { ...task, sessionId: undefined } : task
+        )
+      };
+    });
   };
 
   const syncFixtureTodos = (setState: typeof set): void => {
@@ -596,11 +620,11 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       if (api) {
         try {
           await api.tasks.transition({ taskId, action: 'accept' });
-          await refreshScopes(api, ['tasks']);
+          await refreshScopes(api, ['tasks', 'sessions']);
           get().pushToast('已验收通过，任务移到「已完成」', 'success');
         } catch (error) {
           get().pushToast(errorMessage(error), 'error');
-          await refreshScopes(api, ['tasks']);
+          await refreshScopes(api, ['tasks', 'sessions']);
         }
         return;
       }
@@ -612,6 +636,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         acceptanceMethod: '验收通过',
         updatedLabel: '刚刚'
       }));
+      removeSessionsForTask(taskId);
       pushToast('已验收通过，任务移到「已完成」', 'success');
     },
 
@@ -881,7 +906,8 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
             ...(attachments.length > 0 ? { attachments } : {}),
             ...(options && 'cwd' in options ? { cwd: options.cwd && options.cwd.trim() ? options.cwd : null } : {}),
             ...(options?.permissionMode ? { permissionMode: options.permissionMode } : {}),
-            ...(options?.model ? { model: options.model } : {})
+            ...(options?.model ? { model: options.model } : {}),
+            ...(options?.effort ? { effort: options.effort } : {})
           });
           await refreshScopes(api, ['tasks', 'sessions', 'agents']);
           const agent = get().agents.find((item) => item.id === agentId);
@@ -917,6 +943,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         permissionMode: options?.permissionMode ?? agent?.permissionMode ?? 'ask',
         cwd: workspaceCwd,
         model: options?.model ?? agent?.model,
+        ...(options?.effort ? { effort: options.effort } : {}),
         summary: prompt
           ? prompt.slice(0, 120)
           : attachments.length > 0
@@ -978,7 +1005,8 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       patchSession(sessionId, (session) => ({
         ...session,
         ...(patch.permissionMode ? { permissionMode: patch.permissionMode } : {}),
-        ...(patch.model ? { model: patch.model } : {})
+        ...(patch.model ? { model: patch.model } : {}),
+        ...(patch.effort ? { effort: patch.effort } : {})
       }));
     },
 
@@ -1897,7 +1925,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         try {
           if (task.status === 'todo') {
             await api.tasks.transition({ taskId: todoId, action: 'complete_manually' });
-            await refreshScopes(api, ['tasks']);
+            await refreshScopes(api, ['tasks', 'sessions']);
             pushToast('已完成待办', 'success');
           } else if (task.status === 'done') {
             await api.tasks.transition({ taskId: todoId, action: 'reopen' });
@@ -1908,13 +1936,15 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
           }
         } catch (error) {
           pushToast(errorMessage(error), 'error');
-          await refreshScopes(api, ['tasks']);
+          await refreshScopes(api, ['tasks', 'sessions']);
         }
         return;
       }
+      let completedTask = false;
       set((state) => {
         const todos = state.todos.map((todo) => (todo.id === todoId ? { ...todo, done: !todo.done } : todo));
         const target = todos.find((todo) => todo.id === todoId);
+        completedTask = Boolean(target?.done && state.tasks.some((task) => task.id === todoId));
         const tasks = target
           ? state.tasks.map((task) =>
               task.id === todoId
@@ -1924,6 +1954,9 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
           : state.tasks;
         return { todos, tasks };
       });
+      if (completedTask) {
+        removeSessionsForTask(todoId);
+      }
     },
 
     addSamplePrices: () => {

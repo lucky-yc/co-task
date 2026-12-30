@@ -65,7 +65,10 @@ async function redactTimelineTimestamps(): Promise<void> {
     let node = walker.nextNode();
     while (node) {
       const text = node.textContent ?? '';
-      const redacted = text.replace(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/g, '2026-01-01 00:00');
+      const redacted = text
+        .replace(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/g, '2026-01-01 00:00')
+        .replace(/\d{1,2}月\d{1,2}日 \d{2}:\d{2}/g, '1月1日 00:00')
+        .replace(/\d+(?:\.\d+)?s\b/g, '0.0s');
       if (redacted !== text) {
         node.textContent = redacted;
       }

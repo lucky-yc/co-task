@@ -78,6 +78,13 @@
   max-width: min(292px, calc(100vw - 32px));
 }
 
+.composer__picker[data-kind='effort'] .composer__panel {
+  left: auto;
+  right: 0;
+  width: 168px;
+  max-width: min(168px, calc(100vw - 32px));
+}
+
 .composer__panel:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--text-tertiary) 55%, transparent);
   outline-offset: 1px;

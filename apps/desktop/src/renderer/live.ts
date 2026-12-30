@@ -270,7 +270,7 @@ export function formatShortDuration(ms: number | null | undefined): string {
 }
 
 const CORE_SESSION_STATUS: Record<CoreSessionStatus, SessionStatus> = {
-  starting: 'running',
+  starting: 'starting',
   active: 'running',
   waiting_user: 'waiting_user',
   idle: 'idle',
@@ -327,6 +327,7 @@ export function mapSessionDto(dto: SessionDto, now = Date.now()): Session {
     ...(dto.archived ? { archived: true } : {}),
     ...(dto.acpSessionId ? { acpSessionId: dto.acpSessionId } : {}),
     model,
+    ...(dto.effort ? { effort: dto.effort } : {}),
     summary,
     updatedLabel: formatRelativeLabel(dto.updatedAt, now),
     updatedAt: Date.parse(dto.updatedAt) || now,

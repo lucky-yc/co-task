@@ -1,4 +1,4 @@
-import type { SessionAttachmentKind } from '@cotask/core';
+import type { ExternalAgentEffort, SessionAttachmentKind } from '@cotask/core';
 import type { AvatarTone } from '@cotask/ui';
 
 /**
@@ -77,7 +77,7 @@ export interface Agent {
 /* ------------------------------ Sessions ------------------------------ */
 
 export type SessionOrigin = 'local' | 'acp_imported';
-export type SessionStatus = 'running' | 'waiting_user' | 'idle' | 'completed' | 'error';
+export type SessionStatus = 'starting' | 'running' | 'waiting_user' | 'idle' | 'completed' | 'error';
 export type ResumeMode = 'load' | 'resume';
 
 export interface TokenCounts {
@@ -134,6 +134,7 @@ export interface Session {
   archived?: boolean;
   acpSessionId?: string;
   model?: string;
+  effort?: ExternalAgentEffort;
   summary: string;
   updatedLabel: string;
   /** Epoch milliseconds of the latest conversation activity; drives recent-first sorting. */
