@@ -1432,3 +1432,101 @@
     transition: none;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Timeline user message actions + edit-and-resend editor              */
+/* ------------------------------------------------------------------ */
+.tl-user-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  width: 100%;
+  min-height: 22px;
+  padding: 0 2px;
+  opacity: 0;
+  transform: translateY(-2px);
+  pointer-events: none;
+  transition:
+    opacity 120ms var(--ease-out),
+    transform 120ms var(--ease-out);
+}
+
+.tl-row--user:hover .tl-user-actions,
+.tl-row--user:focus-within .tl-user-actions {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.tl-user-actions__time {
+  margin-right: 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tl-user-actions__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.tl-user-actions__btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.tl-user-actions__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tl-user-actions__btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.tl-user-actions__btn[data-copied='true'] {
+  color: var(--status-green-ink);
+  opacity: 1;
+}
+
+.tl-row--user.is-editing {
+  width: min(100%, 640px);
+  max-width: 100%;
+  align-items: stretch;
+}
+
+.tl-user-editor {
+  width: 100%;
+}
+
+.composer--inline-edit.composer--card {
+  border-color: var(--accent-border, var(--border-strong));
+}
+
+.composer[data-palette-placement='below'] .composer__palette {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tl-user-actions,
+  .tl-user-actions__btn {
+    transition: none;
+  }
+}

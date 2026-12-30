@@ -51,6 +51,7 @@ import type {
   SessionDiscoverInput,
   SessionDiscoverOutput,
   SessionDto,
+  SessionEditResendInput,
   SessionEventEnvelope,
   SessionImportInput,
   SessionImportOutput,
@@ -186,6 +187,7 @@ const CHANNELS = {
   sessionsUpdate: 'sessions:update',
   sessionsDelete: 'sessions:delete',
   sessionsSend: 'sessions:send',
+  sessionsEditResend: 'sessions:edit-resend',
   sessionsCancel: 'sessions:cancel',
   sessionsRecover: 'sessions:recover',
   sessionsRespondPermission: 'sessions:respond-permission',
@@ -379,6 +381,8 @@ const sessions = Object.freeze({
     invoke<{ deleted: true }>(CHANNELS.sessionsDelete, input),
   send: (input: SessionSendInput): Promise<{ session: SessionDto }> =>
     invoke<{ session: SessionDto }>(CHANNELS.sessionsSend, input),
+  editResend: (input: SessionEditResendInput): Promise<{ session: SessionDto }> =>
+    invoke<{ session: SessionDto }>(CHANNELS.sessionsEditResend, input),
   cancel: (input: { sessionId: string }): Promise<{ session: SessionDto }> =>
     invoke<{ session: SessionDto }>(CHANNELS.sessionsCancel, input),
   recover: (input: { sessionId: string }): Promise<{ session: SessionDto }> =>

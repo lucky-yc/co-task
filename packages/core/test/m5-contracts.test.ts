@@ -15,6 +15,7 @@ import {
   sessionContinueInputSchema,
   sessionContextPackInputSchema,
   sessionContextPackSchema,
+  sessionEditResendInputSchema,
   sessionImportStateSchema,
   sessionManualImportInputSchema,
   sessionStartWithContextPackInputSchema,
@@ -186,6 +187,69 @@ describe('core: M5 session sync and usage contracts', () => {
       sessionStartWithContextPackInputSchema.safeParse({
         agentId: 'a',
         title: 'x'.repeat(121),
+        text: 'hello'
+      }).success
+    ).toBe(false);
+    expect(
+      sessionStartWithContextPackInputSchema.parse({
+        agentId: 'a',
+        title: '分支会话',
+        description: '分支说明',
+        text: 'hello',
+        cwd: '/tmp/workspace',
+        permissionMode: 'ask',
+        model: 'model-a',
+        effort: 'high'
+      })
+    ).toMatchObject({
+      title: '分支会话',
+      description: '分支说明',
+      cwd: '/tmp/workspace',
+      permissionMode: 'ask',
+      model: 'model-a',
+      effort: 'high'
+    });
+    expect(sessionStartWithContextPackInputSchema.safeParse({ agentId: 'a', text: 'hello', cwd: '' }).success).toBe(
+      false
+    );
+    expect(
+      sessionStartWithContextPackInputSchema.safeParse({
+        agentId: 'a',
+        text: 'hello',
+        permissionMode: 'invalid'
+      }).success
+    ).toBe(false);
+    const attachment = {
+      kind: 'text' as const,
+      name: 'note.txt',
+      mimeType: 'text/plain',
+      size: 5,
+      text: 'hello'
+    };
+    expect(
+      sessionEditResendInputSchema.parse({
+        sessionId: 's_1',
+        userMessageOrdinal: 1,
+        text: '编辑后的消息',
+        attachments: [attachment]
+      })
+    ).toMatchObject({
+      sessionId: 's_1',
+      userMessageOrdinal: 1,
+      text: '编辑后的消息',
+      attachments: [attachment]
+    });
+    expect(
+      sessionEditResendInputSchema.safeParse({
+        sessionId: 's_1',
+        userMessageOrdinal: 1,
+        text: '   '
+      }).success
+    ).toBe(false);
+    expect(
+      sessionEditResendInputSchema.safeParse({
+        sessionId: 's_1',
+        userMessageOrdinal: -1,
         text: 'hello'
       }).success
     ).toBe(false);

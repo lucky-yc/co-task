@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { agentPermissionModeSchema } from './agents.js';
+import { externalAgentEffortSchema } from './external-agents.js';
 import { sessionDtoSchema } from './sessions.js';
 
 const nonEmptyString = z.string().min(1);
@@ -270,7 +272,13 @@ export const sessionStartWithContextPackInputSchema = z
   .object({
     agentId: nonEmptyString,
     title: z.string().trim().min(1).max(120).optional(),
-    text: z.string().trim().min(1).max(30000)
+    description: z.string().max(8000).optional(),
+    text: z.string().trim().min(1).max(30000),
+    /** null = recent task without workspace directory; omitted = agent default workspace. */
+    cwd: z.string().trim().min(1).max(4096).nullable().optional(),
+    permissionMode: agentPermissionModeSchema.optional(),
+    model: z.string().trim().min(1).max(256).optional(),
+    effort: externalAgentEffortSchema.optional()
   })
   .strict();
 export type SessionStartWithContextPackInput = z.infer<

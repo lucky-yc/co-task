@@ -44,6 +44,7 @@ import {
   sessionGetInputSchema,
   sessionIdInputSchema,
   sessionSendInputSchema,
+  sessionEditResendInputSchema,
   sessionStartInputSchema,
   sessionUpdateInputSchema
 } from './sessions.js';
@@ -178,6 +179,7 @@ export const IPC_CHANNELS = {
   sessionsUpdate: 'sessions:update',
   sessionsDelete: 'sessions:delete',
   sessionsSend: 'sessions:send',
+  sessionsEditResend: 'sessions:edit-resend',
   sessionsCancel: 'sessions:cancel',
   sessionsRecover: 'sessions:recover',
   sessionsRespondPermission: 'sessions:respond-permission',
@@ -490,6 +492,10 @@ export const IPC_CONTRACTS = {
   },
   [IPC_CHANNELS.sessionsSend]: {
     input: sessionSendInputSchema,
+    output: z.object({ session: sessionDtoSchema }).strict()
+  },
+  [IPC_CHANNELS.sessionsEditResend]: {
+    input: sessionEditResendInputSchema,
     output: z.object({ session: sessionDtoSchema }).strict()
   },
   [IPC_CHANNELS.sessionsCancel]: {

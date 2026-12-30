@@ -194,7 +194,7 @@ export interface TimelineAttachment {
 }
 
 export type TimelineItem =
-  | { kind: 'user_message'; id: string; text: string; attachments?: TimelineAttachment[] }
+  | { kind: 'user_message'; id: string; text: string; attachments?: TimelineAttachment[]; createdAt?: string }
   | {
       kind: 'agent_message';
       id: string;

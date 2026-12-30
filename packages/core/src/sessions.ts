@@ -204,7 +204,7 @@ export const sessionAttachmentMetaSchema = z
   .strict();
 export type SessionAttachmentMeta = z.infer<typeof sessionAttachmentMetaSchema>;
 
-const sessionAttachmentInputListSchema = z
+export const sessionAttachmentInputListSchema = z
   .array(sessionAttachmentInputSchema)
   .max(SESSION_ATTACHMENT_MAX_COUNT)
   .refine(
@@ -263,6 +263,21 @@ export const sessionSendInputSchema = z
     { message: '消息内容和附件不能同时为空' }
   );
 export type SessionSendInput = z.infer<typeof sessionSendInputSchema>;
+
+export const sessionEditResendInputSchema = z
+  .object({
+    sessionId: nonEmptyString,
+    /** Zero-based ordinal of the user message among the visible user messages. */
+    userMessageOrdinal: z.number().int().nonnegative(),
+    text: z.string().max(20000),
+    attachments: sessionAttachmentInputListSchema.optional()
+  })
+  .strict()
+  .refine(
+    (value) => value.text.trim().length > 0 || (value.attachments?.length ?? 0) > 0,
+    { message: '消息内容和附件不能同时为空' }
+  );
+export type SessionEditResendInput = z.infer<typeof sessionEditResendInputSchema>;
 
 export const sessionIdInputSchema = z.object({ sessionId: nonEmptyString }).strict();
 export const sessionGetInputSchema = sessionIdInputSchema;

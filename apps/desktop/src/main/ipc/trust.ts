@@ -27,6 +27,7 @@ const MAIN_WINDOW_ONLY_CHANNELS = new Set<string>([
   IPC_CHANNELS.filesPick,
   IPC_CHANNELS.filesOpen,
   IPC_CHANNELS.sessionsUpdate,
+  IPC_CHANNELS.sessionsEditResend,
   IPC_CHANNELS.sessionsDiscover,
   IPC_CHANNELS.sessionsImport,
   IPC_CHANNELS.sessionsImportRuns,

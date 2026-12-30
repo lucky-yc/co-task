@@ -720,6 +720,9 @@ export async function createCollaborationRuntime(
     [IPC_CHANNELS.sessionsSend]: async (input) => ({
       session: await sessionManager.sendMessage(input.sessionId, input.text, input.attachments)
     }),
+    [IPC_CHANNELS.sessionsEditResend]: async (input) => ({
+      session: await sessionManager.editResendMessage(input.sessionId, input)
+    }),
     [IPC_CHANNELS.sessionsCancel]: async (input) => ({
       session: await sessionManager.cancelSession(input.sessionId)
     }),
@@ -755,7 +758,7 @@ export async function createCollaborationRuntime(
           workspaceId,
           ...(projectId !== null ? { projectId } : {}),
           title: input.title ?? deriveContextPackTaskTitle(input.text),
-          description: input.text,
+          description: input.description ?? input.text,
           status: 'todo',
           priority: 'medium',
           assigneeAgentId: input.agentId,
@@ -770,7 +773,11 @@ export async function createCollaborationRuntime(
         const session = await sessionManager.startSession({
           taskId: task.id,
           agentId: input.agentId,
-          prompt: input.text
+          prompt: input.text,
+          ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+          ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
+          ...(input.model ? { model: input.model } : {}),
+          ...(input.effort ? { effort: input.effort } : {})
         });
         return { session };
       } catch (error) {

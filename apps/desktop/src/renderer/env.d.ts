@@ -190,6 +190,12 @@ declare global {
     update(input: SessionUpdateInput): Promise<{ session: SessionDto }>;
     remove(input: { sessionId: string }): Promise<{ deleted: true }>;
     send(input: { sessionId: string; text: string; attachments?: SessionAttachmentInput[] }): Promise<{ session: SessionDto }>;
+    editResend(input: {
+      sessionId: string;
+      userMessageOrdinal: number;
+      text: string;
+      attachments?: SessionAttachmentInput[];
+    }): Promise<{ session: SessionDto }>;
     cancel(input: { sessionId: string }): Promise<{ session: SessionDto }>;
     recover(input: { sessionId: string }): Promise<{ session: SessionDto }>;
     respondPermission(input: {

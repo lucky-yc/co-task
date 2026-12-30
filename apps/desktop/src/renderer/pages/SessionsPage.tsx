@@ -90,7 +90,7 @@ import type {
   ToolStatus
 } from '../fixtures/types';
 import { DISCOVERED_SESSIONS, PERMISSION_MODE_LABEL, PERMISSION_MODE_OPTIONS } from '../fixtures/data';
-import { formatMonthDayTimeLabel, formatPercent, PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
+import { formatMonthDayTimeLabel, formatPercent, formatTimestampLabel, PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
 import { copyTextToClipboard } from '../lib/clipboard';
 import { usePrototypeStore, type AgentModelsState } from '../store';
 import { AgentLogo } from '../components/AgentLogo';
@@ -109,6 +109,10 @@ import { buildWorkspaceRefs } from '../lib/composer-context';
 import { externalAgentProviderIdFromAgentId, workspaceNameFromCwd } from '../lib/sessionWorkspace';
 import { collectOutputArtifacts } from '../lib/artifacts';
 import { renderInlineTokens } from '../lib/inlineTokens';
+import {
+  buildBranchPrompt,
+  deriveBranchTitle
+} from '../lib/session-branch';
 import { usePresetAgents } from '../lib/presetAgents';
 import { useStoredCustomWorkspaces } from '../lib/workspaceOptions';
 import '../composer-extra.css';
@@ -117,6 +121,7 @@ type PermissionItem = Extract<TimelineItem, { kind: 'permission_request' }>;
 type ToolItem = Extract<TimelineItem, { kind: 'tool_call' }>;
 type ProactiveItem = Extract<TimelineItem, { kind: 'proactive_task' }>;
 type TurnFooterItem = Extract<TimelineItem, { kind: 'turn_footer' }>;
+type UserMessageItem = Extract<TimelineItem, { kind: 'user_message' }>;
 
 const SESSION_STATUS_META: Record<SessionStatus, { label: string; tone: BadgeToneName }> = {
   starting: { label: '启动中', tone: 'blue' },
@@ -733,7 +738,19 @@ function ChainGroup({
 
 /* ------------------------------ Timeline row ----------------------------- */
 
-function TurnFooter({ item, copyText }: { item: TurnFooterItem; copyText: string }) {
+function TurnFooter({
+  item,
+  copyText,
+  onBranch,
+  branching = false,
+  branchDisabled = false
+}: {
+  item: TurnFooterItem;
+  copyText: string;
+  onBranch?: (item: TurnFooterItem) => void;
+  branching?: boolean;
+  branchDisabled?: boolean;
+}) {
   const pushToast = usePrototypeStore((state) => state.pushToast);
   const [copied, setCopied] = useState(false);
   const resetTimer = useRef<number | null>(null);
@@ -776,16 +793,22 @@ function TurnFooter({ item, copyText }: { item: TurnFooterItem; copyText: string
         >
           {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
         </button>
-        <span className="tl-turn-footer__slot" title="从此处创建新的分支任务（暂未开放）">
-          <button
-            type="button"
-            className="tl-turn-footer__btn"
-            aria-label="从此处创建新的分支任务"
-            disabled
-          >
+        <button
+          type="button"
+          className="tl-turn-footer__btn"
+          aria-label={branching ? '正在创建分支任务' : '从此处创建新的分支任务'}
+          title={branching ? '正在创建分支任务…' : '从此处创建新的分支任务'}
+          data-testid={`branch-from-node-${item.id}`}
+          data-branching={branching ? 'true' : undefined}
+          disabled={!onBranch || branching || branchDisabled}
+          onClick={() => onBranch?.(item)}
+        >
+          {branching ? (
+            <LoaderCircle size={15} className="spin" aria-hidden="true" />
+          ) : (
             <GitBranch size={15} aria-hidden="true" />
-          </button>
-        </span>
+          )}
+        </button>
       </div>
       <div className="tl-turn-footer__meta">
         {item.timeLabel ? <span className="tl-turn-footer__time">{item.timeLabel}</span> : null}
@@ -1098,18 +1121,175 @@ function AgentTurnBlock({
   );
 }
 
+function UserMessageActions({
+  item,
+  busy = false,
+  hideEdit = false,
+  onEdit
+}: {
+  item: UserMessageItem;
+  busy?: boolean;
+  hideEdit?: boolean;
+  onEdit: () => void;
+}) {
+  const pushToast = usePrototypeStore((state) => state.pushToast);
+  const [copied, setCopied] = useState(false);
+  const resetTimer = useRef<number | null>(null);
+  const text = item.text;
+  const canCopy = text.trim().length > 0;
+  const hasAttachments = (item.attachments?.length ?? 0) > 0;
+  const editDisabled = busy || !text.trim() || hasAttachments;
+  const editTitle = busy
+    ? '正在处理，请稍候'
+    : hasAttachments
+      ? '含附件的消息暂不支持编辑并重新发送'
+      : !text.trim()
+        ? '消息内容为空，无法编辑'
+        : '编辑并重新发送';
+  const timeLabel = item.createdAt ? formatTimestampLabel(item.createdAt) : '';
+
+  useEffect(
+    () => () => {
+      if (resetTimer.current !== null) {
+        window.clearTimeout(resetTimer.current);
+      }
+    },
+    []
+  );
+
+  const handleCopy = async () => {
+    if (!canCopy) return;
+    try {
+      await copyTextToClipboard(text);
+      setCopied(true);
+      if (resetTimer.current !== null) {
+        window.clearTimeout(resetTimer.current);
+      }
+      resetTimer.current = window.setTimeout(() => setCopied(false), 1600);
+      pushToast('已复制消息内容', 'success');
+    } catch {
+      pushToast('复制失败，请稍后重试', 'warning');
+    }
+  };
+
+  return (
+    <div className="tl-user-actions" data-testid="user-message-actions">
+      {timeLabel ? (
+        <time className="tl-user-actions__time" dateTime={item.createdAt} data-testid="user-message-time">
+          {timeLabel}
+        </time>
+      ) : null}
+      {hideEdit ? null : (
+        <button
+          type="button"
+          className="tl-user-actions__btn"
+          aria-label="编辑并重新发送"
+          title={editTitle}
+          data-testid="edit-user-message"
+          disabled={editDisabled}
+          onClick={onEdit}
+        >
+          <PenLine size={14} aria-hidden="true" />
+        </button>
+      )}
+      <button
+        type="button"
+        className="tl-user-actions__btn"
+        data-copied={copied ? 'true' : undefined}
+        aria-label={copied ? '已复制' : '复制'}
+        title={copied ? '已复制' : '复制消息内容'}
+        data-testid="copy-user-message"
+        disabled={!canCopy}
+        onClick={() => void handleCopy()}
+      >
+        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+      </button>
+    </div>
+  );
+}
+
+function UserMessageEditor({
+  initialText,
+  busy = false,
+  workspaceCwd,
+  agentId,
+  agentName,
+  sessionId,
+  onSubmit,
+  onCancel
+}: {
+  initialText: string;
+  busy?: boolean;
+  workspaceCwd?: string | null;
+  agentId?: string;
+  agentName?: string;
+  sessionId: string;
+  onSubmit: (
+    text: string,
+    attachments: SessionAttachmentInput[]
+  ) => void | boolean | Promise<void | boolean>;
+  onCancel: () => void;
+}) {
+  const [text, setText] = useState(initialText);
+  return (
+    <SessionComposer
+      variant="inline-edit"
+      draft={text}
+      onDraftChange={setText}
+      onSend={(outgoing, attachments) => onSubmit(outgoing, attachments)}
+      busy={busy}
+      hint="Enter 重新发送 · Shift+Enter 换行 · Esc 取消"
+      workspaceCwd={workspaceCwd}
+      agentId={agentId}
+      agentName={agentName}
+      sessionId={sessionId}
+      onCancelEdit={onCancel}
+    />
+  );
+}
+
 function TimelineRow({
   item,
   mentionTokens,
   sessionId,
+  workspaceCwd,
+  agentId,
+  agentName,
   copyText = '',
-  onPreviewAttachment
+  onPreviewAttachment,
+  editing = false,
+  editingBusy = false,
+  actionsBusy = false,
+  hideEdit = false,
+  onStartEdit,
+  onCancelEdit,
+  onEditResend,
+  onBranchTurn,
+  branching = false,
+  branchDisabled = false
 }: {
   item: LeafTimelineItem;
   mentionTokens: readonly string[];
   sessionId: string;
+  workspaceCwd?: string | null;
+  agentId?: string;
+  agentName?: string;
   copyText?: string;
   onPreviewAttachment?: (attachment: TimelineAttachment) => void;
+  editing?: boolean;
+  editingBusy?: boolean;
+  actionsBusy?: boolean;
+  hideEdit?: boolean;
+  onStartEdit?: (item: UserMessageItem) => void;
+  onCancelEdit?: () => void;
+  onEditResend?: (
+    item: UserMessageItem,
+    text: string,
+    attachments: SessionAttachmentInput[]
+  ) => void | boolean | Promise<void | boolean>;
+  onBranchTurn?: (item: TurnFooterItem) => void;
+  branching?: boolean;
+  branchDisabled?: boolean;
 }) {
   switch (item.kind) {
     case 'user_message': {
@@ -1117,8 +1297,13 @@ function TimelineRow({
       const images = attachments.filter((attachment) => attachment.kind === 'image');
       const files = attachments.filter((attachment) => attachment.kind !== 'image');
       const hasBubble = Boolean(item.text) || files.length > 0;
+      const hasContent = images.length > 0 || hasBubble;
       return (
-        <div className="tl-row tl-row--user">
+        <div
+          className={cn('tl-row tl-row--user', editing && 'is-editing')}
+          data-testid="user-message-row"
+          data-message-id={item.id}
+        >
           {images.length > 0 ? (
             <div className="tl-user-images" role="list" aria-label="图片附件">
               {images.map((attachment, index) => {
@@ -1166,7 +1351,18 @@ function TimelineRow({
               })}
             </div>
           ) : null}
-          {hasBubble ? (
+          {editing ? (
+            <UserMessageEditor
+              initialText={item.text}
+              busy={editingBusy}
+              workspaceCwd={workspaceCwd}
+              agentId={agentId}
+              agentName={agentName}
+              sessionId={sessionId}
+              onSubmit={(text, attachments) => onEditResend?.(item, text, attachments)}
+              onCancel={() => onCancelEdit?.()}
+            />
+          ) : hasBubble ? (
             <div className="tl-bubble tl-bubble--user" role="group" aria-label="我">
               {item.text ? (
                 <div className="tl-bubble__text">
@@ -1186,6 +1382,14 @@ function TimelineRow({
               ) : null}
             </div>
           ) : null}
+          {!editing && hasContent ? (
+            <UserMessageActions
+              item={item}
+              busy={actionsBusy}
+              hideEdit={hideEdit}
+              onEdit={() => onStartEdit?.(item)}
+            />
+          ) : null}
         </div>
       );
     }
@@ -1196,7 +1400,15 @@ function TimelineRow({
     case 'proactive_task':
       return <ProactiveTaskCard item={item} />;
     case 'turn_footer':
-      return <TurnFooter item={item} copyText={copyText} />;
+      return (
+        <TurnFooter
+          item={item}
+          copyText={copyText}
+          onBranch={onBranchTurn}
+          branching={branching}
+          branchDisabled={branchDisabled}
+        />
+      );
     case 'system_note':
       return (
         <div className={`tl-system tl-system--${item.tone}`} role="note">
@@ -1853,21 +2065,23 @@ function ComposerPicker({
 }
 
 function SessionComposer({
+  variant = 'default',
   draft,
   onDraftChange,
   onSend,
-  permissionMode,
+  permissionMode = 'ask',
   onPermissionChange,
-  modelValue,
+  modelValue = '',
   onModelChange,
-  effortValue,
+  effortValue = 'high',
   onEffortChange,
   onReloadModels,
   modelsState,
   running,
   cancelling,
   onCancel,
-  sendDisabled,
+  busy,
+  sendDisabled = false,
   sendTitle,
   starting,
   hint,
@@ -1876,33 +2090,39 @@ function SessionComposer({
   workspaceCwd,
   agentId,
   agentName,
-  sessionId
+  sessionId,
+  onCancelEdit
 }: {
+  variant?: 'default' | 'inline-edit';
   draft: string;
   onDraftChange: (value: string) => void;
   onSend: (text: string, attachments: SessionAttachmentInput[]) => void | boolean | Promise<void | boolean>;
-  permissionMode: PermissionMode;
-  onPermissionChange: (mode: PermissionMode) => void;
-  modelValue: string;
-  onModelChange: (modelId: string) => void;
-  effortValue: ExternalAgentEffort;
-  onEffortChange: (effort: ExternalAgentEffort) => void;
+  permissionMode?: PermissionMode;
+  onPermissionChange?: (mode: PermissionMode) => void;
+  modelValue?: string;
+  onModelChange?: (modelId: string) => void;
+  effortValue?: ExternalAgentEffort;
+  onEffortChange?: (effort: ExternalAgentEffort) => void;
   onReloadModels?: () => void;
   modelsState?: AgentModelsState;
   running?: boolean;
   cancelling?: boolean;
   onCancel?: () => void;
-  sendDisabled: boolean;
+  busy?: boolean;
+  sendDisabled?: boolean;
   sendTitle?: string;
   starting?: boolean;
   hint: string;
-  contextText: string;
-  contextTitle: string;
+  contextText?: string;
+  contextTitle?: string;
   workspaceCwd?: string | null;
   agentId?: string;
   agentName?: string;
   sessionId?: string;
+  onCancelEdit?: () => void;
 }) {
+  const inlineEdit = variant === 'inline-edit';
+  const showSettings = !inlineEdit;
   const agents = usePrototypeStore((state) => state.agents);
   const sessions = usePrototypeStore((state) => state.sessions);
   const sessionCommands = usePrototypeStore((state) =>
@@ -1921,6 +2141,7 @@ function SessionComposer({
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const paletteRef = useRef<HTMLDivElement>(null);
   const pendingCaretRef = useRef<number | null>(null);
   const suppressedRef = useRef<{ kind: 'mention' | 'slash'; start: number } | null>(null);
@@ -1929,6 +2150,7 @@ function SessionComposer({
   const mountedRef = useRef(true);
   const submitLockRef = useRef(false);
   const dragDepthRef = useRef(0);
+  const didInitialFocusRef = useRef(false);
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
@@ -1938,6 +2160,7 @@ function SessionComposer({
   const [submitting, setSubmitting] = useState(false);
   const [openPicker, setOpenPicker] = useState<ComposerPickerKind | null>(null);
   const [triggerPalette, setTriggerPalette] = useState<TriggerPaletteState | null>(null);
+  const [palettePlacement, setPalettePlacement] = useState<'above' | 'below'>('above');
   const [paletteActiveIndex, setPaletteActiveIndex] = useState(0);
   const [mentionCategory, setMentionCategory] = useState<MentionCategoryKey>('agents');
   const [workspaceFilesReloadToken, setWorkspaceFilesReloadToken] = useState(0);
@@ -1956,6 +2179,29 @@ function SessionComposer({
       mountedRef.current = false;
     };
   }, []);
+
+  useLayoutEffect(() => {
+    if (!inlineEdit || didInitialFocusRef.current) return;
+    const element = inputRef.current;
+    if (!element) return;
+    didInitialFocusRef.current = true;
+    element.focus();
+    const end = element.value.length;
+    element.setSelectionRange(end, end);
+  }, [inlineEdit]);
+
+  useLayoutEffect(() => {
+    if (!triggerPalette || !inlineEdit) return;
+    const root = rootRef.current;
+    if (!root) return;
+    const rect = root.getBoundingClientRect();
+    const clip = root.closest('.timeline')?.getBoundingClientRect();
+    const topLimit = clip ? Math.max(clip.top, 0) : 0;
+    const bottomLimit = clip ? Math.min(clip.bottom, window.innerHeight) : window.innerHeight;
+    const spaceAbove = rect.top - topLimit;
+    const spaceBelow = bottomLimit - rect.bottom;
+    setPalettePlacement(spaceBelow > spaceAbove ? 'below' : 'above');
+  }, [triggerPalette, inlineEdit]);
 
   const permissionMeta = PERMISSION_MODE_OPTIONS.find((option) => option.value === permissionMode);
   const permissionLabel = permissionMeta?.label ?? permissionMode;
@@ -2376,7 +2622,7 @@ function SessionComposer({
   const outgoingLength = draft.length;
   const tooLong = outgoingLength > COMPOSER_MAX_MESSAGE_LENGTH;
   const isEmpty = draft.trim().length === 0 && attachments.length === 0;
-  const sending = Boolean(starting || submitting);
+  const sending = Boolean(starting || submitting || busy);
   const disabled = Boolean(sendDisabled || sending || isEmpty || tooLong);
   const actionState: 'sending' | 'stop' | 'send' = sending ? 'sending' : running ? 'stop' : 'send';
 
@@ -2625,20 +2871,20 @@ function SessionComposer({
   const handlePermissionSelect = (id: string) => {
     const mode = id as PermissionMode;
     if (mode !== permissionMode) {
-      onPermissionChange(mode);
+      onPermissionChange?.(mode);
     }
   };
 
   const handleModelSelect = (id: string) => {
     if (id && id !== modelValue) {
-      onModelChange(id);
+      onModelChange?.(id);
     }
   };
 
   const handleEffortSelect = (id: string) => {
     const next = id as ExternalAgentEffort;
     if (next !== effortValue) {
-      onEffortChange(next);
+      onEffortChange?.(next);
     }
   };
 
@@ -2893,6 +3139,14 @@ function SessionComposer({
         }
       }
     }
+    if (event.key === 'Escape' && inlineEdit) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!sending) {
+        onCancelEdit?.();
+      }
+      return;
+    }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       handleSubmit();
@@ -2901,7 +3155,15 @@ function SessionComposer({
 
   return (
     <div
-      className={cn('composer composer--card', dragActive && 'is-dragging')}
+      ref={rootRef}
+      className={cn(
+        'composer composer--card',
+        inlineEdit && 'composer--inline-edit tl-user-editor',
+        dragActive && 'is-dragging'
+      )}
+      data-testid={inlineEdit ? 'user-message-editor' : undefined}
+      data-busy={inlineEdit && busy ? 'true' : undefined}
+      data-palette-placement={inlineEdit ? palettePlacement : undefined}
       onDragEnter={handleComposerDragEnter}
       onDragOver={handleComposerDragOver}
       onDragLeave={handleComposerDragLeave}
@@ -3205,8 +3467,10 @@ function SessionComposer({
               closeTriggerPalette();
             }
           }}
-          placeholder="输入消息 · / 查命令，@ 添加上下文"
-          aria-label="发送消息"
+          placeholder={
+            inlineEdit ? '编辑消息 · / 查命令，@ 添加上下文' : '输入消息 · / 查命令，@ 添加上下文'
+          }
+          aria-label={inlineEdit ? '编辑消息' : '发送消息'}
           aria-autocomplete="list"
           aria-haspopup="listbox"
           aria-expanded={triggerPalette ? true : undefined}
@@ -3238,90 +3502,117 @@ function SessionComposer({
           >
             <Paperclip size={15} aria-hidden="true" />
           </button>
-          <ComposerPicker
-            kind="perm"
-            mode={permissionMode}
-            ariaLabel="会话权限模式"
-            triggerTitle={`本次任务对话的权限选项：${PERMISSION_MODE_LABEL[permissionMode]}`}
-            triggerIcon={
-              <ShieldCheck size={13} className="composer__select-icon" aria-hidden="true" />
-            }
-            triggerLabel={permissionLabel}
-            open={openPicker === 'perm'}
-            onOpenChange={(next) => handlePickerOpenChange('perm', next)}
-            listboxId={permissionListboxId}
-            listboxLabel="权限模式"
-            options={permissionOptions}
-            onSelect={handlePermissionSelect}
-          />
+          {showSettings ? (
+            <ComposerPicker
+              kind="perm"
+              mode={permissionMode}
+              ariaLabel="会话权限模式"
+              triggerTitle={`本次任务对话的权限选项：${PERMISSION_MODE_LABEL[permissionMode]}`}
+              triggerIcon={
+                <ShieldCheck size={13} className="composer__select-icon" aria-hidden="true" />
+              }
+              triggerLabel={permissionLabel}
+              open={openPicker === 'perm'}
+              onOpenChange={(next) => handlePickerOpenChange('perm', next)}
+              listboxId={permissionListboxId}
+              listboxLabel="权限模式"
+              options={permissionOptions}
+              onSelect={handlePermissionSelect}
+            />
+          ) : null}
         </div>
         <div className="composer__tools">
-          <ComposerPicker
-            kind="model"
-            ariaLabel="选择模型"
-            triggerTitle={modelError ? `模型加载失败：${modelError}` : '当前模型'}
-            triggerIcon={<Sparkles size={13} className="composer__select-icon" aria-hidden="true" />}
-            triggerLabel={modelLabel}
-            mono
-            disabled={modelPickerDisabled}
-            open={openPicker === 'model'}
-            onOpenChange={(next) => handlePickerOpenChange('model', next)}
-            listboxId={modelListboxId}
-            listboxLabel="选择模型"
-            options={modelOptions}
-            onSelect={handleModelSelect}
-            loading={modelLoading}
-            loadingText="正在加载模型列表…"
-            errorText={modelError}
-            onRetry={onReloadModels}
-            emptyText="暂无可选模型，将使用默认模型"
-          />
-          <ComposerPicker
-            kind="effort"
-            ariaLabel="选择思考强度"
-            triggerTitle={`当前思考强度：${effortLabel}`}
-            triggerIcon={<Gauge size={13} className="composer__select-icon" aria-hidden="true" />}
-            triggerLabel={effortLabel}
-            open={openPicker === 'effort'}
-            onOpenChange={(next) => handlePickerOpenChange('effort', next)}
-            listboxId={effortListboxId}
-            listboxLabel="思考强度"
-            options={effortOptions}
-            onSelect={handleEffortSelect}
-          />
-          <button
-            type="button"
-            className={cn(actionState === 'stop' ? 'composer__stop' : 'composer__send')}
-            data-state={actionState}
-            data-testid={actionState === 'stop' ? 'cancel-turn' : 'composer-send'}
-            aria-label={actionState === 'sending' ? '发送中' : actionState === 'stop' ? '停止' : '发送'}
-            aria-busy={actionState === 'sending' ? true : undefined}
-            title={
-              actionState === 'sending'
-                ? '正在启动并发送…'
-                : actionState === 'stop'
-                  ? '停止当前回合'
-                  : tooLong
-                    ? '消息超出 20000 字符限制'
-                    : (sendTitle ?? '发送（Enter）')
-            }
-            onClick={actionState === 'stop' ? onCancel : handleSubmit}
-            disabled={
-              actionState === 'sending'
-                ? true
-                : actionState === 'stop'
-                  ? Boolean(cancelling)
-                  : disabled
-            }
-          >
-            {actionState === 'sending' ? (
-              <LoaderCircle size={16} className="spin" aria-hidden="true" />
-            ) : actionState === 'stop' ? (
-              <Square size={11} fill="currentColor" aria-hidden="true" />
-            ) : (
-              <ArrowUp size={16} aria-hidden="true" />
-            )}
-          </button>
+          {showSettings ? (
+            <>
+              <ComposerPicker
+                kind="model"
+                ariaLabel="选择模型"
+                triggerTitle={modelError ? `模型加载失败：${modelError}` : '当前模型'}
+                triggerIcon={<Sparkles size={13} className="composer__select-icon" aria-hidden="true" />}
+                triggerLabel={modelLabel}
+                mono
+                disabled={modelPickerDisabled}
+                open={openPicker === 'model'}
+                onOpenChange={(next) => handlePickerOpenChange('model', next)}
+                listboxId={modelListboxId}
+                listboxLabel="选择模型"
+                options={modelOptions}
+                onSelect={handleModelSelect}
+                loading={modelLoading}
+                loadingText="正在加载模型列表…"
+                errorText={modelError}
+                onRetry={onReloadModels}
+                emptyText="暂无可选模型，将使用默认模型"
+              />
+              <ComposerPicker
+                kind="effort"
+                ariaLabel="选择思考强度"
+                triggerTitle={`当前思考强度：${effortLabel}`}
+                triggerIcon={<Gauge size={13} className="composer__select-icon" aria-hidden="true" />}
+                triggerLabel={effortLabel}
+                open={openPicker === 'effort'}
+                onOpenChange={(next) => handlePickerOpenChange('effort', next)}
+                listboxId={effortListboxId}
+                listboxLabel="思考强度"
+                options={effortOptions}
+                onSelect={handleEffortSelect}
+              />
+              <button
+                type="button"
+                className={cn(actionState === 'stop' ? 'composer__stop' : 'composer__send')}
+                data-state={actionState}
+                data-testid={actionState === 'stop' ? 'cancel-turn' : 'composer-send'}
+                aria-label={actionState === 'sending' ? '发送中' : actionState === 'stop' ? '停止' : '发送'}
+                aria-busy={actionState === 'sending' ? true : undefined}
+                title={
+                  actionState === 'sending'
+                    ? '正在启动并发送…'
+                    : actionState === 'stop'
+                      ? '停止当前回合'
+                      : tooLong
+                        ? '消息超出 20000 字符限制'
+                        : (sendTitle ?? '发送（Enter）')
+                }
+                onClick={actionState === 'stop' ? onCancel : handleSubmit}
+                disabled={
+                  actionState === 'sending'
+                    ? true
+                    : actionState === 'stop'
+                      ? Boolean(cancelling)
+                      : disabled
+                }
+              >
+                {actionState === 'sending' ? (
+                  <LoaderCircle size={16} className="spin" aria-hidden="true" />
+                ) : actionState === 'stop' ? (
+                  <Square size={11} fill="currentColor" aria-hidden="true" />
+                ) : (
+                  <ArrowUp size={16} aria-hidden="true" />
+                )}
+              </button>
+            </>
+          ) : (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={sending}
+                onClick={() => onCancelEdit?.()}
+              >
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                data-testid="resend-edited-message"
+                title={tooLong ? '消息超出 20000 字符限制' : '重新发送（Enter）'}
+                disabled={disabled}
+                onClick={() => void handleSubmit()}
+              >
+                {sending ? '正在发送…' : '重新发送'}
+              </Button>
+            </>
+          )}
         </div>
       </div>
       <div className="composer__foot">
@@ -3330,9 +3621,11 @@ function SessionComposer({
           本地
         </span>
         <span className="composer__hint">{hint}</span>
-        <span className="composer__context" title={contextTitle}>
-          {starting ? '创建中…' : contextText}
-        </span>
+        {contextText ? (
+          <span className="composer__context" title={contextTitle}>
+            {starting ? '创建中…' : contextText}
+          </span>
+        ) : null}
       </div>
       <AttachmentPreviewDialog
         attachment={previewAttachment}
@@ -3425,6 +3718,9 @@ function SessionCenter({
   const [removeConfirm, setRemoveConfirm] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<TimelineAttachment | null>(null);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [resendingMessageId, setResendingMessageId] = useState<string | null>(null);
+  const [branchingTurnId, setBranchingTurnId] = useState<string | null>(null);
 
   const sessionsApi = store.liveMode && typeof window !== 'undefined' ? window.api?.sessions : undefined;
   const importState = session.importState;
@@ -3486,6 +3782,7 @@ function SessionCenter({
           return item;
         });
   const turnCopyTexts = buildTurnCopyTexts(timeline);
+  const firstUserMessageId = timeline.find((entry) => entry.kind === 'user_message')?.id;
   const statusMeta = SESSION_STATUS_META[session.status];
   const usage = session.usage;
   const contextRatio =
@@ -3629,6 +3926,66 @@ function SessionCenter({
     scrollToTimelineLatest('auto');
     setDraft('');
     return store.sendMessage(session.id, text, attachments);
+  };
+
+  const handleBranchFromTurn = async (footer: TurnFooterItem) => {
+    if (branchingTurnId || resendingMessageId) return;
+    const nodeIndex = timeline.findIndex((item) => item.id === footer.id);
+    if (nodeIndex < 0) return;
+    setBranchingTurnId(footer.id);
+    try {
+      const prompt = buildBranchPrompt({
+        sourceSessionId: session.id,
+        sourceTitle: session.title,
+        timeline,
+        nodeIndex,
+        ...(footer.timeLabel ? { nodeLabel: footer.timeLabel } : {})
+      });
+      const newSessionId = await store.createBranchSession({
+        sourceSessionId: session.id,
+        prompt,
+        title: deriveBranchTitle(session.title),
+        description: `基于会话「${session.title}」的分支节点创建`
+      });
+      if (!newSessionId) return;
+      store.pushToast('已基于当前节点创建新的分支任务', 'success');
+      navigate(`/sessions?session=${encodeURIComponent(newSessionId)}`, { replace: true });
+    } finally {
+      setBranchingTurnId(null);
+    }
+  };
+
+  const handleEditResend = async (
+    item: UserMessageItem,
+    text: string,
+    attachments: SessionAttachmentInput[] = []
+  ): Promise<boolean> => {
+    if (branchingTurnId || resendingMessageId) return false;
+    const edited = text.trim();
+    if (!edited && attachments.length === 0) return false;
+    const messageIndex = timeline.findIndex(
+      (entry) => entry.kind === 'user_message' && entry.id === item.id
+    );
+    if (messageIndex < 0) return false;
+    const userMessageOrdinal = timeline
+      .slice(0, messageIndex)
+      .filter((entry) => entry.kind === 'user_message').length;
+    if (userMessageOrdinal <= 0) return false;
+    setResendingMessageId(item.id);
+    try {
+      const ok = await store.editResendMessage(
+        session.id,
+        userMessageOrdinal,
+        edited,
+        attachments
+      );
+      if (!ok) return false;
+      setEditingMessageId(null);
+      store.pushToast('已重新发送编辑后的消息', 'success');
+      return true;
+    } finally {
+      setResendingMessageId(null);
+    }
   };
 
   const handleRecover = async () => {
@@ -3922,8 +4279,27 @@ function SessionCenter({
                     item={block.item}
                     mentionTokens={mentionTokens}
                     sessionId={session.id}
+                    workspaceCwd={session.cwd}
+                    agentId={session.agentId}
+                    agentName={agent?.name}
                     copyText={block.item.kind === 'turn_footer' ? (turnCopyTexts.get(block.item.id) ?? '') : undefined}
                     onPreviewAttachment={(attachment) => setPreviewAttachment(attachment)}
+                    editing={
+                      block.item.kind === 'user_message' && editingMessageId === block.item.id
+                    }
+                    editingBusy={
+                      block.item.kind === 'user_message' && resendingMessageId === block.item.id
+                    }
+                    actionsBusy={Boolean(resendingMessageId || branchingTurnId || editingMessageId)}
+                    hideEdit={block.item.kind === 'user_message' && block.item.id === firstUserMessageId}
+                    onStartEdit={(item) => setEditingMessageId(item.id)}
+                    onCancelEdit={() => setEditingMessageId(null)}
+                    onEditResend={handleEditResend}
+                    onBranchTurn={handleBranchFromTurn}
+                    branching={
+                      block.item.kind === 'turn_footer' && branchingTurnId === block.item.id
+                    }
+                    branchDisabled={Boolean(branchingTurnId || resendingMessageId)}
                   />
                 );
               }

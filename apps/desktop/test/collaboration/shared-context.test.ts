@@ -5,6 +5,7 @@ import {
 } from '@cotask/core';
 import {
   CURRENT_REQUEST_HEADER,
+  buildEditResendContextPreamble,
   buildSharedContextPreamble,
   buildSharedSessionPrompt,
   currentRequestBody,
@@ -216,5 +217,43 @@ describe('buildSharedSessionPrompt', () => {
     const body = '说明：\n【当前请求】\n示例正文';
     const prompt = buildSharedSessionPrompt({ ...baseInput, events: [], body });
     expect(currentRequestBody(prompt)).toBe('示例正文');
+  });
+});
+
+describe('buildEditResendContextPreamble', () => {
+  it('includes the prior dialogue and ends with the request marker', () => {
+    const preamble = buildEditResendContextPreamble({
+      sessionTitle: '测试会话',
+      events: [
+        event(1, 'message.completed', { role: 'user', messageId: 'u1', text: '第一问' }),
+        event(2, 'message.completed', { role: 'agent', messageId: 'a1', text: '第一答' })
+      ],
+      requestText: '编辑后的第二问'
+    });
+    expect(preamble).toContain('# CoTask 会话上下文');
+    expect(preamble).toContain('会话：测试会话');
+    expect(preamble).toContain('[用户] 第一问');
+    expect(preamble).toContain('[助手] 第一答');
+    expect(preamble.endsWith(`${CURRENT_REQUEST_HEADER}\n`)).toBe(true);
+    expect(preamble).not.toContain('编辑后的第二问');
+  });
+
+  it('ignores events discarded by session.rewound markers', () => {
+    const preamble = buildEditResendContextPreamble({
+      events: [
+        event(1, 'message.completed', { role: 'user', messageId: 'u1', text: '第一问' }),
+        event(2, 'message.completed', { role: 'agent', messageId: 'a1', text: '第一答' }),
+        event(3, 'message.completed', { role: 'user', messageId: 'u2', text: '旧问题' }),
+        event(4, 'message.completed', { role: 'agent', messageId: 'a2', text: '旧回答' }),
+        event(5, 'session.rewound', { fromSeq: 3 }),
+        event(6, 'message.completed', { role: 'user', messageId: 'u3', text: '新问题' }),
+        event(7, 'message.completed', { role: 'agent', messageId: 'a3', text: '新回答' })
+      ],
+      requestText: '再编辑'
+    });
+    expect(preamble).toContain('第一问');
+    expect(preamble).toContain('新问题');
+    expect(preamble).not.toContain('旧问题');
+    expect(preamble).not.toContain('旧回答');
   });
 });

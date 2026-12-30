@@ -214,6 +214,7 @@ describe('renderer: mapSessionEvents', () => {
       kind: 'user_message',
       id: 'user:0:u1',
       text: '',
+      createdAt: '2026-12-28T01:00:01.000Z',
       attachments: [
         {
           kind: 'image',
@@ -225,6 +226,20 @@ describe('renderer: mapSessionEvents', () => {
         { kind: 'text', name: 'notes.txt', mimeType: 'text/plain', size: 13, textPreview: '附件正文' }
       ]
     });
+  });
+
+  it('records user message timestamps from the earliest event and completion', () => {
+    const timeline = mapSessionEvents('s_live', [
+      event(1, 'message.delta', { role: 'user', messageId: 'u-delta', delta: '流式' }),
+      event(2, 'message.delta', { role: 'user', messageId: 'u-delta', delta: '消息' }),
+      event(3, 'message.completed', { role: 'user', messageId: 'u-delta', text: '流式消息' }),
+      event(4, 'message.completed', { role: 'user', messageId: 'u-complete', text: '完成消息' })
+    ]);
+    const users = timeline.filter((item) => item.kind === 'user_message');
+    expect(users.map((item) => [item.text, item.createdAt])).toEqual([
+      ['流式消息', '2026-12-28T01:00:01.000Z'],
+      ['完成消息', '2026-12-28T01:00:04.000Z']
+    ]);
   });
 
   it('extracts the latest agent-advertised commands from session events', () => {
@@ -424,5 +439,43 @@ describe('renderer: mapSessionEvents', () => {
     expect(timeline.some((item) => item.kind === 'system_note')).toBe(false);
     expect(timeline.map((item) => item.kind)).toEqual(['user_message', 'tool_call', 'agent_message']);
     expect(timeline[1]).toMatchObject({ kind: 'tool_call', status: 'failed' });
+  });
+
+  it('rewinds turns on session.rewound and keeps new-turn IDs isolated from the kept prefix', () => {
+    const timeline = mapSessionEvents('s_live', [
+      event(1, 'message.completed', { role: 'user', messageId: 'u1', text: '第一问' }),
+      event(2, 'message.delta', { role: 'agent', messageId: 'm1', delta: '第一答' }),
+      event(3, 'message.completed', { role: 'agent', messageId: 'm1' }),
+      event(4, 'tool_call.upsert', { toolCallId: 'mock-tool-1', title: '记录 mock 请求', status: 'completed' }),
+      event(5, 'turn.completed', { turnId: 'turn-1', stopReason: 'end_turn', durationMs: 100 }),
+      event(6, 'message.completed', { role: 'user', messageId: 'u2', text: '第二问' }),
+      event(7, 'message.delta', { role: 'agent', messageId: 'm2', delta: '第二答' }),
+      event(8, 'message.completed', { role: 'agent', messageId: 'm2' }),
+      event(9, 'tool_call.upsert', { toolCallId: 'mock-tool-2', title: '记录 mock 请求', status: 'completed' }),
+      event(10, 'turn.completed', { turnId: 'turn-2', stopReason: 'end_turn', durationMs: 100 }),
+      event(11, 'session.rewound', { fromSeq: 6 }),
+      event(12, 'message.completed', { role: 'user', messageId: 'u3', text: '编辑后的第二问' }),
+      event(13, 'message.delta', { role: 'agent', messageId: 'm1', delta: '新回答' }),
+      event(14, 'message.completed', { role: 'agent', messageId: 'm1' }),
+      event(15, 'tool_call.upsert', {
+        toolCallId: 'mock-tool-1',
+        title: '记录 mock 请求',
+        rawInput: { text: '编辑后的第二问' },
+        status: 'completed'
+      }),
+      event(16, 'turn.completed', { turnId: 'turn-1', stopReason: 'end_turn', durationMs: 100 })
+    ]);
+    expect(
+      timeline.filter((item) => item.kind === 'user_message').map((item) => item.text)
+    ).toEqual(['第一问', '编辑后的第二问']);
+    expect(
+      timeline.filter((item) => item.kind === 'agent_message').map((item) => item.text)
+    ).toEqual(['第一答', '新回答']);
+    expect(timeline.filter((item) => item.kind === 'turn_footer')).toHaveLength(2);
+    const tools = timeline.filter((item) => item.kind === 'tool_call');
+    expect(tools).toHaveLength(2);
+    expect(new Set(tools.map((item) => item.id)).size).toBe(2);
+    expect(tools[0]?.params).toBeUndefined();
+    expect(tools[1]?.params).toContain('编辑后的第二问');
   });
 });

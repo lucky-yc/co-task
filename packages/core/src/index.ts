@@ -250,6 +250,7 @@ export {
   sessionAttachmentKindSchema,
   sessionAttachmentMetaSchema,
   sessionDtoSchema,
+  sessionEditResendInputSchema,
   sessionGetInputSchema,
   sessionIdInputSchema,
   sessionImportStateSchema,
@@ -267,6 +268,7 @@ export {
   type SessionAttachmentKind,
   type SessionAttachmentMeta,
   type SessionDto,
+  type SessionEditResendInput,
   type SessionIdInput,
   type SessionImportStateDto,
   type SessionOrigin,
@@ -416,6 +418,8 @@ export {
 } from './drafts.js';
 
 export {
+  applySessionRewinds,
+  applySessionRewindsWithEpoch,
   permissionRequestProjectionId,
   parseSessionEventEnvelope,
   parseSessionEventInput,
@@ -432,6 +436,7 @@ export {
   transcriptItemId,
   type PermissionOption,
   type PermissionRequestProjection,
+  type RewoundSessionEvent,
   type SessionEventEnvelope,
   type SessionEventInput,
   type SessionEventOrigin,

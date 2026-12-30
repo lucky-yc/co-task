@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  applySessionRewinds,
   defaultSessionImportState,
   reduceSessionEvents,
   type AgentDto,
@@ -3249,5 +3250,56 @@ describe('external agent collaboration', () => {
     await waitForSessionSettled(h, session.id, 3, 'follow-up ping after cancel');
     expect(h.store.getSession(session.id)?.status).toBe('idle');
     expect(taskOf(h, session.taskId ?? undefined)?.status).toBe('waiting_acceptance');
+  }, 45000);
+
+  it('rewrites a non-first user message in place and replaces later turns', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    const promptLog = path.join(h.tempRoot, 'prompts.jsonl');
+    await withMockEnv({ MOCK_ACP_PROMPT_LOG: promptLog }, async () => {
+      const session = await startSession(h, { prompt: '阿尔法' });
+      await waitForSessionSettled(h, session.id, 1, 'first turn');
+      await h.manager.sendMessage(session.id, '贝塔');
+      await waitForSessionSettled(h, session.id, 2, 'second turn');
+      await h.manager.sendMessage(session.id, '伽马');
+      await waitForSessionSettled(h, session.id, 3, 'third turn');
+
+      const resent = await h.manager.editResendMessage(session.id, {
+        userMessageOrdinal: 1,
+        text: '德尔塔'
+      });
+      expect(resent.status).toBe('active');
+      await waitForSessionSettled(h, session.id, 4, 'rewritten turn');
+
+      const visible = applySessionRewinds(h.store.eventsOf(session.id));
+      const userTexts = visible
+        .filter((event) => event.type === 'message.completed')
+        .map((event) => event.payload as { role?: string; text?: string })
+        .filter((payload) => payload.role === 'user')
+        .map((payload) => payload.text);
+      expect(userTexts).toEqual(['阿尔法', '德尔塔']);
+      const agentTexts = visible
+        .filter((event) => event.type === 'message.delta')
+        .map((event) => event.payload as { role?: string; delta?: string })
+        .filter((payload) => payload.role === 'agent')
+        .map((payload) => payload.delta ?? '')
+        .join('');
+      expect(agentTexts).toContain('德尔塔');
+      expect(agentTexts).not.toContain('贝塔');
+      expect(agentTexts).not.toContain('伽马');
+      expect(h.store.eventsOf(session.id).some((event) => event.type === 'session.rewound')).toBe(true);
+
+      const rewrittenPrompt = readPromptLog(promptLog).find(
+        (entry) => entry.requestText.trim() === '德尔塔'
+      );
+      expect(rewrittenPrompt?.prompt).toContain('# CoTask 会话上下文');
+      expect(rewrittenPrompt?.prompt).toContain('[用户] 阿尔法');
+      expect(rewrittenPrompt?.prompt).toContain('[助手]');
+      expect(rewrittenPrompt?.prompt).not.toContain('贝塔');
+      expect(rewrittenPrompt?.prompt).not.toContain('伽马');
+
+      await expect(
+        h.manager.editResendMessage(session.id, { userMessageOrdinal: 0, text: '改首条' })
+      ).rejects.toMatchObject({ code: 'CONFLICT' });
+    });
   }, 45000);
 });

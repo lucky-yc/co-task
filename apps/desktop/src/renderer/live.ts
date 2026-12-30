@@ -1,4 +1,8 @@
-import { sessionEventPayloadSchemas } from '@cotask/core';
+import {
+  applySessionRewinds,
+  applySessionRewindsWithEpoch,
+  sessionEventPayloadSchemas
+} from '@cotask/core';
 import type {
   AgentCommand,
   AgentDto,
@@ -785,10 +789,6 @@ function agentScope(agentId: string | undefined): string {
   return agentId ? `${agentId}:` : '';
 }
 
-function sortEvents(events: SessionEventEnvelope[]): SessionEventEnvelope[] {
-  return [...events].sort((a, b) => a.seq - b.seq || a.eventId.localeCompare(b.eventId));
-}
-
 const THOUGHT_INDEPENDENT_EVENTS = new Set<string>([
   'thought.delta',
   'thought.completed',
@@ -824,7 +824,7 @@ function mapAttachmentMeta(attachment: {
  */
 export function extractSessionCommands(events: SessionEventEnvelope[]): AgentCommand[] | null {
   let latest: AgentCommand[] | null = null;
-  for (const event of sortEvents(events)) {
+  for (const event of applySessionRewinds(events)) {
     if (event.type !== 'session.commands_updated') continue;
     const parsed = payloadOf(event, 'session.commands_updated');
     if (parsed) latest = parsed.commands;
@@ -850,7 +850,8 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
     }
     streamingThoughtIds.clear();
   };
-  for (const event of sortEvents(events)) {
+  for (const { event, epoch } of applySessionRewindsWithEpoch(events)) {
+    const scoped = (raw: string): string => (epoch > 0 ? `${epoch}:${raw}` : raw);
     if (!THOUGHT_INDEPENDENT_EVENTS.has(event.type)) {
       clearStreamingThoughts();
     }
@@ -862,12 +863,16 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         if (isUser) beginUserTurn();
         else turnHadAssistantContent = true;
         const id = isUser
-          ? `user:${turnScope}:${p.messageId}`
-          : `agent:${turnScope}:${agentScope(p.agentId)}${p.messageId}`;
+          ? scoped(`user:${turnScope}:${p.messageId}`)
+          : scoped(`agent:${turnScope}:${agentScope(p.agentId)}${p.messageId}`);
         if (isUser) {
           const existing = asKind(map.get(id), 'user_message');
-          if (existing) existing.text += p.delta;
-          else map.set(id, { kind: 'user_message', id, text: p.delta });
+          if (existing) {
+            existing.text += p.delta;
+            if (!existing.createdAt) existing.createdAt = event.createdAt;
+          } else {
+            map.set(id, { kind: 'user_message', id, text: p.delta, createdAt: event.createdAt });
+          }
         } else {
           const existing = asKind(map.get(id), 'agent_message');
           if (existing) {
@@ -892,7 +897,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         if (!p) break;
         if (p.role === 'user') {
           beginUserTurn();
-          const id = `user:${turnScope}:${p.messageId}`;
+          const id = scoped(`user:${turnScope}:${p.messageId}`);
           const existing = asKind(map.get(id), 'user_message');
           const attachments = p.attachments;
           if (existing) {
@@ -900,11 +905,13 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
             if (attachments && attachments.length > 0) {
               existing.attachments = attachments.map(mapAttachmentMeta);
             }
+            if (!existing.createdAt) existing.createdAt = event.createdAt;
           } else {
             map.set(id, {
               kind: 'user_message',
               id,
               text: p.text ?? '',
+              createdAt: event.createdAt,
               ...(attachments && attachments.length > 0
                 ? {
                     attachments: attachments.map(mapAttachmentMeta)
@@ -914,7 +921,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
           }
         } else {
           turnHadAssistantContent = true;
-          const id = `agent:${turnScope}:${agentScope(p.agentId)}${p.messageId}`;
+          const id = scoped(`agent:${turnScope}:${agentScope(p.agentId)}${p.messageId}`);
           const existing = asKind(map.get(id), 'agent_message');
           if (existing) {
             if (p.text !== undefined) existing.text = p.text;
@@ -940,7 +947,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         if (!p) break;
         turnHadAssistantContent = true;
         const streaming = event.origin === 'acp_live';
-        const id = `thought:${turnScope}:${agentScope(p.agentId)}${p.messageId}`;
+        const id = scoped(`thought:${turnScope}:${agentScope(p.agentId)}${p.messageId}`);
         const existing = asKind(map.get(id), 'thought');
         if (existing) {
           existing.text += p.delta;
@@ -965,7 +972,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         const p = payloadOf(event, 'thought.completed');
         if (!p) break;
         turnHadAssistantContent = true;
-        const id = `thought:${turnScope}:${agentScope(p.agentId)}${p.messageId}`;
+        const id = scoped(`thought:${turnScope}:${agentScope(p.agentId)}${p.messageId}`);
         const existing = asKind(map.get(id), 'thought');
         if (existing) {
           if (p.text !== undefined) existing.text = p.text;
@@ -989,7 +996,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         const p = payloadOf(event, 'tool_call.upsert');
         if (!p) break;
         turnHadAssistantContent = true;
-        const id = p.agentId ? `${p.agentId}:${p.toolCallId}` : p.toolCallId;
+        const id = scoped(p.agentId ? `${p.agentId}:${p.toolCallId}` : p.toolCallId);
         upsertToolCall(map, id, (existing) => {
           const tool = existing?.tool ?? mapToolName(p.kind, p.name);
           const title =
@@ -1037,7 +1044,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         const p = payloadOf(event, 'plan.updated');
         if (!p) break;
         turnHadAssistantContent = true;
-        const planId = p.agentId ? `plan:${p.agentId}` : 'plan';
+        const planId = scoped(p.agentId ? `plan:${p.agentId}` : 'plan');
         map.set(planId, {
           kind: 'plan',
           id: planId,
@@ -1051,7 +1058,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         const p = payloadOf(event, 'permission.requested');
         if (!p) break;
         turnHadAssistantContent = true;
-        const id = p.requestId;
+        const id = scoped(p.requestId);
         const existing = asKind(map.get(id), 'permission_request');
         map.set(id, {
           kind: 'permission_request',
@@ -1070,14 +1077,14 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
       case 'permission.resolved': {
         const p = payloadOf(event, 'permission.resolved');
         if (!p) break;
-        map.delete(p.requestId);
+        map.delete(scoped(p.requestId));
         break;
       }
       case 'fs.read': {
         const p = payloadOf(event, 'fs.read');
         if (!p) break;
         turnHadAssistantContent = true;
-        const id = `${p.requestId}:read`;
+        const id = scoped(`${p.requestId}:read`);
         const allowed = p.status === 'allowed';
         map.set(id, {
           kind: 'tool_call',
@@ -1102,7 +1109,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         const p = payloadOf(event, 'fs.write');
         if (!p) break;
         turnHadAssistantContent = true;
-        const id = `${p.requestId}:write`;
+        const id = scoped(`${p.requestId}:write`);
         const allowed = p.status === 'allowed';
         map.set(id, {
           kind: 'tool_call',
@@ -1137,9 +1144,10 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
           args: p.args,
           ...(p.cwd ? { cwd: p.cwd } : {})
         });
-        upsertToolCall(map, p.terminalId, (existing) => ({
+        const id = scoped(p.terminalId);
+        upsertToolCall(map, id, (existing) => ({
           kind: 'tool_call',
-          id: p.terminalId,
+          id,
           tool: 'terminal_exec',
           ...(existing ? attributionFields(existing) : {}),
           ...attributionFields(p),
@@ -1155,15 +1163,16 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         const p = payloadOf(event, 'terminal.output');
         if (!p) break;
         turnHadAssistantContent = true;
-        const existing = asKind(map.get(p.terminalId), 'tool_call');
+        const id = scoped(p.terminalId);
+        const existing = asKind(map.get(id), 'tool_call');
         if (existing) {
           existing.output = `${existing.output ?? ''}${p.output}`;
           if (p.agentId !== undefined) existing.agentId = p.agentId;
           if (p.agentName !== undefined) existing.agentName = p.agentName;
         } else {
-          map.set(p.terminalId, {
+          map.set(id, {
             kind: 'tool_call',
-            id: p.terminalId,
+            id,
             tool: 'terminal_exec',
             ...attributionFields(p),
             title: '终端',
@@ -1188,9 +1197,10 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         const line = noExitInfo
           ? '命令已结束（未返回退出码）'
           : `退出码：${exitLabel}${p.signal && p.exitCode !== null ? `（${p.signal}）` : ''}`;
-        upsertToolCall(map, p.terminalId, (existing) => ({
+        const id = scoped(p.terminalId);
+        upsertToolCall(map, id, (existing) => ({
           kind: 'tool_call',
-          id: p.terminalId,
+          id,
           tool: 'terminal_exec',
           ...(existing ? attributionFields(existing) : {}),
           ...attributionFields(p),
@@ -1206,7 +1216,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         const p = payloadOf(event, 'proactive.task');
         if (!p) break;
         turnHadAssistantContent = true;
-        const id = `proactive:${p.auditId}`;
+        const id = scoped(`proactive:${p.auditId}`);
         const existing = asKind(map.get(id), 'proactive_task');
         map.set(id, {
           kind: 'proactive_task',
@@ -1226,7 +1236,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
       case 'delegation.requested': {
         const p = payloadOf(event, 'delegation.requested');
         if (!p) break;
-        const id = `delegation:${p.delegationId}`;
+        const id = scoped(`delegation:${p.delegationId}`);
         const existing = asKind(map.get(id), 'delegation');
         map.set(id, {
           kind: 'delegation',
@@ -1245,7 +1255,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
       case 'delegation.completed': {
         const p = payloadOf(event, 'delegation.completed');
         if (!p) break;
-        const id = `delegation:${p.delegationId}`;
+        const id = scoped(`delegation:${p.delegationId}`);
         const existing = asKind(map.get(id), 'delegation');
         const fromAgentId = p.fromAgentId ?? existing?.fromAgentId;
         const fromAgentName = p.fromAgentName ?? existing?.fromAgentName;
@@ -1278,7 +1288,7 @@ export function mapSessionEvents(sessionId: string, events: SessionEventEnvelope
         const p = payloadOf(event, 'turn.completed');
         if (!p) break;
         closeDanglingToolCalls(map);
-        const id = `turn:${p.turnId ?? event.eventId}`;
+        const id = scoped(`turn:${p.turnId ?? event.eventId}`);
         const tokenSummary = p.tokenSummary ?? null;
         const timeLabel = formatTimestampLabel(event.createdAt);
         map.set(id, {

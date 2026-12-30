@@ -100,6 +100,14 @@ export interface StartSessionOptions {
   effort?: ExternalAgentEffort;
 }
 
+export interface BranchSessionOptions {
+  sourceSessionId: string;
+  /** Initial prompt carrying the branch context; sent to the new session's agent. */
+  prompt: string;
+  title?: string;
+  description?: string;
+}
+
 export interface AgentModelOption {
   modelId: string;
   name: string;
@@ -217,7 +225,14 @@ export interface PrototypeState {
     text: string,
     attachments?: SessionAttachmentInput[]
   ) => Promise<void>;
+  editResendMessage: (
+    sessionId: string,
+    userMessageOrdinal: number,
+    text: string,
+    attachments?: SessionAttachmentInput[]
+  ) => Promise<boolean>;
   startSession: (agentId: string, options?: StartSessionOptions) => Promise<string>;
+  createBranchSession: (options: BranchSessionOptions) => Promise<string>;
   recoverSession: (sessionId: string) => Promise<void>;
   updateSessionSettings: (
     sessionId: string,
@@ -570,7 +585,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         usage: { contextUsed: 0, snapshotAtLabel: '刚刚' }
       };
       const timeline: TimelineItem[] = [
-        { kind: 'user_message', id: nextId('ev_user'), text: prompt },
+        { kind: 'user_message', id: nextId('ev_user'), text: prompt, createdAt: new Date().toISOString() },
         {
           kind: 'agent_message',
           id: nextId('ev_agent'),
@@ -816,7 +831,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
       }
       patchTimeline(sessionId, (items) => [
         ...items,
-        { kind: 'user_message', id: nextId('ev_user'), text: trimmed },
+        { kind: 'user_message', id: nextId('ev_user'), text: trimmed, createdAt: new Date().toISOString() },
         {
           kind: 'agent_message',
           id: nextId('ev_agent'),
@@ -873,6 +888,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
           kind: 'user_message',
           id: nextId('ev_user'),
           text: trimmed,
+          createdAt: new Date().toISOString(),
           ...(files.length > 0 ? { attachments: attachmentMetaList(files) } : {})
         }
       ]);
@@ -883,6 +899,69 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         updatedLabel: '刚刚',
         updatedAt: Date.now()
       }));
+    },
+
+    editResendMessage: async (sessionId, userMessageOrdinal, text, attachments) => {
+      const trimmed = text.trim();
+      const files = attachments ?? [];
+      if (!trimmed && files.length === 0) return false;
+      const api = getApi();
+      if (api) {
+        try {
+          await api.sessions.editResend({
+            sessionId,
+            userMessageOrdinal,
+            text: trimmed,
+            ...(files.length > 0 ? { attachments: files } : {})
+          });
+          await refreshScopes(api, ['tasks', 'sessions']);
+          return true;
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['tasks', 'sessions']);
+          return false;
+        }
+      }
+      const state = get();
+      const session = state.sessions.find((item) => item.id === sessionId);
+      if (!session) return false;
+      const timeline = state.timelines[sessionId] ?? [];
+      const userMessages = timeline.filter((item) => item.kind === 'user_message');
+      if (userMessageOrdinal <= 0 || userMessageOrdinal >= userMessages.length) {
+        pushToast(
+          userMessageOrdinal <= 0 ? '首条用户消息不可重新编辑' : '未找到要重新编辑的用户消息',
+          'warning'
+        );
+        return false;
+      }
+      const target = userMessages[userMessageOrdinal]!;
+      const targetIndex = timeline.findIndex((item) => item.id === target.id);
+      if (targetIndex < 0) return false;
+      const nextTimeline: TimelineItem[] = [
+        ...timeline.slice(0, targetIndex),
+        {
+          kind: 'user_message',
+          id: nextId('ev_user'),
+          text: trimmed,
+          createdAt: new Date().toISOString(),
+          ...(files.length > 0 ? { attachments: attachmentMetaList(files) } : {})
+        },
+        {
+          kind: 'agent_message',
+          id: nextId('ev_agent'),
+          text: `mock agent 收到消息：${trimmed}`,
+          streaming: true
+        }
+      ];
+      patchTimeline(sessionId, () => nextTimeline);
+      patchSession(sessionId, (item) => ({
+        ...item,
+        status: 'running',
+        summary: trimmed.slice(0, 120),
+        updatedLabel: '刚刚',
+        updatedAt: Date.now()
+      }));
+      return true;
     },
 
     startSession: async (agentId, options) => {
@@ -965,6 +1044,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
               kind: 'user_message',
               id: nextId('ev_user'),
               text: prompt,
+              createdAt: new Date().toISOString(),
               ...(attachments.length > 0 ? { attachments: attachmentMetaList(attachments) } : {})
             }
           ]
@@ -974,6 +1054,107 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         timelines: { ...current.timelines, [id]: timeline }
       }));
       pushToast(agent ? `已为「${agent.name}」新建会话` : '已新建会话', 'success');
+      return id;
+    },
+
+    createBranchSession: async (options) => {
+      const state = get();
+      const source = state.sessions.find((item) => item.id === options.sourceSessionId);
+      if (!source) {
+        pushToast('未找到来源会话', 'warning');
+        return '';
+      }
+      const prompt = options.prompt.trim();
+      if (!prompt) {
+        pushToast('分支上下文内容为空', 'warning');
+        return '';
+      }
+      const title = (options.title?.trim() || `${source.title || '会话'} · 分支`).slice(0, 120);
+      const api = getApi();
+      if (api) {
+        try {
+          const started = await api.sessions.startWithContextPack({
+            agentId: source.agentId,
+            title,
+            ...(options.description ? { description: options.description.slice(0, 8000) } : {}),
+            text: prompt,
+            ...(source.cwd && source.cwd.trim() ? { cwd: source.cwd.trim() } : {}),
+            permissionMode: source.permissionMode,
+            ...(source.model ? { model: source.model } : {}),
+            ...(source.effort ? { effort: source.effort } : {})
+          });
+          await refreshScopes(api, ['tasks', 'sessions', 'agents']);
+          return started.session.id;
+        } catch (error) {
+          get().pushToast(errorMessage(error), 'error');
+          await refreshScopes(api, ['tasks', 'sessions']);
+          return '';
+        }
+      }
+      const now = Date.now();
+      const id = nextId('s');
+      const taskId = nextId('task');
+      const agent = state.agents.find((item) => item.id === source.agentId);
+      const maxOrder = state.tasks.reduce((max, task) => Math.max(max, task.sortOrder), 0);
+      const sourceTask = source.taskId ? state.tasks.find((task) => task.id === source.taskId) : undefined;
+      const task: Task = {
+        id: taskId,
+        title,
+        description: options.description ?? '',
+        status: 'in_progress',
+        blockReason: null,
+        priority: 'medium',
+        projectId: sourceTask?.projectId ?? state.projects[0]?.id ?? '',
+        agentId: source.agentId,
+        ...(source.cwd ? { workspaceCwd: source.cwd } : {}),
+        ...(source.model ? { model: source.model } : {}),
+        sessionId: id,
+        sourceType: 'manual',
+        sourceLabel: '手动创建',
+        createdByLabel: '我',
+        acceptanceCriteria: [],
+        updatedLabel: '刚刚',
+        sortOrder: maxOrder + 1
+      };
+      const session: Session = {
+        id,
+        title,
+        agentId: source.agentId,
+        taskId,
+        origin: 'local',
+        status: 'running',
+        permissionMode: source.permissionMode,
+        cwd: source.cwd,
+        ...(source.model ? { model: source.model } : {}),
+        ...(source.effort ? { effort: source.effort } : {}),
+        summary: prompt.slice(0, 120),
+        updatedLabel: '刚刚',
+        updatedAt: now,
+        usage: {
+          contextUsed: 0,
+          contextSize: agent?.usageReporting === 'usage_update' ? 128000 : undefined,
+          snapshotAtLabel: '刚刚'
+        }
+      };
+      const timeline: TimelineItem[] = [
+        {
+          kind: 'user_message',
+          id: nextId('ev_user'),
+          text: prompt,
+          createdAt: new Date(now).toISOString()
+        },
+        {
+          kind: 'agent_message',
+          id: nextId('ev_agent'),
+          text: `已基于会话「${source.title}」创建分支会话，正在继承上下文继续处理…`,
+          streaming: true
+        }
+      ];
+      set((current) => ({
+        tasks: [...current.tasks, task],
+        sessions: [session, ...current.sessions],
+        timelines: { ...current.timelines, [id]: timeline }
+      }));
       return id;
     },
 
@@ -1325,7 +1506,12 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
             text: `已通过 session/load 回放导入 ${source.messageCount} 条历史事件（origin=acp_replay）。导入内容视为不可信外部内容，不会自动执行工具调用。`,
             tone: 'info'
           },
-          { kind: 'user_message', id: nextId('ev_user'), text: '（回放）请继续整理该会话的要点。' },
+          {
+            kind: 'user_message',
+            id: nextId('ev_user'),
+            text: '（回放）请继续整理该会话的要点。',
+            createdAt: new Date().toISOString()
+          },
           {
             kind: 'agent_message',
             id: nextId('ev_agent'),
@@ -1491,7 +1677,8 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         {
           kind: 'user_message',
           id: nextId('ev_user'),
-          text: `请分析这条外部事项，给出影响面、紧急度与下一步建议：\n标题：${item.title}\n摘要：${item.body}`
+          text: `请分析这条外部事项，给出影响面、紧急度与下一步建议：\n标题：${item.title}\n摘要：${item.body}`,
+          createdAt: new Date().toISOString()
         },
         {
           kind: 'tool_call',
@@ -2085,6 +2272,7 @@ const SESSION_REFRESH_EVENTS = new Set<string>([
   'turn.completed',
   'session.closed',
   'session.resumed',
+  'session.rewound',
   'proactive.task',
   'message.completed',
   'usage.updated',

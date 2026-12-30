@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {
   AppError,
+  applySessionRewinds,
+  applySessionRewindsWithEpoch,
   applyTaskTransition,
   canApplyTaskAction,
   deriveSessionTitle,
@@ -70,7 +72,10 @@ import {
   resolveLeadingAgentMention,
   type DelegationDirective
 } from './agent-mentions';
-import { buildSharedSessionPrompt } from './shared-context';
+import {
+  buildEditResendContextPreamble,
+  buildSharedSessionPrompt
+} from './shared-context';
 import { withExternalAgentAuthHint } from '../external-agents/qodercn-acp';
 import { spawnProviderAcpAgent } from '../external-agents/workbuddy-refresh-guard';
 import {
@@ -131,6 +136,42 @@ function deriveTurnTitleSource(text: string, attachments: readonly SessionAttach
   return attachments.length > 1
     ? `${first.name} 等 ${attachments.length} 个附件`
     : first.name;
+}
+
+function collectVisibleUserMessages(
+  events: readonly SessionEventEnvelope[]
+): Array<{ seq: number }> {
+  const visible = applySessionRewindsWithEpoch(events);
+  const messages = new Map<string, { seq: number; text: string; hasAttachments: boolean }>();
+  for (const { event, epoch } of visible) {
+    if (event.type !== 'message.delta' && event.type !== 'message.completed') continue;
+    const payload =
+      event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)
+        ? (event.payload as Record<string, unknown>)
+        : null;
+    if (!payload || payload['role'] !== 'user') continue;
+    const messageId = typeof payload['messageId'] === 'string' ? payload['messageId'] : '';
+    if (!messageId) continue;
+    const key = `${epoch}:${messageId}`;
+    let entry = messages.get(key);
+    if (!entry) {
+      entry = { seq: event.seq, text: '', hasAttachments: false };
+      messages.set(key, entry);
+    }
+    if (event.type === 'message.delta' && typeof payload['delta'] === 'string') {
+      entry.text += payload['delta'];
+    }
+    if (event.type === 'message.completed') {
+      if (typeof payload['text'] === 'string') entry.text = payload['text'];
+      if (Array.isArray(payload['attachments']) && payload['attachments'].length > 0) {
+        entry.hasAttachments = true;
+      }
+    }
+  }
+  return [...messages.values()]
+    .filter((entry) => entry.text.trim().length > 0 || entry.hasAttachments)
+    .sort((left, right) => left.seq - right.seq)
+    .map((entry) => ({ seq: entry.seq }));
 }
 
 export interface CreateCollabSessionInput {
@@ -654,6 +695,7 @@ export class SessionManager {
   private readonly live = new Map<string, LiveSession>();
   private readonly startingTasks = new Set<string>();
   private readonly recovering = new Set<string>();
+  private readonly rewriting = new Set<string>();
   private readonly broker: PermissionBroker;
   private shutDown = false;
 
@@ -944,7 +986,7 @@ export class SessionManager {
     if (existing.status === 'starting' || (existing.taskId && this.startingTasks.has(existing.taskId))) {
       throw new AppError('CONFLICT', '会话正在启动中，请稍候');
     }
-    if (this.recovering.has(sessionId)) {
+    if (this.recovering.has(sessionId) || this.rewriting.has(sessionId)) {
       throw new AppError('CONFLICT', '会话正在恢复中，请稍候');
     }
     const currentLive = this.live.get(sessionId);
@@ -965,6 +1007,84 @@ export class SessionManager {
       throw new AppError('CONFLICT', '会话尚未就绪');
     }
     return this.beginTurn(live, text, attachments) ?? this.requireSession(sessionId);
+  }
+
+  async editResendMessage(
+    sessionId: string,
+    input: {
+      userMessageOrdinal: number;
+      text: string;
+      attachments?: readonly SessionAttachmentInput[];
+    }
+  ): Promise<SessionDto> {
+    const existing = this.requireSession(sessionId);
+    const attachments = input.attachments ?? [];
+    if (input.text.trim().length === 0 && attachments.length === 0) {
+      throw new AppError('VALIDATION_FAILED', '消息不能为空');
+    }
+    if (existing.origin !== 'local') {
+      throw new AppError('CONFLICT', '导入会话暂不支持在当前会话内编辑重新发送');
+    }
+    if (this.shutDown) {
+      throw new AppError('NOT_FOUND', '会话不存在或尚未启动');
+    }
+    if (
+      existing.status === 'starting' ||
+      (existing.taskId && this.startingTasks.has(existing.taskId))
+    ) {
+      throw new AppError('CONFLICT', '会话正在启动中，请稍候');
+    }
+    if (this.recovering.has(sessionId) || this.rewriting.has(sessionId)) {
+      throw new AppError('CONFLICT', '会话正在处理中，请稍候');
+    }
+    const currentLive = this.live.get(sessionId);
+    if (currentLive?.busy) {
+      throw new AppError('CONFLICT', '当前会话正在执行中');
+    }
+    const ordinal = input.userMessageOrdinal;
+    if (!Number.isInteger(ordinal) || ordinal < 0) {
+      throw new AppError('VALIDATION_FAILED', '用户消息序号无效');
+    }
+    if (ordinal === 0) {
+      throw new AppError('CONFLICT', '首条用户消息不可重新编辑');
+    }
+    const sessionEvents = this.store.listSessionEvents?.(sessionId) ?? [];
+    const userMessages = collectVisibleUserMessages(sessionEvents);
+    const target = userMessages[ordinal];
+    if (!target) {
+      throw new AppError('NOT_FOUND', '未找到要重新编辑的用户消息');
+    }
+    const visibleEvents = applySessionRewinds(sessionEvents);
+    const prefixEvents = visibleEvents.filter((event) => event.seq < target.seq);
+    const contextPreamble = buildEditResendContextPreamble({
+      sessionTitle: existing.title,
+      events: prefixEvents,
+      requestText: input.text
+    });
+    this.rewriting.add(sessionId);
+    try {
+      await this.doRecoverSession(existing, currentLive, { fresh: true });
+      const live = this.live.get(sessionId);
+      if (!live || live.crashed || live.closing || !live.host || !live.acpSessionId) {
+        throw new AppError('CONFLICT', '会话尚未就绪');
+      }
+      if (live.busy) {
+        throw new AppError('CONFLICT', '当前会话正在执行中');
+      }
+      this.appendEvents(live, [
+        {
+          origin: 'acp_live',
+          type: 'session.rewound',
+          payload: { fromSeq: target.seq }
+        }
+      ]);
+      return (
+        this.beginTurn(live, input.text, attachments, { contextPreamble }) ??
+        this.requireSession(sessionId)
+      );
+    } finally {
+      this.rewriting.delete(sessionId);
+    }
   }
 
   private async reconnectSessionForSend(
@@ -1052,7 +1172,7 @@ export class SessionManager {
     ) {
       return existing;
     }
-    if (this.recovering.has(sessionId)) {
+    if (this.recovering.has(sessionId) || this.rewriting.has(sessionId)) {
       throw new AppError('CONFLICT', '会话正在恢复中，请稍候');
     }
     this.recovering.add(sessionId);
@@ -1065,7 +1185,8 @@ export class SessionManager {
 
   private async doRecoverSession(
     existing: SessionDto,
-    currentLive: LiveSession | undefined
+    currentLive: LiveSession | undefined,
+    options: { fresh?: boolean } = {}
   ): Promise<SessionDto> {
     if (!existing.agentId) {
       throw new AppError('CONFLICT', '会话缺少关联智能体，无法恢复');
@@ -1103,7 +1224,7 @@ export class SessionManager {
       let acpSessionId: string | null = existing.acpSessionId;
       let resumed = false;
       let configOptions: Array<Record<string, unknown>> | null = null;
-      if (acpSessionId && snapshot.sessionCapabilities.resume) {
+      if (!options.fresh && acpSessionId && snapshot.sessionCapabilities.resume) {
         try {
           const resumeResult = await host.resumeSession({
             sessionId: acpSessionId,
@@ -1208,7 +1329,7 @@ export class SessionManager {
     if (!existing.agentId || !existing.acpSessionId) {
       throw new AppError('CONFLICT', '会话缺少关联智能体或厂商会话标识，无法继续');
     }
-    if (this.recovering.has(sessionId)) {
+    if (this.recovering.has(sessionId) || this.rewriting.has(sessionId)) {
       throw new AppError('CONFLICT', '会话正在恢复中，请稍候');
     }
     const agent = this.store.getAgent(existing.agentId);
@@ -2656,7 +2777,7 @@ export class SessionManager {
     agent: AgentDto,
     body: string,
     attachments: readonly SessionAttachmentInput[],
-    options: { forceContext: boolean; skipMessageId?: string }
+    options: { forceContext: boolean; skipMessageId?: string; contextPreamble?: string }
   ): Promise<PromptRoundResult> {
     const host = ctx.host;
     const acpSessionId = ctx.acpSessionId;
@@ -2669,10 +2790,13 @@ export class SessionManager {
     this.resetRoundMetrics(ctx, agent);
     try {
       const latestAgent = this.store.getAgent(ctx.agentId) ?? agent;
+      const promptBody = options.contextPreamble
+        ? `${options.contextPreamble}${body}`
+        : body;
       const promptText = this.buildPromptTextForAgent(
         ctx,
         latestAgent,
-        body,
+        promptBody,
         options.forceContext,
         options.skipMessageId
       );
@@ -2896,7 +3020,10 @@ export class SessionManager {
     ctx: LiveSession,
     agent: AgentDto,
     initialBody: string,
-    options: ParticipantTurnOptions & { initialSkipMessageId?: string }
+    options: ParticipantTurnOptions & {
+      initialSkipMessageId?: string;
+      initialContextPreamble?: string;
+    }
   ): Promise<ParticipantTurnResult> {
     let body = initialBody;
     let round = 0;
@@ -2921,6 +3048,9 @@ export class SessionManager {
           forceContext: options.forceContext || round > 0,
           ...(round === 0 && options.initialSkipMessageId
             ? { skipMessageId: options.initialSkipMessageId }
+            : {}),
+          ...(round === 0 && options.initialContextPreamble
+            ? { contextPreamble: options.initialContextPreamble }
             : {})
         }
       );
@@ -3012,6 +3142,7 @@ export class SessionManager {
       attachments: readonly SessionAttachmentInput[];
       ancestry: string[];
       skipMessageId?: string;
+      contextPreamble?: string;
     }
   ): Promise<void> {
     const state: RootTurnState = {
@@ -3034,7 +3165,8 @@ export class SessionManager {
         state,
         isRoot: true,
         forceContext: false,
-        ...(input.skipMessageId ? { initialSkipMessageId: input.skipMessageId } : {})
+        ...(input.skipMessageId ? { initialSkipMessageId: input.skipMessageId } : {}),
+        ...(input.contextPreamble ? { initialContextPreamble: input.contextPreamble } : {})
       });
       if (result.stopReason === 'error') {
         failureMessage = this.withAgentAuthHint(
@@ -3115,7 +3247,8 @@ export class SessionManager {
   private beginTurn(
     live: LiveSession,
     text: string,
-    attachments: readonly SessionAttachmentInput[] = []
+    attachments: readonly SessionAttachmentInput[] = [],
+    options: { contextPreamble?: string } = {}
   ): SessionDto | null {
     if (text.trim().length === 0 && attachments.length === 0) {
       throw new AppError('VALIDATION_FAILED', '消息不能为空');
@@ -3179,7 +3312,8 @@ export class SessionManager {
       originalText: text,
       attachments,
       ancestry,
-      ...(userMessageId ? { skipMessageId: userMessageId } : {})
+      ...(userMessageId ? { skipMessageId: userMessageId } : {}),
+      ...(options.contextPreamble ? { contextPreamble: options.contextPreamble } : {})
     });
     return this.store.getSession(live.sessionId);
   }

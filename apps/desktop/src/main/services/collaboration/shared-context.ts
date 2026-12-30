@@ -1,4 +1,7 @@
-import type { SessionEventEnvelope } from '@cotask/core';
+import {
+  applySessionRewindsWithEpoch,
+  type SessionEventEnvelope
+} from '@cotask/core';
 import { redactText } from './redact';
 
 export interface SharedContextCollaborator {
@@ -41,9 +44,9 @@ function stringField(record: Record<string, unknown>, key: string): string | nul
 export function extractSharedContextMessages(
   events: readonly SessionEventEnvelope[]
 ): SharedContextMessage[] {
-  const ordered = events.slice().sort((left, right) => left.seq - right.seq);
+  const ordered = applySessionRewindsWithEpoch(events);
   const byKey = new Map<string, SharedContextMessage>();
-  for (const event of ordered) {
+  for (const { event, epoch } of ordered.slice().sort((left, right) => left.event.seq - right.event.seq)) {
     if (event.type !== 'message.delta' && event.type !== 'message.completed') continue;
     const payload = asRecord(event.payload);
     if (!payload) continue;
@@ -52,7 +55,12 @@ export function extractSharedContextMessages(
     if (!messageId) continue;
     const agentId = stringField(payload, 'agentId');
     const agentName = stringField(payload, 'agentName');
-    const key = role === 'user' ? `user:${messageId}` : `agent:${agentId ?? agentName ?? ''}:${messageId}`;
+    const key =
+      epoch > 0
+        ? `${epoch}:${role}:${messageId}`
+        : role === 'user'
+          ? `user:${messageId}`
+          : `agent:${agentId ?? agentName ?? ''}:${messageId}`;
     const existing = byKey.get(key);
     const resolvedAgentId = agentId ?? existing?.agentId ?? null;
     const resolvedAgentName = agentName ?? existing?.agentName ?? null;
@@ -150,4 +158,88 @@ export function currentRequestBody(text: string): string {
   const index = text.lastIndexOf(marker);
   if (index < 0) return text;
   return text.slice(index + marker.length);
+}
+
+const EDIT_RESEND_PROMPT_MAX_CHARS = 20_000;
+const EDIT_RESEND_BLOCK_MAX_CHARS = 2_000;
+
+function normalizePromptBlock(value: string): string {
+  return value.replace(/\r\n?/g, '\n').trim();
+}
+
+function normalizePromptInline(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function clipPromptText(value: string, max: number): string {
+  if (max <= 0) return '';
+  if (value.length <= max) return value;
+  if (max === 1) return '…';
+  return `${value.slice(0, max - 1)}…`;
+}
+
+function buildRewriteDialogText(
+  messages: readonly SharedContextMessage[],
+  budget: number
+): string {
+  const omitted = '（更早的消息已省略）';
+  if (messages.length === 0) return '（暂无历史对话）';
+  if (budget <= 0) return omitted;
+  const blocks: string[] = [];
+  let remaining = budget;
+  let dropped = false;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]!;
+    const text = normalizePromptBlock(message.text);
+    if (!text) continue;
+    const speaker = message.role === 'user' ? '用户' : '助手';
+    const block = `[${speaker}] ${clipPromptText(text, EDIT_RESEND_BLOCK_MAX_CHARS)}`;
+    const separator = blocks.length > 0 ? 2 : 0;
+    if (block.length + separator > remaining) {
+      dropped = true;
+      break;
+    }
+    blocks.unshift(block);
+    remaining -= block.length + separator;
+  }
+  if (blocks.length === 0) return omitted;
+  if (dropped && blocks.join('\n\n').length + omitted.length + 2 <= budget) {
+    blocks.unshift(omitted);
+  }
+  return blocks.join('\n\n');
+}
+
+export interface EditResendContextPreambleInput {
+  sessionTitle?: string | null;
+  /** Visible events strictly before the user message being replaced. */
+  events: readonly SessionEventEnvelope[];
+  /** Length of the new request body, used to reserve prompt budget. */
+  requestText: string;
+  maxChars?: number;
+}
+
+/**
+ * Builds the context preamble sent to a fresh ACP session after rewinding a
+ * turn. It ends with the shared request marker, so callers append the new
+ * request body directly after it.
+ */
+export function buildEditResendContextPreamble(
+  input: EditResendContextPreambleInput
+): string {
+  const maxChars = input.maxChars ?? EDIT_RESEND_PROMPT_MAX_CHARS;
+  const marker = `${CURRENT_REQUEST_HEADER}\n`;
+  const requestLength = normalizePromptBlock(input.requestText).length;
+  const messages = extractSharedContextMessages(input.events);
+  const headerLines = [
+    '# CoTask 会话上下文',
+    '',
+    '说明：当前会话较早的一条用户消息已被重新编辑；请仅基于以下编辑节点之前的对话记录理解上下文，并回应编辑后的请求。'
+  ];
+  const sessionTitle = input.sessionTitle ? normalizePromptInline(input.sessionTitle) : '';
+  if (sessionTitle) headerLines.push(`会话：${clipPromptText(sessionTitle, 120)}`);
+  const prefix = `${headerLines.join('\n')}\n\n## 编辑前的对话\n\n`;
+  const separator = '\n\n---\n\n';
+  const budget = maxChars - requestLength - prefix.length - separator.length - marker.length;
+  if (budget <= 0) return marker;
+  return `${prefix}${buildRewriteDialogText(messages, budget)}${separator}${marker}`;
 }

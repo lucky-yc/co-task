@@ -18,6 +18,7 @@ export const SESSION_EVENT_TYPES = [
   'session.info_updated',
   'session.commands_updated',
   'session.resumed',
+  'session.rewound',
   'session.closed',
   'usage.updated',
   'turn.completed',
@@ -159,6 +160,12 @@ export const sessionEventPayloadSchemas = {
     })
     .strict(),
   'session.resumed': z.object({}).strict(),
+  'session.rewound': z
+    .object({
+      /** Events with `seq >= fromSeq` are discarded from the visible projection. */
+      fromSeq: z.number().int().positive()
+    })
+    .strict(),
   'session.closed': z
     .object({
       reason: z.string().nullable().optional()
@@ -354,6 +361,45 @@ export function parseSessionEventEnvelope(raw: unknown): SessionEventEnvelope | 
   return parsed.success ? parsed.data : null;
 }
 
+export interface RewoundSessionEvent {
+  event: SessionEventEnvelope;
+  /** Increments after each `session.rewound` so new turns never collide with kept prefix IDs. */
+  epoch: number;
+}
+
+/**
+ * Applies `session.rewound` control events sequentially so the returned events
+ * reflect the current visible history of the session.
+ */
+export function applySessionRewindsWithEpoch(
+  events: readonly SessionEventEnvelope[]
+): RewoundSessionEvent[] {
+  const ordered = events
+    .slice()
+    .sort((left, right) => left.seq - right.seq || left.eventId.localeCompare(right.eventId));
+  let visible: RewoundSessionEvent[] = [];
+  let epoch = 0;
+  for (const event of ordered) {
+    if (event.type === 'session.rewound') {
+      const payload = sessionEventPayloadSchemas['session.rewound'].safeParse(event.payload);
+      if (payload.success) {
+        const fromSeq = payload.data.fromSeq;
+        visible = visible.filter((entry) => entry.event.seq < fromSeq);
+        epoch += 1;
+      }
+      continue;
+    }
+    visible.push({ event, epoch });
+  }
+  return visible;
+}
+
+export function applySessionRewinds(
+  events: readonly SessionEventEnvelope[]
+): SessionEventEnvelope[] {
+  return applySessionRewindsWithEpoch(events).map((entry) => entry.event);
+}
+
 export const TRANSCRIPT_ITEM_KINDS = [
   'user_message',
   'agent_message',
@@ -458,10 +504,9 @@ export function reduceSessionEvents(
   sessionId: string,
   events: readonly SessionEventEnvelope[]
 ): SessionProjectionState {
-  const ordered = events
-    .filter((event) => event.sessionId === sessionId)
-    .slice()
-    .sort((left, right) => left.seq - right.seq || left.eventId.localeCompare(right.eventId));
+  const ordered = applySessionRewindsWithEpoch(
+    events.filter((event) => event.sessionId === sessionId)
+  );
 
   const items = new Map<string, TranscriptItemProjection>();
   const permissions = new Map<string, PermissionRequestProjection>();
@@ -505,7 +550,8 @@ export function reduceSessionEvents(
     updatedAt: ''
   });
 
-  for (const event of ordered) {
+  for (const { event, epoch } of ordered) {
+    const scopedRef = (refId: string): string => (epoch > 0 ? `e${epoch}:${refId}` : refId);
     const schema = (sessionEventPayloadSchemas as Record<string, z.ZodType>)[event.type];
     if (!schema) {
       skippedEvents += 1;
@@ -526,7 +572,7 @@ export function reduceSessionEvents(
         const refId = attributedRefId(role, messageId, payload);
         const delta = String(payload['delta']);
         const attribution = attributionOf(payload);
-        touchItem(kind, refId, event, (current) => ({
+        touchItem(kind, scopedRef(refId), event, (current) => ({
           text: `${current?.text ?? ''}${delta}`,
           ...(Object.keys(attribution).length > 0
             ? { data: { ...(current?.data ?? {}), ...attribution } }
@@ -542,7 +588,7 @@ export function reduceSessionEvents(
         const text = payload['text'];
         const stopReason = payload['stopReason'];
         const attachments = payload['attachments'];
-        touchItem(kind, refId, event, (current) => ({
+        touchItem(kind, scopedRef(refId), event, (current) => ({
           ...(typeof text === 'string' ? { text } : {}),
           data: definedEntries({
             ...(current?.data ?? {}),
@@ -558,7 +604,7 @@ export function reduceSessionEvents(
         const refId = attributedRefId('agent', messageId, payload);
         const delta = String(payload['delta']);
         const attribution = attributionOf(payload);
-        touchItem('thought', refId, event, (current) => ({
+        touchItem('thought', scopedRef(refId), event, (current) => ({
           text: `${current?.text ?? ''}${delta}`,
           ...(Object.keys(attribution).length > 0
             ? { data: { ...(current?.data ?? {}), ...attribution } }
@@ -571,7 +617,7 @@ export function reduceSessionEvents(
         const refId = attributedRefId('agent', messageId, payload);
         const text = payload['text'];
         const attribution = attributionOf(payload);
-        touchItem('thought', refId, event, (current) => ({
+        touchItem('thought', scopedRef(refId), event, (current) => ({
           ...(typeof text === 'string' ? { text } : {}),
           data: { ...(current?.data ?? {}), ...attribution }
         }));
@@ -583,7 +629,7 @@ export function reduceSessionEvents(
         const fields = definedEntries(payload);
         delete fields['toolCallId'];
         const title = payload['title'];
-        touchItem('tool_call', refId, event, (current) => ({
+        touchItem('tool_call', scopedRef(refId), event, (current) => ({
           ...(typeof title === 'string' ? { text: title } : {}),
           data: { ...(current?.data ?? {}), ...fields }
         }));
@@ -595,7 +641,7 @@ export function reduceSessionEvents(
         );
         const refId = attributedRefId('agent', 'plan', payload);
         const attribution = attributionOf(payload);
-        touchItem('plan', refId, event, () => ({
+        touchItem('plan', scopedRef(refId), event, () => ({
           text: entries.map((entry) => String(entry['content'] ?? '')).join('\n'),
           data: { entries, ...attribution }
         }));
@@ -603,7 +649,7 @@ export function reduceSessionEvents(
       }
       case 'permission.requested': {
         const requestId = String(payload['requestId']);
-        const id = permissionRequestProjectionId(sessionId, requestId);
+        const id = permissionRequestProjectionId(sessionId, scopedRef(requestId));
         const current = permissions.get(id);
         const options = ((payload['options'] as Array<Record<string, unknown>> | undefined) ?? []).map((option) =>
           definedEntries(option)
@@ -626,7 +672,7 @@ export function reduceSessionEvents(
       }
       case 'permission.resolved': {
         const requestId = String(payload['requestId']);
-        const id = permissionRequestProjectionId(sessionId, requestId);
+        const id = permissionRequestProjectionId(sessionId, scopedRef(requestId));
         const current = permissions.get(id);
         const decision = String(payload['decision']);
         const resolvedAt = typeof payload['resolvedAt'] === 'string' ? payload['resolvedAt'] : event.createdAt;
@@ -697,7 +743,7 @@ export function reduceSessionEvents(
       case 'fs.read': {
         const requestId = String(payload['requestId']);
         const path = String(payload['path']);
-        touchItem('tool_call', `fs-read:${requestId}`, event, (current) => ({
+        touchItem('tool_call', scopedRef(`fs-read:${requestId}`), event, (current) => ({
           text: `读取 ${path}`,
           data: { ...(current?.data ?? {}), category: 'fs_read', ...definedEntries(payload) }
         }));
@@ -706,7 +752,7 @@ export function reduceSessionEvents(
       case 'fs.write': {
         const requestId = String(payload['requestId']);
         const path = String(payload['path']);
-        touchItem('tool_call', `fs-write:${requestId}`, event, (current) => ({
+        touchItem('tool_call', scopedRef(`fs-write:${requestId}`), event, (current) => ({
           text: `写入 ${path}`,
           data: { ...(current?.data ?? {}), category: 'fs_write', ...definedEntries(payload) }
         }));
@@ -714,7 +760,7 @@ export function reduceSessionEvents(
       }
       case 'terminal.created': {
         const terminalId = String(payload['terminalId']);
-        touchItem('tool_call', `terminal:${terminalId}`, event, (current) => ({
+        touchItem('tool_call', scopedRef(`terminal:${terminalId}`), event, (current) => ({
           text: `终端 ${String(payload['command'] ?? '')}`,
           data: { ...(current?.data ?? {}), category: 'terminal', ...definedEntries(payload) }
         }));
@@ -722,7 +768,7 @@ export function reduceSessionEvents(
       }
       case 'terminal.output': {
         const terminalId = String(payload['terminalId']);
-        touchItem('tool_call', `terminal:${terminalId}`, event, (current) => ({
+        touchItem('tool_call', scopedRef(`terminal:${terminalId}`), event, (current) => ({
           data: {
             ...(current?.data ?? {}),
             category: 'terminal',
@@ -734,7 +780,7 @@ export function reduceSessionEvents(
       }
       case 'terminal.exited': {
         const terminalId = String(payload['terminalId']);
-        touchItem('tool_call', `terminal:${terminalId}`, event, (current) => ({
+        touchItem('tool_call', scopedRef(`terminal:${terminalId}`), event, (current) => ({
           data: {
             ...(current?.data ?? {}),
             category: 'terminal',
@@ -748,7 +794,7 @@ export function reduceSessionEvents(
         const auditId = String(payload['auditId']);
         const fields = definedEntries(payload);
         delete fields['auditId'];
-        touchItem('proactive_task', auditId, event, (current) => ({
+        touchItem('proactive_task', scopedRef(auditId), event, (current) => ({
           ...(typeof payload['title'] === 'string' ? { text: payload['title'] } : {}),
           data: { ...(current?.data ?? {}), ...fields }
         }));
@@ -757,7 +803,7 @@ export function reduceSessionEvents(
       case 'session.unknown_update': {
         const sessionUpdate = typeof payload['sessionUpdate'] === 'string' ? payload['sessionUpdate'] : null;
         const refId = `unknown:${event.eventId}`;
-        touchItem('unsupported_update', refId, event, (current) => ({
+        touchItem('unsupported_update', scopedRef(refId), event, (current) => ({
           ...(current?.text ? {} : { text: '不支持的更新类型' }),
           data: {
             ...(current?.data ?? {}),
@@ -769,6 +815,7 @@ export function reduceSessionEvents(
       }
       case 'session.commands_updated':
       case 'session.resumed':
+      case 'session.rewound':
       case 'session.closed':
       case 'delegation.requested':
       case 'delegation.completed':

@@ -488,7 +488,7 @@ export const SESSIONS: Session[] = [
 
 export const TIMELINES: Record<string, TimelineItem[]> = {
   s_weekly: [
-    { kind: 'user_message', id: 'ev_weekly_u1', text: '汇总本周进度并提交周报，按项目分组，标注风险项。' },
+    { kind: 'user_message', id: 'ev_weekly_u1', text: '汇总本周进度并提交周报，按项目分组，标注风险项。', createdAt: '2026-12-27T15:40:00' },
     {
       kind: 'thought',
       id: 'ev_weekly_t1',
@@ -577,7 +577,8 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
     {
       kind: 'user_message',
       id: 'ev_contracts_u1',
-      text: '核对 Q4 客户续约名单，标记折扣超过审批阈值的客户，并给出续约建议。'
+      text: '核对 Q4 客户续约名单，标记折扣超过审批阈值的客户，并给出续约建议。',
+      createdAt: '2026-12-26T10:16:00'
     },
     {
       kind: 'thought',
@@ -631,7 +632,7 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
     }
   ],
   s_feedback: [
-    { kind: 'user_message', id: 'ev_feedback_u1', text: '从收件箱和工单里整理 12 月客户反馈 Top 5，按影响面排序。' },
+    { kind: 'user_message', id: 'ev_feedback_u1', text: '从收件箱和工单里整理 12 月客户反馈 Top 5，按影响面排序。', createdAt: '2026-12-27T09:28:00' },
     {
       kind: 'tool_call',
       id: 'ev_feedback_tool1',
@@ -660,7 +661,7 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
     }
   ],
   s_csv: [
-    { kind: 'user_message', id: 'ev_csv_u1', text: '禅道 #4821：导出周报 CSV 中文乱码，请定位并修复。' },
+    { kind: 'user_message', id: 'ev_csv_u1', text: '禅道 #4821：导出周报 CSV 中文乱码，请定位并修复。', createdAt: '2026-12-27T11:03:00' },
     {
       kind: 'thought',
       id: 'ev_csv_t1',
@@ -721,7 +722,7 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
       text: '已通过 session/load 回放导入 12 条历史事件（origin=acp_replay）。导入内容视为不可信外部内容，不会自动执行工具调用。',
       tone: 'info'
     },
-    { kind: 'user_message', id: 'ev_comp_u1', text: '调研三款主流周报工具的模板结构，重点看信息分组方式。' },
+    { kind: 'user_message', id: 'ev_comp_u1', text: '调研三款主流周报工具的模板结构，重点看信息分组方式。', createdAt: '2026-12-26T18:18:00' },
     {
       kind: 'agent_message',
       id: 'ev_comp_a1',
@@ -755,7 +756,7 @@ export const TIMELINES: Record<string, TimelineItem[]> = {
     }
   ],
   s_minutes: [
-    { kind: 'user_message', id: 'ev_minutes_u1', text: '把今天的评审记录整理成纪要和待办。' },
+    { kind: 'user_message', id: 'ev_minutes_u1', text: '把今天的评审记录整理成纪要和待办。', createdAt: '2026-12-26T15:08:00' },
     {
       kind: 'agent_message',
       id: 'ev_minutes_a1',
