@@ -11,7 +11,8 @@ CoTask 是本地优先桌面应用：默认不联网、不注册账号、不采�
 | 任务与项目 | 标题、描述、优先级、截止时间、验收标准、来源关联、审计 | 仅本机 |
 | 会话与转录 | 会话元数据、事件/消息、工具调用卡片（脱敏后）、权限决策、主动建任务审计 | 仅本机；重启后保留 |
 | 数据源配置 | 非敏感配置明文（含禅道地址、认证方式、禅道账号、执行 ID、每页数量、回环/私网开关）、密钥仅以 Electron `safeStorage` 密文保存 | 安全存储不可用或 Linux `basic_text` 后端时拒绝写入明文；禅道密码与 API Token（可粘贴或登录换取）均仅以密文保存 |
-| 外部智能体检测状态 | Qoder CN、WorkBuddy 与 Doubao 的检测状态、可执行路径/启动器描述、版本、安装通道、`loggedIn` 布尔值、更新检查结果与时间、最近错误 | 仅本机；账号展示名不落库/不展示（`account_label` 恒为空）；不读取或保存任何提供方的凭据文件内容（退出登录仅按精确路径删除或调用提供方 CLI 退出，不读取/展示内容）；WorkBuddy 不触碰同目录既有 `workbuddy-desktop.info`；Doubao 探测输出仅按退出码判定并丢弃原始输出；禁用仅置 `enabled=false`，不删除行 |
+| 外部智能体检测状态 | Qoder CN、WorkBuddy 与 Doubao 的检测状态、可执行路径/启动器描述、版本、安装通道、`loggedIn` 布尔值、更新检查结果与时间、最近错误 | 仅本机；账号展示名不落库/不展示（`account_label` 恒为空）；检测与退出登录不读取或保存任何提供方的凭据文件内容（退出登录仅按精确路径删除或调用提供方 CLI 退出，不读取/展示内容）；WorkBuddy 不触碰同目录既有 `workbuddy-desktop.info`；Doubao 探测输出仅按退出码判定并丢弃原始输出；禁用仅置 `enabled=false`，不删除行 |
+| 外部智能体额度快照 | provider、厂商单位、总积分、剩余积分、剩余百分比、是否可用/原因、更新时间 | 仅在内存中按 60 秒缓存，不写入数据库/日志/本地文件；只返回聚合额度与状态，不返回账号 ID、邮箱、token 或原始响应。Qoder CN 通过本机 CLI 的 SDK 协议 `daemon.get_usage_info` 只读查询（使用 CLI 自身登录态，不读取凭据文件；剔除 SDK auth payload/access token 环境变量）；WorkBuddy 由主进程在内存中读取其认证目录内 `.info` 的 `accessToken` 后向白名单国内官方主机 `https://www.workbuddy.cn` / `https://www.codebuddy.cn` 的只读账单汇总接口 `POST /billing/meter/get-user-resource-summary` 查询（8 秒超时、拒绝重定向、响应上限 512KB），token 不落库/不写日志/不出现在 IPC 返回；Doubao 暂未提供额度接口，如实返回不可用原因；仅对已在设置中启用且已安装的提供方查询 |
 | 收件箱与映射 | 数据源条目快照、GitHub Issues 字段映射、来源关联、未信任标记 | 仅本机；禅道不提供字段映射配置 |
 | 导入的厂商会话副本 | 经 `session/load` 回放导入的消息、截断/告警元数据、投影 | 按 Agent 与工作区隔离；移除不影响原厂商会话 |
 | 使用统计 | `usage_records`、模型单价表、上报/估算费用、币种、覆盖率 | 仅本机，仅作参考，不作账单 |
@@ -37,7 +38,7 @@ CoTask 是本地优先桌面应用：默认不联网、不注册账号、不采�
 
 - LLM API Key 仅主进程读取，状态接口只返回是否配置/模型/超时与端点主机，不返回密钥。
 - 数据源密钥使用 Electron 异步 `safeStorage` 加密；不可用时失败关闭，不退化为明文。禅道密码与登录响应 Token 不以 SQLite 明文存储、不写入日志/错误/IPC 返回值；验证证据不包含账号、密码、Token、请求头/体或任务内容。
-- 外部智能体仅探测版本与登录状态，不读取任何提供方的凭据文件内容，不持久化或输出账号展示名；认证失败提示按提供方脱敏（Qoder CN 终端 `qodercn login` 或设置页登录、WorkBuddy 设置页登录、Doubao 终端 `doubao login`）。Qoder CN 登录子进程输出仅在内存中保留最近 32KB 用于提取允许的登录链接，不写日志/不持久化；退出登录只删除精确凭据文件（不读取内容），并立即重新用 `status -o json` 确认登录状态。WorkBuddy 通过包内认证服务与 ACP `auth/status` / `logout` 交互，仅读取 `_codebuddy.ai/authUrl` 的允许链接并丢弃账号/`_meta`，凭据文件探测仅 stat 存在/标记，退出回退只精确删除三个文件且永不触碰 `workbuddy-desktop.info`。Doubao `auth status` / `logout` 输出全部丢弃，仅按退出码判定；CoTask 不调用 `doubao login`、不展示原始输出。
+- 外部智能体检测、登录/退出与额度查询隔离凭据与账号信息：检测与登录/退出不输出账号展示名，认证失败提示按提供方脱敏（Qoder CN 终端 `qodercn login` 或设置页登录、WorkBuddy 设置页登录、Doubao 终端 `doubao login`）。Qoder CN 登录子进程输出仅在内存中保留最近 32KB 用于提取允许的登录链接，不写日志/不持久化；退出登录只删除精确凭据文件（不读取内容），并立即重新用 `status -o json` 确认登录状态。WorkBuddy 通过包内认证服务与 ACP `auth/status` / `logout` 交互，仅读取 `_codebuddy.ai/authUrl` 的允许链接并丢弃账号/`_meta`，凭据文件探测仅 stat 存在/标记，退出回退只精确删除三个文件且永不触碰 `workbuddy-desktop.info`。Doubao `auth status` / `logout` 输出全部丢弃，仅按退出码判定；CoTask 不调用 `doubao login`、不展示原始输出。额度查询中：Qoder CN 仅通过 CLI SDK 协议读取聚合额度并丢弃账号标识；WorkBuddy 仅在主进程内存中使用 `.info` 认证令牌请求白名单 HTTPS 官方账单接口，不打印、不落库、不回传 token/账号标识，仅输出聚合积分；Doubao 暂未查询额度。
 - 日志与审计对 token、secret、password、api key、authorization 等敏感字段/模式脱敏；会话工具输入输出与上下文包同样脱敏。
 - 错误消息对数据源/插件/LLM 凭据脱敏；IPC 输出按契约校验，意外错误不回传内部细节。
 - 仓库不提交证书、私钥、`.env` 或任何签名凭据。

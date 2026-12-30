@@ -74,7 +74,7 @@ export function resolveAgentLogo(
   return null;
 }
 
-const LOGO_SIZE_PX = { sm: 18, md: 24, lg: 34 } as const;
+const LOGO_SIZE_PX = { xs: 16, sm: 18, md: 24, lg: 34 } as const;
 
 export function AgentLogo({
   agent,

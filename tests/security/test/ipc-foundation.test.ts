@@ -92,6 +92,7 @@ describe('security: IPC sender trust', () => {
       IPC_CHANNELS.usageClear,
       IPC_CHANNELS.usageUpdateSettings,
       IPC_CHANNELS.externalAgentsListModels,
+      IPC_CHANNELS.externalAgentsGetQuotas,
       IPC_CHANNELS.externalAgentsGetRuntimeSettings,
       IPC_CHANNELS.externalAgentsSetRuntimeSettings,
       IPC_CHANNELS.externalAgentsCheckLogin,
@@ -116,6 +117,10 @@ describe('security: IPC sender trust', () => {
     expect(isChannelAllowedForFrame(IPC_CHANNELS.usageClear, childFrame)).toBe(false);
     expect(isChannelAllowedForFrame(IPC_CHANNELS.externalAgentsListModels, mainFrame)).toBe(true);
     expect(isChannelAllowedForFrame(IPC_CHANNELS.externalAgentsListModels, widgetFrame)).toBe(
+      false
+    );
+    expect(isChannelAllowedForFrame(IPC_CHANNELS.externalAgentsGetQuotas, mainFrame)).toBe(true);
+    expect(isChannelAllowedForFrame(IPC_CHANNELS.externalAgentsGetQuotas, widgetFrame)).toBe(
       false
     );
     expect(

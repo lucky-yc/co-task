@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { SystemStatus } from '@cotask/core';
 import { ACCENT_META, THEME_MODE_META, cn, useTheme } from '@cotask/ui';
+import { ExternalAgentQuotaCluster } from './ExternalAgentQuotaCluster';
 
 export type StatusTone = 'green' | 'amber' | 'red' | 'neutral';
 
@@ -128,10 +129,7 @@ export function AppStatusBar({
           <span className={cn('dot', dbStatus.dotClass)} aria-hidden="true" />
           {dbStatus.label}
         </span>
-        <span className="app-statusbar__sep app-statusbar__storage-sep" aria-hidden="true" />
-        <span className="app-statusbar__item app-statusbar__item--muted app-statusbar__storage">
-          本地工作区 · 无云端同步
-        </span>
+        <ExternalAgentQuotaCluster testIdPrefix={indicatorTestIdPrefix} />
       </div>
       <div className="app-statusbar__group">
         <span

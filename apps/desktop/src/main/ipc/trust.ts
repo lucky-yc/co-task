@@ -56,6 +56,7 @@ const MAIN_WINDOW_ONLY_CHANNELS = new Set<string>([
   IPC_CHANNELS.externalAgentsResetExecutablePath,
   IPC_CHANNELS.externalAgentsVerify,
   IPC_CHANNELS.externalAgentsListModels,
+  IPC_CHANNELS.externalAgentsGetQuotas,
   IPC_CHANNELS.externalAgentsGetRuntimeSettings,
   IPC_CHANNELS.externalAgentsSetRuntimeSettings,
   IPC_CHANNELS.externalAgentsCheckLogin,
