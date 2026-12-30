@@ -19,6 +19,7 @@ import {
   Folder,
   Inbox,
   LayoutDashboard,
+  ListChecks,
   ListFilter,
   MoreHorizontal,
   Pencil,
@@ -73,6 +74,28 @@ interface SideGroup {
 }
 
 const PREFS_KEY = 'cotask.sidebar.workspacePrefs.v1';
+
+const SESSION_MENU_WIDTH = 160;
+const SESSION_MENU_HEIGHT = 152;
+const VIEWPORT_MARGIN = 8;
+
+function clampSessionMenuPosition(left: number, top: number): { left: number; top: number } {
+  const maxLeft = Math.max(VIEWPORT_MARGIN, window.innerWidth - SESSION_MENU_WIDTH - VIEWPORT_MARGIN);
+  const maxTop = Math.max(VIEWPORT_MARGIN, window.innerHeight - SESSION_MENU_HEIGHT - VIEWPORT_MARGIN);
+  return {
+    left: Math.min(Math.max(VIEWPORT_MARGIN, left), maxLeft),
+    top: Math.min(Math.max(VIEWPORT_MARGIN, top), maxTop)
+  };
+}
+
+function sessionMenuPositionFromTrigger(trigger: HTMLElement): { left: number; top: number } {
+  const rect = trigger.getBoundingClientRect();
+  const fitsBelow = rect.bottom + 2 + SESSION_MENU_HEIGHT <= window.innerHeight - VIEWPORT_MARGIN;
+  return clampSessionMenuPosition(
+    rect.right - SESSION_MENU_WIDTH,
+    fitsBelow ? rect.bottom + 2 : rect.top - SESSION_MENU_HEIGHT - 2
+  );
+}
 
 const DEFAULT_PREFS: SidebarPrefs = {
   customWorkspaces: [],
@@ -161,41 +184,80 @@ function SessionRow({
   session,
   agent,
   active,
+  selectMode,
+  selected,
   onOpen,
   menuOpen,
   menuRef,
+  menuPosition,
   onToggleMenu,
+  onOpenMenu,
   onMenuKeyDown,
+  onToggleSelect,
   onRequestRename,
   onRequestDelete,
+  onRequestBatch,
   onArchive
 }: {
   session: Session;
   agent?: Agent;
   active: boolean;
+  selectMode: boolean;
+  selected: boolean;
   onOpen: () => void;
   menuOpen: boolean;
   menuRef: RefObject<HTMLDivElement | null>;
+  menuPosition: { left: number; top: number } | null;
   onToggleMenu: (session: Session, trigger: HTMLButtonElement) => void;
+  onOpenMenu: (
+    session: Session,
+    trigger: HTMLButtonElement | null,
+    point?: { x: number; y: number }
+  ) => void;
   onMenuKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
+  onToggleSelect: (session: Session) => void;
   onRequestRename: (session: Session) => void;
   onRequestDelete: (session: Session) => void;
+  onRequestBatch: (session: Session) => void;
   onArchive: (session: Session) => void;
 }) {
   return (
     <div
       className={cn(
         'sb-session-row',
-        active && 'is-active',
-        menuOpen && 'is-menu-open'
+        active && !selectMode && 'is-active',
+        selected && 'is-selected',
+        menuOpen && 'is-menu-open',
+        selectMode && 'is-select-mode'
       )}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        if (selectMode) return;
+        event.stopPropagation();
+        const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.sb-session__more');
+        onOpenMenu(session, trigger, { x: event.clientX, y: event.clientY });
+      }}
     >
+      {selectMode ? (
+        <input
+          type="checkbox"
+          className="sb-session__check"
+          checked={selected}
+          onChange={() => onToggleSelect(session)}
+          aria-label={`选择会话：${session.title}`}
+        />
+      ) : null}
       <button
         type="button"
-        className={cn('sb-session', active && 'is-active')}
-        aria-current={active ? 'true' : undefined}
-        aria-label={`打开会话：${session.title}`}
-        onClick={onOpen}
+        className={cn('sb-session', active && !selectMode && 'is-active')}
+        aria-current={!selectMode && active ? 'true' : undefined}
+        aria-pressed={selectMode ? selected : undefined}
+        aria-label={
+          selectMode
+            ? `${selected ? '取消选择' : '选择'}会话：${session.title}`
+            : `打开会话：${session.title}`
+        }
+        onClick={selectMode ? () => onToggleSelect(session) : onOpen}
       >
         <AgentLogo
           agent={agent}
@@ -204,56 +266,70 @@ function SessionRow({
         />
         <span className="sb-session__title">{session.title}</span>
       </button>
-      <button
-        type="button"
-        className="sb-icon-btn sb-session__more"
-        aria-label={`${session.title} 更多操作`}
-        title="更多"
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        onClick={(event) => {
-          event.stopPropagation();
-          onToggleMenu(session, event.currentTarget);
-        }}
-      >
-        <MoreHorizontal size={15} aria-hidden="true" />
-      </button>
-      {menuOpen ? (
-        <div
-          ref={menuRef}
-          className="sb-menu sb-session__menu"
-          role="menu"
-          aria-label={`${session.title} 更多操作`}
-          onClick={(event) => event.stopPropagation()}
-          onKeyDown={onMenuKeyDown}
-          data-sb-menu-root="true"
-        >
+      {!selectMode ? (
+        <>
           <button
             type="button"
-            role="menuitem"
-            className="sb-menu__item"
-            onClick={() => onRequestRename(session)}
+            className="sb-icon-btn sb-session__more"
+            aria-label={`${session.title} 更多操作`}
+            title="更多"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleMenu(session, event.currentTarget);
+            }}
           >
-            <Pencil size={13} aria-hidden="true" /> 修改名称
+            <MoreHorizontal size={15} aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="sb-menu__item"
-            onClick={() => onArchive(session)}
-          >
-            <Archive size={13} aria-hidden="true" /> 归档
-          </button>
-          <div className="sb-menu__sep" aria-hidden="true" />
-          <button
-            type="button"
-            role="menuitem"
-            className="sb-menu__item sb-menu__item--danger"
-            onClick={() => onRequestDelete(session)}
-          >
-            <Trash2 size={13} aria-hidden="true" /> 删除
-          </button>
-        </div>
+          {menuOpen ? (
+            <div
+              ref={menuRef}
+              className="sb-menu sb-session__menu"
+              style={menuPosition ?? undefined}
+              role="menu"
+              aria-label={`${session.title} 更多操作`}
+              onClick={(event) => event.stopPropagation()}
+              onContextMenu={(event) => event.stopPropagation()}
+              onKeyDown={onMenuKeyDown}
+              data-sb-menu-root="true"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                className="sb-menu__item"
+                onClick={() => onRequestRename(session)}
+              >
+                <Pencil size={13} aria-hidden="true" /> 修改名称
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sb-menu__item"
+                onClick={() => onArchive(session)}
+              >
+                <Archive size={13} aria-hidden="true" /> 归档
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sb-menu__item"
+                onClick={() => onRequestBatch(session)}
+              >
+                <ListChecks size={13} aria-hidden="true" /> 批量操作
+              </button>
+              <div className="sb-menu__sep" aria-hidden="true" />
+              <button
+                type="button"
+                role="menuitem"
+                className="sb-menu__item sb-menu__item--danger"
+                onClick={() => onRequestDelete(session)}
+              >
+                <Trash2 size={13} aria-hidden="true" /> 删除
+              </button>
+            </div>
+          ) : null}
+        </>
       ) : null}
     </div>
   );
@@ -273,6 +349,14 @@ export function SidebarNav() {
   const [openSortMenu, setOpenSortMenu] = useState<'workspace' | 'recent' | null>(null);
   const [moreKey, setMoreKey] = useState<string | null>(null);
   const [sessionMenuId, setSessionMenuId] = useState<string | null>(null);
+  const [sessionMenuPosition, setSessionMenuPosition] = useState<{
+    left: number;
+    top: number;
+  } | null>(null);
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(() => new Set());
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = useState(false);
   const [workspaceName, setWorkspaceName] = useState('');
   const [workspacePath, setWorkspacePath] = useState('');
@@ -316,11 +400,18 @@ export function SidebarNav() {
   }, [prefs.customWorkspaces]);
 
   useEffect(() => {
+    setBatchMode(false);
+    setSelectedSessionIds(new Set());
+    setBatchDeleteOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
     if (!openSortMenu && !moreKey && !sessionMenuId) return;
     const onDocumentClick = () => {
       setOpenSortMenu(null);
       setMoreKey(null);
       setSessionMenuId(null);
+      setSessionMenuPosition(null);
     };
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -328,6 +419,7 @@ export function SidebarNav() {
         setMoreKey(null);
         if (sessionMenuId) {
           setSessionMenuId(null);
+          setSessionMenuPosition(null);
           const trigger = sessionMenuTriggerRef.current;
           window.requestAnimationFrame(() => {
             if (trigger?.isConnected) trigger.focus();
@@ -356,6 +448,7 @@ export function SidebarNav() {
 
   const closeSessionMenu = (restoreFocus = false) => {
     setSessionMenuId(null);
+    setSessionMenuPosition(null);
     if (restoreFocus) {
       const trigger = sessionMenuTriggerRef.current;
       window.requestAnimationFrame(() => {
@@ -368,7 +461,31 @@ export function SidebarNav() {
     sessionMenuTriggerRef.current = trigger;
     setOpenSortMenu(null);
     setMoreKey(null);
-    setSessionMenuId((current) => (current === session.id ? null : session.id));
+    if (sessionMenuId === session.id) {
+      setSessionMenuId(null);
+      setSessionMenuPosition(null);
+      return;
+    }
+    setSessionMenuId(session.id);
+    setSessionMenuPosition(sessionMenuPositionFromTrigger(trigger));
+  };
+
+  const handleOpenSessionMenu = (
+    session: Session,
+    trigger: HTMLButtonElement | null,
+    point?: { x: number; y: number }
+  ) => {
+    sessionMenuTriggerRef.current = trigger;
+    setOpenSortMenu(null);
+    setMoreKey(null);
+    setSessionMenuId(session.id);
+    setSessionMenuPosition(
+      point
+        ? clampSessionMenuPosition(point.x, point.y)
+        : trigger
+          ? sessionMenuPositionFromTrigger(trigger)
+          : null
+    );
   };
 
   const handleSessionMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -413,6 +530,14 @@ export function SidebarNav() {
     setDeleteTarget(session);
   };
 
+  const handleRequestBatch = (session: Session) => {
+    closeSessionMenu();
+    setOpenSortMenu(null);
+    setMoreKey(null);
+    setBatchMode(true);
+    setSelectedSessionIds(new Set([session.id]));
+  };
+
   const handleArchiveSession = async (session: Session) => {
     closeSessionMenu();
     await store.archiveSession(session.id);
@@ -448,6 +573,90 @@ export function SidebarNav() {
       `${session.title} ${session.summary}`.toLowerCase().includes(keyword)
     );
   }, [visibleSessions, query]);
+
+  const selectedVisibleIds = useMemo(
+    () => filtered.filter((session) => selectedSessionIds.has(session.id)).map((session) => session.id),
+    [filtered, selectedSessionIds]
+  );
+  const selectedCount = selectedVisibleIds.length;
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((session) => selectedSessionIds.has(session.id));
+
+  const exitBatchMode = () => {
+    setBatchMode(false);
+    setSelectedSessionIds(new Set());
+    setBatchDeleteOpen(false);
+  };
+
+  const toggleSessionSelection = (session: Session) => {
+    setSelectedSessionIds((current) => {
+      const next = new Set(current);
+      if (next.has(session.id)) next.delete(session.id);
+      else next.add(session.id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    setSelectedSessionIds((current) => {
+      const next = new Set(current);
+      if (allFilteredSelected) {
+        for (const session of filtered) next.delete(session.id);
+      } else {
+        for (const session of filtered) next.add(session.id);
+      }
+      return next;
+    });
+  };
+
+  const handleBatchArchive = async () => {
+    if (selectedVisibleIds.length === 0 || batchBusy) return;
+    const ids = selectedVisibleIds;
+    setBatchBusy(true);
+    try {
+      await store.archiveSessions(ids);
+      const state = usePrototypeStore.getState();
+      const remaining = ids.filter((id) => {
+        const session = state.sessions.find((item) => item.id === id);
+        return Boolean(session && session.archived !== true);
+      });
+      const activeArchived =
+        activeSessionId !== null &&
+        state.sessions.some((item) => item.id === activeSessionId && item.archived === true);
+      if (activeArchived) {
+        navigate('/sessions', { replace: true });
+      }
+      if (remaining.length === 0) {
+        exitBatchMode();
+      } else {
+        setSelectedSessionIds(new Set(remaining));
+      }
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleBatchDeleteConfirm = async () => {
+    if (selectedVisibleIds.length === 0 || batchBusy) return;
+    const ids = selectedVisibleIds;
+    setBatchBusy(true);
+    try {
+      await store.deleteSessions(ids);
+      const state = usePrototypeStore.getState();
+      const remaining = ids.filter((id) => state.sessions.some((item) => item.id === id));
+      if (activeSessionId !== null && !state.sessions.some((item) => item.id === activeSessionId)) {
+        navigate('/sessions', { replace: true });
+      }
+      setBatchDeleteOpen(false);
+      if (remaining.length === 0) {
+        exitBatchMode();
+      } else {
+        setSelectedSessionIds(new Set(remaining));
+      }
+    } finally {
+      setBatchBusy(false);
+    }
+  };
 
   const workspaceSessions = useMemo(
     () => filtered.filter((session) => hasWorkspaceDirectory(session)),
@@ -850,13 +1059,19 @@ export function SidebarNav() {
                   session={session}
                   agent={store.agents.find((item) => item.id === session.agentId)}
                   active={session.id === activeSessionId}
+                  selectMode={batchMode}
+                  selected={selectedSessionIds.has(session.id)}
                   onOpen={() => openSession(session)}
                   menuOpen={sessionMenuId === session.id}
                   menuRef={sessionMenuRef}
+                  menuPosition={sessionMenuId === session.id ? sessionMenuPosition : null}
                   onToggleMenu={handleToggleSessionMenu}
+                  onOpenMenu={handleOpenSessionMenu}
                   onMenuKeyDown={handleSessionMenuKeyDown}
+                  onToggleSelect={toggleSessionSelection}
                   onRequestRename={handleRequestRename}
                   onRequestDelete={handleRequestDelete}
+                  onRequestBatch={handleRequestBatch}
                   onArchive={(item) => void handleArchiveSession(item)}
                 />
               ))
@@ -1001,6 +1216,52 @@ export function SidebarNav() {
           ) : null}
         </div>
 
+        {batchMode ? (
+          <div className="sb-batch-bar" role="region" aria-label="批量操作">
+            <div className="sb-batch-bar__head">
+              <span className="sb-batch-bar__count" role="status">
+                已选 {selectedCount} 项
+              </span>
+              <button
+                type="button"
+                className="link-btn sb-batch-bar__link"
+                onClick={toggleSelectAll}
+              >
+                {allFilteredSelected ? '取消全选' : '全选'}
+              </button>
+              <button
+                type="button"
+                className="link-btn sb-batch-bar__link sb-batch-bar__link--muted"
+                onClick={exitBatchMode}
+              >
+                退出
+              </button>
+            </div>
+            <div className="sb-batch-bar__actions">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={selectedCount === 0 || batchBusy}
+                onClick={() => void handleBatchArchive()}
+              >
+                <Archive size={13} aria-hidden="true" />
+                批量归档
+              </Button>
+              <Button
+                type="button"
+                variant="outline-danger"
+                size="sm"
+                disabled={selectedCount === 0 || batchBusy}
+                onClick={() => setBatchDeleteOpen(true)}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                批量删除
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
         <div id="sidebar-workspace-tree" className="sb-tree" hidden={!prefs.workspaceOpen}>
           {workspaceGroups.length === 0 ? (
             <div className="sb-empty-tasks sb-empty-tasks--section">
@@ -1094,13 +1355,19 @@ export function SidebarNav() {
                         session={session}
                         agent={store.agents.find((item) => item.id === session.agentId)}
                         active={session.id === activeSessionId}
+                        selectMode={batchMode}
+                        selected={selectedSessionIds.has(session.id)}
                         onOpen={() => openSession(session)}
                         menuOpen={sessionMenuId === session.id}
                         menuRef={sessionMenuRef}
+                        menuPosition={sessionMenuId === session.id ? sessionMenuPosition : null}
                         onToggleMenu={handleToggleSessionMenu}
+                        onOpenMenu={handleOpenSessionMenu}
                         onMenuKeyDown={handleSessionMenuKeyDown}
+                        onToggleSelect={toggleSessionSelection}
                         onRequestRename={handleRequestRename}
                         onRequestDelete={handleRequestDelete}
+                        onRequestBatch={handleRequestBatch}
                         onArchive={(item) => void handleArchiveSession(item)}
                       />
                     ))}
@@ -1357,6 +1624,60 @@ export function SidebarNav() {
                 onClick={() => void handleDeleteConfirm()}
               >
                 {deleteBusy ? '删除中…' : '确认删除'}
+              </Button>
+            </div>
+          </ModalContent>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <Dialog.Root
+        open={batchDeleteOpen}
+        onOpenChange={(next) => {
+          if (!next && batchBusy) return;
+          setBatchDeleteOpen(next);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="ui-overlay" />
+          <ModalContent
+            className="ui-modal ui-modal--sm"
+            data-testid="batch-delete-session-dialog"
+            onCloseAutoFocus={handleSessionDialogCloseAutoFocus}
+          >
+            <div className="ui-modal__header">
+              <div className="ui-modal__heading">
+                <div className="ui-modal__eyebrow">危险操作</div>
+                <Dialog.Title className="ui-modal__title">批量删除会话</Dialog.Title>
+                <Dialog.Description className="ui-modal__desc">
+                  将移除选中的 {selectedCount} 个会话及其全部消息记录，关联任务会解除与该会话的关联，任务本身保留。此操作不可撤销。
+                </Dialog.Description>
+              </div>
+              <Dialog.Close asChild>
+                <button type="button" className="ui-modal__close" aria-label="关闭">
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <div className="ui-modal__body">
+              <p className="hint">确认删除后，这些会话无法恢复。</p>
+            </div>
+            <div className="ui-modal__footer sb-ws-form__actions">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={batchBusy}
+                autoFocus
+                onClick={() => setBatchDeleteOpen(false)}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={batchBusy || selectedCount === 0}
+                onClick={() => void handleBatchDeleteConfirm()}
+              >
+                {batchBusy ? '删除中…' : `确认删除（${selectedCount}）`}
               </Button>
             </div>
           </ModalContent>

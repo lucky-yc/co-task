@@ -697,7 +697,8 @@ test.describe('本次迭代新增与优化功能', () => {
       await expect(tree.getByRole('button', { name: '打开会话：会话管理测试', exact: true })).toBeVisible();
       await tree.getByRole('button', { name: '会话管理测试 更多操作', exact: true }).click();
       const menu = tree.getByRole('menu', { name: '会话管理测试 更多操作' });
-      await expect(menu.getByRole('menuitem')).toHaveCount(3);
+      await expect(menu.getByRole('menuitem')).toHaveCount(4);
+      await expect(menu.getByRole('menuitem')).toHaveText(['修改名称', '归档', '批量操作', '删除']);
       await menu.getByRole('menuitem', { name: '修改名称' }).click();
       const renameDialog = page.getByTestId('rename-session-dialog');
       await expect(page.getByRole('heading', { name: '修改会话名称', exact: true })).toBeVisible();
@@ -734,6 +735,74 @@ test.describe('本次迭代新增与优化功能', () => {
       await deleteDialog.getByRole('button', { name: '确认删除', exact: true }).click();
       await expect(deleteDialog).toBeHidden();
       await expect(tree.getByRole('button', { name: '打开会话：待删除会话', exact: true })).toHaveCount(0);
+    } finally {
+      await app.close().catch(() => {});
+      cleanupDataDir(dataDir);
+    }
+  });
+
+  test('会话右键菜单与批量归档、批量删除', async () => {
+    test.setTimeout(180_000);
+    const dataDir = createIsolatedDataDir('cotask-e2e-new-session-batch');
+    const { app, page } = await launchElectron(dataDir);
+    try {
+      await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
+      const tree = page.locator('#sidebar-recent-tree');
+      const rowFor = (title: string) => tree.locator('.sb-session-row').filter({ hasText: title });
+
+      const createSession = async (title: string) => {
+        await page.locator('.sb-recent__head').getByRole('button', { name: '新建会话', exact: true }).click();
+        await expect(page.getByTestId('new-session-view')).toBeVisible();
+        await selectComposerPermission(page, '全部放行', 'full_access');
+        await page.getByLabel('发送消息').fill(title);
+        await page.getByTestId('new-session-view').getByRole('button', { name: '发送', exact: true }).click();
+        await waitForSessionTurns(page, 1);
+        await expect(tree.getByRole('button', { name: `打开会话：${title}`, exact: true })).toBeVisible();
+      };
+
+      await createSession('批量会话 A');
+      await createSession('批量会话 B');
+      await createSession('批量会话 C');
+      await createSession('批量会话 D');
+
+      // 右键会话行弹出与「更多」按钮相同的菜单
+      await rowFor('批量会话 A').click({ button: 'right' });
+      const contextMenu = tree.getByRole('menu', { name: '批量会话 A 更多操作' });
+      await expect(contextMenu).toBeVisible();
+      await expect(contextMenu.getByRole('menuitem')).toHaveText(['修改名称', '归档', '批量操作', '删除']);
+
+      // 批量操作：进入选择模式，预选当前会话，可继续勾选并批量归档
+      await contextMenu.getByRole('menuitem', { name: '批量操作' }).click();
+      const batchBar = page.getByRole('region', { name: '批量操作' });
+      await expect(batchBar).toBeVisible();
+      await expect(batchBar.getByRole('status')).toHaveText('已选 1 项');
+      await expect(tree.getByRole('checkbox', { name: '选择会话：批量会话 A' })).toBeChecked();
+      await tree.getByRole('checkbox', { name: '选择会话：批量会话 B' }).check();
+      await expect(batchBar.getByRole('status')).toHaveText('已选 2 项');
+      await batchBar.getByRole('button', { name: '批量归档', exact: true }).click();
+      await expect(tree.getByRole('button', { name: '打开会话：批量会话 A', exact: true })).toHaveCount(0);
+      await expect(tree.getByRole('button', { name: '打开会话：批量会话 B', exact: true })).toHaveCount(0);
+      await expect(page.locator('.toast').filter({ hasText: '已归档 2 个会话' })).toBeVisible();
+      await expect(batchBar).toHaveCount(0);
+
+      // 批量删除：确认弹窗后移除所选会话
+      await rowFor('批量会话 C').click({ button: 'right' });
+      await tree
+        .getByRole('menu', { name: '批量会话 C 更多操作' })
+        .getByRole('menuitem', { name: '批量操作' })
+        .click();
+      await expect(batchBar).toBeVisible();
+      await tree.getByRole('checkbox', { name: '选择会话：批量会话 D' }).check();
+      await expect(batchBar.getByRole('status')).toHaveText('已选 2 项');
+      await batchBar.getByRole('button', { name: '批量删除', exact: true }).click();
+      const dialog = page.getByTestId('batch-delete-session-dialog');
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toContainText('2 个会话');
+      await dialog.getByRole('button', { name: /确认删除/ }).click();
+      await expect(dialog).toBeHidden();
+      await expect(tree.getByRole('button', { name: '打开会话：批量会话 C', exact: true })).toHaveCount(0);
+      await expect(tree.getByRole('button', { name: '打开会话：批量会话 D', exact: true })).toHaveCount(0);
+      await expect(batchBar).toHaveCount(0);
     } finally {
       await app.close().catch(() => {});
       cleanupDataDir(dataDir);

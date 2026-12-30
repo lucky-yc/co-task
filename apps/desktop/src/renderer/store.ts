@@ -226,6 +226,8 @@ export interface PrototypeState {
   renameSession: (sessionId: string, title: string) => Promise<void>;
   archiveSession: (sessionId: string) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
+  archiveSessions: (sessionIds: string[]) => Promise<void>;
+  deleteSessions: (sessionIds: string[]) => Promise<void>;
   loadAgentModels: (agentId: string) => Promise<void>;
   loadExternalRuntimeSettings: (agentId: string) => Promise<void>;
   loadAgentCommands: (agentId: string) => Promise<void>;
@@ -1082,6 +1084,80 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         };
       });
       pushToast('会话已删除', 'success');
+    },
+
+    archiveSessions: async (sessionIds) => {
+      const ids = [...new Set(sessionIds)];
+      if (ids.length === 0) return;
+      const api = getApi();
+      if (api) {
+        const failed: string[] = [];
+        for (const sessionId of ids) {
+          try {
+            await api.sessions.update({ sessionId, archived: true });
+          } catch {
+            failed.push(sessionId);
+          }
+        }
+        await refreshScopes(api, ['sessions']);
+        const succeeded = ids.length - failed.length;
+        if (failed.length === 0) {
+          get().pushToast(`已归档 ${succeeded} 个会话`, 'success');
+        } else if (succeeded > 0) {
+          get().pushToast(`已归档 ${succeeded} 个会话，${failed.length} 个失败`, 'warning');
+        } else {
+          get().pushToast('归档会话失败', 'error');
+        }
+        return;
+      }
+      const idSet = new Set(ids);
+      set((state) => ({
+        sessions: state.sessions.map((session) =>
+          idSet.has(session.id)
+            ? { ...session, archived: true, updatedLabel: '刚刚', updatedAt: Date.now() }
+            : session
+        )
+      }));
+      pushToast(`已归档 ${ids.length} 个会话`, 'success');
+    },
+
+    deleteSessions: async (sessionIds) => {
+      const ids = [...new Set(sessionIds)];
+      if (ids.length === 0) return;
+      const api = getApi();
+      if (api) {
+        const failed: string[] = [];
+        for (const sessionId of ids) {
+          try {
+            await api.sessions.remove({ sessionId });
+          } catch {
+            failed.push(sessionId);
+          }
+        }
+        await refreshScopes(api, ['sessions', 'tasks']);
+        const succeeded = ids.length - failed.length;
+        if (failed.length === 0) {
+          get().pushToast(`已删除 ${succeeded} 个会话`, 'success');
+        } else if (succeeded > 0) {
+          get().pushToast(`已删除 ${succeeded} 个会话，${failed.length} 个失败`, 'warning');
+        } else {
+          get().pushToast('删除会话失败', 'error');
+        }
+        return;
+      }
+      const idSet = new Set(ids);
+      set((state) => {
+        const nextTimelines = { ...state.timelines };
+        for (const id of idSet) delete nextTimelines[id];
+        return {
+          sessions: state.sessions.filter((session) => !idSet.has(session.id)),
+          timelines: nextTimelines,
+          tasks: state.tasks.map((task) =>
+            task.sessionId && idSet.has(task.sessionId) ? { ...task, sessionId: undefined } : task
+          )
+        };
+      });
+      pushToast(`已删除 ${ids.length} 个会话`, 'success');
     },
 
     loadAgentModels: async (agentId) => {

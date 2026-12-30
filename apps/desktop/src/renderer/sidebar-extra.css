@@ -61,6 +61,25 @@
   color: var(--accent-ink);
 }
 
+.sidebar__sessions .sb-session-row.is-selected,
+.sidebar__sessions .sb-session-row.is-selected:hover {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.sidebar__sessions .sb-session-row.is-select-mode .sb-session {
+  padding-left: 4px;
+}
+
+.sb-session__check {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0 0 0 6px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .sidebar__sessions .sb-session-row .sb-session {
   flex: 1 1 auto;
   width: auto;
@@ -120,15 +139,63 @@
 }
 
 .sb-session__menu {
-  top: calc(100% + 2px);
-  right: 2px;
-  z-index: 31;
-  min-width: 148px;
+  position: fixed;
+  top: auto;
+  right: auto;
+  z-index: 45;
+  width: 160px;
+  min-width: 160px;
 }
 
-.sb-session-row:last-child .sb-session__menu {
-  top: auto;
-  bottom: calc(100% + 2px);
+/* ------------------------------------------------------------------ */
+/* Session list: batch selection bar                                   */
+/* ------------------------------------------------------------------ */
+.sb-batch-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.sb-batch-bar__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sb-batch-bar__count {
+  margin-right: auto;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.sb-batch-bar__link {
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+
+.sb-batch-bar__link--muted {
+  color: var(--text-secondary);
+}
+
+.sb-batch-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sb-batch-bar__actions .ui-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 6px;
 }
 
 /* ------------------------------------------------------------------ */
