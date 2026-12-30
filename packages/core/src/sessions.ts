@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { agentPermissionModeSchema } from './agents.js';
+import { externalAgentEffortSchema } from './external-agents.js';
 import { jsonRecordSchema } from './tasks.js';
 
 export const SESSION_STATUSES = ['starting', 'active', 'waiting_user', 'idle', 'error', 'closed'] as const;
@@ -89,6 +90,7 @@ export const sessionDtoSchema = z
     status: sessionStatusSchema,
     permissionMode: agentPermissionModeSchema.nullable(),
     model: z.string().nullable().optional(),
+    effort: externalAgentEffortSchema.nullable().optional(),
     archived: z.boolean().optional(),
     summary: z.string().nullable(),
     createdAt: z.string().min(1),
@@ -220,7 +222,8 @@ export const sessionStartInputSchema = z
     /** null = recent task without workspace directory; omitted = agent default workspace. */
     cwd: z.string().trim().min(1).max(4096).nullable().optional(),
     permissionMode: agentPermissionModeSchema.optional(),
-    model: z.string().trim().min(1).max(256).optional()
+    model: z.string().trim().min(1).max(256).optional(),
+    effort: externalAgentEffortSchema.optional()
   })
   .strict();
 export type SessionStartInput = z.infer<typeof sessionStartInputSchema>;
@@ -230,6 +233,7 @@ export const sessionUpdateInputSchema = z
     sessionId: nonEmptyString,
     permissionMode: agentPermissionModeSchema.optional(),
     model: z.string().trim().min(1).max(256).optional(),
+    effort: externalAgentEffortSchema.optional(),
     title: z.string().trim().min(1).max(120).optional(),
     archived: z.boolean().optional()
   })
@@ -238,6 +242,7 @@ export const sessionUpdateInputSchema = z
     (value) =>
       value.permissionMode !== undefined ||
       value.model !== undefined ||
+      value.effort !== undefined ||
       value.title !== undefined ||
       value.archived !== undefined,
     {

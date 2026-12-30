@@ -266,6 +266,14 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await expect(modelList.getByRole('option')).toHaveCount(4);
       await modelList.getByRole('option').filter({ hasText: 'Qwen4-Max' }).click();
       await expect(modelSelect).toContainText('Qwen4-Max');
+      const effortSelect = newView.locator('.composer__select[data-kind="effort"]');
+      await expect(effortSelect).toBeVisible();
+      await expect(effortSelect).toContainText('高');
+      await effortSelect.click();
+      const effortList = newView.getByRole('listbox', { name: '思考强度' });
+      await expect(effortList.getByRole('option')).toHaveText(['高', '最高', '低', '无']);
+      await effortList.getByRole('option').filter({ hasText: '最高' }).click();
+      await expect(effortSelect).toContainText('最高');
       await expect(newView.locator('.composer__local')).toContainText('本地');
       await expect(newView.locator('.composer__hint')).toContainText('Enter 发送');
       await expect(newView.getByRole('button', { name: '添加附件', exact: true })).toBeEnabled();
@@ -295,6 +303,10 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await expect(page.locator('.session-foot .composer__select[data-kind="model"]')).toContainText(
         'Qwen4-Max'
       );
+      await expect(page.locator('.session-foot .composer__select[data-kind="effort"]')).toContainText(
+        '最高'
+      );
+      await expect(agentBubble.locator('.tl-agent-meta__effort')).toHaveText('最高');
       await expect(page.locator('.session-foot .composer__select[data-kind="perm"]')).toHaveAttribute(
         'data-mode',
         'ask'
@@ -317,7 +329,14 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await recentCollapseAll.click();
       await expect(recentRow).toBeVisible();
 
-      // 对话区域：链路默认折叠、思考/工具在折叠体内
+      // 对话区域：链路默认折叠、思考/工具在折叠体内，且位于智能体标识下方
+      await expect(agentBubble.locator('.tl-agent-meta')).toBeVisible();
+      const flowOrder = await agentBubble.evaluate((element) => {
+        const html = element.innerHTML;
+        return { meta: html.indexOf('tl-agent-meta'), flow: html.indexOf('tl-agent-flow') };
+      });
+      expect(flowOrder.meta).toBeGreaterThanOrEqual(0);
+      expect(flowOrder.meta).toBeLessThan(flowOrder.flow);
       const chains = page.locator('details.chain-group');
       await expect(chains).toHaveCount(2);
       await expect(chains.nth(0)).toHaveJSProperty('open', false);

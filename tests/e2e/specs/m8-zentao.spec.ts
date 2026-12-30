@@ -217,8 +217,11 @@ test.describe('M8 禅道 v1 只读数据源', () => {
     await expect(page.locator('.inbox-item')).toHaveCount(3);
     const item = page.locator('.inbox-item').filter({ hasText: '整理本周评审待办' });
     await expect(item).toBeVisible();
-    await expect(item.locator('.inbox-item__untrusted')).toHaveCount(1);
-    await expect(item.locator('.prio-mark')).toBeVisible();
+    await expect(item.locator('.source-tag')).toContainText('禅道');
+    await expect(item.locator('.inbox-item__title')).toHaveText('整理本周评审待办');
+    await expect(
+      item.locator('.inbox-item__body, .inbox-item__untrusted, .prio-mark, .inbox-item__status')
+    ).toHaveCount(0);
     await item.getByRole('button', { name: '转为任务', exact: true }).click();
     const convertDialog = page.getByTestId('convert-dialog');
     await expect(convertDialog).toBeVisible();

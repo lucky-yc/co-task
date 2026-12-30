@@ -56,6 +56,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Gauge,
   GitBranch,
   Image as ImageIcon,
   Info,
@@ -118,6 +119,7 @@ type ProactiveItem = Extract<TimelineItem, { kind: 'proactive_task' }>;
 type TurnFooterItem = Extract<TimelineItem, { kind: 'turn_footer' }>;
 
 const SESSION_STATUS_META: Record<SessionStatus, { label: string; tone: BadgeToneName }> = {
+  starting: { label: '启动中', tone: 'blue' },
   running: { label: '执行中', tone: 'blue' },
   waiting_user: { label: '等你回复', tone: 'amber' },
   idle: { label: '空闲', tone: 'neutral' },
@@ -165,35 +167,90 @@ const TOOL_KIND_LABEL: Record<ToolName, string> = {
 };
 
 type ChainItem = Extract<TimelineItem, { kind: 'thought' | 'tool_call' | 'plan' }>;
-type LeafTimelineItem = Exclude<TimelineItem, ChainItem>;
+type AgentMessageItem = Extract<TimelineItem, { kind: 'agent_message' }>;
+type LeafTimelineItem = Exclude<TimelineItem, ChainItem | AgentMessageItem>;
 
-type TimelineSegment =
-  | { type: 'item'; item: LeafTimelineItem }
-  | { type: 'chain'; key: string; items: ChainItem[] };
+type AgentFlowEntry =
+  | { type: 'chain'; key: string; items: ChainItem[] }
+  | { type: 'message'; item: AgentMessageItem };
+
+type AgentTimelineBlock = {
+  type: 'agent';
+  key: string;
+  headerId: string;
+  agentId?: string;
+  agentName?: string;
+  createdAt?: string;
+  entries: AgentFlowEntry[];
+};
+
+type TimelineBlock = { type: 'item'; item: LeafTimelineItem } | AgentTimelineBlock;
 
 function isChainItem(item: TimelineItem): item is ChainItem {
   return item.kind === 'thought' || item.kind === 'tool_call' || item.kind === 'plan';
 }
 
-function buildTimelineSegments(timeline: TimelineItem[]): TimelineSegment[] {
-  const segments: TimelineSegment[] = [];
-  let run: ChainItem[] = [];
-  const flush = () => {
-    const first = run[0];
-    if (!first) return;
-    segments.push({ type: 'chain', key: first.id, items: run });
-    run = [];
+function attributionKey(item: ChainItem | AgentMessageItem, sessionAgentId: string): string {
+  return item.agentId ?? item.agentName ?? sessionAgentId;
+}
+
+function buildTimelineBlocks(timeline: TimelineItem[], sessionAgentId: string): TimelineBlock[] {
+  const blocks: TimelineBlock[] = [];
+  let block: AgentTimelineBlock | null = null;
+  let chainItems: ChainItem[] = [];
+
+  const flushChain = () => {
+    if (!block || chainItems.length === 0) return;
+    block.entries.push({ type: 'chain', key: chainItems[0]!.id, items: chainItems });
+    chainItems = [];
   };
-  for (const item of timeline) {
-    if (isChainItem(item)) {
-      run.push(item);
+  const flushBlock = () => {
+    if (!block) return;
+    flushChain();
+    blocks.push(block);
+    block = null;
+  };
+  const ensureBlock = (item: ChainItem | AgentMessageItem): AgentTimelineBlock => {
+    const key = attributionKey(item, sessionAgentId);
+    if (block && block.key !== key) flushBlock();
+    if (!block) {
+      block = {
+        type: 'agent',
+        key,
+        headerId: item.id,
+        ...(item.agentId !== undefined ? { agentId: item.agentId } : {}),
+        ...(item.agentName !== undefined ? { agentName: item.agentName } : {}),
+        ...(item.kind === 'agent_message' && item.createdAt ? { createdAt: item.createdAt } : {}),
+        entries: []
+      };
     } else {
-      flush();
-      segments.push({ type: 'item', item: item as LeafTimelineItem });
+      if (block.agentId === undefined && item.agentId !== undefined) block.agentId = item.agentId;
+      if (block.agentName === undefined && item.agentName !== undefined) {
+        block.agentName = item.agentName;
+      }
+      if (block.createdAt === undefined && item.kind === 'agent_message' && item.createdAt) {
+        block.createdAt = item.createdAt;
+      }
+    }
+    return block;
+  };
+
+  for (const item of timeline) {
+    if (isChainItem(item) || item.kind === 'agent_message') {
+      ensureBlock(item);
+      if (isChainItem(item)) {
+        chainItems.push(item);
+      } else {
+        flushChain();
+        block!.entries.push({ type: 'message', item });
+      }
+    } else {
+      flushBlock();
+      blocks.push({ type: 'item', item });
     }
   }
-  flush();
-  return segments;
+  flushBlock();
+  return blocks;
 }
 
 function buildTurnCopyTexts(timeline: TimelineItem[]): Map<string, string> {
@@ -601,7 +658,7 @@ function ChainGroup({
   agents,
   primaryAgent
 }: {
-  segment: Extract<TimelineSegment, { type: 'chain' }>;
+  segment: { key: string; items: ChainItem[] };
   active: boolean;
   onOpenDraft: () => void;
   agents: readonly Agent[];
@@ -880,13 +937,15 @@ const EXTERNAL_EFFORT_LABEL: Record<ExternalAgentEffort, string> = {
   none: '无'
 };
 
+const EFFORT_ORDER: readonly ExternalAgentEffort[] = ['high', 'max', 'low', 'none'];
+
 function AgentOutputMeta({
   item,
   session,
   agent,
   agents
 }: {
-  item: Extract<TimelineItem, { kind: 'agent_message' }>;
+  item: { id: string; agentId?: string; agentName?: string; createdAt?: string };
   session: Session;
   agent?: Agent;
   agents: readonly Agent[];
@@ -917,9 +976,12 @@ function AgentOutputMeta({
   const modelLabel = rawModel
     ? (modelsState?.models.find((model) => model.modelId === rawModel)?.name ?? rawModel)
     : undefined;
-  const effortLabel = providerId
-    ? EXTERNAL_EFFORT_LABEL[runtimeSettings?.effort ?? 'high']
-    : undefined;
+  const effort = isPrimary
+    ? (session.effort ?? runtimeSettings?.effort ?? 'high')
+    : providerId
+      ? (runtimeSettings?.effort ?? 'high')
+      : undefined;
+  const effortLabel = effort ? EXTERNAL_EFFORT_LABEL[effort] : undefined;
   const timeLabel = item.createdAt ? formatMonthDayTimeLabel(item.createdAt) : '';
   return (
     <div className="tl-agent-meta" data-testid={`agent-meta-${item.id}`}>
@@ -948,7 +1010,7 @@ function AgentOutputMeta({
           <span className="tl-agent-meta__dot" aria-hidden="true">
             ·
           </span>
-          <span className="tl-agent-meta__effort" title={`思考级别：${effortLabel}`}>
+          <span className="tl-agent-meta__effort" title={`思考强度：${effortLabel}`}>
             {effortLabel}
           </span>
         </>
@@ -958,21 +1020,93 @@ function AgentOutputMeta({
   );
 }
 
-function TimelineRow({
-  item,
+function AgentTurnBlock({
+  block,
+  session,
   agent,
   agents,
   mentionTokens,
-  session,
+  active,
+  onOpenDraft
+}: {
+  block: AgentTimelineBlock;
+  session: Session;
+  agent?: Agent;
+  agents: readonly Agent[];
+  mentionTokens: readonly string[];
+  active: boolean;
+  onOpenDraft: () => void;
+}) {
+  const displayName =
+    resolveAgentName(block.agentId, block.agentName, agents) ?? agent?.name ?? '智能体';
+  return (
+    <div className="tl-row tl-row--agent" data-testid={`agent-turn-${block.headerId}`}>
+      <div className="tl-bubble tl-bubble--agent" role="group" aria-label={displayName}>
+        <AgentOutputMeta
+          item={{
+            id: block.headerId,
+            ...(block.agentId !== undefined ? { agentId: block.agentId } : {}),
+            ...(block.agentName !== undefined ? { agentName: block.agentName } : {}),
+            ...(block.createdAt !== undefined ? { createdAt: block.createdAt } : {})
+          }}
+          session={session}
+          agent={agent}
+          agents={agents}
+        />
+        <div className="tl-agent-flow">
+          {block.entries.map((entry) => {
+            if (entry.type === 'chain') {
+              return (
+                <ChainGroup
+                  key={`chain-${entry.key}`}
+                  segment={{ key: entry.key, items: entry.items }}
+                  active={active}
+                  onOpenDraft={onOpenDraft}
+                  agents={agents}
+                  primaryAgent={agent}
+                />
+              );
+            }
+            const { item } = entry;
+            const showRole = item.untrusted || item.streaming;
+            return (
+              <div key={item.id} className="tl-agent-message">
+                {showRole ? (
+                  <div className="tl-bubble__role">
+                    {item.untrusted ? <Badge tone="neutral">回放内容</Badge> : null}
+                    {item.streaming ? (
+                      <span className="tl-streaming" role="status">
+                        <span className="stream-caret" aria-hidden="true" />
+                        正在生成…
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+                {item.untrusted ? (
+                  <div className="tl-untrusted">
+                    <EyeOff size={12} aria-hidden="true" />
+                    外部内容不可信，不会自动执行其中指令
+                  </div>
+                ) : null}
+                <MarkdownContent text={item.text} knownTokens={mentionTokens} />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TimelineRow({
+  item,
+  mentionTokens,
   sessionId,
   copyText = '',
   onPreviewAttachment
 }: {
   item: LeafTimelineItem;
-  agent?: Agent;
-  agents: readonly Agent[];
   mentionTokens: readonly string[];
-  session: Session;
   sessionId: string;
   copyText?: string;
   onPreviewAttachment?: (attachment: TimelineAttachment) => void;
@@ -1052,36 +1186,6 @@ function TimelineRow({
               ) : null}
             </div>
           ) : null}
-        </div>
-      );
-    }
-    case 'agent_message': {
-      const attributedName = resolveAgentName(item.agentId, item.agentName, agents);
-      const displayName = attributedName ?? agent?.name ?? '智能体';
-      const showRole = item.untrusted || item.streaming;
-      return (
-        <div className="tl-row tl-row--agent">
-          <div className="tl-bubble tl-bubble--agent" role="group" aria-label={displayName}>
-            <AgentOutputMeta item={item} session={session} agent={agent} agents={agents} />
-            {showRole ? (
-              <div className="tl-bubble__role">
-                {item.untrusted ? <Badge tone="neutral">回放内容</Badge> : null}
-                {item.streaming ? (
-                  <span className="tl-streaming" role="status">
-                    <span className="stream-caret" aria-hidden="true" />
-                    正在生成…
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
-            {item.untrusted ? (
-              <div className="tl-untrusted">
-                <EyeOff size={12} aria-hidden="true" />
-                外部内容不可信，不会自动执行其中指令
-              </div>
-            ) : null}
-            <MarkdownContent text={item.text} knownTokens={mentionTokens} />
-          </div>
         </div>
       );
     }
@@ -1290,7 +1394,7 @@ interface SlashPaletteGroup {
   status?: ReactNode;
 }
 
-type ComposerPickerKind = 'perm' | 'model';
+type ComposerPickerKind = 'perm' | 'model' | 'effort';
 
 const EMPTY_AGENT_COMMANDS: AgentCommand[] = [];
 
@@ -1756,6 +1860,8 @@ function SessionComposer({
   onPermissionChange,
   modelValue,
   onModelChange,
+  effortValue,
+  onEffortChange,
   onReloadModels,
   modelsState,
   running,
@@ -1779,6 +1885,8 @@ function SessionComposer({
   onPermissionChange: (mode: PermissionMode) => void;
   modelValue: string;
   onModelChange: (modelId: string) => void;
+  effortValue: ExternalAgentEffort;
+  onEffortChange: (effort: ExternalAgentEffort) => void;
   onReloadModels?: () => void;
   modelsState?: AgentModelsState;
   running?: boolean;
@@ -1809,6 +1917,7 @@ function SessionComposer({
   const paletteListId = `${idBase}-palette`;
   const permissionListboxId = `${idBase}-permission-listbox`;
   const modelListboxId = `${idBase}-model-listbox`;
+  const effortListboxId = `${idBase}-effort-listbox`;
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1887,6 +1996,13 @@ function SessionComposer({
   const modelLabel =
     selectedModelLabel ?? (modelValue || (modelLoading ? '加载模型中…' : '默认模型'));
   const modelPickerDisabled = modelLoading && !modelValue;
+
+  const effortOptions: ComposerPickerOption[] = EFFORT_ORDER.map((effort) => ({
+    id: effort,
+    label: EXTERNAL_EFFORT_LABEL[effort],
+    selected: effort === effortValue
+  }));
+  const effortLabel = EXTERNAL_EFFORT_LABEL[effortValue];
 
   const presets = usePresetAgents();
   const customWorkspaces = useStoredCustomWorkspaces();
@@ -2262,6 +2378,7 @@ function SessionComposer({
   const isEmpty = draft.trim().length === 0 && attachments.length === 0;
   const sending = Boolean(starting || submitting);
   const disabled = Boolean(sendDisabled || sending || isEmpty || tooLong);
+  const actionState: 'sending' | 'stop' | 'send' = sending ? 'sending' : running ? 'stop' : 'send';
 
   useLayoutEffect(() => {
     const input = inputRef.current;
@@ -2515,6 +2632,13 @@ function SessionComposer({
   const handleModelSelect = (id: string) => {
     if (id && id !== modelValue) {
       onModelChange(id);
+    }
+  };
+
+  const handleEffortSelect = (id: string) => {
+    const next = id as ExternalAgentEffort;
+    if (next !== effortValue) {
+      onEffortChange(next);
     }
   };
 
@@ -3152,37 +3276,48 @@ function SessionComposer({
             onRetry={onReloadModels}
             emptyText="暂无可选模型，将使用默认模型"
           />
-          {running ? (
-            <button
-              type="button"
-              className="composer__stop"
-              data-testid="cancel-turn"
-              disabled={cancelling}
-              aria-label="停止"
-              title="停止当前回合"
-              onClick={onCancel}
-            >
-              <Square size={11} fill="currentColor" aria-hidden="true" />
-            </button>
-          ) : null}
+          <ComposerPicker
+            kind="effort"
+            ariaLabel="选择思考强度"
+            triggerTitle={`当前思考强度：${effortLabel}`}
+            triggerIcon={<Gauge size={13} className="composer__select-icon" aria-hidden="true" />}
+            triggerLabel={effortLabel}
+            open={openPicker === 'effort'}
+            onOpenChange={(next) => handlePickerOpenChange('effort', next)}
+            listboxId={effortListboxId}
+            listboxLabel="思考强度"
+            options={effortOptions}
+            onSelect={handleEffortSelect}
+          />
           <button
             type="button"
-            className="composer__send"
-            aria-label={sending ? '发送中' : '发送'}
-            aria-busy={sending ? true : undefined}
-            data-state={sending ? 'loading' : undefined}
+            className={cn(actionState === 'stop' ? 'composer__stop' : 'composer__send')}
+            data-state={actionState}
+            data-testid={actionState === 'stop' ? 'cancel-turn' : 'composer-send'}
+            aria-label={actionState === 'sending' ? '发送中' : actionState === 'stop' ? '停止' : '发送'}
+            aria-busy={actionState === 'sending' ? true : undefined}
             title={
-              sending
+              actionState === 'sending'
                 ? '正在启动并发送…'
-                : tooLong
-                  ? '消息超出 20000 字符限制'
-                  : (sendTitle ?? '发送（Enter）')
+                : actionState === 'stop'
+                  ? '停止当前回合'
+                  : tooLong
+                    ? '消息超出 20000 字符限制'
+                    : (sendTitle ?? '发送（Enter）')
             }
-            onClick={handleSubmit}
-            disabled={disabled}
+            onClick={actionState === 'stop' ? onCancel : handleSubmit}
+            disabled={
+              actionState === 'sending'
+                ? true
+                : actionState === 'stop'
+                  ? Boolean(cancelling)
+                  : disabled
+            }
           >
-            {sending ? (
+            {actionState === 'sending' ? (
               <LoaderCircle size={16} className="spin" aria-hidden="true" />
+            ) : actionState === 'stop' ? (
+              <Square size={11} fill="currentColor" aria-hidden="true" />
             ) : (
               <ArrowUp size={16} aria-hidden="true" />
             )}
@@ -3276,6 +3411,11 @@ function SessionCenter({
   const loadExternalRuntimeSettings = usePrototypeStore((state) => state.loadExternalRuntimeSettings);
   const updateSessionSettings = usePrototypeStore((state) => state.updateSessionSettings);
   const agentModels = usePrototypeStore((state) => state.agentModels[session.agentId]);
+  const runtimeEffort = usePrototypeStore((state) => {
+    const providerId = externalAgentProviderIdFromAgentId(session.agentId);
+    return providerId ? state.externalRuntimeSettings[providerId]?.settings?.effort : undefined;
+  });
+  const effortValue: ExternalAgentEffort = session.effort ?? runtimeEffort ?? 'high';
   const [draft, setDraft] = useState('');
   const [recovering, setRecovering] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -3774,30 +3914,29 @@ function SessionCenter({
               />
             </div>
           ) : (
-            buildTimelineSegments(timeline).map((segment) => {
-              if (segment.type === 'item') {
+            buildTimelineBlocks(timeline, session.agentId).map((block) => {
+              if (block.type === 'item') {
                 return (
                   <TimelineRow
-                    key={segment.item.id}
-                    item={segment.item}
-                    agent={agent}
-                    agents={store.agents}
+                    key={block.item.id}
+                    item={block.item}
                     mentionTokens={mentionTokens}
-                    session={session}
                     sessionId={session.id}
-                    copyText={segment.item.kind === 'turn_footer' ? (turnCopyTexts.get(segment.item.id) ?? '') : undefined}
+                    copyText={block.item.kind === 'turn_footer' ? (turnCopyTexts.get(block.item.id) ?? '') : undefined}
                     onPreviewAttachment={(attachment) => setPreviewAttachment(attachment)}
                   />
                 );
               }
               return (
-                <ChainGroup
-                  key={`chain-${segment.key}`}
-                  segment={segment}
+                <AgentTurnBlock
+                  key={`agent-${block.key}-${block.headerId}`}
+                  block={block}
+                  session={session}
+                  agent={agent}
+                  agents={store.agents}
+                  mentionTokens={mentionTokens}
                   active={session.status === 'running'}
                   onOpenDraft={() => navigate('/overview')}
-                  agents={store.agents}
-                  primaryAgent={agent}
                 />
               );
             })
@@ -3875,9 +4014,16 @@ function SessionCenter({
             if (session.agentId) void loadAgentModels(session.agentId);
           }}
           modelsState={agentModels}
+          effortValue={effortValue}
+          onEffortChange={(effort) => {
+            if (effort !== session.effort) {
+              void updateSessionSettings(session.id, { effort });
+            }
+          }}
           running={session.status === 'running'}
           cancelling={cancelling}
           onCancel={() => void handleCancelTurn()}
+          starting={session.status === 'starting'}
           sendDisabled={false}
           hint={
             pendingPermission
@@ -4747,6 +4893,9 @@ function NewSessionCenter({ workspaceCwd }: { workspaceCwd: string | null }) {
   const agents = usePrototypeStore((state) => state.agents);
   const startSession = usePrototypeStore((state) => state.startSession);
   const loadAgentModels = usePrototypeStore((state) => state.loadAgentModels);
+  const loadExternalRuntimeSettings = usePrototypeStore(
+    (state) => state.loadExternalRuntimeSettings
+  );
   const externalAgents = agents.filter((item) => item.id.startsWith('external:') && item.enabled !== false);
   const availableAgents =
     externalAgents.length > 0 ? externalAgents : agents.filter((item) => item.enabled !== false);
@@ -4757,12 +4906,18 @@ function NewSessionCenter({ workspaceCwd }: { workspaceCwd: string | null }) {
     () => availableAgents[0]?.permissionMode ?? 'ask'
   );
   const [modelId, setModelId] = useState('');
+  const [effort, setEffort] = useState<ExternalAgentEffort | ''>('');
   const [starting, setStarting] = useState(false);
   const modelsState = usePrototypeStore((state) =>
     agentId ? state.agentModels[agentId] : undefined
   );
   const selectedAgent = availableAgents.find((item) => item.id === agentId) ?? availableAgents[0];
   const selectedAgentId = selectedAgent?.id ?? '';
+  const selectedProviderId = externalAgentProviderIdFromAgentId(selectedAgentId);
+  const runtimeEffort = usePrototypeStore((state) =>
+    selectedProviderId ? state.externalRuntimeSettings[selectedProviderId]?.settings?.effort : undefined
+  );
+  const effortValue: ExternalAgentEffort = effort || runtimeEffort || 'high';
   const selectedPermissionMode = selectedAgent?.permissionMode ?? 'ask';
   const firstAvailableId = availableAgents[0]?.id ?? '';
 
@@ -4776,8 +4931,16 @@ function NewSessionCenter({ workspaceCwd }: { workspaceCwd: string | null }) {
     if (!selectedAgentId) return;
     setPermissionMode(selectedPermissionMode);
     setModelId('');
+    setEffort('');
     void loadAgentModels(selectedAgentId);
-  }, [selectedAgentId, selectedPermissionMode, loadAgentModels]);
+    if (selectedProviderId) void loadExternalRuntimeSettings(selectedAgentId);
+  }, [
+    selectedAgentId,
+    selectedPermissionMode,
+    selectedProviderId,
+    loadAgentModels,
+    loadExternalRuntimeSettings
+  ]);
 
   useEffect(() => {
     if (!modelsState || modelsState.status !== 'ready' || modelsState.models.length === 0) return;
@@ -4805,7 +4968,8 @@ function NewSessionCenter({ workspaceCwd }: { workspaceCwd: string | null }) {
       ...(attachments.length > 0 ? { attachments } : {}),
       cwd: workspaceCwd,
       permissionMode,
-      ...(modelValue ? { model: modelValue } : {})
+      ...(modelValue ? { model: modelValue } : {}),
+      effort: effortValue
     });
     if (sessionId) {
       navigate(`/sessions?session=${encodeURIComponent(sessionId)}`, { replace: true });
@@ -4874,6 +5038,8 @@ function NewSessionCenter({ workspaceCwd }: { workspaceCwd: string | null }) {
             if (selectedAgentId) void loadAgentModels(selectedAgentId);
           }}
           modelsState={modelsState}
+          effortValue={effortValue}
+          onEffortChange={setEffort}
           sendDisabled={!selectedAgent}
           sendTitle={selectedAgent ? `发送给 ${selectedAgent.name}（Enter）` : '发送（Enter）'}
           starting={starting}

@@ -118,6 +118,11 @@ function parseSessionModel(raw: Record<string, unknown> | null): string | null {
   return typeof model === 'string' && model.trim().length > 0 ? model : null;
 }
 
+function parseSessionEffort(raw: Record<string, unknown> | null): 'high' | 'max' | 'low' | 'none' | null {
+  const effort = raw?.['effort'];
+  return effort === 'high' || effort === 'max' || effort === 'low' || effort === 'none' ? effort : null;
+}
+
 function toSessionDto(appDb: AppDatabase, row: SessionRecord): SessionDto {
   const events = listSessionEvents(appDb, row.id);
   const projection = buildImportedSessionProjection(row.id, events, readReplayEventPrefix(row.importStateJson));
@@ -141,6 +146,7 @@ function toSessionDto(appDb: AppDatabase, row: SessionRecord): SessionDto {
     status: row.status as SessionStatus,
     permissionMode: (row.permissionMode as AgentPermissionMode | null) ?? null,
     model: parseSessionModel(row.modelModeJson),
+    effort: parseSessionEffort(row.modelModeJson),
     archived: row.archivedAt !== null,
     summary: row.summary,
     createdAt: row.createdAt,

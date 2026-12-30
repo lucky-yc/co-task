@@ -337,13 +337,15 @@ describe('core: agents and sessions contracts', () => {
       IPC_CONTRACTS['sessions:start'].input.safeParse({
         taskId: 't1',
         permissionMode: 'read_only',
-        model: 'qmodel_latest'
+        model: 'qmodel_latest',
+        effort: 'max'
       }).success
     ).toBe(true);
     expect(
       IPC_CONTRACTS['sessions:start'].input.safeParse({ taskId: 't1', permissionMode: 'always' }).success
     ).toBe(false);
     expect(IPC_CONTRACTS['sessions:start'].input.safeParse({ taskId: 't1', model: '  ' }).success).toBe(false);
+    expect(IPC_CONTRACTS['sessions:start'].input.safeParse({ taskId: 't1', effort: 'medium' }).success).toBe(false);
 
     expect(IPC_CONTRACTS['agents:models'].input.safeParse({ agentId: 'a1' }).success).toBe(true);
     expect(IPC_CONTRACTS['agents:models'].input.safeParse({ agentId: '' }).success).toBe(false);
@@ -377,9 +379,16 @@ describe('core: agents and sessions contracts', () => {
       sessionId: 's1',
       model: 'auto'
     });
+    expect(IPC_CONTRACTS['sessions:update'].input.parse({ sessionId: 's1', effort: 'max' })).toEqual({
+      sessionId: 's1',
+      effort: 'max'
+    });
     expect(IPC_CONTRACTS['sessions:update'].input.safeParse({ sessionId: 's1' }).success).toBe(false);
     expect(
       IPC_CONTRACTS['sessions:update'].input.safeParse({ sessionId: 's1', permissionMode: 'always' }).success
+    ).toBe(false);
+    expect(
+      IPC_CONTRACTS['sessions:update'].input.safeParse({ sessionId: 's1', effort: 'medium' }).success
     ).toBe(false);
     expect(
       IPC_CONTRACTS['sessions:update'].input.safeParse({ sessionId: 's1', model: '   ' }).success

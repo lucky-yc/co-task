@@ -352,7 +352,7 @@ function TaskDetailContent({ task, onClose }: { task: Task; onClose: () => void 
                 <div className="linked-session__text">
                   <div className="linked-session__title">{session.title}</div>
                   <div className="linked-session__meta">
-                    {agent?.name ?? '智能体'} · {session.status === 'waiting_user' ? '等你回复' : session.status === 'running' ? '执行中' : '空闲'}
+                    {agent?.name ?? '智能体'} · {session.status === 'waiting_user' ? '等你回复' : session.status === 'running' ? '执行中' : session.status === 'starting' ? '启动中' : '空闲'}
                     {contextPercent !== null ? ` · 上下文 ${formatPercent(contextPercent)}` : ' · 上下文未上报'}
                     {session.origin === 'acp_imported' ? ' · 厂商导入副本' : ''}
                   </div>

@@ -8,6 +8,7 @@ import {
   reduceSessionEvents,
   type AgentDto,
   type AgentPermissionMode,
+  type ExternalAgentEffort,
   type ExternalAgentRuntimeSettings,
   type SessionAttachmentInput,
   type SessionDto,
@@ -180,6 +181,7 @@ async function startSession(
     cwd?: string | null;
     permissionMode?: AgentPermissionMode;
     model?: string;
+    effort?: ExternalAgentEffort;
   } = {}
 ): Promise<Awaited<ReturnType<SessionManager['startSession']>>> {
   const session = await h.manager.startSession({ taskId: h.taskId, ...input });
@@ -701,6 +703,40 @@ describe('SessionManager with the mock ACP agent', () => {
     expect(taskOf(h)?.status).toBe('waiting_acceptance');
   }, 20000);
 
+  it('applies session-level thinking effort on start and updates without dropping the model', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    const configLog = path.join(h.tempRoot, 'config-effort.log');
+    await withMockEnv(
+      { MOCK_ACP_SESSION_CONFIG_OPTIONS: '1', MOCK_ACP_CONFIG_LOG: configLog },
+      async () => {
+        const session = await startSession(h, { model: 'qmodel_latest', effort: 'max' });
+        expect(session).toMatchObject({ model: 'qmodel_latest', effort: 'max' });
+        expect(readConfigLog(configLog)).toEqual([
+          { sessionId: session.acpSessionId, configId: 'model', value: 'qmodel_latest' },
+          { sessionId: session.acpSessionId, configId: 'thought_level', value: 'max' }
+        ]);
+
+        const updated = await h.manager.updateSessionSettings(session.id, {
+          effort: 'low'
+        });
+        expect(updated).toMatchObject({ model: 'qmodel_latest', effort: 'low' });
+        expect(readConfigLog(configLog)).toContainEqual({
+          sessionId: session.acpSessionId,
+          configId: 'thought_level',
+          value: 'low'
+        });
+      }
+    );
+  }, 20000);
+
+  it('persists session effort even when the agent does not advertise thought_level', async () => {
+    const h = await createHarness({ mode: 'full_access' });
+    const session = await startSession(h, { effort: 'max' });
+    expect(session.effort).toBe('max');
+    const updated = await h.manager.updateSessionSettings(session.id, { effort: 'low' });
+    expect(updated).toMatchObject({ effort: 'low', model: null });
+  }, 20000);
+
   it('lists agent skills via a throwaway ACP probe and records session.commands_updated', async () => {
     const h = await createHarness({ mode: 'full_access' });
     await expect(h.manager.listAgentCommands('agent-missing')).rejects.toMatchObject({
@@ -757,7 +793,11 @@ describe('SessionManager with the mock ACP agent', () => {
     await expect(
       h.manager.updateSessionSettings(session.id, { model: 'qmodel_latest' })
     ).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(
+      h.manager.updateSessionSettings(session.id, { effort: 'max' })
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
     expect(h.store.getSession(session.id)?.model).toBeNull();
+    expect(h.store.getSession(session.id)?.effort).toBeNull();
     await h.manager.cancelSession(session.id);
     await waitForTurn(h, session.id);
   }, 20000);

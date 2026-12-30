@@ -1126,6 +1126,16 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     const qoderCard = page.getByRole('button', { name: 'Qoder CN', exact: true });
     await expect(qoderCard).toBeVisible({ timeout: 15_000 });
     await qoderCard.click();
+    const effortSelect = page.locator('.composer__select[data-kind="effort"]');
+    await expect(effortSelect).toBeVisible();
+    await expect(effortSelect).toContainText('高');
+    await effortSelect.click();
+    await page
+      .getByRole('listbox', { name: '思考强度' })
+      .getByRole('option')
+      .filter({ hasText: '最高' })
+      .click();
+    await expect(effortSelect).toContainText('最高');
     await page.getByLabel('发送消息').fill('ping');
     await page.getByRole('button', { name: '发送', exact: true }).click();
     const bubble = page.locator('.tl-bubble--agent').filter({ hasText: 'pong' });
@@ -1134,7 +1144,7 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     await expect(meta.locator('[data-agent-logo]')).toHaveAttribute('data-agent-logo', 'qoder');
     await expect(meta.locator('.tl-agent-meta__name')).toHaveText('Qoder CN');
     await expect(meta.locator('.tl-agent-meta__model')).toHaveText('Auto (default)');
-    await expect(meta.locator('.tl-agent-meta__effort')).toHaveText('高');
+    await expect(meta.locator('.tl-agent-meta__effort')).toHaveText('最高');
     await expect(meta.locator('.tl-agent-meta__time')).toHaveText(/\d+月\d+日 \d{2}:\d{2}/);
   });
 

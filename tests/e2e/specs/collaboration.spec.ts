@@ -146,6 +146,10 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await expect(taskCardInColumn(page, 'done', title)).toBeVisible();
       await dialog.getByRole('button', { name: '关闭', exact: true }).click();
       await expect(dialog).toBeHidden();
+      // 关联任务完成后自动删除会话
+      await expect(
+        page.getByRole('button', { name: `打开会话：${title}`, exact: true })
+      ).toHaveCount(0);
       expect(errors).toEqual([]);
     } finally {
       await closeHarness(harness, dataDir);
@@ -368,6 +372,8 @@ test.describe('CoTask M2 协作闭环（mock ACP Agent）', () => {
       await stopButton.click();
       await expect(turnFooter(page, 'cancelled')).toBeVisible({ timeout: 20_000 });
       await expect(page.getByTestId('session-status')).toContainText('空闲');
+      await expect(page.getByTestId('cancel-turn')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: '发送', exact: true })).toBeVisible();
 
       await sendMessage(page, '/crash');
       await expect(page.getByTestId('session-status')).toContainText('异常', { timeout: 20_000 });
