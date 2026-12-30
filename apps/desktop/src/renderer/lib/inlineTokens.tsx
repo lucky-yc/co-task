@@ -78,13 +78,19 @@ export function renderInlineTokens(
   return nodes;
 }
 
-export function mapInlineTokenChildren(children: ReactNode, keyPrefix = 'mdtoken'): ReactNode {
+export function mapInlineTokenChildren(
+  children: ReactNode,
+  keyPrefix = 'mdtoken',
+  knownTokens: readonly string[] = []
+): ReactNode {
   if (typeof children === 'string') {
-    return renderInlineTokens(children, keyPrefix);
+    return renderInlineTokens(children, keyPrefix, knownTokens);
   }
   if (Array.isArray(children)) {
     return children.map((child, index) =>
-      typeof child === 'string' ? renderInlineTokens(child, `${keyPrefix}-${index}`) : child
+      typeof child === 'string'
+        ? renderInlineTokens(child, `${keyPrefix}-${index}`, knownTokens)
+        : child
     );
   }
   if (isValidElement(children)) {

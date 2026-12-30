@@ -18,7 +18,6 @@ import {
 } from '@cotask/core';
 import {
   killProcessTree,
-  spawnAcpAgent,
   type AcpClientCapabilities,
   type AcpHostSession
 } from '@cotask/acp-host';
@@ -49,6 +48,7 @@ import {
   withExternalAgentAuthHint
 } from './qodercn-acp';
 import { logoutWorkBuddyAccount } from './workbuddy-acp';
+import { spawnProviderAcpAgent } from './workbuddy-refresh-guard';
 import { extractModelOptions } from './model-options';
 import {
   externalAgentsAgentId,
@@ -402,7 +402,7 @@ export class ExternalAgentService {
     try {
       mkdirSync(cwd, { recursive: true });
       const spec = buildProviderAcpSpawnSpec(provider.id, launcher);
-      host = await spawnAcpAgent({
+      host = await spawnProviderAcpAgent(provider.id, {
         command: spec.command,
         args: spec.args,
         cwd,
@@ -1195,7 +1195,7 @@ export class ExternalAgentService {
     this.armLoginTimer(run, messages.timeout);
     let host: AcpHostSession;
     try {
-      host = await spawnAcpAgent({
+      host = await spawnProviderAcpAgent(provider.id, {
         command: spec.command,
         args: spec.args,
         cwd,

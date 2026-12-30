@@ -3,11 +3,17 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { MarkdownContent } from '../src/renderer/components/MarkdownContent';
 
-function render(text: string): string {
-  return renderToStaticMarkup(createElement(MarkdownContent, { text }));
+function render(text: string, knownTokens: readonly string[] = []): string {
+  return renderToStaticMarkup(createElement(MarkdownContent, { text, knownTokens }));
 }
 
 describe('renderer: MarkdownContent', () => {
+  it('keeps mentions with spaces as a single chip when known tokens are provided', () => {
+    const html = render('4. @Qoder CN 你好小Q，再问一次', ['@Qoder CN']);
+    expect(html).toContain('<span class="token-chip">@Qoder CN</span>');
+    expect(html).not.toContain('<span class="token-chip">@Qoder</span>');
+  });
+
   it('renders GFM tables instead of raw pipe text', () => {
     const html = render(
       [

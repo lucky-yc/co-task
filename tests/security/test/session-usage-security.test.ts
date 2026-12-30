@@ -235,7 +235,7 @@ describe('security: imported vendor content is treated as untrusted and sanitize
       if (file.endsWith('MarkdownContent.tsx')) markdownSource = source;
     }
     expect(sessionsSource).not.toBeNull();
-    expect(sessionsSource).toContain('<MarkdownContent text={item.text} />');
+    expect(sessionsSource).toContain('<MarkdownContent text={item.text} knownTokens={mentionTokens} />');
     expect(markdownSource).not.toBeNull();
     expect(markdownSource).toContain('<ReactMarkdown');
     expect(markdownSource).toContain('remarkGfm');

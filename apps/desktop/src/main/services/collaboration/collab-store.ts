@@ -25,6 +25,10 @@ import {
   type SessionRecord
 } from '../../db/repos/sessions';
 import { appendSessionEvents, listSessionEvents } from '../../db/repos/session-events';
+import {
+  listSessionParticipants,
+  saveSessionParticipant
+} from '../../db/repos/session-participants';
 import { getLatestSessionTokens } from '../../db/repos/usage';
 import {
   buildImportedSessionProjection,
@@ -62,6 +66,7 @@ import type {
 import type {
   CreateCollabSessionInput,
   SessionManagerStore,
+  SessionParticipantRecord,
   SessionStatusPatch,
   SessionTaskPatch
 } from './session-manager';
@@ -244,6 +249,24 @@ export class DbCollabStore implements SessionManagerStore {
 
   appendEvents(sessionId: string, inputs: readonly SessionEventInput[]): SessionEventEnvelope[] {
     return appendSessionEvents(this.appDb, sessionId, inputs);
+  }
+
+  listSessionEvents(sessionId: string): SessionEventEnvelope[] {
+    return listSessionEvents(this.appDb, sessionId);
+  }
+
+  listSessionParticipants(sessionId: string): SessionParticipantRecord[] {
+    return listSessionParticipants(this.appDb, sessionId).map((row) => ({
+      sessionId: row.sessionId,
+      agentId: row.agentId,
+      acpSessionId: row.acpSessionId,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt
+    }));
+  }
+
+  saveSessionParticipant(sessionId: string, agentId: string, acpSessionId: string | null): void {
+    saveSessionParticipant(this.appDb, sessionId, agentId, acpSessionId);
   }
 }
 

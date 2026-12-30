@@ -308,6 +308,14 @@ test.describe('首页会话侧栏、新任务与对话区布局', () => {
       await expect(recentRow.locator('.sb-session__dot')).toBeVisible();
       await expect(recentRow.locator('[data-agent-logo]')).toHaveCount(0);
       await expect(page.locator('#sidebar-workspace-tree')).not.toContainText(LONG_TITLE);
+      // 最近任务扁平列表的「展开和折叠」只折叠整个分区，再次展开后会话仍然可见
+      const recentCollapseAll = recentHead.getByRole('button', { name: '展开和折叠', exact: true });
+      await expect(recentCollapseAll).toHaveAttribute('title', '全部折叠');
+      await recentCollapseAll.click();
+      await expect(page.locator('#sidebar-recent-tree')).toBeHidden();
+      await expect(recentCollapseAll).toHaveAttribute('title', '全部展开');
+      await recentCollapseAll.click();
+      await expect(recentRow).toBeVisible();
 
       // 对话区域：链路默认折叠、思考/工具在折叠体内
       const chains = page.locator('details.chain-group');

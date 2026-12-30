@@ -68,6 +68,15 @@ export function formatTimestampLabel(value: string | number | Date): string {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
+export function formatMonthDayTimeLabel(value: string | number | Date): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  const pad2 = (part: number) => String(part).padStart(2, '0');
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
 export function formatPercent(ratio: number): string {
   if (!Number.isFinite(ratio)) {
     return '—';

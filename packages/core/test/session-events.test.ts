@@ -274,6 +274,160 @@ describe('core: session event reduction', () => {
     expect(second).toEqual(first);
   });
 
+  it('namespaces attributed transcript items per agent and keeps delegation events out of the transcript', () => {
+    const events = envelopes([
+      {
+        origin: 'acp_live',
+        type: 'message.delta',
+        payload: {
+          role: 'agent',
+          messageId: 'm1',
+          delta: 'Qoder 回复',
+          agentId: 'external:qoder-cn',
+          agentName: 'Qoder CN'
+        }
+      },
+      {
+        origin: 'acp_live',
+        type: 'message.delta',
+        payload: {
+          role: 'agent',
+          messageId: 'm1',
+          delta: 'WorkBuddy 回复',
+          agentId: 'external:workbuddy',
+          agentName: 'WorkBuddy'
+        }
+      },
+      {
+        origin: 'acp_live',
+        type: 'thought.delta',
+        payload: {
+          messageId: 't1',
+          delta: '思考',
+          agentId: 'external:workbuddy',
+          agentName: 'WorkBuddy'
+        }
+      },
+      {
+        origin: 'acp_live',
+        type: 'tool_call.upsert',
+        payload: {
+          toolCallId: 'tc1',
+          title: '读取文件',
+          status: 'completed',
+          agentId: 'external:workbuddy',
+          agentName: 'WorkBuddy'
+        }
+      },
+      {
+        origin: 'acp_live',
+        type: 'plan.updated',
+        payload: {
+          entries: [{ content: '整理', status: 'completed' }],
+          agentId: 'external:workbuddy',
+          agentName: 'WorkBuddy'
+        }
+      },
+      {
+        origin: 'acp_live',
+        type: 'delegation.requested',
+        payload: {
+          delegationId: 'dg-1',
+          fromAgentId: 'external:qoder-cn',
+          fromAgentName: 'Qoder CN',
+          toAgentId: 'external:workbuddy',
+          toAgentName: 'WorkBuddy',
+          task: '整理需求'
+        }
+      },
+      {
+        origin: 'acp_live',
+        type: 'delegation.completed',
+        payload: {
+          delegationId: 'dg-1',
+          fromAgentId: 'external:qoder-cn',
+          fromAgentName: 'Qoder CN',
+          toAgentId: 'external:workbuddy',
+          toAgentName: 'WorkBuddy',
+          status: 'completed',
+          summary: '完成'
+        }
+      }
+    ]);
+
+    const state = reduceSessionEvents(SESSION, events);
+    expect(state.skippedEvents).toBe(0);
+    expect(state.transcriptItems.map((item) => item.refId).sort()).toEqual(
+      [
+        'external:qoder-cn:m1',
+        'external:workbuddy:m1',
+        'external:workbuddy:t1',
+        'external:workbuddy:tc1',
+        'external:workbuddy:plan'
+      ].sort()
+    );
+    const byId = new Map(state.transcriptItems.map((item) => [item.id, item]));
+    expect(byId.get(transcriptItemId(SESSION, 'agent_message', 'external:qoder-cn:m1'))).toMatchObject({
+      text: 'Qoder 回复',
+      data: { agentId: 'external:qoder-cn', agentName: 'Qoder CN' }
+    });
+    expect(byId.get(transcriptItemId(SESSION, 'agent_message', 'external:workbuddy:m1'))).toMatchObject({
+      text: 'WorkBuddy 回复',
+      data: { agentId: 'external:workbuddy', agentName: 'WorkBuddy' }
+    });
+    expect(
+      byId.get(transcriptItemId(SESSION, 'tool_call', 'external:workbuddy:tc1'))?.data
+    ).toMatchObject({ agentId: 'external:workbuddy', agentName: 'WorkBuddy' });
+    expect(
+      byId.get(transcriptItemId(SESSION, 'plan', 'external:workbuddy:plan'))?.data
+    ).toMatchObject({ agentId: 'external:workbuddy', agentName: 'WorkBuddy' });
+  });
+
+  it('validates delegation event payloads strictly', () => {
+    expect(
+      parseSessionEventInput({
+        origin: 'acp_live',
+        type: 'delegation.requested',
+        payload: {
+          delegationId: 'dg-1',
+          fromAgentId: 'external:qoder-cn',
+          fromAgentName: 'Qoder CN',
+          toAgentId: 'external:workbuddy',
+          toAgentName: 'WorkBuddy',
+          task: '整理需求'
+        }
+      }).type
+    ).toBe('delegation.requested');
+    expect(
+      parseSessionEventInput({
+        origin: 'acp_live',
+        type: 'delegation.completed',
+        payload: { delegationId: 'dg-1', status: 'failed', summary: null }
+      }).type
+    ).toBe('delegation.completed');
+    expect(() =>
+      parseSessionEventInput({
+        origin: 'acp_live',
+        type: 'delegation.completed',
+        payload: { delegationId: 'dg-1', status: 'unknown' }
+      })
+    ).toThrowError(AppError);
+    expect(() =>
+      parseSessionEventInput({
+        origin: 'acp_live',
+        type: 'delegation.requested',
+        payload: {
+          delegationId: 'dg-1',
+          fromAgentId: 'external:qoder-cn',
+          fromAgentName: 'Qoder CN',
+          toAgentId: 'external:workbuddy',
+          toAgentName: 'WorkBuddy',
+          task: ''
+        }
+      })
+    ).toThrowError(AppError);
+  });
+
   it('validates append input payloads and surfaces validation errors', () => {
     const valid = parseSessionEventInput({
       origin: 'local',

@@ -114,7 +114,9 @@ function loadPrefs(): SidebarPrefs {
       workspaceOpen: parsed.workspaceOpen !== false,
       recentOpen: parsed.recentOpen !== false,
       collapsedDirs: Array.isArray(parsed.collapsedDirs)
-        ? parsed.collapsedDirs.filter((item): item is string => typeof item === 'string')
+        ? parsed.collapsedDirs.filter(
+            (item): item is string => typeof item === 'string' && item !== 'recent:all'
+          )
         : []
     };
   } catch {
@@ -867,8 +869,16 @@ export function SidebarNav() {
 
   const workspaceKeys = workspaceGroups.map((group) => group.key);
   const recentKeys = recentGroups.map((group) => group.key);
+  const recentFlat = prefs.groupMode !== 'agent';
   const recentHeadingId = 'sidebar-recent-heading';
   const recentToggleLabel = prefs.recentOpen ? '折叠最近任务' : '展开最近任务';
+  const recentCollapseAllLabel = recentFlat
+    ? prefs.recentOpen
+      ? '全部折叠'
+      : '全部展开'
+    : recentKeys.length > 0 && recentKeys.every((key) => collapsedSet.has(key))
+      ? '全部展开'
+      : '全部折叠';
 
   return (
     <nav className="sidebar__nav" aria-label="主导航">
@@ -1039,12 +1049,16 @@ export function SidebarNav() {
                 type="button"
                 className="sb-icon-btn"
                 aria-label="展开和折叠"
-                title={recentKeys.length > 0 && recentKeys.every((key) => collapsedSet.has(key)) ? '全部展开' : '全部折叠'}
-                onClick={() =>
+                title={recentCollapseAllLabel}
+                onClick={() => {
+                  if (recentFlat) {
+                    setPrefs((prev) => ({ ...prev, recentOpen: !prev.recentOpen }));
+                    return;
+                  }
                   toggleAllDirs(recentKeys, () =>
                     setPrefs((prev) => ({ ...prev, recentOpen: !prev.recentOpen }))
-                  )
-                }
+                  );
+                }}
               >
                 <ChevronsUpDown size={14} aria-hidden="true" />
               </button>
@@ -1074,24 +1088,22 @@ export function SidebarNav() {
                   renderGroup(group, index, 'recent')
                 ) : (
                   <div key={group.key} className="sb-group">
-                    {!collapsedSet.has(group.key)
-                      ? group.sessions.map((session) => (
-                          <SessionRow
-                            key={session.id}
-                            session={session}
-                            agent={store.agents.find((item) => item.id === session.agentId)}
-                            active={session.id === activeSessionId}
-                            onOpen={() => openSession(session)}
-                            menuOpen={sessionMenuId === session.id}
-                            menuRef={sessionMenuRef}
-                            onToggleMenu={handleToggleSessionMenu}
-                            onMenuKeyDown={handleSessionMenuKeyDown}
-                            onRequestRename={handleRequestRename}
-                            onRequestDelete={handleRequestDelete}
-                            onArchive={(item) => void handleArchiveSession(item)}
-                          />
-                        ))
-                      : null}
+                    {group.sessions.map((session) => (
+                      <SessionRow
+                        key={session.id}
+                        session={session}
+                        agent={store.agents.find((item) => item.id === session.agentId)}
+                        active={session.id === activeSessionId}
+                        onOpen={() => openSession(session)}
+                        menuOpen={sessionMenuId === session.id}
+                        menuRef={sessionMenuRef}
+                        onToggleMenu={handleToggleSessionMenu}
+                        onMenuKeyDown={handleSessionMenuKeyDown}
+                        onRequestRename={handleRequestRename}
+                        onRequestDelete={handleRequestDelete}
+                        onArchive={(item) => void handleArchiveSession(item)}
+                      />
+                    ))}
                   </div>
                 )
               )

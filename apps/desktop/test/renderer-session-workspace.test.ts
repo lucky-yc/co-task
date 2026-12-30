@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../src/renderer/fixtures/types';
 import {
+  externalAgentProviderIdFromAgentId,
   groupSessionsByWorkspace,
   hasWorkspaceDirectory,
   isAgentScratchWorkspaceCwd,
@@ -28,6 +29,15 @@ describe('renderer: session workspace helpers', () => {
     expect(workspaceNameFromCwd('D:\\Code\\co-task\\')).toBe('co-task');
     expect(workspaceNameFromCwd('/home/user/project')).toBe('project');
     expect(workspaceNameFromCwd('   ')).toBe('');
+  });
+
+  it('resolves external agent provider ids only from known external agent ids', () => {
+    expect(externalAgentProviderIdFromAgentId('external:qoder-cn')).toBe('qoder-cn');
+    expect(externalAgentProviderIdFromAgentId('external:workbuddy')).toBe('workbuddy');
+    expect(externalAgentProviderIdFromAgentId('external:doubao')).toBe('doubao');
+    expect(externalAgentProviderIdFromAgentId('external:unknown')).toBeNull();
+    expect(externalAgentProviderIdFromAgentId('agent_mock')).toBeNull();
+    expect(externalAgentProviderIdFromAgentId(undefined)).toBeNull();
   });
 
   it('decodes encoded external agent workspace directories and maps provider labels', () => {

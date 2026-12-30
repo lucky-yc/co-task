@@ -4,6 +4,7 @@ import {
   describeDraftDate,
   isPlaceholderSessionTitle,
   type AgentCommand,
+  type ExternalAgentRuntimeSettings,
   type SessionAttachmentInput,
   type SessionDto,
   type SessionEventEnvelope,
@@ -50,6 +51,7 @@ import {
   buildUsageRecords
 } from './fixtures/data';
 import { formatTimestampLabel } from './lib/format';
+import { externalAgentProviderIdFromAgentId } from './lib/sessionWorkspace';
 import {
   extractSessionCommands,
   mapAgentDto,
@@ -115,6 +117,12 @@ export interface AgentCommandsState {
   error?: string;
 }
 
+export interface ExternalAgentRuntimeState {
+  status: 'loading' | 'ready' | 'error';
+  settings?: ExternalAgentRuntimeSettings;
+  error?: string;
+}
+
 const DEFAULT_FIXTURE_MODELS: AgentModelOption[] = [
   { modelId: 'auto', name: 'Auto', description: 'Auto select' },
   { modelId: 'qmodel_latest', name: 'Qwen4-Max', description: 'Reasoning' },
@@ -177,6 +185,7 @@ export interface PrototypeState {
   sources: InboxSource[];
   agents: Agent[];
   agentModels: Record<string, AgentModelsState>;
+  externalRuntimeSettings: Record<string, ExternalAgentRuntimeState>;
   /** Agent-advertised commands/skills per session, captured from persisted ACP events. */
   sessionCommands: Record<string, AgentCommand[]>;
   /** Probe results for the `/` palette before a session exists. */
@@ -216,6 +225,7 @@ export interface PrototypeState {
   archiveSession: (sessionId: string) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
   loadAgentModels: (agentId: string) => Promise<void>;
+  loadExternalRuntimeSettings: (agentId: string) => Promise<void>;
   loadAgentCommands: (agentId: string) => Promise<void>;
   cancelTurn: (sessionId: string) => Promise<void>;
   importDiscoveredSessions: (agentId: string, discoveredIds: string[]) => string[];
@@ -381,6 +391,7 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
     sources: hasLiveBridge ? [] : cloneInitial(INBOX_SOURCES),
     agents: hasLiveBridge ? [] : cloneInitial(AGENTS),
     agentModels: {},
+    externalRuntimeSettings: {},
     sessionCommands: {},
     agentCommands: {},
     drafts: hasLiveBridge ? [] : cloneInitial(PROACTIVE_DRAFTS),
@@ -1078,6 +1089,45 @@ export const usePrototypeStore = create<PrototypeState>((set, get) => {
         models: DEFAULT_FIXTURE_MODELS,
         currentModelId: current
       });
+    },
+
+    loadExternalRuntimeSettings: async (agentId) => {
+      const providerId = externalAgentProviderIdFromAgentId(agentId);
+      if (!providerId) return;
+      const existing = get().externalRuntimeSettings[providerId];
+      if (existing?.status === 'loading') return;
+      const setState = (state: ExternalAgentRuntimeState): void => {
+        set((current) => ({
+          externalRuntimeSettings: { ...current.externalRuntimeSettings, [providerId]: state }
+        }));
+      };
+      const api = getApi();
+      if (!api?.externalAgents?.getRuntimeSettings) {
+        setState({
+          status: 'ready',
+          settings: {
+            providerId,
+            defaultModel: null,
+            effort: 'high',
+            startupTimeoutSeconds: null
+          }
+        });
+        return;
+      }
+      setState({
+        status: 'loading',
+        ...(existing?.settings ? { settings: existing.settings } : {})
+      });
+      try {
+        const result = await api.externalAgents.getRuntimeSettings({ providerId });
+        setState({ status: 'ready', settings: result.settings });
+      } catch (error) {
+        setState({
+          status: 'error',
+          ...(existing?.settings ? { settings: existing.settings } : {}),
+          error: errorMessage(error)
+        });
+      }
     },
 
     loadAgentCommands: async (agentId) => {

@@ -5,6 +5,7 @@ export * from './repos/mcp';
 export * from './repos/notifications';
 export * from './repos/projections';
 export * from './repos/session-events';
+export * from './repos/session-participants';
 export * from './repos/sessions';
 export * from './repos/settings';
 export * from './repos/tasks';

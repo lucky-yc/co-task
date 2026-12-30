@@ -6399,6 +6399,194 @@ ol {
   color: var(--text-tertiary);
 }
 
+.tl-bubble__speaker {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--status-blue-soft);
+  color: var(--status-blue-ink);
+  font-size: 10.5px;
+  font-weight: var(--weight-semibold);
+}
+
+.tl-agent-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+}
+
+.tl-agent-meta .agent-logo {
+  border: 1px solid var(--border);
+}
+
+.tl-agent-meta__fallback {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+}
+
+.tl-agent-meta__name {
+  color: var(--text-secondary);
+  font-weight: var(--weight-semibold);
+}
+
+.tl-agent-meta__dot {
+  margin: 0 -2px;
+  color: var(--text-tertiary);
+  opacity: 0.7;
+}
+
+.tl-agent-meta__model,
+.tl-agent-meta__effort {
+  color: var(--text-secondary);
+}
+
+.tl-agent-meta__time {
+  margin-left: 2px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.delegation-card {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.delegation-card--running {
+  border-color: color-mix(in srgb, var(--status-blue) 42%, var(--border));
+  background: linear-gradient(180deg, var(--status-blue-soft), var(--bg-surface) 74%);
+}
+
+.delegation-card--completed {
+  border-color: color-mix(in srgb, var(--status-green) 32%, var(--border));
+}
+
+.delegation-card--failed {
+  border-color: color-mix(in srgb, var(--status-red) 38%, var(--border));
+}
+
+.delegation-card--cancelled {
+  background: var(--bg-inset);
+}
+
+.delegation-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.delegation-card__icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--status-blue-ink);
+}
+
+.delegation-card__icon[data-status='completed'] {
+  color: var(--status-green-ink);
+}
+
+.delegation-card__icon[data-status='failed'] {
+  color: var(--status-red-ink);
+}
+
+.delegation-card__icon[data-status='cancelled'] {
+  color: var(--text-tertiary);
+}
+
+.delegation-card__heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.delegation-card__title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.delegation-card__arrow {
+  margin: 0 2px;
+  color: var(--text-tertiary);
+  font-weight: var(--weight-regular);
+}
+
+.delegation-card__meta {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+.delegation-card__block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: var(--bg-inset);
+}
+
+.delegation-card__label {
+  font-size: 10.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-tertiary);
+}
+
+.delegation-card__text {
+  margin: 0;
+  max-height: 140px;
+  overflow: auto;
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.delegation-card__text--summary {
+  max-height: 220px;
+  color: var(--text-primary);
+}
+
+.delegation-card__running {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--status-blue-ink);
+}
+
 .tl-bubble__text {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -8142,6 +8330,17 @@ ol {
   color: var(--text-secondary);
   font-weight: var(--weight-medium);
   white-space: nowrap;
+}
+
+.chain-step__agent {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--status-blue-soft);
+  color: var(--status-blue-ink);
+  font-size: 10.5px;
+  font-weight: var(--weight-semibold);
+  line-height: 1.6;
 }
 
 .chain-step__status {

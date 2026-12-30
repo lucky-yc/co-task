@@ -1,3 +1,4 @@
+import { EXTERNAL_AGENT_PROVIDER_IDS, type ExternalAgentProviderId } from '@cotask/core';
 import type { Session } from '../fixtures/types';
 
 export interface WorkspaceGroup {
@@ -18,6 +19,16 @@ function safeDecodeSegment(value: string): string {
   } catch {
     return value;
   }
+}
+
+export function externalAgentProviderIdFromAgentId(
+  agentId: string | undefined | null
+): ExternalAgentProviderId | null {
+  if (!agentId || !agentId.startsWith('external:')) return null;
+  const candidate = agentId.slice('external:'.length);
+  return (EXTERNAL_AGENT_PROVIDER_IDS as readonly string[]).includes(candidate)
+    ? (candidate as ExternalAgentProviderId)
+    : null;
 }
 
 export function isAgentScratchWorkspaceCwd(cwd: string): boolean {

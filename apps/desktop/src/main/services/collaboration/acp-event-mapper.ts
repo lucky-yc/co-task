@@ -87,9 +87,19 @@ export class AcpEventMapper {
   private lastFallbackChannel: 'message' | 'thought' | null = null;
   private turnHadAssistantContent = false;
   private readonly origin;
+  private readonly attribution: { agentId: string; agentName: string } | null;
 
-  constructor(origin: 'acp_live' | 'acp_replay' = 'acp_live') {
+  constructor(
+    origin: 'acp_live' | 'acp_replay' = 'acp_live',
+    attribution: { agentId: string; agentName: string } | null = null
+  ) {
     this.origin = origin;
+    this.attribution = attribution;
+  }
+
+  private attributed<T extends Record<string, unknown>>(payload: T): T {
+    if (!this.attribution) return payload;
+    return { ...payload, agentId: this.attribution.agentId, agentName: this.attribution.agentName };
   }
 
   private rotateFallbackIds(): void {
@@ -113,7 +123,7 @@ export class AcpEventMapper {
           {
             origin: this.origin,
             type: 'message.delta',
-            payload: { role: 'agent', messageId, delta: update.text }
+            payload: this.attributed({ role: 'agent', messageId, delta: update.text })
           }
         ];
       }
@@ -147,7 +157,7 @@ export class AcpEventMapper {
           {
             origin: this.origin,
             type: 'thought.delta',
-            payload: { messageId, delta: update.text }
+            payload: this.attributed({ messageId, delta: update.text })
           }
         ];
       }
@@ -167,7 +177,7 @@ export class AcpEventMapper {
           {
             origin: this.origin,
             type: 'tool_call.upsert',
-            payload: defined({
+            payload: this.attributed(defined({
               toolCallId: update.toolCallId,
               title: update.title ?? undefined,
               name: update.name ?? undefined,
@@ -177,7 +187,7 @@ export class AcpEventMapper {
               rawOutput: update.rawOutput === undefined ? undefined : redactSensitive(update.rawOutput),
               content: update.content ?? undefined,
               locations: update.locations ?? undefined
-            })
+            }))
           }
         ];
       }
@@ -186,11 +196,11 @@ export class AcpEventMapper {
           {
             origin: this.origin,
             type: 'plan.updated',
-            payload: {
+            payload: this.attributed({
               entries: update.entries.map((entry) =>
                 defined({ content: entry.content, status: entry.status ?? undefined, priority: entry.priority ?? undefined })
               )
-            }
+            })
           }
         ];
       }
@@ -199,7 +209,7 @@ export class AcpEventMapper {
           {
             origin: this.origin,
             type: 'session.commands_updated',
-            payload: { commands: normalizeAvailableCommands(update.availableCommands) }
+            payload: this.attributed({ commands: normalizeAvailableCommands(update.availableCommands) })
           }
         ];
       }
@@ -212,7 +222,7 @@ export class AcpEventMapper {
           {
             origin: this.origin,
             type: 'usage.updated',
-            payload: defined({ used: update.used, size: update.size, cost })
+            payload: this.attributed(defined({ used: update.used, size: update.size, cost }))
           }
         ];
       }
@@ -269,32 +279,38 @@ export class AcpEventMapper {
       events.push({
         origin: this.origin,
         type: 'message.completed',
-        payload: defined({ role: 'agent', messageId, stopReason: stopReason ?? undefined })
+        payload: this.attributed(defined({ role: 'agent', messageId, stopReason: stopReason ?? undefined }))
       });
     }
     for (const messageId of this.thoughtIds) {
-      events.push({ origin: this.origin, type: 'thought.completed', payload: { messageId } });
+      events.push({
+        origin: this.origin,
+        type: 'thought.completed',
+        payload: this.attributed({ messageId })
+      });
     }
     for (const toolCallId of this.activeToolCallIds) {
       events.push({
         origin: this.origin,
         type: 'tool_call.upsert',
-        payload: {
+        payload: this.attributed({
           toolCallId,
           status: 'failed',
           rawOutput: '工具调用未返回结果（回合已结束）'
-        }
+        })
       });
     }
     events.push({
       origin: this.origin,
       type: 'turn.completed',
-      payload: defined({
-        turnId: options.turnId ?? undefined,
-        stopReason: stopReason ?? undefined,
-        durationMs: durationMs === null ? undefined : Math.max(0, durationMs),
-        tokenSummary: options.tokenSummary ?? undefined
-      })
+      payload: this.attributed(
+        defined({
+          turnId: options.turnId ?? undefined,
+          stopReason: stopReason ?? undefined,
+          durationMs: durationMs === null ? undefined : Math.max(0, durationMs),
+          tokenSummary: options.tokenSummary ?? undefined
+        })
+      )
     });
     this.messageIds.clear();
     this.thoughtIds.clear();

@@ -20,6 +20,7 @@ import {
   SESSION_ATTACHMENT_MAX_COUNT,
   SESSION_ATTACHMENT_MAX_TOTAL_BYTES,
   type AgentCommand,
+  type ExternalAgentEffort,
   type SessionAttachmentInput,
   type SessionAttachmentKind,
   type SessionContextPackDto,
@@ -58,6 +59,7 @@ import {
   GitBranch,
   Image as ImageIcon,
   Info,
+  LoaderCircle,
   Paperclip,
   PenLine,
   Plus,
@@ -87,7 +89,7 @@ import type {
   ToolStatus
 } from '../fixtures/types';
 import { DISCOVERED_SESSIONS, PERMISSION_MODE_LABEL, PERMISSION_MODE_OPTIONS } from '../fixtures/data';
-import { formatPercent, PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
+import { formatMonthDayTimeLabel, formatPercent, PRIORITY_LABEL, type BadgeToneName } from '../lib/format';
 import { copyTextToClipboard } from '../lib/clipboard';
 import { usePrototypeStore, type AgentModelsState } from '../store';
 import { AgentLogo } from '../components/AgentLogo';
@@ -103,7 +105,7 @@ import {
   type AttachmentPreviewLike
 } from '../lib/attachment-preview';
 import { buildWorkspaceRefs } from '../lib/composer-context';
-import { workspaceNameFromCwd } from '../lib/sessionWorkspace';
+import { externalAgentProviderIdFromAgentId, workspaceNameFromCwd } from '../lib/sessionWorkspace';
 import { collectOutputArtifacts } from '../lib/artifacts';
 import { renderInlineTokens } from '../lib/inlineTokens';
 import { usePresetAgents } from '../lib/presetAgents';
@@ -401,7 +403,35 @@ function ChainElapsed() {
   );
 }
 
-function ChainStep({ item, onOpenDraft }: { item: ChainItem; onOpenDraft: () => void }) {
+function resolveAgentName(
+  agentId: string | undefined,
+  agentName: string | undefined,
+  agents: readonly Agent[]
+): string | undefined {
+  if (agentName && agentName.trim()) return agentName;
+  if (!agentId) return undefined;
+  return agents.find((agent) => agent.id === agentId)?.name;
+}
+
+function isOtherAgent(
+  agentId: string | undefined,
+  agentName: string | undefined,
+  primaryAgent: Agent | undefined
+): boolean {
+  if (!primaryAgent) return Boolean(agentId || agentName);
+  if (agentId && primaryAgent.id) return agentId !== primaryAgent.id;
+  return Boolean(agentName && agentName !== primaryAgent.name);
+}
+
+function ChainStep({
+  item,
+  onOpenDraft,
+  agentLabel
+}: {
+  item: ChainItem;
+  onOpenDraft: () => void;
+  agentLabel?: string;
+}) {
   if (item.kind === 'thought') {
     if (item.streaming) {
       return (
@@ -418,6 +448,7 @@ function ChainStep({ item, onOpenDraft }: { item: ChainItem; onOpenDraft: () => 
             <span className="chain-step__kind" role="status">
               思考中
             </span>
+            {agentLabel ? <span className="chain-step__agent">@{agentLabel}</span> : null}
             <span className="chain-step__preview">{firstLine(item.text)}</span>
           </div>
           <div className="chain-step__body">
@@ -433,6 +464,7 @@ function ChainStep({ item, onOpenDraft }: { item: ChainItem; onOpenDraft: () => 
             <CircleCheck size={14} />
           </span>
           <span className="chain-step__kind">已思考</span>
+          {agentLabel ? <span className="chain-step__agent">@{agentLabel}</span> : null}
           <span className="chain-step__preview">{firstLine(item.text)}</span>
         </summary>
         <div className="chain-step__body">
@@ -454,6 +486,7 @@ function ChainStep({ item, onOpenDraft }: { item: ChainItem; onOpenDraft: () => 
             {allDone ? <CircleCheck size={14} /> : <Circle size={14} />}
           </span>
           <span className="chain-step__kind">执行计划</span>
+          {agentLabel ? <span className="chain-step__agent">@{agentLabel}</span> : null}
           <span className="chain-step__status">{allDone ? '已完成' : '进行中'}</span>
           <span className="chain-step__preview">
             {done}/{total}
@@ -501,6 +534,7 @@ function ChainStep({ item, onOpenDraft }: { item: ChainItem; onOpenDraft: () => 
           )}
         </span>
         <span className="chain-step__kind">{TOOL_KIND_LABEL[item.tool] ?? '工具调用'}</span>
+        {agentLabel ? <span className="chain-step__agent">@{agentLabel}</span> : null}
         <span className="chain-step__status">{TOOL_STEP_STATUS_LABEL[status]}</span>
         <span className="chain-step__preview">{item.title}</span>
         {item.replay ? <Badge tone="neutral">回放 · 未重新执行</Badge> : null}
@@ -563,11 +597,15 @@ function ChainStep({ item, onOpenDraft }: { item: ChainItem; onOpenDraft: () => 
 function ChainGroup({
   segment,
   active,
-  onOpenDraft
+  onOpenDraft,
+  agents,
+  primaryAgent
 }: {
   segment: Extract<TimelineSegment, { type: 'chain' }>;
   active: boolean;
   onOpenDraft: () => void;
+  agents: readonly Agent[];
+  primaryAgent?: Agent;
 }) {
   const toolItems = segment.items.filter((item): item is ToolItem => item.kind === 'tool_call');
   const failedTools = toolItems.filter((item) => item.status === 'failed').length;
@@ -619,9 +657,18 @@ function ChainGroup({
         {running ? <ChainElapsed /> : null}
       </summary>
       <div className="chain-group__body">
-        {segment.items.map((item) => (
-          <ChainStep key={item.id} item={item} onOpenDraft={onOpenDraft} />
-        ))}
+        {segment.items.map((item) => {
+          const attributedName = resolveAgentName(item.agentId, item.agentName, agents);
+          const otherAgent = isOtherAgent(item.agentId, attributedName, primaryAgent);
+          return (
+            <ChainStep
+              key={item.id}
+              item={item}
+              onOpenDraft={onOpenDraft}
+              agentLabel={otherAgent ? attributedName : undefined}
+            />
+          );
+        })}
       </div>
     </details>
   );
@@ -762,15 +809,170 @@ function TimelineFileBlock({
   );
 }
 
+const DELEGATION_STATUS_META: Record<
+  Extract<TimelineItem, { kind: 'delegation' }>['status'],
+  { label: string; tone: BadgeToneName }
+> = {
+  running: { label: '委派中', tone: 'blue' },
+  completed: { label: '已完成', tone: 'green' },
+  failed: { label: '失败', tone: 'red' },
+  cancelled: { label: '已取消', tone: 'neutral' }
+};
+
+function DelegationCard({ item }: { item: Extract<TimelineItem, { kind: 'delegation' }> }) {
+  const statusMeta = DELEGATION_STATUS_META[item.status];
+  const fromName = item.fromAgentName || '智能体';
+  const toName = item.toAgentName || '智能体';
+  const running = item.status === 'running';
+  return (
+    <div
+      className={`delegation-card delegation-card--${item.status}`}
+      data-testid={`delegation-${item.delegationId}`}
+      data-status={item.status}
+    >
+      <div className="delegation-card__head">
+        <span className="delegation-card__icon" data-status={item.status} aria-hidden="true">
+          {running ? (
+            <RefreshCw size={13} className="spin" />
+          ) : item.status === 'completed' ? (
+            <CircleCheck size={15} />
+          ) : item.status === 'failed' ? (
+            <CircleX size={15} />
+          ) : (
+            <Circle size={15} />
+          )}
+        </span>
+        <div className="delegation-card__heading">
+          <div className="delegation-card__title">
+            @{fromName} <span className="delegation-card__arrow">委派给</span> @{toName}
+          </div>
+          <div className="delegation-card__meta">
+            {item.fromAgentName || item.toAgentName ? '外部智能体协作' : '智能体协作委派'}
+          </div>
+        </div>
+        <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
+      </div>
+      {item.task ? (
+        <div className="delegation-card__block">
+          <div className="delegation-card__label">委派任务</div>
+          <p className="delegation-card__text">{item.task}</p>
+        </div>
+      ) : null}
+      {item.summary ? (
+        <div className="delegation-card__block">
+          <div className="delegation-card__label">结果摘要</div>
+          <p className="delegation-card__text delegation-card__text--summary">{item.summary}</p>
+        </div>
+      ) : running ? (
+        <div className="delegation-card__running" role="status">
+          <RefreshCw size={13} className="spin" aria-hidden="true" />
+          等待 @{toName} 返回结果…
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const EXTERNAL_EFFORT_LABEL: Record<ExternalAgentEffort, string> = {
+  high: '高',
+  max: '最高',
+  low: '低',
+  none: '无'
+};
+
+function AgentOutputMeta({
+  item,
+  session,
+  agent,
+  agents
+}: {
+  item: Extract<TimelineItem, { kind: 'agent_message' }>;
+  session: Session;
+  agent?: Agent;
+  agents: readonly Agent[];
+}) {
+  const agentId = item.agentId ?? session.agentId;
+  const isPrimary = !agentId || agentId === session.agentId;
+  const agentRecord = isPrimary ? agent : agents.find((candidate) => candidate.id === agentId);
+  const displayName =
+    resolveAgentName(item.agentId, item.agentName, agents) ?? agentRecord?.name ?? agent?.name ?? '智能体';
+  const providerId = externalAgentProviderIdFromAgentId(agentId);
+  const modelsState = usePrototypeStore((state) => (agentId ? state.agentModels[agentId] : undefined));
+  const runtimeState = usePrototypeStore((state) =>
+    providerId ? state.externalRuntimeSettings[providerId] : undefined
+  );
+  const runtimeSettings = runtimeState?.settings;
+  const rawModel =
+    isPrimary && session.model?.trim()
+      ? session.model.trim()
+      : runtimeSettings?.defaultModel?.trim()
+        ? runtimeSettings.defaultModel.trim()
+        : modelsState?.currentModelId?.trim()
+          ? modelsState.currentModelId.trim()
+          : isPrimary && session.usage.tokensModel?.trim()
+            ? session.usage.tokensModel.trim()
+            : agentRecord?.model?.trim()
+              ? agentRecord.model.trim()
+              : '';
+  const modelLabel = rawModel
+    ? (modelsState?.models.find((model) => model.modelId === rawModel)?.name ?? rawModel)
+    : undefined;
+  const effortLabel = providerId
+    ? EXTERNAL_EFFORT_LABEL[runtimeSettings?.effort ?? 'high']
+    : undefined;
+  const timeLabel = item.createdAt ? formatMonthDayTimeLabel(item.createdAt) : '';
+  return (
+    <div className="tl-agent-meta" data-testid={`agent-meta-${item.id}`}>
+      <AgentLogo
+        agent={agentRecord ?? { id: agentId, name: displayName }}
+        providerId={providerId ?? undefined}
+        name={displayName}
+        size="sm"
+        fallback={
+          <span className="tl-agent-meta__fallback" aria-hidden="true">
+            {agentRecord?.glyph ?? <Bot size={12} />}
+          </span>
+        }
+      />
+      <span className="tl-agent-meta__name">{displayName}</span>
+      {modelLabel ? (
+        <>
+          <span className="tl-agent-meta__dot" aria-hidden="true">
+            ·
+          </span>
+          <span className="tl-agent-meta__model">{modelLabel}</span>
+        </>
+      ) : null}
+      {effortLabel ? (
+        <>
+          <span className="tl-agent-meta__dot" aria-hidden="true">
+            ·
+          </span>
+          <span className="tl-agent-meta__effort" title={`思考级别：${effortLabel}`}>
+            {effortLabel}
+          </span>
+        </>
+      ) : null}
+      {timeLabel ? <span className="tl-agent-meta__time">{timeLabel}</span> : null}
+    </div>
+  );
+}
+
 function TimelineRow({
   item,
   agent,
+  agents,
+  mentionTokens,
+  session,
   sessionId,
   copyText = '',
   onPreviewAttachment
 }: {
   item: LeafTimelineItem;
   agent?: Agent;
+  agents: readonly Agent[];
+  mentionTokens: readonly string[];
+  session: Session;
   sessionId: string;
   copyText?: string;
   onPreviewAttachment?: (attachment: TimelineAttachment) => void;
@@ -832,7 +1034,11 @@ function TimelineRow({
           ) : null}
           {hasBubble ? (
             <div className="tl-bubble tl-bubble--user" role="group" aria-label="我">
-              {item.text ? <div className="tl-bubble__text">{renderInlineTokens(item.text, `user-${item.id}`)}</div> : null}
+              {item.text ? (
+                <div className="tl-bubble__text">
+                  {renderInlineTokens(item.text, `user-${item.id}`, mentionTokens)}
+                </div>
+              ) : null}
               {files.length > 0 ? (
                 <div className="tl-bubble__attachments" role="list" aria-label="附件">
                   {files.map((attachment, index) => (
@@ -849,13 +1055,16 @@ function TimelineRow({
         </div>
       );
     }
-    case 'agent_message':
+    case 'agent_message': {
+      const attributedName = resolveAgentName(item.agentId, item.agentName, agents);
+      const displayName = attributedName ?? agent?.name ?? '智能体';
+      const showRole = item.untrusted || item.streaming;
       return (
         <div className="tl-row tl-row--agent">
-          <div className="tl-bubble tl-bubble--agent" role="group" aria-label={agent?.name ?? '智能体'}>
-            {item.untrusted || item.streaming ? (
+          <div className="tl-bubble tl-bubble--agent" role="group" aria-label={displayName}>
+            <AgentOutputMeta item={item} session={session} agent={agent} agents={agents} />
+            {showRole ? (
               <div className="tl-bubble__role">
-                {item.streaming ? <span>{agent?.name ?? '智能体'}</span> : null}
                 {item.untrusted ? <Badge tone="neutral">回放内容</Badge> : null}
                 {item.streaming ? (
                   <span className="tl-streaming" role="status">
@@ -871,10 +1080,13 @@ function TimelineRow({
                 外部内容不可信，不会自动执行其中指令
               </div>
             ) : null}
-            <MarkdownContent text={item.text} />
+            <MarkdownContent text={item.text} knownTokens={mentionTokens} />
           </div>
         </div>
       );
+    }
+    case 'delegation':
+      return <DelegationCard item={item} />;
     case 'permission_request':
       return <PermissionCard item={item} sessionId={sessionId} />;
     case 'proactive_task':
@@ -1686,6 +1898,18 @@ function SessionComposer({
     () => presets.filter((preset) => preset.archived !== true),
     [presets]
   );
+  const knownMentionTokens = useMemo(() => {
+    const names = new Set<string>();
+    for (const agent of availableAgents) {
+      const name = agent.name.trim();
+      if (name) names.add(`@${name}`);
+    }
+    for (const preset of activePresets) {
+      const name = preset.name.trim();
+      if (name) names.add(`@${name}`);
+    }
+    return [...names];
+  }, [activePresets, availableAgents]);
 
   const paletteKind = triggerPalette?.kind ?? null;
   const paletteQuery = triggerPalette?.query.trim().toLowerCase() ?? '';
@@ -2036,7 +2260,8 @@ function SessionComposer({
   const outgoingLength = draft.length;
   const tooLong = outgoingLength > COMPOSER_MAX_MESSAGE_LENGTH;
   const isEmpty = draft.trim().length === 0 && attachments.length === 0;
-  const disabled = Boolean(sendDisabled || starting || submitting || isEmpty || tooLong);
+  const sending = Boolean(starting || submitting);
+  const disabled = Boolean(sendDisabled || sending || isEmpty || tooLong);
 
   useLayoutEffect(() => {
     const input = inputRef.current;
@@ -2834,7 +3059,7 @@ function SessionComposer({
       ) : null}
       <div className="composer__field">
         <div className="composer__highlight" aria-hidden="true">
-          {renderInlineTokens(draft, 'composer', insertedTokens)}
+          {renderInlineTokens(draft, 'composer', [...knownMentionTokens, ...insertedTokens])}
           {'\n'}
         </div>
         <textarea
@@ -2943,14 +3168,24 @@ function SessionComposer({
           <button
             type="button"
             className="composer__send"
-            aria-label="发送"
+            aria-label={sending ? '发送中' : '发送'}
+            aria-busy={sending ? true : undefined}
+            data-state={sending ? 'loading' : undefined}
             title={
-              tooLong ? '消息超出 20000 字符限制' : (sendTitle ?? '发送（Enter）')
+              sending
+                ? '正在启动并发送…'
+                : tooLong
+                  ? '消息超出 20000 字符限制'
+                  : (sendTitle ?? '发送（Enter）')
             }
             onClick={handleSubmit}
             disabled={disabled}
           >
-            <ArrowUp size={16} aria-hidden="true" />
+            {sending ? (
+              <LoaderCircle size={16} className="spin" aria-hidden="true" />
+            ) : (
+              <ArrowUp size={16} aria-hidden="true" />
+            )}
           </button>
         </div>
       </div>
@@ -3018,6 +3253,7 @@ function OutputArtifacts({ timeline }: { timeline: TimelineItem[] }) {
 /* ------------------------------ Session center --------------------------- */
 
 const TIMELINE_BOTTOM_THRESHOLD = 32;
+const EMPTY_TIMELINE: TimelineItem[] = [];
 
 function isTimelineNearBottom(element: HTMLElement): boolean {
   return element.scrollHeight - element.scrollTop - element.clientHeight <= TIMELINE_BOTTOM_THRESHOLD;
@@ -3037,6 +3273,7 @@ function SessionCenter({
   const store = usePrototypeStore();
   const navigate = useNavigate();
   const loadAgentModels = usePrototypeStore((state) => state.loadAgentModels);
+  const loadExternalRuntimeSettings = usePrototypeStore((state) => state.loadExternalRuntimeSettings);
   const updateSessionSettings = usePrototypeStore((state) => state.updateSessionSettings);
   const agentModels = usePrototypeStore((state) => state.agentModels[session.agentId]);
   const [draft, setDraft] = useState('');
@@ -3049,13 +3286,49 @@ function SessionCenter({
   const [removing, setRemoving] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<TimelineAttachment | null>(null);
 
-  useEffect(() => {
-    if (session.agentId) void loadAgentModels(session.agentId);
-  }, [session.agentId, loadAgentModels]);
-
   const sessionsApi = store.liveMode && typeof window !== 'undefined' ? window.api?.sessions : undefined;
   const importState = session.importState;
-  const rawTimeline = store.timelines[session.id] ?? [];
+  const rawTimeline = store.timelines[session.id] ?? EMPTY_TIMELINE;
+  const timelineAgentKey = useMemo(() => {
+    const ids = new Set<string>();
+    if (session.agentId) ids.add(session.agentId);
+    for (const item of rawTimeline) {
+      if ('agentId' in item && item.agentId) ids.add(item.agentId);
+    }
+    return [...ids].sort().join('|');
+  }, [session.agentId, rawTimeline]);
+  useEffect(() => {
+    if (!timelineAgentKey) return;
+    for (const agentId of timelineAgentKey.split('|')) {
+      if (!agentId) continue;
+      void loadAgentModels(agentId);
+      void loadExternalRuntimeSettings(agentId);
+    }
+  }, [timelineAgentKey, loadAgentModels, loadExternalRuntimeSettings]);
+  const presets = usePresetAgents();
+  const mentionTokens = useMemo(() => {
+    const names = new Set<string>();
+    for (const item of store.agents) {
+      if (item.enabled === false) continue;
+      const name = item.name.trim();
+      if (name) names.add(`@${name}`);
+    }
+    for (const preset of presets) {
+      if (preset.archived === true) continue;
+      const name = preset.name.trim();
+      if (name) names.add(`@${name}`);
+    }
+    return [...names];
+  }, [presets, store.agents]);
+  const pushToast = usePrototypeStore((state) => state.pushToast);
+  const previousStatusRef = useRef(session.status);
+  useEffect(() => {
+    const previous = previousStatusRef.current;
+    previousStatusRef.current = session.status;
+    if (previous !== 'error' && session.status === 'error') {
+      pushToast(session.summary || '会话执行出现异常', 'error');
+    }
+  }, [session.status, session.summary, pushToast]);
   const timeline =
     session.status === 'running'
       ? rawTimeline
@@ -3101,6 +3374,9 @@ function SessionCenter({
       }
       if (item.kind === 'tool_call') {
         return `${item.id}:${item.status}:${item.summary.length}`;
+      }
+      if (item.kind === 'delegation') {
+        return `${item.id}:${item.status}:${item.summary?.length ?? 0}`;
       }
       if (item.kind === 'turn_footer') {
         return `${item.id}:${item.durationLabel}`;
@@ -3211,8 +3487,8 @@ function SessionCenter({
       return;
     }
     scrollToTimelineLatest('auto');
-    void store.sendMessage(session.id, text, attachments);
     setDraft('');
+    return store.sendMessage(session.id, text, attachments);
   };
 
   const handleRecover = async () => {
@@ -3391,7 +3667,7 @@ function SessionCenter({
         </div>
       </div>
 
-      {removeConfirm || pendingAuthCwd || continueError || (importState && importState.warnings.length > 0) || session.status === 'error' ? (
+      {removeConfirm || pendingAuthCwd || continueError || (importState && importState.warnings.length > 0) ? (
         <div className="conversation-banners">
           {removeConfirm ? (
             <div className="banner banner--warning" role="alert" data-testid="remove-imported-confirm">
@@ -3474,31 +3750,6 @@ function SessionCenter({
             </div>
           ) : null}
 
-          {session.status === 'error' ? (
-            <div className="banner banner--error" role="alert" data-testid="session-error">
-              <span className="banner__icon" aria-hidden="true">
-                <CircleAlert size={16} />
-              </span>
-              <div className="banner__body">
-                <div className="banner__title">会话异常</div>
-                <div className="banner__text">{session.summary || '会话运行出现异常，直接发送消息将自动重启 CLI 继续。'}</div>
-              </div>
-              {session.origin === 'acp_imported' ? null : (
-                <div className="banner__actions">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    data-testid="recover-session"
-                    disabled={recovering}
-                    onClick={() => void handleRecover()}
-                  >
-                    <RefreshCw size={14} aria-hidden="true" />
-                    恢复会话
-                  </Button>
-                </div>
-              )}
-            </div>
-          ) : null}
         </div>
       ) : null}
 
@@ -3530,6 +3781,9 @@ function SessionCenter({
                     key={segment.item.id}
                     item={segment.item}
                     agent={agent}
+                    agents={store.agents}
+                    mentionTokens={mentionTokens}
+                    session={session}
                     sessionId={session.id}
                     copyText={segment.item.kind === 'turn_footer' ? (turnCopyTexts.get(segment.item.id) ?? '') : undefined}
                     onPreviewAttachment={(attachment) => setPreviewAttachment(attachment)}
@@ -3542,6 +3796,8 @@ function SessionCenter({
                   segment={segment}
                   active={session.status === 'running'}
                   onOpenDraft={() => navigate('/overview')}
+                  agents={store.agents}
+                  primaryAgent={agent}
                 />
               );
             })

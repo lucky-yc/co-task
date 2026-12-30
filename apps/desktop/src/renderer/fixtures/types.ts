@@ -194,8 +194,17 @@ export interface TimelineAttachment {
 
 export type TimelineItem =
   | { kind: 'user_message'; id: string; text: string; attachments?: TimelineAttachment[] }
-  | { kind: 'agent_message'; id: string; text: string; streaming?: boolean; untrusted?: boolean }
-  | { kind: 'thought'; id: string; title: string; text: string; streaming?: boolean }
+  | {
+      kind: 'agent_message';
+      id: string;
+      text: string;
+      streaming?: boolean;
+      untrusted?: boolean;
+      agentId?: string;
+      agentName?: string;
+      createdAt?: string;
+    }
+  | { kind: 'thought'; id: string; title: string; text: string; streaming?: boolean; agentId?: string; agentName?: string }
   | {
       kind: 'tool_call';
       id: string;
@@ -208,8 +217,10 @@ export type TimelineItem =
       diff?: string[];
       replay?: boolean;
       artifactPaths?: string[];
+      agentId?: string;
+      agentName?: string;
     }
-  | { kind: 'plan'; id: string; title: string; steps: Array<{ text: string; done: boolean }> }
+  | { kind: 'plan'; id: string; title: string; steps: Array<{ text: string; done: boolean }>; agentId?: string; agentName?: string }
   | {
       kind: 'permission_request';
       id: string;
@@ -224,6 +235,18 @@ export type TimelineItem =
     }
   | { kind: 'turn_footer'; id: string; stopReason: string; durationLabel: string; tokensLabel: string; costLabel?: string; timeLabel?: string }
   | { kind: 'system_note'; id: string; text: string; tone: 'info' | 'warning' | 'success' }
+  | {
+      kind: 'delegation';
+      id: string;
+      delegationId: string;
+      fromAgentId?: string;
+      fromAgentName?: string;
+      toAgentId?: string;
+      toAgentName?: string;
+      task?: string;
+      status: 'running' | 'completed' | 'failed' | 'cancelled';
+      summary?: string;
+    }
   | {
       kind: 'proactive_task';
       id: string;

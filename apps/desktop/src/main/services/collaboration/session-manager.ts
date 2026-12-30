@@ -36,7 +36,6 @@ import {
   PathGuard,
   createSessionSync,
   isPathInside,
-  spawnAcpAgent,
   type AcpAgentCapabilitySnapshot,
   type AcpClientHandlers,
   type AcpHostSession,
@@ -65,7 +64,14 @@ import {
 import type { SessionUsageRecorder } from '../usage/usage-service';
 import { AcpEventMapper, normalizeAvailableCommands } from './acp-event-mapper';
 import { buildPromptContentBlocks, promptCapabilitiesFromSnapshot } from './prompt-content';
+import {
+  parseDelegationDirectives,
+  resolveLeadingAgentMention,
+  type DelegationDirective
+} from './agent-mentions';
+import { buildSharedSessionPrompt } from './shared-context';
 import { withExternalAgentAuthHint } from '../external-agents/qodercn-acp';
+import { spawnProviderAcpAgent } from '../external-agents/workbuddy-refresh-guard';
 import {
   externalAgentProviderEnv,
   findExternalAgentProviderByAgentId
@@ -86,6 +92,24 @@ import type { ProactiveTaskEvent, ProactiveTaskPatch } from './proactive';
 
 const MAX_EVENT_OUTPUT_CHARS = 64 * 1024;
 const AGENT_COMMANDS_PROBE_TIMEOUT_MS = 1200;
+const ATTRIBUTED_EVENT_TYPES = new Set([
+  'message.delta',
+  'message.completed',
+  'thought.delta',
+  'thought.completed',
+  'tool_call.upsert',
+  'plan.updated',
+  'permission.requested',
+  'permission.resolved',
+  'session.commands_updated',
+  'usage.updated',
+  'turn.completed',
+  'fs.read',
+  'fs.write',
+  'terminal.created',
+  'terminal.output',
+  'terminal.exited'
+]);
 
 function attachmentMetaList(attachments: readonly SessionAttachmentInput[]): SessionAttachmentMeta[] {
   return attachments.map((attachment) => ({
@@ -152,6 +176,53 @@ export interface SessionNotice {
   detail?: string | null;
 }
 
+export interface SessionParticipantRecord {
+  sessionId: string;
+  agentId: string;
+  acpSessionId: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+const MAX_DELEGATION_DEPTH = 3;
+const MAX_DELEGATIONS_PER_TURN = 6;
+const MAX_PARTICIPANT_ROUNDS = 3;
+const DELEGATION_RESULT_MAX_CHARS = 2000;
+const DELEGATION_EVENT_SUMMARY_MAX_CHARS = 4000;
+
+interface DelegationBudget {
+  used: number;
+  max: number;
+}
+
+interface ParticipantTurnOptions {
+  depth: number;
+  ancestry: string[];
+  attachments: readonly SessionAttachmentInput[];
+  state: RootTurnState;
+  isRoot: boolean;
+  forceContext: boolean;
+}
+
+interface RootTurnState {
+  live: LiveSession;
+  originalText: string;
+  budget: DelegationBudget;
+}
+
+interface PromptRoundResult {
+  stopReason: string | null;
+  finalText: string;
+  durationMs: number;
+  errorMessage?: string;
+}
+
+interface ParticipantTurnResult {
+  stopReason: string | null;
+  finalText: string;
+  errorMessage?: string;
+}
+
 export interface SessionManagerStore {
   getAgent(agentId: string): AgentDto | null;
   listAgents(workspaceId: string): AgentDto[];
@@ -172,6 +243,9 @@ export interface SessionManagerStore {
   listOpenSessions(workspaceId: string): SessionDto[];
   appendEvents(sessionId: string, inputs: readonly SessionEventInput[]): SessionEventEnvelope[];
   deleteSession?(sessionId: string): boolean;
+  listSessionEvents?(sessionId: string): SessionEventEnvelope[];
+  listSessionParticipants?(sessionId: string): SessionParticipantRecord[];
+  saveSessionParticipant?(sessionId: string, agentId: string, acpSessionId: string | null): void;
 }
 
 export interface SessionReplayCapture {
@@ -240,6 +314,11 @@ interface LiveSession {
   terminalExited: Set<string>;
   pendingTitle: boolean;
   modelConfigId: string | null;
+  agentName: string | null;
+  delegates: Map<string, LiveSession>;
+  promptActive: boolean;
+  cancelRequested: boolean;
+  turnOutputText: string;
 }
 
 function draftTokenCounts(usage: AcpDraftTokenUsageUpdate['usage']): TokenCountsDto | null {
@@ -613,6 +692,8 @@ export class SessionManager {
     live.closing = true;
     live.crashed = true;
     live.busy = false;
+    live.promptActive = false;
+    this.disposeDelegates(live);
     live.unsubUpdate();
     live.unsubExit();
     this.broker.clearSession(sessionId);
@@ -888,13 +969,19 @@ export class SessionManager {
 
   async cancelSession(sessionId: string): Promise<SessionDto> {
     const live = this.requireLive(sessionId);
-    if (!live.crashed && live.busy && live.acpSessionId && live.host) {
+    if (!live.crashed && live.busy) {
+      live.cancelRequested = true;
       this.broker.cancelSession(sessionId);
-      const acpSessionId = live.acpSessionId;
-      try {
-        await live.host.cancel(acpSessionId);
-      } catch (error) {
-        this.onLog?.(`session cancel failed: ${describeError(error)}`);
+      const targets: LiveSession[] = [live, ...live.delegates.values()];
+      for (const ctx of targets) {
+        if (ctx.crashed || ctx.closing || !ctx.promptActive || !ctx.acpSessionId || !ctx.host) {
+          continue;
+        }
+        try {
+          await ctx.host.cancel(ctx.acpSessionId);
+        } catch (error) {
+          this.onLog?.(`session cancel failed: ${describeError(error)}`);
+        }
       }
       if (!(await this.waitForTurnSettle(live))) {
         this.forceTerminate(live, 'cancel_forced', '智能体未响应取消，已强制终止进程，请恢复会话');
@@ -1319,7 +1406,10 @@ export class SessionManager {
   }
 
   private observeTurnUpdate(live: LiveSession, update: AcpNormalizedUpdate): void {
-    if (!live.busy) return;
+    if (!live.promptActive) return;
+    if (update.kind === 'agent_message_chunk' && typeof update.text === 'string' && update.text.length > 0) {
+      live.turnOutputText += update.text;
+    }
     if (
       update.kind === 'agent_message_chunk' ||
       update.kind === 'agent_thought_chunk' ||
@@ -1581,7 +1671,7 @@ export class SessionManager {
       if (agent.command === process.execPath) env['ELECTRON_RUN_AS_NODE'] = '1';
       const provider = findExternalAgentProviderByAgentId(agent.id);
       if (provider) Object.assign(env, externalAgentProviderEnv(provider.id));
-      const host = await spawnAcpAgent({
+      const host = await spawnProviderAcpAgent(provider?.id ?? null, {
         command: agent.command,
         args: agent.args,
         cwd: workspaceRoot,
@@ -1632,7 +1722,7 @@ export class SessionManager {
     if (provider) Object.assign(env, externalAgentProviderEnv(provider.id));
     let host: AcpHostSession | null = null;
     try {
-      host = await spawnAcpAgent({
+      host = await spawnProviderAcpAgent(provider?.id ?? null, {
         command: agent.command,
         args: agent.args,
         cwd: workspaceRoot,
@@ -1675,7 +1765,7 @@ export class SessionManager {
     let unsubscribe: (() => void) | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
-      host = await spawnAcpAgent({
+      host = await spawnProviderAcpAgent(provider?.id ?? null, {
         command: agent.command,
         args: agent.args,
         cwd: workspaceRoot,
@@ -1826,7 +1916,10 @@ export class SessionManager {
       'cancelled'
     );
     live.busy = false;
+    live.promptActive = false;
+    live.cancelRequested = false;
     live.crashed = true;
+    this.disposeDelegates(live);
     live.unsubUpdate();
     live.unsubExit();
     this.broker.clearSession(live.sessionId);
@@ -1881,6 +1974,7 @@ export class SessionManager {
     this.live.clear();
     const disposals: Promise<void>[] = [];
     for (const live of lives) {
+      this.disposeDelegates(live);
       live.unsubUpdate();
       live.unsubExit();
       if (live.rpcToken) {
@@ -1941,8 +2035,21 @@ export class SessionManager {
       terminalManagers: new Map<string, AcpTerminalManager>(),
       terminalExited: new Set<string>(),
       pendingTitle: false,
-      modelConfigId: null
+      modelConfigId: null,
+      agentName: this.lookupAgentName(input.agentId),
+      delegates: new Map<string, LiveSession>(),
+      promptActive: false,
+      cancelRequested: false,
+      turnOutputText: ''
     };
+  }
+
+  private lookupAgentName(agentId: string): string | null {
+    try {
+      return this.store.getAgent(agentId)?.name ?? null;
+    } catch {
+      return null;
+    }
   }
 
   private withAgentAuthHint(agentId: string, detail: string): string {
@@ -2014,7 +2121,7 @@ export class SessionManager {
     if (provider) {
       Object.assign(env, externalAgentProviderEnv(provider.id));
     }
-    return spawnAcpAgent({
+    return spawnProviderAcpAgent(provider?.id ?? null, {
       command: agent.command,
       args: agent.args,
       cwd: live.workspaceRoot,
@@ -2030,7 +2137,7 @@ export class SessionManager {
   private attachHost(live: LiveSession, host: AcpHostSession): void {
     live.unsubUpdate = host.onUpdate((update: AcpNormalizedUpdate) => {
       try {
-        if (live.busy) this.observeTurnUpdate(live, update);
+        if (live.promptActive) this.observeTurnUpdate(live, update);
         this.appendEvents(live, live.mapper.mapUpdate(update));
         if (update.kind === 'unknown' && update.sessionUpdate === 'session_info_update') {
           this.applyLiveSessionInfo(live, update.raw);
@@ -2064,7 +2171,42 @@ export class SessionManager {
     ];
   }
 
+  private disposeContextTransport(ctx: LiveSession): void {
+    ctx.unsubUpdate();
+    ctx.unsubExit();
+    ctx.unsubUpdate = () => undefined;
+    ctx.unsubExit = () => undefined;
+    if (ctx.rpcToken) {
+      this.registry.unregister(ctx.rpcToken);
+      ctx.rpcToken = null;
+    }
+    for (const manager of ctx.terminalManagers.values()) {
+      void manager.releaseSession(ctx.acpSessionId ?? '').catch(() => undefined);
+    }
+    ctx.terminalManagers.clear();
+    ctx.terminalExited.clear();
+    const host = ctx.host;
+    ctx.host = null;
+    if (host) {
+      void host.dispose().catch(() => undefined);
+    }
+    ctx.busy = false;
+    ctx.promptActive = false;
+  }
+
+  private disposeDelegates(primary: LiveSession): void {
+    if (primary.delegates.size === 0) return;
+    const delegates = [...primary.delegates.values()];
+    primary.delegates.clear();
+    for (const ctx of delegates) {
+      ctx.closing = true;
+      ctx.crashed = true;
+      this.disposeContextTransport(ctx);
+    }
+  }
+
   private cleanupLive(live: LiveSession): void {
+    this.disposeDelegates(live);
     live.unsubUpdate();
     live.unsubExit();
     live.unsubUpdate = () => undefined;
@@ -2117,6 +2259,758 @@ export class SessionManager {
   // Turn execution
   // -------------------------------------------------------------------------
 
+  private ensureParticipantAcpSession(sessionId: string, agentId: string): string | null {
+    try {
+      const record = this.store
+        .listSessionParticipants?.(sessionId)
+        .find((participant) => participant.agentId === agentId);
+      return record?.acpSessionId ?? null;
+    } catch (error) {
+      this.onLog?.(`read session participants failed: ${describeError(error)}`);
+      return null;
+    }
+  }
+
+  private saveParticipantAcpSession(
+    sessionId: string,
+    agentId: string,
+    acpSessionId: string | null
+  ): void {
+    if (!this.store.saveSessionParticipant) return;
+    try {
+      this.store.saveSessionParticipant(sessionId, agentId, acpSessionId);
+    } catch (error) {
+      this.onLog?.(`save session participant failed: ${describeError(error)}`);
+    }
+  }
+
+  private async ensureDelegate(primary: LiveSession, agent: AgentDto): Promise<LiveSession> {
+    if (agent.id === primary.agentId) {
+      if (!primary.host || primary.crashed || primary.closing) {
+        throw new AppError('CONFLICT', '会话主智能体尚未就绪');
+      }
+      return primary;
+    }
+    const existing = primary.delegates.get(agent.id);
+    if (
+      existing &&
+      !existing.crashed &&
+      !existing.closing &&
+      existing.host &&
+      existing.acpSessionId
+    ) {
+      return existing;
+    }
+    if (existing) {
+      primary.delegates.delete(agent.id);
+      existing.closing = true;
+      existing.crashed = true;
+      this.disposeContextTransport(existing);
+    }
+    if (!primary.host || primary.crashed || primary.closing) {
+      throw new AppError('CONFLICT', '会话已断开，无法启动协作智能体');
+    }
+    if (agent.workspaceId !== this.workspaceId) {
+      throw new AppError('NOT_FOUND', '智能体不存在');
+    }
+    try {
+      this.assertAgentRunnable(agent);
+    } catch (error) {
+      try {
+        this.store.updateAgentRuntime(agent.id, { health: 'error' });
+      } catch {
+        // Best effort only.
+      }
+      this.broadcast(['agents']);
+      throw error;
+    }
+    const persistedAcpSessionId = this.ensureParticipantAcpSession(primary.sessionId, agent.id);
+    const ctx = this.createLiveSession({
+      sessionId: primary.sessionId,
+      workspaceId: primary.workspaceId,
+      projectId: primary.projectId,
+      agentId: agent.id,
+      taskId: primary.taskId,
+      workspaceRoot: primary.workspaceRoot,
+      acpSessionId: persistedAcpSessionId
+    });
+    ctx.agentName = agent.name;
+    ctx.sessionApprovedRoots = primary.sessionApprovedRoots;
+    try {
+      const host = await this.spawnHostFor(ctx, agent);
+      ctx.host = host;
+      this.attachDelegateHost(primary, ctx, agent, host);
+      const snapshot = await host.initialize(this.startupOptionsFor(agent.id));
+      try {
+        this.store.updateAgentRuntime(agent.id, {
+          health: 'connected',
+          capabilitiesSnapshot: persistableCapabilities(snapshot)
+        });
+      } catch {
+        // Agent row may be missing if the database is read-only.
+      }
+      const mcpServers = this.buildMcpServers(ctx);
+      let acpSessionId: string | null = persistedAcpSessionId;
+      let resumed = false;
+      let configOptions: Array<Record<string, unknown>> | null = null;
+      if (acpSessionId && snapshot.sessionCapabilities.resume) {
+        try {
+          const resumedSession = await host.resumeSession({
+            sessionId: acpSessionId,
+            cwd: primary.workspaceRoot,
+            mcpServers,
+            ...this.startupOptionsFor(agent.id)
+          });
+          configOptions = resumedSession.configOptions;
+          resumed = true;
+        } catch (error) {
+          this.onLog?.(`delegate session/resume failed, creating a new ACP session: ${describeError(error)}`);
+          acpSessionId = null;
+        }
+      } else {
+        acpSessionId = null;
+      }
+      if (!resumed) {
+        const created = await host.newSession({
+          cwd: primary.workspaceRoot,
+          mcpServers,
+          ...this.startupOptionsFor(agent.id)
+        });
+        acpSessionId = created.sessionId;
+        configOptions = created.configOptions;
+      }
+      if (!acpSessionId) {
+        throw new Error('协作智能体未返回会话 ID');
+      }
+      ctx.acpSessionId = acpSessionId;
+      ctx.modelConfigId = resolveModelConfigId(configOptions);
+      await this.applyExternalRuntimeSettings(host, agent.id, acpSessionId, configOptions);
+      primary.delegates.set(agent.id, ctx);
+      this.saveParticipantAcpSession(primary.sessionId, agent.id, acpSessionId);
+      return ctx;
+    } catch (error) {
+      ctx.closing = true;
+      ctx.crashed = true;
+      this.disposeContextTransport(ctx);
+      try {
+        this.store.updateAgentRuntime(agent.id, { health: 'error' });
+      } catch {
+        // Best effort only.
+      }
+      throw error;
+    }
+  }
+
+  private attachDelegateHost(
+    primary: LiveSession,
+    ctx: LiveSession,
+    agent: AgentDto,
+    host: AcpHostSession
+  ): void {
+    ctx.unsubUpdate = host.onUpdate((update: AcpNormalizedUpdate) => {
+      try {
+        if (ctx.promptActive) this.observeTurnUpdate(ctx, update);
+        this.appendEvents(ctx, ctx.mapper.mapUpdate(update));
+      } catch (error) {
+        this.onLog?.(`map delegate update failed: ${describeError(error)}`);
+      }
+    });
+    ctx.unsubExit = host.onExit((event) => {
+      if (ctx.closing || event.expected) return;
+      this.handleDelegateCrash(primary, ctx, agent, event.code, event.signal);
+    });
+  }
+
+  private handleDelegateCrash(
+    primary: LiveSession,
+    ctx: LiveSession,
+    agent: AgentDto,
+    _code: number | null,
+    _signal: string | null
+  ): void {
+    if (ctx.crashed || ctx.closing) return;
+    const promptWasActive = ctx.promptActive;
+    const durationMs = promptWasActive ? Math.max(0, this.now().getTime() - ctx.turnStartMs) : null;
+    const completed =
+      promptWasActive && durationMs !== null
+        ? { ...this.recordCompletedTurn(ctx, 'crashed', durationMs, 'failed'), durationMs }
+        : null;
+    ctx.crashed = true;
+    ctx.busy = false;
+    ctx.promptActive = false;
+    ctx.unsubUpdate();
+    ctx.unsubExit();
+    ctx.unsubUpdate = () => undefined;
+    ctx.unsubExit = () => undefined;
+    if (ctx.rpcToken) {
+      this.registry.unregister(ctx.rpcToken);
+      ctx.rpcToken = null;
+    }
+    const terminalExitEvents = this.takeLiveTerminalExitEvents(ctx);
+    for (const manager of ctx.terminalManagers.values()) {
+      void manager.releaseSession(ctx.acpSessionId ?? '').catch(() => undefined);
+    }
+    ctx.terminalManagers.clear();
+    ctx.terminalExited.clear();
+    this.appendEvents(ctx, [
+      ...terminalExitEvents,
+      {
+        origin: 'acp_live',
+        type: 'turn.completed',
+        payload: {
+          ...(completed?.turnId ? { turnId: completed.turnId } : {}),
+          stopReason: 'crashed',
+          ...(completed ? { durationMs: completed.durationMs } : {}),
+          ...(completed?.tokenSummary ? { tokenSummary: completed.tokenSummary } : {})
+        }
+      }
+    ]);
+    ctx.turnId = null;
+    if (primary.delegates.get(agent.id) === ctx) {
+      primary.delegates.delete(agent.id);
+    }
+    const host = ctx.host;
+    ctx.host = null;
+    if (host) {
+      void host.dispose().catch(() => undefined);
+    }
+    try {
+      this.store.updateAgentRuntime(agent.id, { health: 'error' });
+    } catch {
+      // Best effort only.
+    }
+    this.broadcast(['agents']);
+  }
+
+  private resetRoundMetrics(ctx: LiveSession, agent: AgentDto): void {
+    ctx.turnStartMs = this.now().getTime();
+    ctx.turnId = `turn_${randomUUID()}`;
+    ctx.turnFirstContentAt = null;
+    ctx.turnToolCalls.clear();
+    ctx.turnPermissionCount = 0;
+    ctx.turnContextObserved = false;
+    ctx.turnTokens = null;
+    ctx.turnTokenModel = null;
+    ctx.turnTokenSeq = 0;
+    ctx.usageRecordedForTurn = false;
+    ctx.turnOutputText = '';
+    ctx.agentName = agent.name;
+    ctx.mapper = new AcpEventMapper('acp_live', { agentId: agent.id, agentName: agent.name });
+  }
+
+  private isPrimaryContext(ctx: LiveSession): boolean {
+    return this.live.get(ctx.sessionId) === ctx;
+  }
+
+  private buildPromptTextForAgent(
+    ctx: LiveSession,
+    agent: AgentDto,
+    body: string,
+    forceContext: boolean,
+    skipMessageId?: string
+  ): string {
+    const primary = this.live.get(ctx.sessionId) ?? ctx;
+    const agents = this.store.listAgents(ctx.workspaceId);
+    const collaborators = agents
+      .filter((candidate) => candidate.enabled && candidate.id !== agent.id)
+      .map((candidate) => ({ id: candidate.id, name: candidate.name }));
+    const hasOtherParticipants = collaborators.length > 0 || primary.delegates.size > 0;
+    if (!forceContext && !hasOtherParticipants) return body;
+    let events: SessionEventEnvelope[] = [];
+    try {
+      events = this.store.listSessionEvents?.(ctx.sessionId) ?? [];
+    } catch (error) {
+      this.onLog?.(`read session events for shared context failed: ${describeError(error)}`);
+    }
+    if (skipMessageId) {
+      events = events.filter((event) => {
+        if (event.type !== 'message.delta' && event.type !== 'message.completed') return true;
+        const payload = event.payload as Record<string, unknown> | null;
+        return payload?.['role'] !== 'user' || payload?.['messageId'] !== skipMessageId;
+      });
+    }
+    let sessionTitle: string | null = null;
+    let taskTitle: string | null = null;
+    try {
+      const session = this.store.getSession(ctx.sessionId);
+      sessionTitle = session?.title ?? null;
+      if (session?.taskId) {
+        taskTitle = this.store.getTask(session.taskId, this.workspaceId)?.title ?? null;
+      }
+    } catch {
+      // Context titles are optional.
+    }
+    return buildSharedSessionPrompt({
+      sessionTitle,
+      taskTitle,
+      viewer: { id: agent.id, name: agent.name },
+      collaborators,
+      events,
+      body
+    });
+  }
+
+  private async runPromptRound(
+    ctx: LiveSession,
+    agent: AgentDto,
+    body: string,
+    attachments: readonly SessionAttachmentInput[],
+    options: { forceContext: boolean; skipMessageId?: string }
+  ): Promise<PromptRoundResult> {
+    const host = ctx.host;
+    const acpSessionId = ctx.acpSessionId;
+    if (!host || !acpSessionId || ctx.crashed || ctx.closing) {
+      return { stopReason: 'crashed', finalText: '', durationMs: 0, errorMessage: '智能体尚未就绪' };
+    }
+    const primaryContext = this.isPrimaryContext(ctx);
+    ctx.busy = true;
+    ctx.promptActive = true;
+    this.resetRoundMetrics(ctx, agent);
+    try {
+      const latestAgent = this.store.getAgent(ctx.agentId) ?? agent;
+      const promptText = this.buildPromptTextForAgent(
+        ctx,
+        latestAgent,
+        body,
+        options.forceContext,
+        options.skipMessageId
+      );
+      const capabilities = promptCapabilitiesFromSnapshot(latestAgent.capabilitiesSnapshot);
+      const prompt = buildPromptContentBlocks({ text: promptText, attachments, capabilities });
+      const result = await host.prompt({ sessionId: acpSessionId, prompt });
+      if (ctx.crashed || ctx.closing) {
+        return { stopReason: 'crashed', finalText: ctx.turnOutputText, durationMs: 0, errorMessage: '智能体进程意外退出' };
+      }
+      const duration = Math.max(0, this.now().getTime() - ctx.turnStartMs);
+      const terminalExitEvents = await this.drainLiveTerminals(ctx);
+      if (ctx.crashed || ctx.closing) {
+        return { stopReason: 'crashed', finalText: ctx.turnOutputText, durationMs: duration, errorMessage: '智能体进程意外退出' };
+      }
+      const { turnId, tokenSummary } = this.recordCompletedTurn(ctx, result.stopReason, duration);
+      this.appendEvents(ctx, [
+        ...terminalExitEvents,
+        ...ctx.mapper.completeTurn(result.stopReason, duration, { turnId, tokenSummary })
+      ]);
+      return { stopReason: result.stopReason, finalText: ctx.turnOutputText, durationMs: duration };
+    } catch (error) {
+      if (ctx.crashed || ctx.closing) {
+        return { stopReason: 'crashed', finalText: ctx.turnOutputText, durationMs: 0, errorMessage: '智能体进程意外退出' };
+      }
+      const duration = Math.max(0, this.now().getTime() - ctx.turnStartMs);
+      if (error instanceof AcpHostError && error.code === 'agent_crashed') {
+        this.recordCompletedTurn(ctx, 'crashed', duration, 'failed');
+        return { stopReason: 'crashed', finalText: ctx.turnOutputText, durationMs: duration, errorMessage: '智能体进程意外退出' };
+      }
+      const message = `执行失败：${describeError(error)}`;
+      if (primaryContext) this.broker.cancelSession(ctx.sessionId);
+      const terminalExitEvents = await this.drainLiveTerminals(ctx).catch(() => []);
+      const { turnId, tokenSummary } = this.recordCompletedTurn(ctx, 'error', duration, 'failed');
+      this.appendEvents(ctx, [
+        ...terminalExitEvents,
+        ...ctx.mapper.completeTurn('error', duration, { turnId, tokenSummary }),
+        ...(primaryContext
+          ? [{ origin: 'acp_live' as const, type: 'session.closed' as const, payload: { reason: 'prompt_failed' } }]
+          : [])
+      ]);
+      return { stopReason: 'error', finalText: ctx.turnOutputText, durationMs: duration, errorMessage: message };
+    } finally {
+      ctx.promptActive = false;
+      if (!primaryContext) {
+        ctx.busy = false;
+        ctx.turnId = null;
+      } else {
+        ctx.turnId = null;
+      }
+    }
+  }
+
+  private isTaskAnalysisPrompt(text: string): boolean {
+    return text.trimStart().startsWith('请先对本任务进行只读分析');
+  }
+
+  private isCancelRequested(state: RootTurnState): boolean {
+    return (
+      state.live.cancelRequested ||
+      state.live.crashed ||
+      state.live.closing
+    );
+  }
+
+  private filterDelegationDirectives(
+    directives: readonly DelegationDirective<AgentDto>[],
+    fromAgent: AgentDto,
+    ctx: LiveSession,
+    options: ParticipantTurnOptions & { executed: Set<string> }
+  ): Array<{ agent: AgentDto; task: string }> {
+    const primary = options.state.live;
+    const accepted: Array<{ agent: AgentDto; task: string }> = [];
+    for (const directive of directives) {
+      if (this.isCancelRequested(options.state)) break;
+      const target = directive.agent;
+      if (target.id === fromAgent.id) continue;
+      if (options.ancestry.includes(target.id)) continue;
+      if (options.depth >= MAX_DELEGATION_DEPTH) continue;
+      if (options.state.budget.used + accepted.length >= options.state.budget.max) continue;
+      const key = `${fromAgent.id}:${target.id}:${directive.task.trim()}`;
+      if (options.executed.has(key)) continue;
+      const stored = this.store.getAgent(target.id);
+      if (!stored || !stored.enabled || stored.workspaceId !== this.workspaceId) continue;
+      if (stored.id === ctx.agentId) continue;
+      const existing = primary.delegates.get(stored.id);
+      if (existing?.busy) continue;
+      accepted.push({ agent: stored, task: directive.task.trim() });
+    }
+    return accepted;
+  }
+
+  private buildDelegationContinuationBody(
+    outcomes: ReadonlyArray<{
+      toAgentId: string;
+      toAgentName: string;
+      status: 'completed' | 'failed' | 'cancelled';
+      summary: string;
+    }>
+  ): string {
+    const statusLabel: Record<'completed' | 'failed' | 'cancelled', string> = {
+      completed: '已完成',
+      failed: '失败',
+      cancelled: '已取消'
+    };
+    const lines = ['【委派结果】'];
+    outcomes.forEach((outcome, index) => {
+      const rawSummary = outcome.summary.trim() || '（无输出）';
+      const summary =
+        rawSummary.length > DELEGATION_RESULT_MAX_CHARS
+          ? `${rawSummary.slice(0, DELEGATION_RESULT_MAX_CHARS - 1)}…`
+          : rawSummary;
+      lines.push(`${index + 1}. @${outcome.toAgentName}（${statusLabel[outcome.status]}）：${summary}`);
+    });
+    lines.push('请基于以上委派结果继续完成任务；如无需继续委派，请直接给出最终答复。');
+    return lines.join('\n');
+  }
+
+  private async executeDelegation(
+    fromCtx: LiveSession,
+    fromAgent: AgentDto,
+    targetAgent: AgentDto,
+    task: string,
+    options: ParticipantTurnOptions
+  ): Promise<{
+    toAgentId: string;
+    toAgentName: string;
+    status: 'completed' | 'failed' | 'cancelled';
+    summary: string;
+  }> {
+    const state = options.state;
+    const primary = state.live;
+    const delegationId = `dg_${randomUUID()}`;
+    this.appendEvents(
+      fromCtx,
+      [
+        {
+          origin: 'acp_live',
+          type: 'delegation.requested',
+          payload: {
+            delegationId,
+            fromAgentId: fromAgent.id,
+            fromAgentName: fromAgent.name,
+            toAgentId: targetAgent.id,
+            toAgentName: targetAgent.name,
+            task
+          }
+        }
+      ],
+      false
+    );
+    state.budget.used += 1;
+    let status: 'completed' | 'failed' | 'cancelled';
+    let summary: string;
+    try {
+      const targetCtx = await this.ensureDelegate(primary, targetAgent);
+      if (this.isCancelRequested(state)) {
+        status = 'cancelled';
+        summary = '委派已取消';
+      } else {
+        const body = `【来自 @${fromAgent.name} 的委派任务】\n${task}\n请完成该任务，并用最终回复给出可供委派方使用的结果摘要。`;
+        const childResult = await this.runParticipantTurn(targetCtx, targetAgent, body, {
+          depth: options.depth + 1,
+          ancestry: [...options.ancestry, targetAgent.id],
+          attachments: [],
+          state,
+          isRoot: false,
+          forceContext: true
+        });
+        const stop = childResult.stopReason;
+        if (stop === 'cancelled') {
+          status = 'cancelled';
+          summary = childResult.finalText || '委派已取消';
+        } else if (stop === 'refusal') {
+          status = 'failed';
+          summary = childResult.finalText || '智能体拒绝了委派任务';
+        } else if (stop === 'error' || stop === 'crashed') {
+          status = 'failed';
+          summary = childResult.errorMessage ?? childResult.finalText ?? '执行失败';
+        } else {
+          status = 'completed';
+          summary = childResult.finalText;
+        }
+      }
+    } catch (error) {
+      status = this.isCancelRequested(state) ? 'cancelled' : 'failed';
+      summary = this.isCancelRequested(state)
+        ? '委派已取消'
+        : `委派启动失败：${this.withAgentAuthHint(targetAgent.id, describeError(error))}`;
+    }
+    const eventSummary = summary.trim();
+    this.appendEvents(
+      primary,
+      [
+        {
+          origin: 'acp_live',
+          type: 'delegation.completed',
+          payload: {
+            delegationId,
+            fromAgentId: fromAgent.id,
+            fromAgentName: fromAgent.name,
+            toAgentId: targetAgent.id,
+            toAgentName: targetAgent.name,
+            status,
+            ...(eventSummary.length > 0
+              ? { summary: eventSummary.slice(0, DELEGATION_EVENT_SUMMARY_MAX_CHARS) }
+              : {})
+          }
+        }
+      ],
+      false
+    );
+    return {
+      toAgentId: targetAgent.id,
+      toAgentName: targetAgent.name,
+      status,
+      summary: eventSummary
+    };
+  }
+
+  private async runParticipantTurn(
+    ctx: LiveSession,
+    agent: AgentDto,
+    initialBody: string,
+    options: ParticipantTurnOptions & { initialSkipMessageId?: string }
+  ): Promise<ParticipantTurnResult> {
+    let body = initialBody;
+    let round = 0;
+    let lastResult: PromptRoundResult | null = null;
+    const executed = new Set<string>();
+    const executedOutcomes: Array<{
+      toAgentId: string;
+      toAgentName: string;
+      status: 'completed' | 'failed' | 'cancelled';
+      summary: string;
+    }> = [];
+    while (round < MAX_PARTICIPANT_ROUNDS) {
+      if (this.isCancelRequested(options.state)) {
+        return { stopReason: 'cancelled', finalText: lastResult?.finalText ?? '' };
+      }
+      const result = await this.runPromptRound(
+        ctx,
+        agent,
+        body,
+        round === 0 ? options.attachments : [],
+        {
+          forceContext: options.forceContext || round > 0,
+          ...(round === 0 && options.initialSkipMessageId
+            ? { skipMessageId: options.initialSkipMessageId }
+            : {})
+        }
+      );
+      lastResult = result;
+      if (
+        ctx.crashed ||
+        ctx.closing ||
+        result.stopReason === 'cancelled' ||
+        result.stopReason === 'error' ||
+        result.stopReason === 'crashed' ||
+        this.isCancelRequested(options.state)
+      ) {
+        return {
+          stopReason: result.stopReason,
+          finalText: result.finalText,
+          ...(result.errorMessage ? { errorMessage: result.errorMessage } : {})
+        };
+      }
+      if (result.stopReason === 'refusal') {
+        return { stopReason: 'refusal', finalText: result.finalText };
+      }
+      const directives = parseDelegationDirectives(
+        result.finalText,
+        this.store.listAgents(ctx.workspaceId)
+      );
+      const executable = this.filterDelegationDirectives(
+        directives,
+        agent,
+        ctx,
+        { ...options, executed }
+      );
+      if (executable.length === 0) {
+        return { stopReason: result.stopReason, finalText: result.finalText };
+      }
+      executedOutcomes.length = 0;
+      for (const directive of executable) {
+        if (this.isCancelRequested(options.state)) break;
+        executed.add(`${agent.id}:${directive.agent.id}:${directive.task.trim()}`);
+        const outcome = await this.executeDelegation(
+          ctx,
+          agent,
+          directive.agent,
+          directive.task,
+          options
+        );
+        executedOutcomes.push(outcome);
+        if (outcome.status === 'cancelled') break;
+      }
+      if (this.isCancelRequested(options.state)) {
+        return { stopReason: 'cancelled', finalText: lastResult.finalText };
+      }
+      round += 1;
+      if (round >= MAX_PARTICIPANT_ROUNDS) {
+        return { stopReason: result.stopReason, finalText: result.finalText };
+      }
+      body = this.buildDelegationContinuationBody(executedOutcomes);
+    }
+    return {
+      stopReason: lastResult?.stopReason ?? null,
+      finalText: lastResult?.finalText ?? ''
+    };
+  }
+
+  private handleRootFailure(
+    live: LiveSession,
+    message: string,
+    options: { reason: string; closedEventAppended: boolean }
+  ): void {
+    if (!options.closedEventAppended) {
+      this.appendEvents(
+        live,
+        [{ origin: 'acp_live', type: 'session.closed', payload: { reason: options.reason } }],
+        false
+      );
+    }
+    this.setSession(live, { status: 'error', summary: message });
+    this.transitionTask(live.taskId, 'block', { blockReason: 'question', reason: message });
+    this.emitNotice('error', live, message);
+    this.broadcast(['tasks', 'sessions']);
+  }
+
+  private async runRootTurn(
+    live: LiveSession,
+    input: {
+      rootAgent: AgentDto;
+      rootCtx: LiveSession | null;
+      rootBody: string;
+      originalText: string;
+      attachments: readonly SessionAttachmentInput[];
+      ancestry: string[];
+      skipMessageId?: string;
+    }
+  ): Promise<void> {
+    const state: RootTurnState = {
+      live,
+      originalText: input.originalText,
+      budget: { used: 0, max: MAX_DELEGATIONS_PER_TURN }
+    };
+    let rootCtx = input.rootCtx;
+    let result: ParticipantTurnResult | null = null;
+    let failureMessage: string | null = null;
+    let failureReason = 'prompt_failed';
+    try {
+      if (!rootCtx) {
+        rootCtx = await this.ensureDelegate(live, input.rootAgent);
+      }
+      result = await this.runParticipantTurn(rootCtx, input.rootAgent, input.rootBody, {
+        depth: 0,
+        ancestry: input.ancestry,
+        attachments: input.attachments,
+        state,
+        isRoot: true,
+        forceContext: false,
+        ...(input.skipMessageId ? { initialSkipMessageId: input.skipMessageId } : {})
+      });
+      if (result.stopReason === 'error') {
+        failureMessage = this.withAgentAuthHint(
+          rootCtx?.agentId ?? input.rootAgent.id,
+          result.errorMessage ?? '执行失败'
+        );
+      } else if (result.stopReason === 'crashed') {
+        if (rootCtx !== live) {
+          failureReason = 'agent_crashed';
+          failureMessage = result.errorMessage ?? '智能体进程意外退出';
+        } else if (!live.crashed && !live.closing) {
+          failureReason = 'agent_crashed';
+          failureMessage = result.errorMessage ?? '智能体进程意外退出';
+        }
+      }
+    } catch (error) {
+      failureMessage = this.withAgentAuthHint(
+        rootCtx?.agentId ?? input.rootAgent.id,
+        `执行失败：${describeError(error)}`
+      );
+      failureReason = 'prompt_failed';
+    }
+    try {
+      if (live.crashed || live.closing) {
+        return;
+      }
+      if (failureMessage && rootCtx) {
+        const closedEventAppended =
+          rootCtx === live &&
+          (result?.stopReason === 'error' || result?.stopReason === 'crashed');
+        if (result?.stopReason === 'crashed' && rootCtx === live) {
+          // Primary crash handling already emitted session.closed and status updates.
+          return;
+        }
+        this.handleRootFailure(live, failureMessage, {
+          reason: failureReason,
+          closedEventAppended
+        });
+        return;
+      }
+      if (failureMessage && !rootCtx) {
+        this.handleRootFailure(live, failureMessage, {
+          reason: failureReason,
+          closedEventAppended: false
+        });
+        return;
+      }
+      if (!result) return;
+      if (result.stopReason === 'cancelled' || live.cancelRequested) {
+        this.setSession(live, { status: 'idle' });
+        this.broadcast(['tasks', 'sessions']);
+        return;
+      }
+      if (result.stopReason === 'refusal') {
+        const message = '智能体拒绝了请求，请补充说明后重试';
+        this.setSession(live, { status: 'waiting_user', summary: message });
+        this.transitionTask(live.taskId, 'block', { blockReason: 'question', reason: message });
+        this.emitNotice('waiting_user', live, message);
+        this.broadcast(['tasks', 'sessions']);
+        return;
+      }
+      this.setSession(live, { status: 'idle' });
+      if (!this.isTaskAnalysisPrompt(input.originalText)) {
+        const accepted = this.transitionTask(live.taskId, 'submit_acceptance');
+        if (accepted?.status === 'waiting_acceptance') {
+          this.emitNotice('acceptance', live);
+        }
+      }
+      this.broadcast(['tasks', 'sessions']);
+    } finally {
+      live.promptActive = false;
+      live.busy = false;
+      live.cancelRequested = false;
+      live.turnId = null;
+    }
+  }
+
   private beginTurn(
     live: LiveSession,
     text: string,
@@ -2134,18 +3028,12 @@ export class SessionManager {
     if (!live.acpSessionId) {
       throw new AppError('CONFLICT', '会话尚未就绪');
     }
+    const primaryAgent = this.currentAgent(live);
+    const agents = this.store.listAgents(live.workspaceId);
+    const leading = resolveLeadingAgentMention(text, agents);
     live.busy = true;
-    live.turnStartMs = this.now().getTime();
-    live.turnId = `turn_${randomUUID()}`;
-    live.turnFirstContentAt = null;
-    live.turnToolCalls.clear();
-    live.turnPermissionCount = 0;
-    live.turnContextObserved = false;
-    live.turnTokens = null;
-    live.turnTokenModel = null;
-    live.turnTokenSeq = 0;
-    live.usageRecordedForTurn = false;
-    live.mapper = new AcpEventMapper('acp_live');
+    live.promptActive = false;
+    live.cancelRequested = false;
     if (live.pendingTitle) {
       live.pendingTitle = false;
       this.setSession(live, {
@@ -2157,90 +3045,62 @@ export class SessionManager {
       this.setSession(live, { status: 'active', summary: null });
     }
     this.transitionTask(live.taskId, 'unblock');
-    this.appendEvents(live, [live.mapper.userMessage(text, attachmentMetaList(attachments))]);
-    this.broadcast(['tasks', 'sessions']);
-    void this.runTurn(live, live.host, text, attachments);
-    return this.store.getSession(live.sessionId);
-  }
-
-  private isTaskAnalysisPrompt(text: string): boolean {
-    return text.trimStart().startsWith('请先对本任务进行只读分析');
-  }
-
-  private async runTurn(
-    live: LiveSession,
-    host: AcpHostSession,
-    text: string,
-    attachments: readonly SessionAttachmentInput[] = []
-  ): Promise<void> {
-    const acpSessionId = live.acpSessionId;
-    if (!acpSessionId) return;
-    try {
-      const agent = this.store.getAgent(live.agentId);
-      const capabilities = promptCapabilitiesFromSnapshot(agent?.capabilitiesSnapshot);
-      const prompt = buildPromptContentBlocks({ text, attachments, capabilities });
-      const result = await host.prompt({ sessionId: acpSessionId, prompt });
-      if (live.crashed || live.closing) return;
-      const duration = Math.max(0, this.now().getTime() - live.turnStartMs);
-      const terminalExitEvents = await this.drainLiveTerminals(live);
-      if (live.crashed || live.closing) return;
-      const { turnId, tokenSummary } = this.recordCompletedTurn(live, result.stopReason, duration);
-      this.appendEvents(live, [
-        ...terminalExitEvents,
-        ...live.mapper.completeTurn(result.stopReason, duration, { turnId, tokenSummary })
-      ]);
-      if (result.stopReason === 'cancelled') {
-        this.setSession(live, { status: 'idle' });
-      } else if (result.stopReason === 'refusal') {
-        const message = '智能体拒绝了请求，请补充说明后重试';
-        this.setSession(live, { status: 'waiting_user', summary: message });
-        this.transitionTask(live.taskId, 'block', { blockReason: 'question', reason: message });
-        this.emitNotice('waiting_user', live, message);
-      } else {
-        this.setSession(live, { status: 'idle' });
-        if (!this.isTaskAnalysisPrompt(text)) {
-          const accepted = this.transitionTask(live.taskId, 'submit_acceptance');
-          if (accepted?.status === 'waiting_acceptance') {
-            this.emitNotice('acceptance', live);
-          }
-        }
-      }
-      this.broadcast(['tasks', 'sessions']);
-    } catch (error) {
-      if (live.crashed || live.closing) return;
-      const duration = Math.max(0, this.now().getTime() - live.turnStartMs);
-      if (error instanceof AcpHostError && error.code === 'agent_crashed') {
-        this.recordCompletedTurn(live, 'crashed', duration, 'failed');
-        return;
-      }
-      const message = `执行失败：${describeError(error)}`;
-      this.broker.cancelSession(live.sessionId);
-      const terminalExitEvents = await this.drainLiveTerminals(live).catch(() => []);
-      const { turnId, tokenSummary } = this.recordCompletedTurn(live, 'error', duration, 'failed');
-      this.appendEvents(live, [
-        ...terminalExitEvents,
-        ...live.mapper.completeTurn('error', duration, { turnId, tokenSummary }),
-        { origin: 'acp_live', type: 'session.closed', payload: { reason: 'prompt_failed' } }
-      ]);
-      this.setSession(live, { status: 'error', summary: message });
-      this.transitionTask(live.taskId, 'block', { blockReason: 'question', reason: message });
-      this.emitNotice('error', live, message);
-      this.broadcast(['tasks', 'sessions']);
-    } finally {
-      live.busy = false;
+    const userEvent = new AcpEventMapper('acp_live').userMessage(
+      text,
+      attachmentMetaList(attachments)
+    );
+    const envelopes = this.appendEvents(live, [userEvent], false);
+    let userMessageId: string | undefined;
+    const firstEnvelope = envelopes[0];
+    if (firstEnvelope && typeof firstEnvelope.payload === 'object' && firstEnvelope.payload !== null) {
+      const candidate = (firstEnvelope.payload as Record<string, unknown>)['messageId'];
+      if (typeof candidate === 'string') userMessageId = candidate;
     }
+    this.broadcast(['tasks', 'sessions']);
+    let rootCtx: LiveSession | null = live;
+    let rootAgent = primaryAgent;
+    let rootBody = text;
+    let ancestry = [primaryAgent.id];
+    if (leading) {
+      const storedTarget =
+        this.store.getAgent(leading.agent.id) ?? leading.agent;
+      rootAgent = storedTarget;
+      rootBody = leading.rest.length > 0 ? leading.rest : text;
+      if (storedTarget.id !== primaryAgent.id) {
+        rootCtx = null;
+        ancestry = [storedTarget.id];
+      }
+    }
+    void this.runRootTurn(live, {
+      rootAgent,
+      rootCtx,
+      rootBody,
+      originalText: text,
+      attachments,
+      ancestry,
+      ...(userMessageId ? { skipMessageId: userMessageId } : {})
+    });
+    return this.store.getSession(live.sessionId);
   }
 
   private handleCrash(live: LiveSession, code: number | null, signal: string | null): void {
     if (live.crashed || live.closing) return;
     const wasBusy = live.busy;
-    const durationMs = wasBusy ? Math.max(0, this.now().getTime() - live.turnStartMs) : null;
+    const wasPromptActive = live.promptActive;
+    const durationMs = wasPromptActive
+      ? Math.max(0, this.now().getTime() - live.turnStartMs)
+      : wasBusy
+        ? 0
+        : null;
     const completed =
-      wasBusy && durationMs !== null
+      wasPromptActive && durationMs !== null
         ? { ...this.recordCompletedTurn(live, 'crashed', durationMs, 'failed'), durationMs }
         : null;
     live.crashed = true;
     live.busy = false;
+    live.promptActive = false;
+    live.cancelRequested = false;
+    this.disposeDelegates(live);
     live.unsubUpdate();
     live.unsubExit();
     this.broker.clearSession(live.sessionId);
@@ -2332,15 +3192,44 @@ export class SessionManager {
     }
   }
 
-  private appendEvents(live: LiveSession, inputs: readonly SessionEventInput[]): SessionEventEnvelope[] {
+  private attributeInputs(
+    live: LiveSession,
+    inputs: readonly SessionEventInput[]
+  ): SessionEventInput[] {
+    if (!live.agentName) return [...inputs];
+    return inputs.map((input) => {
+      if (!ATTRIBUTED_EVENT_TYPES.has(input.type)) return input;
+      if (typeof input.payload !== 'object' || input.payload === null || Array.isArray(input.payload)) {
+        return input;
+      }
+      const payload = input.payload as Record<string, unknown>;
+      if (payload['role'] === 'user') return input;
+      if (payload['agentId'] !== undefined) return input;
+      return {
+        ...input,
+        payload: {
+          ...payload,
+          agentId: live.agentId,
+          agentName: live.agentName
+        }
+      };
+    });
+  }
+
+  private appendEvents(
+    live: LiveSession,
+    inputs: readonly SessionEventInput[],
+    attribute = true
+  ): SessionEventEnvelope[] {
     if (inputs.length === 0) return [];
-    if (live.busy) {
+    if (live.promptActive) {
       for (const input of inputs) {
         if (input.type === 'permission.requested') live.turnPermissionCount += 1;
       }
     }
     try {
-      const envelopes = this.store.appendEvents(live.sessionId, inputs);
+      const payloadInputs = attribute ? this.attributeInputs(live, inputs) : inputs;
+      const envelopes = this.store.appendEvents(live.sessionId, payloadInputs);
       for (const envelope of envelopes) this.onSessionEvent?.(envelope);
       return envelopes;
     } catch (error) {
@@ -2364,7 +3253,7 @@ export class SessionManager {
   private handleBrokerEmit(sessionId: string, input: SessionEventInput): void {
     const live = this.live.get(sessionId);
     if (live) {
-      this.appendEvents(live, [input]);
+      this.appendEvents(live, [input], false);
       if (!live.crashed && !live.closing) {
         if (input.type === 'permission.requested') {
           this.onPermissionPending(live);

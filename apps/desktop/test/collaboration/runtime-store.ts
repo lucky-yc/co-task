@@ -12,6 +12,7 @@ import {
 import type {
   CreateCollabSessionInput,
   SessionManagerStore,
+  SessionParticipantRecord,
   SessionStatusPatch,
   SessionTaskPatch
 } from '../../src/main/services/collaboration/session-manager';
@@ -22,6 +23,7 @@ export class FakeRuntimeStore implements SessionManagerStore {
   readonly proactive: FakeProactiveStore;
   readonly sessions = new Map<string, SessionDto>();
   readonly events = new Map<string, SessionEventEnvelope[]>();
+  readonly participants = new Map<string, Map<string, SessionParticipantRecord>>();
   private readonly now: () => Date;
   private sessionCounter = 0;
 
@@ -219,5 +221,28 @@ export class FakeRuntimeStore implements SessionManagerStore {
 
   eventsOf(sessionId: string): SessionEventEnvelope[] {
     return this.events.get(sessionId) ?? [];
+  }
+
+  listSessionEvents(sessionId: string): SessionEventEnvelope[] {
+    return [...this.eventsOf(sessionId)];
+  }
+
+  listSessionParticipants(sessionId: string): SessionParticipantRecord[] {
+    return [...(this.participants.get(sessionId)?.values() ?? [])];
+  }
+
+  saveSessionParticipant(sessionId: string, agentId: string, acpSessionId: string | null): void {
+    if (!this.sessions.has(sessionId)) throw new Error(`session not found: ${sessionId}`);
+    const map = this.participants.get(sessionId) ?? new Map<string, SessionParticipantRecord>();
+    const iso = this.now().toISOString();
+    const existing = map.get(agentId);
+    map.set(agentId, {
+      sessionId,
+      agentId,
+      acpSessionId: acpSessionId ?? existing?.acpSessionId ?? null,
+      createdAt: existing?.createdAt ?? iso,
+      updatedAt: iso
+    });
+    this.participants.set(sessionId, map);
   }
 }

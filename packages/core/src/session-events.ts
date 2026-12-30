@@ -27,6 +27,8 @@ export const SESSION_EVENT_TYPES = [
   'terminal.output',
   'terminal.exited',
   'proactive.task',
+  'delegation.requested',
+  'delegation.completed',
   'session.unknown_update'
 ] as const;
 export type SessionEventType = (typeof SESSION_EVENT_TYPES)[number];
@@ -37,6 +39,11 @@ export const sessionEventOriginSchema = z.enum(SESSION_EVENT_ORIGINS);
 export const sessionEventTypeSchema = z.enum(SESSION_EVENT_TYPES);
 
 const roleSchema = z.enum(['user', 'agent']);
+
+const agentAttributionFields = {
+  agentId: z.string().min(1).optional(),
+  agentName: z.string().min(1).optional()
+};
 
 const costSchema = z
   .object({
@@ -68,7 +75,8 @@ export const sessionEventPayloadSchemas = {
     .object({
       role: roleSchema,
       messageId: z.string().min(1),
-      delta: z.string()
+      delta: z.string(),
+      ...agentAttributionFields
     })
     .strict(),
   'message.completed': z
@@ -77,19 +85,22 @@ export const sessionEventPayloadSchemas = {
       messageId: z.string().min(1),
       text: z.string().optional(),
       stopReason: z.string().nullable().optional(),
-      attachments: z.array(sessionAttachmentMetaSchema).max(SESSION_ATTACHMENT_MAX_COUNT).optional()
+      attachments: z.array(sessionAttachmentMetaSchema).max(SESSION_ATTACHMENT_MAX_COUNT).optional(),
+      ...agentAttributionFields
     })
     .strict(),
   'thought.delta': z
     .object({
       messageId: z.string().min(1),
-      delta: z.string()
+      delta: z.string(),
+      ...agentAttributionFields
     })
     .strict(),
   'thought.completed': z
     .object({
       messageId: z.string().min(1),
-      text: z.string().optional()
+      text: z.string().optional(),
+      ...agentAttributionFields
     })
     .strict(),
   'tool_call.upsert': z
@@ -102,12 +113,14 @@ export const sessionEventPayloadSchemas = {
       rawInput: z.unknown().optional(),
       rawOutput: z.unknown().optional(),
       content: z.array(z.unknown()).nullable().optional(),
-      locations: z.array(z.unknown()).nullable().optional()
+      locations: z.array(z.unknown()).nullable().optional(),
+      ...agentAttributionFields
     })
     .strict(),
   'plan.updated': z
     .object({
-      entries: z.array(planEntrySchema)
+      entries: z.array(planEntrySchema),
+      ...agentAttributionFields
     })
     .strict(),
   'permission.requested': z
@@ -121,14 +134,16 @@ export const sessionEventPayloadSchemas = {
       risk: z.enum(['read', 'write', 'terminal', 'outside']).nullable().optional(),
       description: z.string().nullable().optional(),
       target: z.string().nullable().optional(),
-      scopeNote: z.string().nullable().optional()
+      scopeNote: z.string().nullable().optional(),
+      ...agentAttributionFields
     })
     .strict(),
   'permission.resolved': z
     .object({
       requestId: z.string().min(1),
       decision: z.string().min(1),
-      resolvedAt: z.string().optional()
+      resolvedAt: z.string().optional(),
+      ...agentAttributionFields
     })
     .strict(),
   'session.info_updated': z
@@ -139,7 +154,8 @@ export const sessionEventPayloadSchemas = {
     .strict(),
   'session.commands_updated': z
     .object({
-      commands: z.array(agentCommandSchema).max(AGENT_COMMANDS_MAX_COUNT)
+      commands: z.array(agentCommandSchema).max(AGENT_COMMANDS_MAX_COUNT),
+      ...agentAttributionFields
     })
     .strict(),
   'session.resumed': z.object({}).strict(),
@@ -153,7 +169,8 @@ export const sessionEventPayloadSchemas = {
       used: z.number().int().nonnegative().nullable().optional(),
       size: z.number().int().nonnegative().nullable().optional(),
       cost: costSchema.nullable().optional(),
-      model: z.string().nullable().optional()
+      model: z.string().nullable().optional(),
+      ...agentAttributionFields
     })
     .strict(),
   'turn.completed': z
@@ -173,7 +190,8 @@ export const sessionEventPayloadSchemas = {
         })
         .strict()
         .nullable()
-        .optional()
+        .optional(),
+      ...agentAttributionFields
     })
     .strict(),
   'fs.read': z
@@ -184,7 +202,8 @@ export const sessionEventPayloadSchemas = {
       line: z.number().int().positive().nullable().optional(),
       limit: z.number().int().positive().nullable().optional(),
       bytes: z.number().int().nonnegative().nullable().optional(),
-      reason: z.string().nullable().optional()
+      reason: z.string().nullable().optional(),
+      ...agentAttributionFields
     })
     .strict(),
   'fs.write': z
@@ -193,7 +212,8 @@ export const sessionEventPayloadSchemas = {
       path: z.string().min(1),
       bytes: z.number().int().nonnegative(),
       status: z.enum(['allowed', 'denied']),
-      reason: z.string().nullable().optional()
+      reason: z.string().nullable().optional(),
+      ...agentAttributionFields
     })
     .strict(),
   'terminal.created': z
@@ -203,21 +223,24 @@ export const sessionEventPayloadSchemas = {
       args: z.array(z.string()),
       cwd: z.string().nullable().optional(),
       status: z.enum(['allowed', 'denied']),
-      reason: z.string().nullable().optional()
+      reason: z.string().nullable().optional(),
+      ...agentAttributionFields
     })
     .strict(),
   'terminal.output': z
     .object({
       terminalId: z.string().min(1),
       output: z.string(),
-      truncated: z.boolean().optional()
+      truncated: z.boolean().optional(),
+      ...agentAttributionFields
     })
     .strict(),
   'terminal.exited': z
     .object({
       terminalId: z.string().min(1),
       exitCode: z.number().int().nullable(),
-      signal: z.string().nullable().optional()
+      signal: z.string().nullable().optional(),
+      ...agentAttributionFields
     })
     .strict(),
   'proactive.task': z
@@ -240,6 +263,27 @@ export const sessionEventPayloadSchemas = {
       taskId: z.string().nullable().optional(),
       autoAllowed: z.boolean().optional(),
       errorCode: z.string().nullable().optional()
+    })
+    .strict(),
+  'delegation.requested': z
+    .object({
+      delegationId: z.string().min(1),
+      fromAgentId: z.string().min(1),
+      fromAgentName: z.string().min(1),
+      toAgentId: z.string().min(1),
+      toAgentName: z.string().min(1),
+      task: z.string().min(1)
+    })
+    .strict(),
+  'delegation.completed': z
+    .object({
+      delegationId: z.string().min(1),
+      fromAgentId: z.string().min(1).optional(),
+      fromAgentName: z.string().min(1).optional(),
+      toAgentId: z.string().min(1).optional(),
+      toAgentName: z.string().min(1).optional(),
+      status: z.enum(['completed', 'failed', 'cancelled']),
+      summary: z.string().nullable().optional()
     })
     .strict(),
   'session.unknown_update': z
@@ -393,6 +437,23 @@ export function permissionRequestProjectionId(sessionId: string, requestId: stri
   return `${sessionId}:permission:${requestId}`;
 }
 
+function attributionOf(payload: Record<string, unknown>): Record<string, unknown> {
+  const attribution: Record<string, unknown> = {};
+  if (typeof payload['agentId'] === 'string') attribution['agentId'] = payload['agentId'];
+  if (typeof payload['agentName'] === 'string') attribution['agentName'] = payload['agentName'];
+  return attribution;
+}
+
+function attributedRefId(
+  role: 'user' | 'agent',
+  refId: string,
+  payload: Record<string, unknown>
+): string {
+  if (role === 'user') return refId;
+  const agentId = payload['agentId'];
+  return typeof agentId === 'string' && agentId.length > 0 ? `${agentId}:${refId}` : refId;
+}
+
 export function reduceSessionEvents(
   sessionId: string,
   events: readonly SessionEventEnvelope[]
@@ -462,48 +523,67 @@ export function reduceSessionEvents(
         const role = payload['role'] === 'user' ? 'user' : 'agent';
         const kind: TranscriptItemKind = role === 'user' ? 'user_message' : 'agent_message';
         const messageId = String(payload['messageId']);
+        const refId = attributedRefId(role, messageId, payload);
         const delta = String(payload['delta']);
-        touchItem(kind, messageId, event, (current) => ({ text: `${current?.text ?? ''}${delta}` }));
+        const attribution = attributionOf(payload);
+        touchItem(kind, refId, event, (current) => ({
+          text: `${current?.text ?? ''}${delta}`,
+          ...(Object.keys(attribution).length > 0
+            ? { data: { ...(current?.data ?? {}), ...attribution } }
+            : {})
+        }));
         break;
       }
       case 'message.completed': {
         const role = payload['role'] === 'user' ? 'user' : 'agent';
         const kind: TranscriptItemKind = role === 'user' ? 'user_message' : 'agent_message';
         const messageId = String(payload['messageId']);
+        const refId = attributedRefId(role, messageId, payload);
         const text = payload['text'];
         const stopReason = payload['stopReason'];
         const attachments = payload['attachments'];
-        touchItem(kind, messageId, event, (current) => ({
+        touchItem(kind, refId, event, (current) => ({
           ...(typeof text === 'string' ? { text } : {}),
           data: definedEntries({
             ...(current?.data ?? {}),
             ...(stopReason !== undefined ? { stopReason } : {}),
-            ...(Array.isArray(attachments) ? { attachments } : {})
+            ...(Array.isArray(attachments) ? { attachments } : {}),
+            ...attributionOf(payload)
           })
         }));
         break;
       }
       case 'thought.delta': {
         const messageId = String(payload['messageId']);
+        const refId = attributedRefId('agent', messageId, payload);
         const delta = String(payload['delta']);
-        touchItem('thought', messageId, event, (current) => ({ text: `${current?.text ?? ''}${delta}` }));
+        const attribution = attributionOf(payload);
+        touchItem('thought', refId, event, (current) => ({
+          text: `${current?.text ?? ''}${delta}`,
+          ...(Object.keys(attribution).length > 0
+            ? { data: { ...(current?.data ?? {}), ...attribution } }
+            : {})
+        }));
         break;
       }
       case 'thought.completed': {
         const messageId = String(payload['messageId']);
+        const refId = attributedRefId('agent', messageId, payload);
         const text = payload['text'];
-        touchItem('thought', messageId, event, (current) => ({
+        const attribution = attributionOf(payload);
+        touchItem('thought', refId, event, (current) => ({
           ...(typeof text === 'string' ? { text } : {}),
-          data: current?.data ?? {}
+          data: { ...(current?.data ?? {}), ...attribution }
         }));
         break;
       }
       case 'tool_call.upsert': {
         const toolCallId = String(payload['toolCallId']);
+        const refId = attributedRefId('agent', toolCallId, payload);
         const fields = definedEntries(payload);
         delete fields['toolCallId'];
         const title = payload['title'];
-        touchItem('tool_call', toolCallId, event, (current) => ({
+        touchItem('tool_call', refId, event, (current) => ({
           ...(typeof title === 'string' ? { text: title } : {}),
           data: { ...(current?.data ?? {}), ...fields }
         }));
@@ -513,9 +593,11 @@ export function reduceSessionEvents(
         const entries = (payload['entries'] as Array<Record<string, unknown>>).map((entry) =>
           definedEntries(entry)
         );
-        touchItem('plan', 'plan', event, () => ({
+        const refId = attributedRefId('agent', 'plan', payload);
+        const attribution = attributionOf(payload);
+        touchItem('plan', refId, event, () => ({
           text: entries.map((entry) => String(entry['content'] ?? '')).join('\n'),
-          data: { entries }
+          data: { entries, ...attribution }
         }));
         break;
       }
@@ -688,6 +770,8 @@ export function reduceSessionEvents(
       case 'session.commands_updated':
       case 'session.resumed':
       case 'session.closed':
+      case 'delegation.requested':
+      case 'delegation.completed':
         break;
     }
   }
