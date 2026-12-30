@@ -4914,10 +4914,11 @@ function NewSessionCenter({ workspaceCwd }: { workspaceCwd: string | null }) {
   const selectedAgent = availableAgents.find((item) => item.id === agentId) ?? availableAgents[0];
   const selectedAgentId = selectedAgent?.id ?? '';
   const selectedProviderId = externalAgentProviderIdFromAgentId(selectedAgentId);
-  const runtimeEffort = usePrototypeStore((state) =>
-    selectedProviderId ? state.externalRuntimeSettings[selectedProviderId]?.settings?.effort : undefined
+  const runtimeSettings = usePrototypeStore((state) =>
+    selectedProviderId ? state.externalRuntimeSettings[selectedProviderId]?.settings : undefined
   );
-  const effortValue: ExternalAgentEffort = effort || runtimeEffort || 'high';
+  const runtimeDefaultModel = runtimeSettings?.defaultModel?.trim() ?? '';
+  const effortValue: ExternalAgentEffort = effort || runtimeSettings?.effort || 'high';
   const selectedPermissionMode = selectedAgent?.permissionMode ?? 'ask';
   const firstAvailableId = availableAgents[0]?.id ?? '';
 
@@ -4942,19 +4943,12 @@ function NewSessionCenter({ workspaceCwd }: { workspaceCwd: string | null }) {
     loadExternalRuntimeSettings
   ]);
 
-  useEffect(() => {
-    if (!modelsState || modelsState.status !== 'ready' || modelsState.models.length === 0) return;
-    const fallback =
-      modelsState.currentModelId &&
-      modelsState.models.some((item) => item.modelId === modelsState.currentModelId)
-        ? modelsState.currentModelId
-        : modelsState.models[0]?.modelId ?? '';
-    setModelId((previous) =>
-      previous && modelsState.models.some((item) => item.modelId === previous) ? previous : fallback
-    );
-  }, [modelsState]);
-
-  const modelValue = modelId || modelsState?.currentModelId || modelsState?.models[0]?.modelId || '';
+  const modelValue =
+    modelId.trim() ||
+    runtimeDefaultModel ||
+    modelsState?.currentModelId ||
+    modelsState?.models[0]?.modelId ||
+    '';
 
   const handleStart = async (
     rawText: string,

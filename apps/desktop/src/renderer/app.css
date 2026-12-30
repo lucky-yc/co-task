@@ -8885,7 +8885,7 @@ ol {
   white-space: nowrap;
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
-  line-height: 1;
+  line-height: 1.4;
 }
 
 .composer__select[data-kind='model'] .composer__select-label {

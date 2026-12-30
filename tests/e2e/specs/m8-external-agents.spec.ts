@@ -1104,6 +1104,20 @@ test.describe('M8 外部智能体（Qoder CN / WorkBuddy / Doubao）检测与 AC
     ).toHaveAttribute('aria-checked', 'true');
     await reloadedDialog.getByRole('button', { name: '关闭弹窗', exact: true }).click();
     await expect(reloadedDialog).toBeHidden();
+
+    // 新建会话选择该外部智能体时，默认模型与思考强度取自运行设置
+    await page.getByTestId('settings-back').click();
+    await expect(page.getByRole('heading', { level: 1, name: '总览', exact: true })).toBeVisible();
+    await page.locator('.sb-recent__head').getByRole('button', { name: '新建会话', exact: true }).click();
+    await expect(page.getByTestId('new-session-view')).toBeVisible();
+    const qoderCard = page.getByRole('button', { name: 'Qoder CN', exact: true });
+    await expect(qoderCard).toBeVisible({ timeout: 15_000 });
+    await qoderCard.click();
+    const modelSelect = page.locator('.composer__select[data-kind="model"]');
+    await expect(modelSelect).toBeEnabled({ timeout: 15_000 });
+    await expect(modelSelect).toContainText('DeepSeek-Flash');
+    const effortSelect = page.locator('.composer__select[data-kind="effort"]');
+    await expect(effortSelect).toContainText('最高');
   });
 
   test('外部智能体会话输出头部显示图标、名称、当前模型、思考强度与时间', async () => {
